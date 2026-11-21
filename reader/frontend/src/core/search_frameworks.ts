@@ -2,7 +2,7 @@
 // `GET /api/search?include=…` into one row shape, so the search page lists every federal
 // framework the same way. Pure (no DOM, no state) and unit-tested. CFR rows keep their own
 // renderer in `views/search.ts` (title/part grouping, facets).
-import type { SearchResponse } from '../state';
+import type { InstalledFrameworks, SearchResponse } from '../state';
 import { agendaHref, editionLabel, stageShort } from './agenda';
 import { lawHref, lawShort } from './plaw';
 import { uscCite } from './usc_label';
@@ -118,3 +118,25 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
   }
   return out;
 }
+
+/** What `/api/frameworks` said, with the CFR and U.S.C. counts taken from the title lists the
+ *  caller fetched itself (they are the fresher source); a failed request leaves the rest false. */
+export function mergeFrameworks(fw: InstalledFrameworks | null, cfrTitles: number, uscTitles: number): InstalledFrameworks {
+  return {
+    cfr: cfrTitles,
+    usc: uscTitles,
+    constitution: Boolean(fw?.constitution),
+    plaw: Boolean(fw?.plaw),
+    agenda: Boolean(fw?.agenda),
+    fr: Boolean(fw?.fr),
+  };
+}
+
+/** True when some framework other than the CFR is installed: Home and search then stay open
+ *  without a CFR title, and only the CFR reader routes fall back to the profile picker. */
+export const otherFrameworkInstalled = (fw: InstalledFrameworks): boolean =>
+  fw.usc > 0 || fw.constitution || fw.plaw || fw.agenda || fw.fr;
+
+/** True when anything at all is installed. */
+export const anyFrameworkInstalled = (fw: InstalledFrameworks): boolean =>
+  fw.cfr > 0 || otherFrameworkInstalled(fw);

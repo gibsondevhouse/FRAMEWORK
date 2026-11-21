@@ -102,6 +102,22 @@ def titles_snapshot(response: Response) -> dict:
     return {"ai_configured": ai_on, "titles": rows}
 
 
+@titles_router.get("/api/frameworks")
+def list_frameworks(response: Response) -> dict:
+    """Which federal frameworks are installed, from file presence only (no store is opened,
+    none is created). The frontend reads it at start so a server with no CFR title but
+    another framework still gets Home and search."""
+    response.headers["Cache-Control"] = "no-store"
+    return {
+        "cfr": len(config.installed_titles()),
+        "usc": len(usc_store.installed_titles()),
+        "constitution": constitution.db_path().exists(),
+        "plaw": plaw.db_path().exists(),
+        "agenda": agenda.db_path().exists(),
+        "fr": fr_store.db_path().exists(),
+    }
+
+
 @titles_router.get("/api/profiles")
 def list_profiles() -> dict:
     """First-run profiles (curated titles and parts) and the names of all 50 CFR titles."""

@@ -10,6 +10,7 @@ import { setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, showToast, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { emptyStateHtml, transferTrackHtml } from '../components/ui';
+import { otherFrameworkInstalled } from '../core/search_frameworks';
 
 interface ProfileDownloadSpec {
   title: number;
@@ -103,7 +104,9 @@ export async function renderWelcome(): Promise<void> {
       <div class="doc-kicker">Welcome</div>
       <div class="welcome-head">
         <h1 class="doc-title">What do you work in?</h1>
-        <p>Nothing is installed yet. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. You can add or remove titles later from the library.</p>
+        <p>${otherFrameworkInstalled(state.installedFrameworks)
+          ? 'No CFR title is installed yet, so this page needs one. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. Everything else you installed stays on <a href="#/">Home</a> and in search.'
+          : 'Nothing is installed yet. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. You can add or remove titles later from the library.'}</p>
       </div>
       <div id="welcome-job-slot">${welcomeProgressHtml()}</div>
       <div class="welcome-list" id="welcome-list"${busy ? ' hidden' : ''}>

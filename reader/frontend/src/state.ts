@@ -473,6 +473,16 @@ export interface EnvStatusSnapshot {
   };
 }
 
+/** `GET /api/frameworks`: which federal frameworks are installed (file presence only). */
+export interface InstalledFrameworks {
+  cfr: number;
+  usc: number;
+  constitution: boolean;
+  plaw: boolean;
+  agenda: boolean;
+  fr: boolean;
+}
+
 export interface UscTitleSummary {
   title: number;
   title_name?: string;
@@ -576,6 +586,8 @@ export interface AppState {
   extraCorpora: CorpusSummary[];
   installedTitles: InstalledTitleMeta[];
   installedUscTitles: UscTitleSummary[];
+  /** Every framework's install state; `noTitles` only means "no CFR title". */
+  installedFrameworks: InstalledFrameworks;
   currentUscTitle: number | null;
   currentUscSection: UscSectionData | null;
   currentUscNode: string | null;
@@ -657,6 +669,7 @@ export const state: AppState = {
   extraCorpora: [],
   installedTitles: [],
   installedUscTitles: [],
+  installedFrameworks: { cfr: 0, usc: 0, constitution: false, plaw: false, agenda: false, fr: false },
   currentUscTitle: null,
   currentUscSection: null,
   currentUscNode: null,
