@@ -534,6 +534,63 @@ class BehaviorTests(BrowserCase):
         self.assertIn("Title 21", page.inner_text("#welcome-job-slot"))
         self.assert_no_external_requests()
 
+    def test_home_and_search_without_a_cfr_title(self):
+        """FT-02: no CFR title, but the U.S. Code and the Federal Register are installed. Home
+        and search stay open and search every other framework; chat (title-scoped on the
+        server) stays off, and only the CFR reader routes show the profile picker."""
+        import json as _json
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+
+        def fulfill(body):
+            return lambda route: route.fulfill(status=200, content_type="application/json", body=_json.dumps(body))
+
+        page.route("**/api/titles", fulfill([]))
+        page.route("**/api/titles/snapshot", fulfill({"ai_configured": False, "titles": []}))
+        page.route("**/api/frameworks", fulfill(
+            {"cfr": 0, "usc": 1, "constitution": False, "plaw": False, "agenda": False, "fr": True}))
+        page.route("**/api/usc/titles", fulfill({"titles": [{"title": 4, "title_name": "Flag and Seal"}]}))
+        searches: list[str] = []
+
+        def search(route):
+            searches.append(route.request.url)
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps({
+                "query": "flag", "title": "all", "total": 0, "results": [], "ms": 1,
+                "usc": {"installed": True, "total": 1, "results": [
+                    {"id": "1", "heading": "Flag; stripes and stars", "status": None, "usc_title": 4,
+                     "snippet": "The \x02flag\x03 of the United States"}]},
+                "fr": {"installed": True, "total": 0, "results": []},
+                "constitution": {"installed": False, "total": 0, "results": []},
+                "plaw": {"installed": False, "total": 0, "results": []},
+                "agenda": {"installed": False, "total": 0, "results": []},
+            }))
+
+        page.route("**/api/search?*", search)
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector(".hm-titles", timeout=15000)
+        self.assertEqual(page.locator(".welcome").count(), 0)
+        self.assertFalse(page.locator("#search").is_disabled())
+        self.assertTrue(page.locator("#chat-toggle").is_disabled())
+
+        # The topbar typeahead lists the other frameworks instead of asking for Title 29.
+        page.fill("#search", "flag")
+        page.wait_for_selector("#search-dropdown .sd-item[data-ref-tier='usc']", timeout=5000)
+        self.assertIn("4 U.S.C. § 1", page.inner_text("#search-dropdown"))
+
+        page.press("#search", "Escape")
+        page.goto(f"{ENV.base_url}/#/search?q=flag")
+        page.wait_for_selector("[data-fwgroup='usc']", timeout=15000)
+        self.assertEqual(page.locator(".search-fw [data-sfw='cfr']").count(), 0)
+        self.assertEqual(page.locator("[data-fwgroup='cfr']").count(), 0)
+        self.assertIn("1 result across 2 frameworks", page.inner_text("#search-count-slot"))
+        self.assertTrue(searches and all("title=all" in u for u in searches), searches)
+
+        # A CFR reader route still asks for a CFR title, and says the rest is on Home.
+        page.goto(f"{ENV.base_url}/#/section/1910.134")
+        page.wait_for_selector(".welcome-card[data-profile='safety']", timeout=15000)
+        self.assertIn("No CFR title is installed yet", page.inner_text(".welcome-head"))
+        self.assert_no_external_requests()
+
     def test_ui_standardization_regressions(self):
         # 1. Search segmented controls use reset styles (no native button border/fill).
         page = self.open_page("/search?q=hazard&scope=all", ".search-view-toggle button")

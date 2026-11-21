@@ -52,12 +52,13 @@ import './components/split_pane';
 import './components/cfr_resolver';
 import './components/peek';
 import { state } from './state';
-import { fetchInstalledTitles, fetchInstalledUscTitles, fetchTitleMeta, getJSON } from './api/client';
+import { fetchInstalledFrameworks, fetchInstalledTitles, fetchInstalledUscTitles, fetchTitleMeta, getJSON } from './api/client';
+import { mergeFrameworks, otherFrameworkInstalled } from './core/search_frameworks';
 import { pollJobsIfActive, setJobs } from './api/jobs';
 import { refreshModelsConfig } from './components/env_modal';
 import { ensureTreeLoaded, switchTitle } from './components/sidebar';
 import { syncCorporaState } from './components/corpora';
-import { fillTitleSelect, setReaderEnabled } from './components/title_switcher';
+import { fillTitleSelect, setReaderEnabled, setSearchEnabled } from './components/title_switcher';
 import { isMac } from './dom';
 import { updateRailBadge, updateRailHome } from './nav';
 import { restoreSessionTabsSnapshot } from './components/reader_tabs';
@@ -74,12 +75,14 @@ if (chatKbd) chatKbd.textContent = isMac ? '⌘J' : 'Ctrl J';
 // --- Init ---
 export async function init() {
   try {
-    const [cfrTitles, uscTitles] = await Promise.all([
+    const [cfrTitles, uscTitles, frameworks] = await Promise.all([
       fetchInstalledTitles(),
       fetchInstalledUscTitles().catch(() => []),
+      fetchInstalledFrameworks(),
     ]);
     state.installedTitles = cfrTitles;
     state.installedUscTitles = uscTitles;
+    state.installedFrameworks = mergeFrameworks(frameworks, cfrTitles.length, uscTitles.length);
     state.noTitles = state.installedTitles.length === 0;
     syncCorporaState();
     // Title 29 is the default, but it may have been removed in the library.
@@ -91,9 +94,11 @@ export async function init() {
     updateRailBadge();
 
     if (state.noTitles) {
-      // Fresh install: no contents, metadata or models to load. The router shows the
-      // profile picker on reader/overview routes; cross-title pages stay reachable.
+      // No CFR title: no contents, metadata or models to load. With nothing installed the
+      // router shows the profile picker on Home and reader routes; with another framework
+      // installed, Home and search stay open and only the CFR reader routes show it.
       setReaderEnabled(false);
+      setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
     } else {
       const [meta] = await Promise.all([
         fetchTitleMeta(state.currentTitle).catch(() => null),
