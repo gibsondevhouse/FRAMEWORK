@@ -176,10 +176,12 @@ class DolFetchTests(FetchTestCase):
         with fake.patch_client(), news.client() as c:
             case_parent = news.fetch_inspection_case(c, "k", 306953084)
             case_child = news.fetch_inspection_case(c, "k", 307000001)
-        self.assertEqual([r["rel_act_nr"] for r in case_parent["related"]], [307000001])
-        self.assertEqual(case_parent["related"][0]["direction"], "related")
+        self.assertEqual([r["rel_act_nr"] for r in case_parent["related"]], [2427703, 307000001])
+        self.assertEqual([r["is_inspection"] for r in case_parent["related"]], [False, True])
+        self.assertEqual(case_parent["related"][1]["direction"], "related")
         self.assertEqual([r["rel_act_nr"] for r in case_child["related"]], [306953084])
         self.assertEqual(case_child["related"][0]["direction"], "parent")
+        self.assertTrue(case_child["related"][0]["is_inspection"])
         viol_req = fake.requests_for(VIOL_PATH)[0]
         self.assertIn("hazsub5", viol_req.url.params.get("fields"))
 

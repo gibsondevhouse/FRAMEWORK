@@ -23,7 +23,8 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import config
+from . import config, news_store
+
 # Reuse the canonical CFR citation grammar instead of duplicating regexes.
 from .citations.parser import (
     CROSS_TITLE_EXT_RE,
@@ -63,19 +64,7 @@ OWNER_TYPE_LABELS = {"A": "Private sector", "B": "Local government", "C": "State
 UNION_STATUS_LABELS = {"A": "Unionized", "B": "Non-union", "N": "Not specified"}
 VIOL_EVENT_LABELS = {"I": "Issued", "C": "Contested", "F": "Final order", "M": "Modified",
                      "S": "Informal settlement", "D": "Deleted", "P": "Penalty modified", "A": "Abated"}
-REL_TYPE_LABELS = {
-    **INSP_TYPE_LABELS,
-    "A": "Accident",
-    "B": "Complaint",
-    "C": "Referral / Complaint",
-    "D": "Unprogrammed related",
-    "F": "Follow-up",
-    "H": "Planned",
-    "I": "Companion inspection",
-    "M": "Fatality / catastrophe",
-    "R": "Related inspection",
-    "FTA": "Failure-to-Abate follow-up",
-}
+# Related-activity labels live in `news_store.describe_related` (shared with cached rows).
 
 DOL_MIN_INTERVAL_SEC = 0.35
 DOL_COOLDOWN_SEC = 60.0
@@ -736,27 +725,26 @@ def fetch_inspection_case(c: httpx.Client, key: str, activity_nr: int) -> dict |
             rtype = str(rr.get("rel_type") or "").strip().upper() or "R"
             k = (target_nr, rtype)
             if k not in related_by_key:
-                related_by_key[k] = {
+                # DOL flags these with "X" (some extracts use "Y"); any non-blank value means set.
+                related_by_key[k] = news_store.describe_related({
                     "rel_act_nr": target_nr,
                     "rel_type": rtype,
-                    "rel_label": REL_TYPE_LABELS.get(rtype, f"Related ({rtype})"),
                     "direction": direction,
-                    "safety": str(rr.get("rel_safety") or "").strip().upper() == "Y",
-                    "health": str(rr.get("rel_health") or "").strip().upper() == "Y",
-                }
+                    "safety": bool(str(rr.get("rel_safety") or "").strip()),
+                    "health": bool(str(rr.get("rel_health") or "").strip()),
+                })
     for vr in article.get("violations_list") or []:
         fta_nr = vr.get("fta_insp_nr")
         if fta_nr and fta_nr != activity_nr:
             k = (int(fta_nr), "FTA")
             if k not in related_by_key:
-                related_by_key[k] = {
+                related_by_key[k] = news_store.describe_related({
                     "rel_act_nr": int(fta_nr),
                     "rel_type": "FTA",
-                    "rel_label": REL_TYPE_LABELS["FTA"],
                     "direction": "fta",
                     "safety": False,
                     "health": False,
-                }
+                })
     related = sorted(related_by_key.values(), key=lambda x: (x["rel_act_nr"], x["rel_type"]))
 
     return {
