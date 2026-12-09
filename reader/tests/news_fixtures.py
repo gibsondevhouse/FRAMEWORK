@@ -206,8 +206,11 @@ class FakeAPI:
         self.violations = violations if violations is not None else DOL_VIOLATIONS
         self.inspections = inspections if inspections is not None else DOL_INSPECTIONS
         self.related_activities = related_activities if related_activities is not None else [
-            {"activity_nr": 306953084, "rel_type": "A", "rel_act_nr": 307000001,
-             "rel_safety": "Y", "rel_health": None},
+            {"activity_nr": 306953084, "rel_type": "I", "rel_act_nr": 307000001,
+             "rel_safety": "X", "rel_health": None},
+            # An accident-report number: not an inspection, must not render as a case link.
+            {"activity_nr": 306953084, "rel_type": "A", "rel_act_nr": 2427703,
+             "rel_safety": None, "rel_health": None},
         ]
         self.fail_paths = fail_paths
         self.malformed_paths = malformed_paths
