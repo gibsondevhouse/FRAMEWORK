@@ -1,5 +1,6 @@
 import { state, TransferJob } from '../state';
-import { fetchInstalledTitles, fetchInstalledUscTitles, getJSON } from '../api/client';
+import { fetchInstalledFrameworks, fetchInstalledTitles, fetchInstalledUscTitles, getJSON } from '../api/client';
+import { mergeFrameworks } from '../core/search_frameworks';
 import { pollJobs, registerTitleRefresher } from '../api/jobs';
 import { emit, on } from '../core/events';
 import { switchTitle } from '../components/sidebar';
@@ -202,12 +203,16 @@ export async function onDockAction(btn: HTMLButtonElement): Promise<void> {
 export async function refreshTitles(changed: number[] = []): Promise<void> {
   let list;
   try {
-    const [cfr, usc] = await Promise.all([
+    const [cfr, usc, frameworks] = await Promise.all([
       fetchInstalledTitles(),
       fetchInstalledUscTitles().catch(() => state.installedUscTitles),
+      fetchInstalledFrameworks(),
     ]);
     list = cfr;
     state.installedUscTitles = usc;
+    state.installedFrameworks = frameworks
+      ? mergeFrameworks(frameworks, cfr.length, usc.length)
+      : { ...state.installedFrameworks, cfr: cfr.length, usc: usc.length };
   } catch { return; }
   const hadNone = state.noTitles;
   state.installedTitles = list;

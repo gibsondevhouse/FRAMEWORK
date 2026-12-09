@@ -53,8 +53,27 @@ class EmptyServerTests(HermeticTestCase):
             self.assertEqual(everywhere["results"], [])
             # The picker's data needs no title and no network.
             self.assertTrue(client.get("/api/profiles").json()["profiles"])
+            fw = client.get("/api/frameworks")
+            self.assertEqual(fw.status_code, 200)
+            self.assertEqual(fw.headers.get("cache-control"), "no-store")
+            self.assertEqual(fw.json(), {
+                "cfr": 0, "usc": 0, "constitution": False, "plaw": False, "agenda": False, "fr": False,
+            })
         build.build.assert_not_called()
         self.assertEqual(list(self.tmp.iterdir()), [])
+
+    def test_frameworks_without_cfr(self):
+        """A server with other frameworks but no CFR title reports them, so the frontend keeps
+        Home and search open; CFR-wide search stays empty rather than failing."""
+        for name in ("constitution.sqlite3", "fr.sqlite3", "usc-4.sqlite3"):
+            (self.tmp / name).write_bytes(b"")
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/frameworks").json(), {
+                "cfr": 0, "usc": 1, "constitution": True, "plaw": False, "agenda": False, "fr": True,
+            })
+            self.assertEqual(client.get("/api/titles").json(), [])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()),
+                         ["constitution.sqlite3", "fr.sqlite3", "usc-4.sqlite3"])
 
 
 if __name__ == "__main__":

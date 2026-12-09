@@ -73,6 +73,15 @@ Local-only living snapshot of installed titles for the Home screen (`Cache-Contr
 
 Combines installed title metadata, editorial metadata from `app/title_blurbs.json`, partial/curated scope counts (`scope_parts`, `scope_sections_count`), and local cached news counts (`news`). If a single title's database is temporarily unreadable, it stays listed with `unreadable: true` rather than failing the snapshot.
 
+### `GET /api/frameworks`
+Which federal frameworks are installed (`Cache-Control: no-store`). Reads file presence only: it opens no store and creates nothing, so it is safe on a fresh server.
+
+```json
+{"cfr": 2, "usc": 3, "constitution": true, "plaw": false, "agenda": false, "fr": true}
+```
+
+`cfr` and `usc` count installed titles (U.S. Code appendix titles included); the others are true once that corpus has been downloaded. The frontend uses it to keep Home and search open on a server with no CFR title.
+
 ### `GET /api/profiles`
 Curated first-run profiles and static names for all 50 CFR titles (available before any title is installed or eCFR is reached).
 
