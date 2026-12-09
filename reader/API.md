@@ -34,12 +34,14 @@ Every installed title.
     "built_at": "2026-11-09T20:37:13",
     "section_count": 7374,
     "partial": false,
-    "ai_configured": true
+    "ai_configured": true,
+    "missing_sections": 0,
+    "missing_sample": []
   }
 ]
 ```
 
-`partial` is true when only some parts/sections of the title are installed. Returns `[]` on a fresh server before any title is downloaded.
+`partial` is true when only some parts/sections of the title are installed. `missing_sections` counts the sections eCFR's table of contents listed that had no text in the download (`null` for a title built before this was recorded), with up to ten of their ids in `missing_sample`; the Title start page warns when it is above zero. Returns `[]` on a fresh server before any title is downloaded.
 
 ### `GET /api/titles/snapshot`
 Local-only living snapshot of installed titles for the Home screen (`Cache-Control: no-store`; makes no external network requests).
@@ -100,7 +102,7 @@ Curated first-run profiles and static names for all 50 CFR titles (available bef
 ```
 
 ### `GET /api/{title}/meta`
-Same fields for one title (without `partial`).
+Same fields for one title (without `partial`), including `missing_sections` and `missing_sample`.
 
 ### `GET /api/{title}/tree`
 The title's navigation tree, served verbatim from `data/tree-{title}.json`. Nodes use compact keys: `t` (kind: `subtitle`, `chapter`, `subchapter`, `part`, `subpart`, `section`, `appendix`), `id`, `l` (label), `d` (description/heading), `r` (reserved), `range` (section range), `c` (children).
@@ -661,8 +663,11 @@ Cached industry enforcement benchmark (`case_count`, `total_penalty_usd`, `gdc_c
 
 ### `GET /api/news/inspection/{activity_nr}`
 Local inspection case file (`article`, `detail`, `violations` with parsed section &
-paragraph links, `events`, `gdc`, `accidents` (each with `injuries[{degree, degree_code, fall_distance_ft, fall_height_ft, fatality_cause_code}]`, one per injured person; cases fetched before this field existed gain it when enriched again with `?force=true`), `related` bidirectional inspection links,
+paragraph links, `events`, `gdc`, `accidents` (each with `injuries[{degree, degree_code, fall_distance_ft, fall_height_ft, fatality_cause_code}]`, one per injured person; cases fetched before this field existed gain it when enriched again with `?force=true`), `related` bidirectional related-activity rows,
 `enrich_ver`, `needs_enrichment`, `dol_configured`).
+Each `related` row carries `rel_type`, `rel_label` and `is_inspection`: only DOL `rel_type`
+`I` rows, `parent` rows and FTA follow-ups are inspections; `A`/`C`/`R` numbers are accident
+reports, complaints and referrals with no inspection record, so the UI does not link them.
 Returns `404` when absent locally and `DOL_API_KEY` is unconfigured.
 
 ### `POST /api/news/inspection/{activity_nr}/enrich`

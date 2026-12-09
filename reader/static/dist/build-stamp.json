@@ -1,5 +1,5 @@
 {
-  "sha256": "0bba05eee2d298d493afc704cde08c2ca4310271e747ae87cc5830bc534b6fcb",
+  "sha256": "45e7c0ee311c78e06626b4f145a0adf172309d464b7e76779eaa38b20bc63e54",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -32,6 +32,7 @@
     "src/core/constitution.ts",
     "src/core/constitution_text.ts",
     "src/core/events.ts",
+    "src/core/integrity.ts",
     "src/core/library_meta.ts",
     "src/core/news_format.ts",
     "src/core/plaw.ts",
@@ -72,6 +73,7 @@
     "src/views/doc_utils.ts",
     "src/views/help.ts",
     "src/views/home.ts",
+    "src/views/integrity.ts",
     "src/views/library.ts",
     "src/views/library_constitution.ts",
     "src/views/library_plaw.ts",
