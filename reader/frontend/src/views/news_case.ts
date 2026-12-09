@@ -42,6 +42,7 @@ export interface RelatedInspection {
   rel_type?: string;
   rel_label?: string;
   direction?: string;
+  is_inspection?: boolean;
   safety?: boolean;
   health?: boolean;
   cached?: boolean;
@@ -261,12 +262,24 @@ function inspectionRelatedHtml(data: InspectionCaseData): string {
   return `
     <section class="ins-panel" aria-label="Related OSHA inspections">
       <div class="ins-panel-head">
-        <h2 class="ins-panel-title">Related Inspections</h2>
-        <span class="ins-panel-meta">${escapeHtml(plural(related.length, 'linked inspection'))}</span>
+        <h2 class="ins-panel-title">Related Activity</h2>
+        <span class="ins-panel-meta">${escapeHtml(plural(related.length, 'linked record'))}</span>
       </div>
       <div class="ins-related-list">
         ${related.map(r => {
           const scopes = [r.safety ? 'Safety' : '', r.health ? 'Health' : ''].filter(Boolean);
+          // Accident reports, complaints and referrals are not inspections: DOL has no case
+          // file for their numbers, so they render as plain rows instead of case-page links.
+          if (r.is_inspection === false) {
+            const label = r.rel_label || 'Related activity';
+            return `
+              <div class="ins-related-row is-static">
+                <div class="ins-related-main">
+                  <span class="ins-related-nr">${escapeHtml(label)} #${r.rel_act_nr}</span>
+                  <span class="ins-related-meta">${escapeHtml(['Source of this inspection', ...scopes, 'no separate case file'].join(' · '))}</span>
+                </div>
+              </div>`;
+          }
           const metaBits = [
             r.rel_label || r.rel_type || 'Related',
             ...scopes,

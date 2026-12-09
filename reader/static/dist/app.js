@@ -17378,12 +17378,23 @@ function inspectionRelatedHtml(data) {
 	return `
     <section class="ins-panel" aria-label="Related OSHA inspections">
       <div class="ins-panel-head">
-        <h2 class="ins-panel-title">Related Inspections</h2>
-        <span class="ins-panel-meta">${escapeHtml(plural(related.length, "linked inspection"))}</span>
+        <h2 class="ins-panel-title">Related Activity</h2>
+        <span class="ins-panel-meta">${escapeHtml(plural(related.length, "linked record"))}</span>
       </div>
       <div class="ins-related-list">
         ${related.map((r) => {
 		const scopes = [r.safety ? "Safety" : "", r.health ? "Health" : ""].filter(Boolean);
+		if (r.is_inspection === false) return `
+              <div class="ins-related-row is-static">
+                <div class="ins-related-main">
+                  <span class="ins-related-nr">${escapeHtml(r.rel_label || "Related activity")} #${r.rel_act_nr}</span>
+                  <span class="ins-related-meta">${escapeHtml([
+			"Source of this inspection",
+			...scopes,
+			"no separate case file"
+		].join(" · "))}</span>
+                </div>
+              </div>`;
 		const metaBits = [
 			r.rel_label || r.rel_type || "Related",
 			...scopes,
