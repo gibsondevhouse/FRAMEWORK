@@ -326,10 +326,19 @@ class InspectionCaseTests(ApiTestCase):
         self.assertEqual(len(data["events"]), 2)
         self.assertEqual(len(data["gdc"]), 1)
         self.assertIn("recognized hazards", data["gdc"][0]["text"])
-        self.assertEqual(len(data["related"]), 1)
-        self.assertEqual(data["related"][0]["rel_act_nr"], 307000001)
-        self.assertTrue(data["related"][0]["cached"])
-        self.assertEqual(data["related"][0]["estab_name"], "Acme Foundry Llc")
+        self.assertEqual(len(data["related"]), 2)
+        accident, insp = data["related"]
+        # Accident-report numbers are labelled as such and never treated as inspections.
+        self.assertEqual(accident["rel_act_nr"], 2427703)
+        self.assertEqual(accident["rel_label"], "Accident report")
+        self.assertFalse(accident["is_inspection"])
+        self.assertFalse(accident["cached"])
+        self.assertEqual(insp["rel_act_nr"], 307000001)
+        self.assertTrue(insp["is_inspection"])
+        self.assertEqual(insp["rel_label"], "Inspection")
+        self.assertTrue(insp["safety"])  # DOL flags with "X"
+        self.assertTrue(insp["cached"])
+        self.assertEqual(insp["estab_name"], "Acme Foundry Llc")
 
         # Repeat non-forced enrich skips upstream DOL calls when case_mod_date is unchanged.
         before = len(fake.requests)

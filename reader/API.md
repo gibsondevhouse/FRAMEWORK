@@ -663,8 +663,11 @@ Cached industry enforcement benchmark (`case_count`, `total_penalty_usd`, `gdc_c
 
 ### `GET /api/news/inspection/{activity_nr}`
 Local inspection case file (`article`, `detail`, `violations` with parsed section &
-paragraph links, `events`, `gdc`, `accidents` (each with `injuries[{degree, degree_code, fall_distance_ft, fall_height_ft, fatality_cause_code}]`, one per injured person; cases fetched before this field existed gain it when enriched again with `?force=true`), `related` bidirectional inspection links,
+paragraph links, `events`, `gdc`, `accidents` (each with `injuries[{degree, degree_code, fall_distance_ft, fall_height_ft, fatality_cause_code}]`, one per injured person; cases fetched before this field existed gain it when enriched again with `?force=true`), `related` bidirectional related-activity rows,
 `enrich_ver`, `needs_enrichment`, `dol_configured`).
+Each `related` row carries `rel_type`, `rel_label` and `is_inspection`: only DOL `rel_type`
+`I` rows, `parent` rows and FTA follow-ups are inspections; `A`/`C`/`R` numbers are accident
+reports, complaints and referrals with no inspection record, so the UI does not link them.
 Returns `404` when absent locally and `DOL_API_KEY` is unconfigured.
 
 ### `POST /api/news/inspection/{activity_nr}/enrich`

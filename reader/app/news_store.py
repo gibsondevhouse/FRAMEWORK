@@ -813,6 +813,29 @@ def _json_load(raw: str | None, fallback):
         return fallback
 
 
+# DOL `related_activity.rel_type` names what `rel_act_nr` is. Only "I" rows point at another
+# inspection; A/C/R numbers are accident reports, complaints and referrals, which have no
+# record in the inspection dataset (linking them as inspections opened empty case pages).
+REL_TYPE_LABELS = {"A": "Accident report", "C": "Complaint", "I": "Inspection", "R": "Referral"}
+
+
+def describe_related(r: dict) -> dict:
+    """Recompute `rel_label` / `is_inspection` for one related-activity row (also fixes cached rows).
+
+    `direction` is "related" (this case's own row: target type is `rel_type`), "parent" (another
+    inspection's row naming this case, so the target is always an inspection) or "fta"."""
+    rtype = str(r.get("rel_type") or "").strip().upper()
+    direction = r.get("direction") or "related"
+    if direction == "fta" or rtype == "FTA":
+        label, is_insp = "Failure-to-Abate follow-up", True
+    elif direction == "parent":
+        label, is_insp = "Linked inspection", True
+    else:
+        label = REL_TYPE_LABELS.get(rtype, f"Related activity ({rtype})" if rtype else "Related activity")
+        is_insp = rtype == "I"
+    return {**r, "rel_type": rtype or r.get("rel_type"), "rel_label": label, "is_inspection": is_insp}
+
+
 def get_enforcement_case(con: sqlite3.Connection, activity_nr: int) -> dict | None:
     """Return local article + detailed inspection/citation rows for `activity_nr`."""
     guid = f"dol-insp:{int(activity_nr)}"
@@ -836,7 +859,9 @@ def get_enforcement_case(con: sqlite3.Connection, activity_nr: int) -> dict | No
     related_raw = _json_load(case_row["related_json"], []) if case_row and "related_json" in case_row.keys() else []
     related: list[dict] = []
     if related_raw:
-        rel_nrs = [int(r["rel_act_nr"]) for r in related_raw if r.get("rel_act_nr") is not None]
+        related_raw = [describe_related(r) for r in related_raw if isinstance(r, dict)]
+        rel_nrs = [int(r["rel_act_nr"]) for r in related_raw
+                   if r.get("rel_act_nr") is not None and r["is_inspection"]]
         hints: dict[int, dict] = {}
         if rel_nrs:
             guids = [f"dol-insp:{n}" for n in set(rel_nrs)]
@@ -855,7 +880,7 @@ def get_enforcement_case(con: sqlite3.Connection, activity_nr: int) -> dict | No
                 }
         for r in related_raw:
             nr = r.get("rel_act_nr")
-            hint = hints.get(int(nr), {}) if nr is not None else {}
+            hint = hints.get(int(nr), {}) if nr is not None and r["is_inspection"] else {}
             related.append({**r, "cached": bool(hint), **hint})
     enrich_ver = int(case_row["enrich_ver"] or 0) if case_row and "enrich_ver" in case_row.keys() else 0
     enriched_mod_date = case_row["enriched_mod_date"] if case_row and "enriched_mod_date" in case_row.keys() else None
