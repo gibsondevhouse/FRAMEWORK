@@ -3,7 +3,38 @@ import { fetchSearchResults } from '../api/client';
 import { toggleChat } from '../components/chat';
 import { commandItemsHtml, runCommand } from '../components/palette';
 import { escapeHtml } from '../dom';
+import { FRAMEWORK_ORDER, frameworkGroups, SEARCH_INCLUDE } from '../core/search_frameworks';
+import type { SearchResponse } from '../state';
 import { dom } from '../state_init';
+
+/** Quick matches with no CFR title installed: up to two rows per installed framework, in
+ *  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
+const TYPEAHEAD_ROWS = 6;
+export function frameworkTypeaheadHtml(data: SearchResponse): string {
+  const groups = frameworkGroups(data);
+  const total = groups.reduce((n, g) => n + g.total, 0);
+  const picked: string[] = [];
+  for (const k of FRAMEWORK_ORDER) {
+    const g = groups.find(x => x.key === k);
+    if (!g) continue;
+    for (const r of g.rows.slice(0, 2)) {
+      if (picked.length >= TYPEAHEAD_ROWS) break;
+      const i = picked.length;
+      const snip = r.snippet.replace(/[\x02\x03]/g, '');
+      picked.push(`
+        <a class="sd-item" id="sd-opt-${i}" role="option" data-ref-tier="${g.tier}" href="${escapeHtml(r.href)}">
+          <div class="sd-item-top">
+            <span class="sd-label">${escapeHtml(r.num)}</span>
+            <span class="sd-item-title">${escapeHtml(r.name)}</span>
+            <span class="ref-badge">${escapeHtml(g.short)}</span>
+          </div>
+          ${snip ? `<span class="sd-snippet">${escapeHtml(snip)}</span>` : ''}
+        </a>`);
+    }
+  }
+  if (!picked.length) return '<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>';
+  return picked.join('') + `<div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+}
 
 // --- Live Search Dropdown ---
 state.searchTimer = null;
@@ -68,6 +99,13 @@ dom.search.addEventListener('input', () => {
     searchAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const ctrl = searchAbort;
     try {
+      if (state.noTitles) {
+        const data = await fetchSearchResults('all', q, TYPEAHEAD_ROWS, { signal: ctrl?.signal }, SEARCH_INCLUDE);
+        if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
+        dom.searchDropdown.innerHTML = frameworkTypeaheadHtml(data);
+        setDropdownOpen(true);
+        return;
+      }
       const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
       if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
       if (!data.results || data.results.length === 0) {
@@ -155,7 +193,7 @@ document.addEventListener('keydown', (e) => {
   const active = document.activeElement as HTMLElement | null;
   const typing = active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable);
   if ((e.key === '/' && !typing) || ((e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === 'k')) {
-    if (state.noTitles) return;
+    if (dom.search.disabled) return;
     e.preventDefault();
     dom.search.focus();
     dom.search.select();

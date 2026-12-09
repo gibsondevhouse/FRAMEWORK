@@ -24,6 +24,7 @@ import { loadConstitutionRoute } from './views/reader_constitution';
 import { loadLawRoute } from './views/reader_plaw';
 import { loadSearchPage } from './views/search';
 import { renderWelcome } from './views/welcome';
+import { otherFrameworkInstalled } from './core/search_frameworks';
 
 // --- Router ---
 export function parseHash(): { path: string; params: URLSearchParams } {
@@ -42,7 +43,12 @@ export async function handleRoute(): Promise<void> {
 
   syncNavToRoute(path);
 
-  if (state.noTitles && !/^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)) {
+  // No CFR title: cross-framework pages always open. With another framework installed, Home
+  // and search do too, and only the CFR reader routes show the profile picker; with nothing
+  // installed at all, Home is the picker.
+  const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)
+    || (otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path));
+  if (state.noTitles && !crossFramework) {
     emit('route:changed', { path });
     await renderWelcome();
     return;

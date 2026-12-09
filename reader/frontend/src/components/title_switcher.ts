@@ -9,6 +9,7 @@ import { setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, safeHttpUrl } from '../dom';
 import { dom } from '../state_init';
 import { uscCite } from '../core/usc_label';
+import { otherFrameworkInstalled } from '../core/search_frameworks';
 
 // --- Federal Framework Switcher (top bar) ---
 let switcherDeskFilter = 'all';
@@ -26,6 +27,9 @@ function activeRouteKind(): 'cfr' | 'usc' | 'fr' | 'corpus' | 'platform' {
   return 'platform';
 }
 
+/** The search box works when any framework is installed, not only a CFR title. */
+const searchOn = (): boolean => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
+
 export function searchPlaceholderFor(on: boolean): string {
   if (!on) return 'Install a federal code or browse Federal Register…';
   if (window.matchMedia('(max-width: 600px)').matches) return 'Search…';
@@ -36,18 +40,24 @@ export function searchPlaceholderFor(on: boolean): string {
   return 'Search federal codes, § sections, or > commands…';
 }
 
-export function setReaderEnabled(on: boolean): void {
+/** The topbar search box alone: on whenever some framework can be searched. */
+export function setSearchEnabled(on: boolean): void {
   dom.search.disabled = !on;
   dom.search.placeholder = searchPlaceholderFor(on);
+}
+
+/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
+export function setReaderEnabled(on: boolean): void {
+  setSearchEnabled(on);
   dom.chatToggle.disabled = !on;
   if (!on) {
     dom.edition.textContent = '';
-    dom.tree.innerHTML = '<div class="side-empty">No federal codes installed yet. <a href="#/">Pick a profile</a> or open the <a href="#/library">library</a>.</div>';
+    dom.tree.innerHTML = '<div class="side-empty">No CFR title is installed yet. <a href="#/library/cfr">Add one from the library</a>.</div>';
   }
 }
 
 window.matchMedia('(max-width: 600px)').addEventListener?.('change', () => {
-  if (dom.search) dom.search.placeholder = searchPlaceholderFor(!state.noTitles);
+  if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
 
 on('title:switched', () => {
@@ -57,12 +67,13 @@ on('title:switched', () => {
 
 on('route:changed', () => {
   fillTitleSelect();
-  if (dom.search) dom.search.placeholder = searchPlaceholderFor(!state.noTitles);
+  if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
 
 on('titles:refreshed', ({ hadNone, list }) => {
   fillTitleSelect();
   if (hadNone && list.length) setReaderEnabled(true);
+  else if (!list.length) setSearchEnabled(searchOn());
 });
 
 function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {

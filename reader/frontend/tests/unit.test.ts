@@ -378,7 +378,9 @@ test('Unified Agenda CFR and legal-authority strings become reader links', () =>
   assert.equal(parseAgendaUsc('Pub. L. 117-58'), null);
 });
 
-import { frameworkGroups, parseFrameworkFilter } from '../src/core/search_frameworks';
+import {
+  anyFrameworkInstalled, frameworkGroups, mergeFrameworks, otherFrameworkInstalled, parseFrameworkFilter,
+} from '../src/core/search_frameworks';
 
 test('cross-framework search blocks become one row shape, installed frameworks only', () => {
   const groups = frameworkGroups({
@@ -411,6 +413,23 @@ test('cross-framework search blocks become one row shape, installed frameworks o
   assert.equal(parseFrameworkFilter('usc'), 'usc');
   assert.equal(parseFrameworkFilter('state'), 'all');
   assert.equal(parseFrameworkFilter(null), 'all');
+});
+
+test('Home and search stay open without a CFR title when another framework is installed (FT-02)', () => {
+  const none = mergeFrameworks(null, 0, 0);
+  assert.deepEqual(none, { cfr: 0, usc: 0, constitution: false, plaw: false, agenda: false, fr: false });
+  assert.equal(anyFrameworkInstalled(none), false);
+  assert.equal(otherFrameworkInstalled(none), false);
+  // The caller's own title lists win over the endpoint's counts.
+  const usc = mergeFrameworks({ cfr: 3, usc: 0, constitution: false, plaw: false, agenda: false, fr: false }, 0, 2);
+  assert.deepEqual([usc.cfr, usc.usc], [0, 2]);
+  assert.equal(otherFrameworkInstalled(usc), true);
+  const cfrOnly = mergeFrameworks({ cfr: 1, usc: 0, constitution: false, plaw: false, agenda: false, fr: false }, 1, 0);
+  assert.equal(otherFrameworkInstalled(cfrOnly), false);
+  assert.equal(anyFrameworkInstalled(cfrOnly), true);
+  for (const k of ['constitution', 'plaw', 'agenda', 'fr'] as const) {
+    assert.equal(otherFrameworkInstalled({ ...none, [k]: true }), true, k);
+  }
 });
 
 test('openItemFromHash names the non-CFR unit on screen for Claude (TL-09)', () => {
