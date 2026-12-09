@@ -374,7 +374,7 @@ class Milestone3BrowserTests(HermeticTestCase):
         self.assertIn("2 sections", note)
         self.assertIn("§\u00a0261.4", note)
         page.goto(f"{self.base_url}/#/title/29/", wait_until="networkidle")
-        page.wait_for_selector(".home-hero", timeout=10000)
+        page.wait_for_selector("h1:has-text('Title 29')", timeout=10000)
         self.assertEqual(page.locator(".ts-incomplete").count(), 0)
         self.assertEqual(page._page_errors, [])
 
