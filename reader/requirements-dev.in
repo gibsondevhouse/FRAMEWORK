@@ -9,5 +9,5 @@
 # Keep every runtime package at the version the runtime lock has.
 -c requirements.txt
 pytest
-playwright==1.65.2
+playwright==1.65.3
 Pillow==13.0.0
