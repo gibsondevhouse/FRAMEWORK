@@ -6,6 +6,7 @@ updates:
   # --generate-hashes`. The "uv" ecosystem recompiles each .txt from the .in of the same name.
   - package-ecosystem: "uv"
     directory: "/reader"
+    target-branch: "main"
     schedule:
       interval: "weekly"
     groups:
@@ -14,6 +15,7 @@ updates:
 
   - package-ecosystem: "npm"
     directory: "/reader/frontend"
+    target-branch: "main"
     schedule:
       interval: "weekly"
     groups:
@@ -23,6 +25,7 @@ updates:
   # Keeps the commit SHAs in .github/workflows/ and their version comments current.
   - package-ecosystem: "github-actions"
     directory: "/"
+    target-branch: "main"
     schedule:
       interval: "weekly"
     groups:
