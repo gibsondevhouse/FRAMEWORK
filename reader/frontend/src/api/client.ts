@@ -3,6 +3,7 @@ import type {
   ChatConfig,
   EnvStatusSnapshot,
   HomeSnapshot,
+  InstalledFrameworks,
   InstalledTitleMeta,
   JobsSnapshot,
   NewsArticle,
@@ -109,6 +110,12 @@ export async function tryGetJSON<T = unknown>(url: string, opts?: RequestInit): 
 
 export function fetchInstalledTitles(opts?: RequestInit): Promise<InstalledTitleMeta[]> {
   return getJSON<InstalledTitleMeta[]>('/api/titles', opts);
+}
+
+/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
+ *  what the caller already knows", so start-up never stalls on it. */
+export async function fetchInstalledFrameworks(opts?: RequestInit): Promise<InstalledFrameworks | null> {
+  return tryGetJSON<InstalledFrameworks>('/api/frameworks', opts);
 }
 
 export async function fetchInstalledUscTitles(opts?: RequestInit): Promise<UscTitleSummary[]> {

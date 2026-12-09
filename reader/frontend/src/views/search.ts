@@ -158,13 +158,13 @@ function frameworkSectionHtml(
     </section>`;
 }
 
-function frameworkPillsHtml(active: string, cfrTotal: number, groups: FrameworkGroup[]): string {
+function frameworkPillsHtml(active: string, cfrTotal: number, groups: FrameworkGroup[], cfrInstalled: boolean): string {
   const byKey = new Map<string, FrameworkGroup>(groups.map(g => [g.key, g]));
   const grand = cfrTotal + groups.reduce((n, g) => n + g.total, 0);
   const pill = (key: string, label: string, n: number, tier?: string): string =>
     `<button type="button" class="sf-pill${active === key ? ' is-active' : ''}" data-sfw="${key}" aria-pressed="${active === key}"${tier ? ` data-ref-tier="${tier}"` : ''}>${tier ? '<span class="tier-pip" aria-hidden="true"></span>' : ''}${escapeHtml(label)} <span class="sf-pill-count">${n.toLocaleString()}</span></button>`;
   const pills = FRAMEWORK_ORDER.map(k => {
-    if (k === 'cfr') return pill('cfr', FRAMEWORK_LABELS.cfr.short, cfrTotal, 'cfr');
+    if (k === 'cfr') return cfrInstalled ? pill('cfr', FRAMEWORK_LABELS.cfr.short, cfrTotal, 'cfr') : '';
     const g = byKey.get(k);
     return g ? pill(g.key, g.short, g.total, g.tier) : '';
   }).join('');
@@ -182,15 +182,18 @@ function patchSearchDynamicSlots(): void {
   const rawResults = data.results || [];
   const total = Number(data.total || 0);
 
-  // Other federal frameworks. With none installed the page is the CFR search it always was.
+  // Other federal frameworks. With none installed the page is the CFR search it always was;
+  // with no CFR title installed it is every other framework, and the CFR has no pill or block.
   const groups = frameworkGroups(data);
+  const cfrInstalled = !state.noTitles;
   const fwSlot = document.getElementById('search-fw-slot');
   const viewToggle = dom.view.querySelector<HTMLElement>('.search-view-toggle');
   let framework = groups.length ? state.searchState.framework : 'cfr';
   if (framework !== 'all' && framework !== 'cfr' && !groups.some(g => g.key === framework)) framework = 'all';
+  if (framework === 'cfr' && !cfrInstalled) framework = 'all';
   if (fwSlot) {
     fwSlot.hidden = !groups.length;
-    fwSlot.innerHTML = groups.length ? frameworkPillsHtml(framework, total, groups) : '';
+    fwSlot.innerHTML = groups.length ? frameworkPillsHtml(framework, total, groups, cfrInstalled) : '';
   }
   if (viewToggle) viewToggle.hidden = framework !== 'cfr';
   if (framework !== 'cfr') {
@@ -208,7 +211,16 @@ function patchSearchDynamicSlots(): void {
         : emptyStateHtml({ title: 'No results', body: `Nothing in ${escapeHtml(one.label)} matches “${escapeHtml(query)}”.` });
       return;
     }
-    if (count) count.textContent = `${nResults(grand)} across ${groups.length + 1} frameworks`;
+    const searched = groups.length + (cfrInstalled ? 1 : 0);
+    if (count) count.textContent = searched ? `${nResults(grand)} across ${searched} ${searched === 1 ? 'framework' : 'frameworks'}` : '';
+    if (!searched) {
+      body.innerHTML = emptyStateHtml({
+        title: 'Nothing to search yet',
+        body: 'No federal framework is installed on this server. Add the Constitution, U.S. Code titles, Public Laws or CFR titles from the library, or follow the Federal Register in News.',
+        actionsHtml: '<a class="btn" href="#/library">Open the library</a> <a class="btn" href="#/news">Open News</a>',
+      });
+      return;
+    }
     if (!grand) {
       body.innerHTML = emptyStateHtml({
         title: 'No results',
@@ -219,7 +231,7 @@ function patchSearchDynamicSlots(): void {
     const byKey = new Map<string, FrameworkGroup>(groups.map(g => [g.key, g]));
     body.innerHTML = `<div class="search-groups">${FRAMEWORK_ORDER.map(k => {
       if (k === 'cfr') {
-        return rawResults.length
+        return cfrInstalled && rawResults.length
           ? frameworkSectionHtml('cfr', 'cfr', total, rawResults.map(r => renderResultRow(r, true)), true) : '';
       }
       const g = byKey.get(k);
@@ -433,7 +445,9 @@ export async function loadSearchPage(query: string, scope?: string | null, frame
   try {
     const seq = state.routeSeq;
     const signal = state.routeAbort?.signal;
-    const data = await fetchSearchResults(allTitles ? 'all' : state.currentTitle, query, 100, { signal }, SEARCH_INCLUDE);
+    // With no CFR title installed, `all` returns an empty CFR block instead of a 404.
+    const cfrTarget = allTitles || state.noTitles ? 'all' : state.currentTitle;
+    const data = await fetchSearchResults(cfrTarget, query, 100, { signal }, SEARCH_INCLUDE);
     if (seq !== state.routeSeq) return;
 
     const savedView = lsGet('searchView') === 'grouped' ? 'grouped' : 'compact';

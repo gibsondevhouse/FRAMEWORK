@@ -13,6 +13,14 @@ var state = {
 	extraCorpora: [],
 	installedTitles: [],
 	installedUscTitles: [],
+	installedFrameworks: {
+		cfr: 0,
+		usc: 0,
+		constitution: false,
+		plaw: false,
+		agenda: false,
+		fr: false
+	},
 	currentUscTitle: null,
 	currentUscSection: null,
 	currentUscNode: null,
@@ -5115,6 +5123,11 @@ async function tryGetJSON(url, opts) {
 function fetchInstalledTitles(opts) {
 	return getJSON("/api/titles", opts);
 }
+/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
+*  what the caller already knows", so start-up never stalls on it. */
+async function fetchInstalledFrameworks(opts) {
+	return tryGetJSON("/api/frameworks", opts);
+}
 async function fetchInstalledUscTitles(opts) {
 	return (await tryGetJSON("/api/usc/titles", opts))?.titles || [];
 }
@@ -6618,6 +6631,269 @@ function createPopover({ el = null, triggerSelector = null, placement = "auto", 
 	if (closeOnRoute && typeof window !== "undefined") window.addEventListener("hashchange", () => ctrl.close(false));
 	return ctrl;
 }
+var AGENDA_TAB_HREF = "#/news?cat=agenda";
+var agendaHref = (rin, edition) => `#/news/agenda/${encodeURIComponent(rin)}${edition ? `?edition=${encodeURIComponent(edition)}` : ""}`;
+/** The stages, in the order a rule moves through them, with short names for chips. */
+var AGENDA_STAGES = [
+	{
+		key: "prerule",
+		label: "Prerule Stage",
+		short: "Prerule"
+	},
+	{
+		key: "proposed",
+		label: "Proposed Rule Stage",
+		short: "Proposed rule"
+	},
+	{
+		key: "final",
+		label: "Final Rule Stage",
+		short: "Final rule"
+	},
+	{
+		key: "long_term",
+		label: "Long-Term Actions",
+		short: "Long-term"
+	},
+	{
+		key: "completed",
+		label: "Completed Actions",
+		short: "Completed"
+	}
+];
+var stageShort = (label) => AGENDA_STAGES.find((s) => s.label === label)?.short || label || "";
+var stageKey = (label) => AGENDA_STAGES.find((s) => s.label === label)?.key || "";
+/** "202510" → "Fall 2025", "202504" → "Spring 2025", "201200" (annual) → "2012". */
+function editionLabel(ed) {
+	const m = /^(\d{4})(\d{2})$/.exec(ed || "");
+	if (!m) return ed || "";
+	const month = parseInt(m[2], 10);
+	if (!month) return m[1];
+	return `${month >= 7 ? "Fall" : "Spring"} ${m[1]}`;
+}
+var MONTHS = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** Timetable dates: "10/00/2025" (month only) → "Oct 2025", "03/15/2026" → "Mar 15, 2026"; else as given ("To Be Determined"). */
+function agendaDate(d) {
+	const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((d || "").trim());
+	if (!m) return (d || "").trim();
+	const mon = MONTHS[parseInt(m[1], 10) - 1];
+	if (!mon) return d || "";
+	const day = parseInt(m[2], 10);
+	return day ? `${mon} ${day}, ${m[3]}` : `${mon} ${m[3]}`;
+}
+/** "29 CFR 1910" / "40 CFR 261.3" → {title, part, section?}; anything else null. */
+function parseAgendaCfr(s) {
+	const m = /^\s*(\d{1,2})\s+CFR\s+(\d+[A-Z]?)(?:\.(\d+[a-z]?))?\b/i.exec(s);
+	if (!m) return null;
+	return {
+		title: parseInt(m[1], 10),
+		part: m[2],
+		section: m[3] ? `${m[2]}.${m[3]}` : null
+	};
+}
+/** "29 U.S.C. 655" / "42 USC 7401 et seq" → {title, section}; anything else null. */
+function parseAgendaUsc(s) {
+	const m = /^\s*(\d{1,2})\s+U\.?\s?S\.?\s?C\.?\s+(?:§+\s*)?(\d+[a-z]?(?:-\d+)?)/i.exec(s);
+	return m ? {
+		title: parseInt(m[1], 10),
+		section: m[2]
+	} : null;
+}
+var reginfoHref = (rin, edition) => `https://www.reginfo.gov/public/do/eAgendaViewRule?pubId=${encodeURIComponent(edition)}&RIN=${encodeURIComponent(rin)}`;
+var isAgendaJob = (j) => Boolean(j && (j.title === 4e3 || String(j.kind || "").startsWith("agenda")));
+var agendaJob = () => [state.jobs?.current, ...state.jobs?.queued || []].find(isAgendaJob) || null;
+var PLAW_LIB_HREF = "#/library/plaw";
+var plawLibHref = (congress) => `${PLAW_LIB_HREF}${congress ? `/${congress}` : ""}`;
+var lawHref = (id, view) => `#/law/${encodeURIComponent(id)}${view ? `/${encodeURIComponent(view)}` : ""}`;
+function ordinal$1(n) {
+	const s = [
+		"th",
+		"st",
+		"nd",
+		"rd"
+	];
+	const v = n % 100;
+	return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+/** The two calendar years a Congress sits: the 118th is 2023–2024. */
+var congressYears = (c) => `${1789 + (c - 1) * 2}–${1790 + (c - 1) * 2}`;
+/** "Pub. L. 118-5" (short, for lists and headings); private laws are "Priv. L.". */
+var lawShort = (l) => `${l.law_type === "private" ? "Priv." : "Pub."} L. ${l.congress}-${l.number}`;
+/** Bluebook form: "Pub. L. No. 118-5, 137 Stat. 50 (2023)". */
+function lawCitation(l) {
+	const year = (l.approved_date || "").slice(0, 4);
+	return `${l.law_type === "private" ? "Priv." : "Pub."} L. No. ${l.congress}-${l.number}` + (l.statute ? `, ${l.statute}` : "") + (year ? ` (${year})` : "");
+}
+function plawScope(st) {
+	try {
+		const s = JSON.parse(st?.meta?.scope || "null");
+		return s && Array.isArray(s.congresses) ? s : null;
+	} catch {
+		return null;
+	}
+}
+/** Law counts per Congress (public and private laws together, FT-25), newest first. */
+function plawCounts(st) {
+	const m = /* @__PURE__ */ new Map();
+	for (const r of st?.congresses || []) m.set(r.congress, (m.get(r.congress) || 0) + r.laws);
+	return m;
+}
+/** How many installed laws are private laws (0 when none were downloaded). */
+function plawPrivateCount(st) {
+	return (st?.congresses || []).reduce((n, r) => n + (r.law_type === "private" ? r.laws : 0), 0);
+}
+/** One Congress's laws split by type, each in the order the API gave them. */
+function splitLawTypes(rows) {
+	return {
+		public: rows.filter((r) => r.law_type !== "private"),
+		private: rows.filter((r) => r.law_type === "private")
+	};
+}
+async function fetchPlawStatus() {
+	try {
+		return (await getJSON("/api/plaw?limit=1")).status;
+	} catch {
+		return null;
+	}
+}
+/** Every law of one Congress, public and private (the API pages at 200). */
+async function fetchCongressLaws(congress, signal) {
+	const out = [];
+	for (let offset = 0; offset < 5e3; offset += 200) {
+		const d = await getJSON(`/api/plaw?congress=${congress}&limit=200&offset=${offset}`, { signal });
+		out.push(...d.results);
+		if (out.length >= d.total || !d.results.length) break;
+	}
+	return out;
+}
+var isPlawJob = (j) => Boolean(j && (j.title === 3e3 || String(j.kind || "").startsWith("plaw")));
+var plawJob = () => [state.jobs?.current, ...state.jobs?.queued || []].find(isPlawJob) || null;
+// src/core/search_frameworks.ts
+/** Every block the search page asks for. */
+var SEARCH_INCLUDE = "fr,usc,constitution,plaw,agenda";
+/** Display order: the authority chain, Constitution → statutes → regulations → rulemaking. */
+var FRAMEWORK_ORDER = [
+	"const",
+	"usc",
+	"plaw",
+	"cfr",
+	"fr",
+	"agenda"
+];
+var FRAMEWORK_LABELS = {
+	const: {
+		label: "U.S. Constitution",
+		short: "Constitution"
+	},
+	usc: {
+		label: "United States Code",
+		short: "U.S.C."
+	},
+	plaw: {
+		label: "Public Laws",
+		short: "Public Laws"
+	},
+	cfr: {
+		label: "Code of Federal Regulations",
+		short: "CFR"
+	},
+	fr: {
+		label: "Federal Register",
+		short: "Federal Register"
+	},
+	agenda: {
+		label: "Unified Agenda",
+		short: "Unified Agenda"
+	}
+};
+var SEARCH_FRAMEWORKS = new Set(FRAMEWORK_ORDER);
+var parseFrameworkFilter = (v) => v && SEARCH_FRAMEWORKS.has(v) ? v : "all";
+/** The installed non-CFR frameworks of a response, in display order, rows normalized. */
+function frameworkGroups(data) {
+	const out = [];
+	const add = (key, tier, total, rows) => {
+		out.push({
+			key,
+			tier,
+			...FRAMEWORK_LABELS[key],
+			total: Math.max(Number(total) || 0, rows.length),
+			rows
+		});
+	};
+	const c = data.constitution;
+	if (c?.installed) add("const", "const", c.total, c.results.map((r) => ({
+		href: `#/constitution/${encodeURIComponent(r.id)}`,
+		num: r.label || r.id,
+		name: r.kind === "annotation" ? "Annotation" : "",
+		meta: "",
+		snippet: r.snippet || ""
+	})));
+	const u = data.usc;
+	if (u?.installed) add("usc", "usc", u.total, u.results.map((r) => ({
+		href: `#/usc/${r.usc_title}/section/${encodeURIComponent(r.id)}`,
+		num: `${uscCite(r.usc_title)} § ${r.id}`,
+		name: r.heading || "",
+		meta: r.status || "",
+		snippet: r.snippet || ""
+	})));
+	const p = data.plaw;
+	if (p?.installed) add("plaw", "usc", p.total, p.results.map((r) => ({
+		href: lawHref(r.id),
+		num: lawShort(r),
+		name: r.title || "",
+		meta: [r.statute, r.approved_date].filter(Boolean).join(" · "),
+		snippet: r.snippet || ""
+	})));
+	const f = data.fr;
+	if (f?.installed) add("fr", "fr", f.total, f.results.map((r) => ({
+		href: `#/news/fr/${encodeURIComponent(r.document_number)}`,
+		num: r.citation || r.document_number,
+		name: r.title || "",
+		meta: [r.type, r.publication_date].filter(Boolean).join(" · "),
+		snippet: r.snippet || r.abstract || ""
+	})));
+	const a = data.agenda;
+	if (a?.installed) add("agenda", "fr", a.total, a.results.map((r) => ({
+		href: agendaHref(r.rin, r.edition),
+		num: `RIN ${r.rin}`,
+		name: r.title || "",
+		meta: [
+			r.parent_acronym,
+			stageShort(r.stage),
+			editionLabel(r.edition)
+		].filter(Boolean).join(" · "),
+		snippet: r.snippet || ""
+	})));
+	return out;
+}
+/** What `/api/frameworks` said, with the CFR and U.S.C. counts taken from the title lists the
+*  caller fetched itself (they are the fresher source); a failed request leaves the rest false. */
+function mergeFrameworks(fw, cfrTitles, uscTitles) {
+	return {
+		cfr: cfrTitles,
+		usc: uscTitles,
+		constitution: Boolean(fw?.constitution),
+		plaw: Boolean(fw?.plaw),
+		agenda: Boolean(fw?.agenda),
+		fr: Boolean(fw?.fr)
+	};
+}
+/** True when some framework other than the CFR is installed: Home and search then stay open
+*  without a CFR title, and only the CFR reader routes fall back to the profile picker. */
+var otherFrameworkInstalled = (fw) => fw.usc > 0 || fw.constitution || fw.plaw || fw.agenda || fw.fr;
 // src/nav.ts
 var NAV_PANELS = {
 	reader: "Contents",
@@ -8095,9 +8371,18 @@ async function onDockAction(btn) {
 async function refreshTitles(changed = []) {
 	let list;
 	try {
-		const [cfr, usc] = await Promise.all([fetchInstalledTitles(), fetchInstalledUscTitles().catch(() => state.installedUscTitles)]);
+		const [cfr, usc, frameworks] = await Promise.all([
+			fetchInstalledTitles(),
+			fetchInstalledUscTitles().catch(() => state.installedUscTitles),
+			fetchInstalledFrameworks()
+		]);
 		list = cfr;
 		state.installedUscTitles = usc;
+		state.installedFrameworks = frameworks ? mergeFrameworks(frameworks, cfr.length, usc.length) : {
+			...state.installedFrameworks,
+			cfr: cfr.length,
+			usc: usc.length
+		};
 	} catch {
 		return;
 	}
@@ -8594,6 +8879,8 @@ function activeRouteKind() {
 	if (/^\/(?:title\/\d+(?:\/|$)|part\/|section\/)/.test(p)) return "cfr";
 	return "platform";
 }
+/** The search box works when any framework is installed, not only a CFR title. */
+var searchOn = () => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
 function searchPlaceholderFor(on) {
 	if (!on) return "Install a federal code or browse Federal Register…";
 	if (window.matchMedia("(max-width: 600px)").matches) return "Search…";
@@ -8603,17 +8890,22 @@ function searchPlaceholderFor(on) {
 	if (kind === "fr") return "Search federal codes, § sections, or > commands…";
 	return "Search federal codes, § sections, or > commands…";
 }
-function setReaderEnabled(on) {
+/** The topbar search box alone: on whenever some framework can be searched. */
+function setSearchEnabled(on) {
 	dom.search.disabled = !on;
 	dom.search.placeholder = searchPlaceholderFor(on);
+}
+/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
+function setReaderEnabled(on) {
+	setSearchEnabled(on);
 	dom.chatToggle.disabled = !on;
 	if (!on) {
 		dom.edition.textContent = "";
-		dom.tree.innerHTML = "<div class=\"side-empty\">No federal codes installed yet. <a href=\"#/\">Pick a profile</a> or open the <a href=\"#/library\">library</a>.</div>";
+		dom.tree.innerHTML = "<div class=\"side-empty\">No CFR title is installed yet. <a href=\"#/library/cfr\">Add one from the library</a>.</div>";
 	}
 }
 window.matchMedia("(max-width: 600px)").addEventListener?.("change", () => {
-	if (dom.search) dom.search.placeholder = searchPlaceholderFor(!state.noTitles);
+	if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
 on("title:switched", () => {
 	fillTitleSelect();
@@ -8621,11 +8913,12 @@ on("title:switched", () => {
 });
 on("route:changed", () => {
 	fillTitleSelect();
-	if (dom.search) dom.search.placeholder = searchPlaceholderFor(!state.noTitles);
+	if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
 on("titles:refreshed", ({ hadNone, list }) => {
 	fillTitleSelect();
 	if (hadNone && list.length) setReaderEnabled(true);
+	else if (!list.length) setSearchEnabled(searchOn());
 });
 function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 	syncCorporaState();
@@ -13140,9 +13433,9 @@ on("projects:changed", ({ quiet }) => {
 var SOURCE_LINE = "GovInfo · House Rules and Manual (official GPO XML)";
 function constEdition(c) {
 	const cong = c?.meta?.congress;
-	return cong ? `House Manual, ${ordinal$1(Number(cong))} Congress` : "";
+	return cong ? `House Manual, ${ordinal(Number(cong))} Congress` : "";
 }
-function ordinal$1(n) {
+function ordinal(n) {
 	const s = [
 		"th",
 		"st",
@@ -15566,72 +15859,6 @@ function uscDetailActions(t, tree) {
 	const first = tree ? leafStats(tree).first : null;
 	return `<a class="btn btn-accent" href="#/usc/${t.title}/">${icon("book")} Open in reader</a>` + (first ? `<a class="btn" href="${uscSectionHref(t.title, first)}">First section</a>` : "") + (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : "") + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>`;
 }
-var PLAW_LIB_HREF = "#/library/plaw";
-var plawLibHref = (congress) => `${PLAW_LIB_HREF}${congress ? `/${congress}` : ""}`;
-var lawHref = (id, view) => `#/law/${encodeURIComponent(id)}${view ? `/${encodeURIComponent(view)}` : ""}`;
-function ordinal(n) {
-	const s = [
-		"th",
-		"st",
-		"nd",
-		"rd"
-	];
-	const v = n % 100;
-	return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
-}
-/** The two calendar years a Congress sits: the 118th is 2023–2024. */
-var congressYears = (c) => `${1789 + (c - 1) * 2}–${1790 + (c - 1) * 2}`;
-/** "Pub. L. 118-5" (short, for lists and headings); private laws are "Priv. L.". */
-var lawShort = (l) => `${l.law_type === "private" ? "Priv." : "Pub."} L. ${l.congress}-${l.number}`;
-/** Bluebook form: "Pub. L. No. 118-5, 137 Stat. 50 (2023)". */
-function lawCitation(l) {
-	const year = (l.approved_date || "").slice(0, 4);
-	return `${l.law_type === "private" ? "Priv." : "Pub."} L. No. ${l.congress}-${l.number}` + (l.statute ? `, ${l.statute}` : "") + (year ? ` (${year})` : "");
-}
-function plawScope(st) {
-	try {
-		const s = JSON.parse(st?.meta?.scope || "null");
-		return s && Array.isArray(s.congresses) ? s : null;
-	} catch {
-		return null;
-	}
-}
-/** Law counts per Congress (public and private laws together, FT-25), newest first. */
-function plawCounts(st) {
-	const m = /* @__PURE__ */ new Map();
-	for (const r of st?.congresses || []) m.set(r.congress, (m.get(r.congress) || 0) + r.laws);
-	return m;
-}
-/** How many installed laws are private laws (0 when none were downloaded). */
-function plawPrivateCount(st) {
-	return (st?.congresses || []).reduce((n, r) => n + (r.law_type === "private" ? r.laws : 0), 0);
-}
-/** One Congress's laws split by type, each in the order the API gave them. */
-function splitLawTypes(rows) {
-	return {
-		public: rows.filter((r) => r.law_type !== "private"),
-		private: rows.filter((r) => r.law_type === "private")
-	};
-}
-async function fetchPlawStatus() {
-	try {
-		return (await getJSON("/api/plaw?limit=1")).status;
-	} catch {
-		return null;
-	}
-}
-/** Every law of one Congress, public and private (the API pages at 200). */
-async function fetchCongressLaws(congress, signal) {
-	const out = [];
-	for (let offset = 0; offset < 5e3; offset += 200) {
-		const d = await getJSON(`/api/plaw?congress=${congress}&limit=200&offset=${offset}`, { signal });
-		out.push(...d.results);
-		if (out.length >= d.total || !d.results.length) break;
-	}
-	return out;
-}
-var isPlawJob = (j) => Boolean(j && (j.title === 3e3 || String(j.kind || "").startsWith("plaw")));
-var plawJob = () => [state.jobs?.current, ...state.jobs?.queued || []].find(isPlawJob) || null;
 // src/views/library_plaw.ts
 var MB_PER_CONGRESS = 32;
 function jobLine() {
@@ -15646,7 +15873,7 @@ function plawTabCounts(st) {
 	const n = plawCounts(st).size;
 	return {
 		countLabel: `${fmt(st.law_count)} laws`,
-		sub: n ? `${n} ${n === 1 ? "Congress" : "Congresses"} · since the ${ordinal(Math.min(...plawCounts(st).keys()))}` : "No laws yet"
+		sub: n ? `${n} ${n === 1 ? "Congress" : "Congresses"} · since the ${ordinal$1(Math.min(...plawCounts(st).keys()))}` : "No laws yet"
 	};
 }
 function congressTiles(st, selected) {
@@ -15656,7 +15883,7 @@ function congressTiles(st, selected) {
 		const n = counts.get(c);
 		const on = c === selected;
 		tiles.push(`<a class="plaw-cong${on ? " is-on" : ""}${n == null ? " is-missing" : ""}" href="${plawLibHref(c)}"${on ? " aria-current=\"page\"" : ""}>
-        <span class="plaw-cong-num">${ordinal(c)}</span>
+        <span class="plaw-cong-num">${ordinal$1(c)}</span>
         <span class="plaw-cong-years">${congressYears(c)}</span>
         <span class="plaw-cong-count">${n == null ? "Not downloaded" : `${fmt(n)} ${n === 1 ? "law" : "laws"}`}</span>
       </a>`);
@@ -15675,7 +15902,7 @@ function lawListHtml(sel, laws) {
 	if (!laws.length) return "<p class=\"lib-none\">No laws yet in this Congress.</p>";
 	const { public: pub, private: pvt } = splitLawTypes(laws);
 	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-	const head = `${ordinal(sel)} Congress · ${congressYears(sel)} · ${count(pub.length, "public law", "public laws")}`;
+	const head = `${ordinal$1(sel)} Congress · ${congressYears(sel)} · ${count(pub.length, "public law", "public laws")}`;
 	return (pub.length ? `<div class="lib-label">${escapeHtml(head)}</div>${pub.map(lawRow).join("")}` : "") + (pvt.length ? `<div class="lib-label">${escapeHtml(`Private laws · ${count(pvt.length, "law", "laws")} for named people or entities`)}</div>${pvt.map(lawRow).join("")}` : "");
 }
 function plawTabHtml(st, congress, laws, filter) {
@@ -15688,8 +15915,8 @@ function plawTabHtml(st, congress, laws, filter) {
 		refTier: "usc",
 		kickerHtml: kicker,
 		title: "Public Laws",
-		subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
-		actionsHtml: job || `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>`
+		subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal$1(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
+		actionsHtml: job || `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal$1(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>`
 	})}
       <div class="plaw-explain">
         <p><strong>What you get.</strong> Every public law: its title, the bill it came from, the date it was signed, its Statutes at Large page and the full text, read a section at a time.</p>
@@ -15722,7 +15949,7 @@ function plawTabHtml(st, congress, laws, filter) {
 		{
 			labelHtml: "Congresses",
 			valueHtml: `${counts.size} <span class="pg-kpi-of">of ${span}</span>`,
-			subHtml: `${ordinal(st.first_congress)} to ${ordinal(st.current_congress)}`
+			subHtml: `${ordinal$1(st.first_congress)} to ${ordinal$1(st.current_congress)}`
 		},
 		{
 			labelHtml: "U.S. Code links",
@@ -15738,9 +15965,9 @@ function plawTabHtml(st, congress, laws, filter) {
 		label: "Public Laws at a glance",
 		refTier: "usc"
 	});
-	const body = missing ? `<div class="empty-state"><h2>The ${ordinal(sel)} Congress isn’t downloaded</h2>
+	const body = missing ? `<div class="empty-state"><h2>The ${ordinal$1(sel)} Congress isn’t downloaded</h2>
         <p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
-        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon("download")} Add the ${ordinal(sel)} Congress</button></p>`}</div>` : `<div class="lib-tools">
+        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon("download")} Add the ${ordinal$1(sel)} Congress</button></p>`}</div>` : `<div class="lib-tools">
         <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter laws by title, number or bill…" aria-label="Filter laws" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
       </div>
       <div class="lib-list" id="lib-list">${laws ? lawListHtml(sel, laws) : "<p class=\"lib-none\">Loading laws…</p>"}</div>
@@ -18119,90 +18346,6 @@ async function loadFrDocument(documentNumber) {
 		});
 	}
 }
-var AGENDA_TAB_HREF = "#/news?cat=agenda";
-var agendaHref = (rin, edition) => `#/news/agenda/${encodeURIComponent(rin)}${edition ? `?edition=${encodeURIComponent(edition)}` : ""}`;
-/** The stages, in the order a rule moves through them, with short names for chips. */
-var AGENDA_STAGES = [
-	{
-		key: "prerule",
-		label: "Prerule Stage",
-		short: "Prerule"
-	},
-	{
-		key: "proposed",
-		label: "Proposed Rule Stage",
-		short: "Proposed rule"
-	},
-	{
-		key: "final",
-		label: "Final Rule Stage",
-		short: "Final rule"
-	},
-	{
-		key: "long_term",
-		label: "Long-Term Actions",
-		short: "Long-term"
-	},
-	{
-		key: "completed",
-		label: "Completed Actions",
-		short: "Completed"
-	}
-];
-var stageShort = (label) => AGENDA_STAGES.find((s) => s.label === label)?.short || label || "";
-var stageKey = (label) => AGENDA_STAGES.find((s) => s.label === label)?.key || "";
-/** "202510" → "Fall 2025", "202504" → "Spring 2025", "201200" (annual) → "2012". */
-function editionLabel(ed) {
-	const m = /^(\d{4})(\d{2})$/.exec(ed || "");
-	if (!m) return ed || "";
-	const month = parseInt(m[2], 10);
-	if (!month) return m[1];
-	return `${month >= 7 ? "Fall" : "Spring"} ${m[1]}`;
-}
-var MONTHS = [
-	"Jan",
-	"Feb",
-	"Mar",
-	"Apr",
-	"May",
-	"Jun",
-	"Jul",
-	"Aug",
-	"Sep",
-	"Oct",
-	"Nov",
-	"Dec"
-];
-/** Timetable dates: "10/00/2025" (month only) → "Oct 2025", "03/15/2026" → "Mar 15, 2026"; else as given ("To Be Determined"). */
-function agendaDate(d) {
-	const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((d || "").trim());
-	if (!m) return (d || "").trim();
-	const mon = MONTHS[parseInt(m[1], 10) - 1];
-	if (!mon) return d || "";
-	const day = parseInt(m[2], 10);
-	return day ? `${mon} ${day}, ${m[3]}` : `${mon} ${m[3]}`;
-}
-/** "29 CFR 1910" / "40 CFR 261.3" → {title, part, section?}; anything else null. */
-function parseAgendaCfr(s) {
-	const m = /^\s*(\d{1,2})\s+CFR\s+(\d+[A-Z]?)(?:\.(\d+[a-z]?))?\b/i.exec(s);
-	if (!m) return null;
-	return {
-		title: parseInt(m[1], 10),
-		part: m[2],
-		section: m[3] ? `${m[2]}.${m[3]}` : null
-	};
-}
-/** "29 U.S.C. 655" / "42 USC 7401 et seq" → {title, section}; anything else null. */
-function parseAgendaUsc(s) {
-	const m = /^\s*(\d{1,2})\s+U\.?\s?S\.?\s?C\.?\s+(?:§+\s*)?(\d+[a-z]?(?:-\d+)?)/i.exec(s);
-	return m ? {
-		title: parseInt(m[1], 10),
-		section: m[2]
-	} : null;
-}
-var reginfoHref = (rin, edition) => `https://www.reginfo.gov/public/do/eAgendaViewRule?pubId=${encodeURIComponent(edition)}&RIN=${encodeURIComponent(rin)}`;
-var isAgendaJob = (j) => Boolean(j && (j.title === 4e3 || String(j.kind || "").startsWith("agenda")));
-var agendaJob = () => [state.jobs?.current, ...state.jobs?.queued || []].find(isAgendaJob) || null;
 // src/views/news_agenda.ts
 var PAGE = 50;
 var ag = {
@@ -21008,7 +21151,7 @@ function renderLaw(law, t, full) {
 	const links = law.usc || [];
 	dom.view.innerHTML = `
     <div class="doc-kicker" data-ref-tier="usc">
-      <a href="${plawLibHref(law.congress)}">Public Laws</a>${sep}<a href="${plawLibHref(law.congress)}">${ordinal(law.congress)} Congress (${congressYears(law.congress)})</a>
+      <a href="${plawLibHref(law.congress)}">Public Laws</a>${sep}<a href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress (${congressYears(law.congress)})</a>
       ${law.approved_date ? `${sep}<span>Signed ${escapeHtml(shortDate(law.approved_date))}</span>` : ""}
       ${law.statute ? `${sep}<span>${escapeHtml(law.statute)}</span>` : ""}
       ${law.bill ? `${sep}<span>${escapeHtml(law.bill)}</span>` : ""}
@@ -21054,7 +21197,7 @@ function renderPlawDrawerHtml(law, t) {
       ${rows || "<p class=\"dr-note\">This law is one page.</p>"}
     </section>
     <div class="dr-foot">
-      <a class="dr-link" href="${plawLibHref(law.congress)}">${ordinal(law.congress)} Congress</a>
+      <a class="dr-link" href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress</a>
       <a class="dr-link" href="#/">Back to Home</a>
     </div>
   </div>`;
@@ -21104,104 +21247,6 @@ onView("click", async (e) => {
 		block: "start"
 	});
 });
-// src/core/search_frameworks.ts
-/** Every block the search page asks for. */
-var SEARCH_INCLUDE = "fr,usc,constitution,plaw,agenda";
-/** Display order: the authority chain, Constitution → statutes → regulations → rulemaking. */
-var FRAMEWORK_ORDER = [
-	"const",
-	"usc",
-	"plaw",
-	"cfr",
-	"fr",
-	"agenda"
-];
-var FRAMEWORK_LABELS = {
-	const: {
-		label: "U.S. Constitution",
-		short: "Constitution"
-	},
-	usc: {
-		label: "United States Code",
-		short: "U.S.C."
-	},
-	plaw: {
-		label: "Public Laws",
-		short: "Public Laws"
-	},
-	cfr: {
-		label: "Code of Federal Regulations",
-		short: "CFR"
-	},
-	fr: {
-		label: "Federal Register",
-		short: "Federal Register"
-	},
-	agenda: {
-		label: "Unified Agenda",
-		short: "Unified Agenda"
-	}
-};
-var SEARCH_FRAMEWORKS = new Set(FRAMEWORK_ORDER);
-var parseFrameworkFilter = (v) => v && SEARCH_FRAMEWORKS.has(v) ? v : "all";
-/** The installed non-CFR frameworks of a response, in display order, rows normalized. */
-function frameworkGroups(data) {
-	const out = [];
-	const add = (key, tier, total, rows) => {
-		out.push({
-			key,
-			tier,
-			...FRAMEWORK_LABELS[key],
-			total: Math.max(Number(total) || 0, rows.length),
-			rows
-		});
-	};
-	const c = data.constitution;
-	if (c?.installed) add("const", "const", c.total, c.results.map((r) => ({
-		href: `#/constitution/${encodeURIComponent(r.id)}`,
-		num: r.label || r.id,
-		name: r.kind === "annotation" ? "Annotation" : "",
-		meta: "",
-		snippet: r.snippet || ""
-	})));
-	const u = data.usc;
-	if (u?.installed) add("usc", "usc", u.total, u.results.map((r) => ({
-		href: `#/usc/${r.usc_title}/section/${encodeURIComponent(r.id)}`,
-		num: `${uscCite(r.usc_title)} § ${r.id}`,
-		name: r.heading || "",
-		meta: r.status || "",
-		snippet: r.snippet || ""
-	})));
-	const p = data.plaw;
-	if (p?.installed) add("plaw", "usc", p.total, p.results.map((r) => ({
-		href: lawHref(r.id),
-		num: lawShort(r),
-		name: r.title || "",
-		meta: [r.statute, r.approved_date].filter(Boolean).join(" · "),
-		snippet: r.snippet || ""
-	})));
-	const f = data.fr;
-	if (f?.installed) add("fr", "fr", f.total, f.results.map((r) => ({
-		href: `#/news/fr/${encodeURIComponent(r.document_number)}`,
-		num: r.citation || r.document_number,
-		name: r.title || "",
-		meta: [r.type, r.publication_date].filter(Boolean).join(" · "),
-		snippet: r.snippet || r.abstract || ""
-	})));
-	const a = data.agenda;
-	if (a?.installed) add("agenda", "fr", a.total, a.results.map((r) => ({
-		href: agendaHref(r.rin, r.edition),
-		num: `RIN ${r.rin}`,
-		name: r.title || "",
-		meta: [
-			r.parent_acronym,
-			stageShort(r.stage),
-			editionLabel(r.edition)
-		].filter(Boolean).join(" · "),
-		snippet: r.snippet || ""
-	})));
-	return out;
-}
 // src/views/search.ts
 state.searchState = null;
 function renderResultRow(r, showTitleInPart) {
@@ -21337,12 +21382,12 @@ function frameworkSectionHtml(key, tier, total, rowsHtml, preview) {
       <div class="search-title-body"><div class="results-list">${shown.join("")}</div>${capped}</div>
     </section>`;
 }
-function frameworkPillsHtml(active, cfrTotal, groups) {
+function frameworkPillsHtml(active, cfrTotal, groups, cfrInstalled) {
 	const byKey = new Map(groups.map((g) => [g.key, g]));
 	const grand = cfrTotal + groups.reduce((n, g) => n + g.total, 0);
 	const pill = (key, label, n, tier) => `<button type="button" class="sf-pill${active === key ? " is-active" : ""}" data-sfw="${key}" aria-pressed="${active === key}"${tier ? ` data-ref-tier="${tier}"` : ""}>${tier ? "<span class=\"tier-pip\" aria-hidden=\"true\"></span>" : ""}${escapeHtml(label)} <span class="sf-pill-count">${n.toLocaleString()}</span></button>`;
 	const pills = FRAMEWORK_ORDER.map((k) => {
-		if (k === "cfr") return pill("cfr", FRAMEWORK_LABELS.cfr.short, cfrTotal, "cfr");
+		if (k === "cfr") return cfrInstalled ? pill("cfr", FRAMEWORK_LABELS.cfr.short, cfrTotal, "cfr") : "";
 		const g = byKey.get(k);
 		return g ? pill(g.key, g.short, g.total, g.tier) : "";
 	}).join("");
@@ -21358,13 +21403,15 @@ function patchSearchDynamicSlots() {
 	const rawResults = data.results || [];
 	const total = Number(data.total || 0);
 	const groups = frameworkGroups(data);
+	const cfrInstalled = !state.noTitles;
 	const fwSlot = document.getElementById("search-fw-slot");
 	const viewToggle = dom.view.querySelector(".search-view-toggle");
 	let framework = groups.length ? state.searchState.framework : "cfr";
 	if (framework !== "all" && framework !== "cfr" && !groups.some((g) => g.key === framework)) framework = "all";
+	if (framework === "cfr" && !cfrInstalled) framework = "all";
 	if (fwSlot) {
 		fwSlot.hidden = !groups.length;
-		fwSlot.innerHTML = groups.length ? frameworkPillsHtml(framework, total, groups) : "";
+		fwSlot.innerHTML = groups.length ? frameworkPillsHtml(framework, total, groups, cfrInstalled) : "";
 	}
 	if (viewToggle) viewToggle.hidden = framework !== "cfr";
 	if (framework !== "cfr") {
@@ -21383,7 +21430,16 @@ function patchSearchDynamicSlots() {
 			});
 			return;
 		}
-		if (count) count.textContent = `${nResults(grand)} across ${groups.length + 1} frameworks`;
+		const searched = groups.length + (cfrInstalled ? 1 : 0);
+		if (count) count.textContent = searched ? `${nResults(grand)} across ${searched} ${searched === 1 ? "framework" : "frameworks"}` : "";
+		if (!searched) {
+			body.innerHTML = emptyStateHtml({
+				title: "Nothing to search yet",
+				body: "No federal framework is installed on this server. Add the Constitution, U.S. Code titles, Public Laws or CFR titles from the library, or follow the Federal Register in News.",
+				actionsHtml: "<a class=\"btn\" href=\"#/library\">Open the library</a> <a class=\"btn\" href=\"#/news\">Open News</a>"
+			});
+			return;
+		}
 		if (!grand) {
 			body.innerHTML = emptyStateHtml({
 				title: "No results",
@@ -21393,7 +21449,7 @@ function patchSearchDynamicSlots() {
 		}
 		const byKey = new Map(groups.map((g) => [g.key, g]));
 		body.innerHTML = `<div class="search-groups">${FRAMEWORK_ORDER.map((k) => {
-			if (k === "cfr") return rawResults.length ? frameworkSectionHtml("cfr", "cfr", total, rawResults.map((r) => renderResultRow(r, true)), true) : "";
+			if (k === "cfr") return cfrInstalled && rawResults.length ? frameworkSectionHtml("cfr", "cfr", total, rawResults.map((r) => renderResultRow(r, true)), true) : "";
 			const g = byKey.get(k);
 			return g && g.rows.length ? frameworkSectionHtml(g.key, g.tier, g.total, g.rows.map(frameworkRowHtml), true) : "";
 		}).join("")}</div>`;
@@ -21581,7 +21637,7 @@ async function loadSearchPage(query, scope, framework) {
 	try {
 		const seq = state.routeSeq;
 		const signal = state.routeAbort?.signal;
-		const data = await fetchSearchResults(allTitles ? "all" : state.currentTitle, query, 100, { signal }, SEARCH_INCLUDE);
+		const data = await fetchSearchResults(allTitles || state.noTitles ? "all" : state.currentTitle, query, 100, { signal }, SEARCH_INCLUDE);
 		if (seq !== state.routeSeq) return;
 		state.searchState = {
 			query,
@@ -21690,7 +21746,7 @@ async function renderWelcome() {
       <div class="doc-kicker">Welcome</div>
       <div class="welcome-head">
         <h1 class="doc-title">What do you work in?</h1>
-        <p>Nothing is installed yet. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. You can add or remove titles later from the library.</p>
+        <p>${otherFrameworkInstalled(state.installedFrameworks) ? "No CFR title is installed yet, so this page needs one. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. Everything else you installed stays on <a href=\"#/\">Home</a> and in search." : "Nothing is installed yet. Pick a profile and FRAMEWORK downloads those regulations from eCFR, one title at a time. You can add or remove titles later from the library."}</p>
       </div>
       <div id="welcome-job-slot">${welcomeProgressHtml()}</div>
       <div class="welcome-list" id="welcome-list"${busy ? " hidden" : ""}>
@@ -21767,7 +21823,8 @@ async function handleRoute() {
 	} catch {}
 	state.routeAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
 	syncNavToRoute(path);
-	if (state.noTitles && !/^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)) {
+	const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
+	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
 		await renderWelcome();
 		return;
@@ -22110,6 +22167,34 @@ function runCommand(cmd) {
 	else openPanel(cmd, { focus: true });
 }
 // src/components/search_bar.ts
+/** Quick matches with no CFR title installed: up to two rows per installed framework, in
+*  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
+var TYPEAHEAD_ROWS = 6;
+function frameworkTypeaheadHtml(data) {
+	const groups = frameworkGroups(data);
+	const total = groups.reduce((n, g) => n + g.total, 0);
+	const picked = [];
+	for (const k of FRAMEWORK_ORDER) {
+		const g = groups.find((x) => x.key === k);
+		if (!g) continue;
+		for (const r of g.rows.slice(0, 2)) {
+			if (picked.length >= TYPEAHEAD_ROWS) break;
+			const i = picked.length;
+			const snip = r.snippet.replace(/[\x02\x03]/g, "");
+			picked.push(`
+        <a class="sd-item" id="sd-opt-${i}" role="option" data-ref-tier="${g.tier}" href="${escapeHtml(r.href)}">
+          <div class="sd-item-top">
+            <span class="sd-label">${escapeHtml(r.num)}</span>
+            <span class="sd-item-title">${escapeHtml(r.name)}</span>
+            <span class="ref-badge">${escapeHtml(g.short)}</span>
+          </div>
+          ${snip ? `<span class="sd-snippet">${escapeHtml(snip)}</span>` : ""}
+        </a>`);
+		}
+	}
+	if (!picked.length) return "<div class=\"sd-footer\">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>";
+	return picked.join("") + `<div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+}
 state.searchTimer = null;
 state.sdActive = -1;
 var searchAbort = null;
@@ -22171,6 +22256,13 @@ dom.search.addEventListener("input", () => {
 		searchAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
 		const ctrl = searchAbort;
 		try {
+			if (state.noTitles) {
+				const data = await fetchSearchResults("all", q, TYPEAHEAD_ROWS, { signal: ctrl?.signal }, SEARCH_INCLUDE);
+				if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
+				dom.searchDropdown.innerHTML = frameworkTypeaheadHtml(data);
+				setDropdownOpen(true);
+				return;
+			}
 			const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
 			if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
 			if (!data.results || data.results.length === 0) dom.searchDropdown.innerHTML = `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
@@ -22255,7 +22347,7 @@ document.addEventListener("keydown", (e) => {
 	const active = document.activeElement;
 	const typing = active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable);
 	if (e.key === "/" && !typing || (e.ctrlKey || e.metaKey) && !e.shiftKey && e.key.toLowerCase() === "k") {
-		if (state.noTitles) return;
+		if (dom.search.disabled) return;
 		e.preventDefault();
 		dom.search.focus();
 		dom.search.select();
@@ -23884,17 +23976,24 @@ var chatKbd = document.getElementById("chat-kbd");
 if (chatKbd) chatKbd.textContent = isMac ? "⌘J" : "Ctrl J";
 async function init() {
 	try {
-		const [cfrTitles, uscTitles] = await Promise.all([fetchInstalledTitles(), fetchInstalledUscTitles().catch(() => [])]);
+		const [cfrTitles, uscTitles, frameworks] = await Promise.all([
+			fetchInstalledTitles(),
+			fetchInstalledUscTitles().catch(() => []),
+			fetchInstalledFrameworks()
+		]);
 		state.installedTitles = cfrTitles;
 		state.installedUscTitles = uscTitles;
+		state.installedFrameworks = mergeFrameworks(frameworks, cfrTitles.length, uscTitles.length);
 		state.noTitles = state.installedTitles.length === 0;
 		syncCorporaState();
 		if (state.installedTitles.length && !state.installedTitles.some((t) => t.title === state.currentTitle)) await switchTitle(state.installedTitles[0].title);
 		fillTitleSelect();
 		updateRailHome();
 		updateRailBadge();
-		if (state.noTitles) setReaderEnabled(false);
-		else {
+		if (state.noTitles) {
+			setReaderEnabled(false);
+			setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
+		} else {
 			const [meta] = await Promise.all([
 				fetchTitleMeta(state.currentTitle).catch(() => null),
 				refreshModelsConfig(),
