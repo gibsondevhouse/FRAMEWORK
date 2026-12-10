@@ -5975,7 +5975,6 @@ var exportProjects = (list, name = "framework-projects.json") => downloadJson(na
 	projects: list
 });
 // src/citations.ts
-var NEWS_CITE_RE = /\b29\s*C\.?F\.?R\.?\s*(?:§§?\s*)?(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*|§§?\s*(19\d{2}\.\d+)(?:\([a-z0-9]{1,4}\))*/gi;
 var PARA_TOKEN_RE = /\([a-zA-Z0-9]{1,4}\)/g;
 /**
 * The paragraph path ("(a)(2)(i)") of paragraph `idx` in a reader body, from each paragraph's
@@ -6083,6 +6082,12 @@ function newsSectionHref(t, id) {
 function newsPartHref(t, part) {
 	return titleInstalled(t) ? `#/title/${t}/part/${encodeURIComponent(String(part))}` : `#/library/${t}`;
 }
+function articleNewsTitle(a) {
+	if (!a) return 29;
+	if (typeof a.title_num === "number" && a.title_num > 0) return a.title_num;
+	const firstPart = a.cfr_parts?.[0]?.title;
+	return typeof firstPart === "number" && firstPart > 0 ? firstPart : 29;
+}
 function inspectionActivityNr(a) {
 	if (!a || a.category !== "enforcement" || !a.guid) return null;
 	const m = /^dol-insp:(\d+)$/.exec(String(a.guid));
@@ -6112,9 +6117,13 @@ function newsStatusPillHtml(status) {
 	if (failed && lastOk) return statPill("stale", `Last update failed · showing data from ${fmtDate(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
-function linkifyNewsText(text) {
-	return escapeHtml(text || "").replace(NEWS_CITE_RE, (m, a, b) => {
-		return `<a class="citation-link" href="${newsSectionHref(29, a || b)}">${m}</a>`;
+var MULTI_CFR_CITE_RE = /\b([1-9]\d?)\s*C\.?F\.?R\.?\s*(?:§§?\s*)?(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*|§§?\s*(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*/gi;
+function linkifyNewsText(text, defaultTitle = 29) {
+	const fallbackTitle = defaultTitle >= 1 && defaultTitle <= 50 ? defaultTitle : 29;
+	return escapeHtml(text || "").replace(MULTI_CFR_CITE_RE, (m, explicitTitle, explicitSec, bareSec) => {
+		const t = explicitTitle ? parseInt(explicitTitle, 10) : fallbackTitle;
+		if (t < 1 || t > 50) return m;
+		return `<a class="citation-link" href="${newsSectionHref(t, explicitSec || bareSec)}">${m}</a>`;
 	});
 }
 /** "Fatality · fell 20 ft from a height of 25 ft · DOL cause code 4", leaving out what DOL left blank. */
@@ -14717,7 +14726,7 @@ function newsDispatchCardHtml(a) {
         </span>
       </div>
       <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
-      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ""}
+      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway, articleNewsTitle(a))}</p>` : ""}
       <div class="hm-news-foot">
         ${pulseChipsHtml(a)}
         <div class="hm-news-meta-row">
@@ -15181,10 +15190,10 @@ function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
       ${lead.takeaways.slice(0, 3).map((t) => `
         <div class="hm-fr-takeaway-row">
           <dt>${escapeHtml(t.label)}</dt>
-          <dd>${linkifyNewsText(t.text)}</dd>
+          <dd>${linkifyNewsText(t.text, articleNewsTitle(lead))}</dd>
         </div>`).join("")}
     </dl>` : lead.action || lead.snippet ? `
-    <p class="hm-fr-lead-dek">${linkifyNewsText(lead.action || lead.snippet || "")}</p>` : "";
+    <p class="hm-fr-lead-dek">${linkifyNewsText(lead.action || lead.snippet || "", articleNewsTitle(lead))}</p>` : "";
 	const datedFilings = allFrArticles.filter((a) => a.effective_on || a.comments_close_on || a.scheduled_on).slice(0, 4);
 	const partMap = /* @__PURE__ */ new Map();
 	for (const a of allFrArticles) for (const p of a.cfr_parts || []) {
@@ -17291,6 +17300,696 @@ onView("click", async (e) => {
 		btn.disabled = false;
 	}
 });
+// src/views/news_overview.ts
+var OVERVIEW_WINDOWS = [
+	{
+		key: "24h",
+		days: 1,
+		label: "Last 24 hours",
+		short: "24h"
+	},
+	{
+		key: "7d",
+		days: 7,
+		label: "Last 7 days",
+		short: "7d"
+	},
+	{
+		key: "30d",
+		days: 30,
+		label: "Last 30 days",
+		short: "30d"
+	}
+];
+function windowDaysFor(win) {
+	const hit = OVERVIEW_WINDOWS.find((w) => w.key === win);
+	return hit ? hit.days : 1;
+}
+function normalizeOverviewWindow(win) {
+	return win === "7d" || win === "30d" ? win : "24h";
+}
+function etIsoDay(d) {
+	try {
+		const parts = new Intl.DateTimeFormat("en-CA", {
+			timeZone: "America/New_York",
+			year: "numeric",
+			month: "2-digit",
+			day: "2-digit"
+		}).formatToParts(d);
+		const y = parts.find((p) => p.type === "year")?.value;
+		const m = parts.find((p) => p.type === "month")?.value;
+		const day = parts.find((p) => p.type === "day")?.value;
+		if (y && m && day) return `${y}-${m}-${day}`;
+	} catch {}
+	return d.toISOString().slice(0, 10);
+}
+function synthesizeOverviewFromArticles(articles, days) {
+	const todayIso = etIsoDay(/* @__PURE__ */ new Date());
+	const todayMs = Date.parse(todayIso + "T00:00:00Z");
+	const winStart = (/* @__PURE__ */ new Date(todayMs - Math.max(1, days) * 864e5)).toISOString().slice(0, 10);
+	const latestPub = articles.reduce((mx, a) => !mx || a.published_at > mx ? a.published_at : mx, null);
+	const strictItems = articles.filter((a) => a.published_at >= winStart);
+	const isQuiet = strictItems.length === 0 && Boolean(latestPub);
+	const effectiveStart = isQuiet && latestPub ? latestPub : winStart;
+	const winItems = articles.filter((a) => a.published_at >= effectiveStart);
+	const cats = {
+		rules: 0,
+		rulemaking: 0,
+		notices: 0,
+		public_inspection: 0,
+		enforcement: 0
+	};
+	const grav = {
+		willful: 0,
+		repeat: 0,
+		serious: 0,
+		gdc: 0,
+		fatality: 0,
+		total_penalty_usd: 0,
+		max_penalty_usd: 0
+	};
+	const agMap = /* @__PURE__ */ new Map();
+	const cfrMap = /* @__PURE__ */ new Map();
+	const highlights = [];
+	let highImpactCount = 0;
+	for (const a of winItems) {
+		if (a.category in cats) cats[a.category] += 1;
+		const reasons = [];
+		let score = 0;
+		const pen = a.penalty_usd || 0;
+		if (a.category === "enforcement") {
+			score += 20;
+			if (/fatality|catastrophe/i.test(a.title)) {
+				score += 55;
+				reasons.push("Fatality / Catastrophe");
+				grav.fatality += 1;
+			}
+			if (pen >= 1e5) {
+				score += 24;
+				reasons.push("$100k+ penalty");
+			} else if (pen >= 5e4) {
+				score += 14;
+				reasons.push("$50k+ penalty");
+			}
+			if (pen > 0) {
+				grav.total_penalty_usd += pen;
+				if (pen > grav.max_penalty_usd) grav.max_penalty_usd = pen;
+			}
+		} else if (a.category === "rules") {
+			score += 50;
+			reasons.push("Binding Final Rule");
+		} else if (a.category === "public_inspection") {
+			score += 42;
+			reasons.push("Public Inspection");
+		} else if (a.category === "rulemaking") {
+			score += 28;
+			reasons.push("Proposed Rule");
+		} else {
+			score += 10;
+			reasons.push("Agency Notice");
+		}
+		if ((a.cfr_parts || []).length >= 3) {
+			score += 14;
+			reasons.push(`${a.cfr_parts.length} CFR parts`);
+		}
+		const tier = score >= 65 ? "critical" : score >= 42 ? "high" : score >= 25 ? "moderate" : "routine";
+		if (tier === "critical" || tier === "high") highImpactCount += 1;
+		const rawAg = a.source === "dol_osha" ? "OSHA" : (a.agency || "Federal Register").replace(/-/g, " ");
+		const shortAg = a.source === "dol_osha" ? "OSHA" : rawAg.length <= 16 ? rawAg : rawAg.split(/\s+/).map((w) => w[0]?.toUpperCase() || "").join("").slice(0, 6);
+		const agKey = a.source === "dol_osha" ? "dol_osha" : a.agency || "fr";
+		const prevAg = agMap.get(agKey) || {
+			key: agKey,
+			agency: a.agency || "",
+			source: a.source || "",
+			short_label: shortAg,
+			label: rawAg,
+			count: 0,
+			rules_count: 0,
+			proposed_count: 0,
+			enforcement_count: 0,
+			high_impact_count: 0,
+			top_cfr_title: a.cfr_parts?.[0]?.title ?? (a.category === "enforcement" ? 29 : null)
+		};
+		prevAg.count += 1;
+		if (a.category === "rules") prevAg.rules_count += 1;
+		if (a.category === "rulemaking") prevAg.proposed_count += 1;
+		if (a.category === "enforcement") prevAg.enforcement_count += 1;
+		if (tier === "critical" || tier === "high") prevAg.high_impact_count += 1;
+		agMap.set(agKey, prevAg);
+		const guid = a.guid || a.title;
+		for (const p of a.cfr_parts || []) {
+			const rec = cfrMap.get(p.title) || {
+				parts: /* @__PURE__ */ new Set(),
+				articles: /* @__PURE__ */ new Set(),
+				rules: /* @__PURE__ */ new Set()
+			};
+			rec.parts.add(String(p.part));
+			rec.articles.add(guid);
+			if (a.category === "rules") rec.rules.add(guid);
+			cfrMap.set(p.title, rec);
+		}
+		highlights.push({
+			...a,
+			agency_short: shortAg,
+			agency_label: rawAg,
+			impact_score: score,
+			impact_tier: tier,
+			impact_reasons: reasons
+		});
+	}
+	highlights.sort((x, y) => y.impact_score - x.impact_score || y.published_at.localeCompare(x.published_at));
+	const horizonIso = new Date(todayMs + 3888e6).toISOString().slice(0, 10);
+	const deadlines = [];
+	for (const a of articles) {
+		const pairs = [
+			[a.scheduled_on, "publish"],
+			[a.comments_close_on, "comments"],
+			[a.effective_on, "effective"]
+		];
+		for (const [dt, kind] of pairs) {
+			const dStr = dt?.slice(0, 10);
+			if (dStr && dStr >= todayIso && dStr <= horizonIso) {
+				const daysUntil = Math.max(0, Math.round((Date.parse(dStr + "T00:00:00Z") - Date.parse(todayIso + "T00:00:00Z")) / 864e5));
+				deadlines.push({
+					kind,
+					date: dStr,
+					days_until: daysUntil,
+					guid: a.guid || "",
+					title: a.title,
+					category: a.category,
+					agency_short: a.source === "dol_osha" ? "OSHA" : (a.agency || "FR").replace(/-/g, " "),
+					citation: a.citation,
+					cfr_parts: a.cfr_parts
+				});
+			}
+		}
+	}
+	deadlines.sort((x, y) => x.days_until - y.days_until);
+	return {
+		days,
+		as_of: todayIso,
+		window_start: winStart,
+		effective_start: effectiveStart,
+		is_quiet_window: isQuiet,
+		latest_published_at: latestPub,
+		totals: {
+			window_count: winItems.length,
+			strict_window_count: strictItems.length,
+			store_total: articles.length,
+			high_impact_count: highImpactCount,
+			total_penalty_usd: grav.total_penalty_usd,
+			categories: cats
+		},
+		by_agency: [...agMap.values()].sort((x, y) => y.count - x.count).slice(0, 10),
+		by_cfr_title: [...cfrMap.entries()].map(([title_num, v]) => ({
+			title_num,
+			article_count: v.articles.size,
+			part_count: v.parts.size,
+			rules_count: v.rules.size
+		})).sort((x, y) => y.article_count - x.article_count).slice(0, 12),
+		gravity: grav,
+		deadlines: deadlines.slice(0, 10),
+		highlights: highlights.slice(0, 10),
+		agenda_pulse: {
+			installed: false,
+			edition: null,
+			major_active_count: 0,
+			major_rules: []
+		}
+	};
+}
+function buildWorkspacePinIndex(projects) {
+	const sectionsByTitle = /* @__PURE__ */ new Map();
+	const partsByTitle = /* @__PURE__ */ new Map();
+	for (const proj of projects) for (const sec of proj.sections || []) {
+		const t = Number(sec.title) || 0;
+		if (t <= 0) continue;
+		if (sec.id) {
+			let sm = sectionsByTitle.get(t);
+			if (!sm) {
+				sm = /* @__PURE__ */ new Map();
+				sectionsByTitle.set(t, sm);
+			}
+			const cur = sm.get(sec.id) || [];
+			if (!cur.includes(proj.name)) cur.push(proj.name);
+			sm.set(sec.id, cur);
+		}
+		const partId = sec.part || (sec.id && sec.id.includes(".") ? sec.id.split(".")[0] : "");
+		if (partId) {
+			let pm = partsByTitle.get(t);
+			if (!pm) {
+				pm = /* @__PURE__ */ new Map();
+				partsByTitle.set(t, pm);
+			}
+			const cur = pm.get(String(partId)) || [];
+			if (!cur.includes(proj.name)) cur.push(proj.name);
+			pm.set(String(partId), cur);
+		}
+	}
+	return {
+		sectionsByTitle,
+		partsByTitle
+	};
+}
+function matchArticleRelevance(a, pinIndex) {
+	const defaultTitle = articleNewsTitle(a);
+	let touchesInstalled = false;
+	const ws = /* @__PURE__ */ new Set();
+	for (const p of a.cfr_parts || []) {
+		if (titleInstalled(p.title)) touchesInstalled = true;
+		const hit = pinIndex.partsByTitle.get(p.title)?.get(String(p.part));
+		if (hit) for (const name of hit) ws.add(name);
+	}
+	for (const s of a.sections || []) {
+		if (titleInstalled(defaultTitle)) touchesInstalled = true;
+		const hit = pinIndex.sectionsByTitle.get(defaultTitle)?.get(s);
+		if (hit) for (const name of hit) ws.add(name);
+	}
+	if (a.category === "enforcement" && titleInstalled(29)) touchesInstalled = true;
+	return {
+		touchesInstalled,
+		workspaceNames: [...ws]
+	};
+}
+var CFR_TITLE_NAMES = {
+	3: "The President",
+	5: "Administrative Personnel (OPM)",
+	11: "Federal Elections (FEC)",
+	12: "Banks & Banking",
+	15: "Commerce & Foreign Trade",
+	17: "Commodity & Securities (SEC/CFTC)",
+	21: "Food & Drugs (FDA)",
+	26: "Internal Revenue (IRS)",
+	29: "Labor (DOL/OSHA)",
+	31: "Money & Finance (Treasury/FinCEN)",
+	38: "Pensions & Veterans’ Relief (VA)",
+	40: "Protection of Environment (EPA)",
+	42: "Public Health (HHS/CMS)",
+	48: "Federal Acquisition (FAR)",
+	49: "Transportation (DOT)"
+};
+function cfrTitleName(titleNum) {
+	return state.installedTitles.find((t) => t.title === titleNum)?.name || CFR_TITLE_NAMES[titleNum] || `Title ${titleNum}`;
+}
+function articleHref(a) {
+	const actNr = inspectionActivityNr(a);
+	if (actNr) return {
+		href: `#/news/inspection/${actNr}`,
+		external: false
+	};
+	const frDoc = frDocumentNumber(a);
+	if (frDoc) return {
+		href: `#/news/fr/${encodeURIComponent(frDoc)}`,
+		external: false
+	};
+	const ext = safeHttpUrl(a.link);
+	return {
+		href: ext || "#/news?cat=all",
+		external: Boolean(ext)
+	};
+}
+function tierLabel(tier) {
+	if (tier === "critical") return "High gravity";
+	if (tier === "high") return "High impact";
+	if (tier === "moderate") return "Notable";
+	return "Routine";
+}
+function windowSwitchHtml(win) {
+	return `
+    <div class="ov-seg" role="group" aria-label="Release window" style="--seg-idx:${Math.max(0, OVERVIEW_WINDOWS.findIndex((w) => w.key === win))};--seg-count:${OVERVIEW_WINDOWS.length}">
+      <span class="ov-seg-thumb" aria-hidden="true"></span>
+      ${OVERVIEW_WINDOWS.map((w) => {
+		const on = w.key === win;
+		return `<button type="button" class="ov-seg-btn${on ? " is-on" : ""}" data-ov-win="${w.key}" aria-pressed="${on}">${escapeHtml(w.label)}</button>`;
+	}).join("")}
+    </div>`;
+}
+function scopeSwitchHtml(onlyMine, installedCount) {
+	if (installedCount <= 0) return "";
+	return `
+    <div class="ov-seg ov-seg-scope" role="group" aria-label="Framework scope" style="--seg-idx:${onlyMine ? 1 : 0};--seg-count:2">
+      <span class="ov-seg-thumb" aria-hidden="true"></span>
+      <button type="button" class="ov-seg-btn${!onlyMine ? " is-on" : ""}" data-ov-scope="all" aria-pressed="${!onlyMine}">All federal</button>
+      <button type="button" class="ov-seg-btn${onlyMine ? " is-on" : ""}" data-ov-scope="mine" aria-pressed="${onlyMine}">My frameworks</button>
+    </div>`;
+}
+function stackedCategoryBarHtml(cats, total) {
+	if (total <= 0) return "<div class=\"ov-cat-bar is-empty\" aria-hidden=\"true\"></div>";
+	return `<div class="ov-cat-bar" aria-hidden="true">${[
+		{
+			key: "rules",
+			label: "Final rules",
+			count: cats.rules || 0
+		},
+		{
+			key: "rulemaking",
+			label: "Proposed rules",
+			count: cats.rulemaking || 0
+		},
+		{
+			key: "public_inspection",
+			label: "Public inspection",
+			count: cats.public_inspection || 0
+		},
+		{
+			key: "enforcement",
+			label: "Enforcement",
+			count: cats.enforcement || 0
+		},
+		{
+			key: "notices",
+			label: "Notices",
+			count: cats.notices || 0
+		}
+	].filter((s) => s.count > 0).map((s) => {
+		const pct = Math.max(4, Math.round(s.count / total * 100));
+		return `<span class="ov-cat-seg" data-cat="${s.key}" style="flex-grow:${pct}" title="${escapeHtml(`${s.label}: ${s.count}`)}"></span>`;
+	}).join("")}</div>`;
+}
+function dispatchRowHtml(h, rel, expanded, idx) {
+	const guid = h.guid || `item-${idx}`;
+	const collapseId = `ov-collapse-${idx}`;
+	const { href, external } = articleHref(h);
+	const extAttrs = external ? " target=\"_blank\" rel=\"noopener noreferrer\"" : "";
+	const defaultTitle = articleNewsTitle(h);
+	const cfrSummary = (h.cfr_parts || []).slice(0, 2).map((p) => `${p.title} CFR ${p.part}`).join(", ");
+	const whereBits = [
+		h.agency_short || h.agency || "Federal Register",
+		h.category === "enforcement" && h.state ? [h.city, h.state].filter(Boolean).join(", ") : cfrSummary,
+		fmtDate(h.published_at)
+	].filter(Boolean);
+	const badges = [];
+	for (const r of (h.impact_reasons || []).slice(0, 3)) badges.push(`<span class="ov-tag" data-tier="${escapeHtml(h.impact_tier)}">${escapeHtml(r)}</span>`);
+	if (rel.workspaceNames.length) badges.push(`<span class="ov-tag is-ws" title="${escapeHtml(`Pinned in ${rel.workspaceNames.join(", ")}`)}">${icon("bookmark")} ${escapeHtml(rel.workspaceNames[0])}</span>`);
+	else if (rel.touchesInstalled) badges.push("<span class=\"ov-tag is-installed\">Installed code</span>");
+	const takeaways = (h.takeaways || []).map((t) => `<dt>${escapeHtml(t.label)}</dt><dd>${linkifyNewsText(t.text, defaultTitle)}</dd>`).join("");
+	const chips = [];
+	for (const p of (h.cfr_parts || []).slice(0, 5)) {
+		const dim = !titleInstalled(p.title);
+		chips.push(`<a class="citation-chip${dim ? " is-dim" : ""}" data-ref-tier="${dim ? "uninstalled" : "cfr"}" href="${newsPartHref(p.title, p.part)}">${p.title} CFR Part ${escapeHtml(String(p.part))}</a>`);
+	}
+	for (const s of (h.sections || []).slice(0, 4)) {
+		const dim = !titleInstalled(defaultTitle);
+		chips.push(`<a class="citation-chip${dim ? " is-dim" : ""}" data-ref-tier="${dim ? "uninstalled" : "cfr"}" href="${newsSectionHref(defaultTitle, s)}">§ ${escapeHtml(s)}</a>`);
+	}
+	const actNr = inspectionActivityNr(h);
+	const frDoc = !actNr ? frDocumentNumber(h) : null;
+	const primaryBtn = actNr ? `<a class="btn btn-sm btn-accent" href="#/news/inspection/${actNr}">${icon("file")} Open case file</a>` : frDoc ? `<a class="btn btn-sm btn-accent" href="#/news/fr/${encodeURIComponent(frDoc)}">${icon("file")} Read preamble</a>` : extLink(h.link, `${icon("external")} Source filing`);
+	const firstSec = (h.sections || [])[0];
+	const firstPart = (h.cfr_parts || [])[0];
+	const codeBtn = firstSec ? `<a class="btn btn-sm" href="${newsSectionHref(defaultTitle, firstSec)}">${icon("book")} Open § ${escapeHtml(firstSec)}</a>` : firstPart ? `<a class="btn btn-sm" href="${newsPartHref(firstPart.title, firstPart.part)}">${icon("book")} Open ${firstPart.title} CFR Part ${escapeHtml(String(firstPart.part))}</a>` : "";
+	return `
+    <article class="ov-dispatch-row" data-state="${expanded ? "open" : "closed"}" data-tier="${escapeHtml(h.impact_tier)}" data-cat="${escapeHtml(h.category)}" style="--stagger:${Math.min(idx, 6)}">
+      <div class="ov-dispatch-main">
+        <div class="ov-dispatch-meta">
+          <span class="ov-cat-pip" data-cat="${escapeHtml(h.category)}" aria-hidden="true"></span>
+          <span class="ov-kicker">${escapeHtml(newsKicker(h))}</span>
+          <span class="sep" aria-hidden="true">·</span>
+          <span class="ov-where">${escapeHtml(whereBits.join(" · "))}</span>
+          ${h.penalty_usd ? `<span class="ov-figure">${escapeHtml(fmtMoney(h.penalty_usd))}</span>` : `<span class="ov-tier-word" data-tier="${escapeHtml(h.impact_tier)}">${escapeHtml(tierLabel(h.impact_tier))}</span>`}
+        </div>
+        <div class="ov-dispatch-head">
+          <h3 class="ov-dispatch-title"><a href="${escapeHtml(href)}"${extAttrs}>${escapeHtml(h.title)}</a></h3>
+          <button type="button" class="ov-expand-btn" data-ov-toggle="${escapeHtml(guid)}"
+            aria-expanded="${expanded}" aria-controls="${collapseId}"
+            aria-label="${expanded ? "Hide briefing details" : "Show briefing details"}">
+            <span>Details</span>${icon("chevronDown")}
+          </button>
+        </div>
+        ${badges.length ? `<div class="ov-tags">${badges.join("")}</div>` : ""}
+      </div>
+      <div class="ov-collapse" id="${collapseId}"${expanded ? "" : " inert"}>
+        <div class="ov-collapse-inner">
+          <div class="ov-collapse-body">
+            ${takeaways ? `<dl class="news-takeaways ov-takeaways">${takeaways}</dl>` : ""}
+            ${chips.length ? `<div class="news-chips">${chips.join("")}</div>` : ""}
+            <div class="ov-collapse-acts">${primaryBtn}${codeBtn}</div>
+          </div>
+        </div>
+      </div>
+    </article>`;
+}
+function provenanceSectionHtml(ov) {
+	const agencies = ov.by_agency || [];
+	const titles = ov.by_cfr_title || [];
+	const maxAg = Math.max(1, ...agencies.map((a) => a.count));
+	const maxTitle = Math.max(1, ...titles.map((t) => t.article_count));
+	const agencyRows = agencies.slice(0, 6).map((a, i) => {
+		const ratio = Math.max(.06, Math.min(1, a.count / maxAg)).toFixed(3);
+		const drillHref = a.source === "dol_osha" ? "#/news?cat=enforcement" : a.top_cfr_title ? `#/news?cat=all&cfr_title=${a.top_cfr_title}` : `#/news?cat=all&q=${encodeURIComponent(a.short_label)}`;
+		const subBits = [
+			a.rules_count ? `${a.rules_count} final` : "",
+			a.proposed_count ? `${a.proposed_count} proposed` : "",
+			a.enforcement_count ? `${a.enforcement_count} enforcement` : "",
+			a.top_cfr_title ? `${a.top_cfr_title} CFR` : ""
+		].filter(Boolean).join(" · ");
+		return `
+      <a class="ov-meter-row" href="${drillHref}" style="--stagger:${i}">
+        <div class="ov-meter-top">
+          <span class="ov-meter-name"><strong>${escapeHtml(a.short_label)}</strong>${a.label && a.label !== a.short_label ? ` <span class="ov-meter-sub">${escapeHtml(a.label)}</span>` : ""}</span>
+          <span class="ov-meter-val">${fmt(a.count)}</span>
+        </div>
+        <div class="ov-meter-track" aria-hidden="true"><span class="ov-meter-fill" data-source="${escapeHtml(a.source)}" style="--meter:${ratio}"></span></div>
+        ${subBits ? `<div class="ov-meter-foot">${escapeHtml(subBits)}</div>` : ""}
+      </a>`;
+	}).join("");
+	const titleRows = titles.slice(0, 6).map((t, i) => {
+		const installed = titleInstalled(t.title_num);
+		const ratio = Math.max(.06, Math.min(1, t.article_count / maxTitle)).toFixed(3);
+		return `
+      <a class="ov-meter-row" href="#/news?cat=all&cfr_title=${t.title_num}" style="--stagger:${i}">
+        <div class="ov-meter-top">
+          <span class="ov-meter-name">
+            <span class="tier-pip" data-ref-tier="${installed ? "cfr" : "uninstalled"}" aria-hidden="true"></span>
+            <strong>${t.title_num} CFR</strong>
+            <span class="ov-meter-sub">${escapeHtml(cfrTitleName(t.title_num))}${installed ? " · Installed" : ""}</span>
+          </span>
+          <span class="ov-meter-val">${fmt(t.article_count)}</span>
+        </div>
+        <div class="ov-meter-track" aria-hidden="true"><span class="ov-meter-fill${installed ? " is-installed" : ""}" style="--meter:${ratio}"></span></div>
+        <div class="ov-meter-foot">${escapeHtml([t.part_count ? `${t.part_count} ${t.part_count === 1 ? "part" : "parts"} cited` : "", t.rules_count ? `${t.rules_count} final ${t.rules_count === 1 ? "rule" : "rules"}` : ""].filter(Boolean).join(" · ") || "Referenced in filings")}</div>
+      </a>`;
+	}).join("");
+	return `
+    <section class="ov-col" aria-labelledby="ov-prov-h">
+      <header class="ov-sec-head">
+        <h2 class="ov-sec-title" id="ov-prov-h">Where It’s From</h2>
+        <span class="ov-sec-meta">Issuing agencies &amp; affected CFR titles</span>
+      </header>
+      ${agencyRows ? `<div class="ov-sub-group"><h3 class="ov-sub-label">By Agency</h3><div class="ov-meter-list">${agencyRows}</div></div>` : "<p class=\"ins-muted\">No agency activity in this window.</p>"}
+      ${titleRows ? `<div class="ov-sub-group"><h3 class="ov-sub-label">Affected Federal Code</h3><div class="ov-meter-list">${titleRows}</div></div>` : ""}
+    </section>`;
+}
+function clocksAndGravitySectionHtml(ov, dolConfigured) {
+	const deadlines = ov.deadlines || [];
+	const grav = ov.gravity;
+	const ag = ov.agenda_pulse;
+	const kindLabel = (k) => k === "publish" ? "Publishes" : k === "comments" ? "Comments close" : "Takes effect";
+	const countdownText = (d) => d === 0 ? "Today" : d === 1 ? "Tomorrow" : `In ${d}d`;
+	const deadlineRows = deadlines.slice(0, 6).map((d) => {
+		const frDoc = /^fr:([A-Za-z0-9._-]+)$/.exec(d.guid)?.[1];
+		return `
+      <a class="ov-clock-row" href="${d.category === "public_inspection" ? "#/news?cat=public_inspection" : frDoc ? `#/news/fr/${encodeURIComponent(frDoc)}` : "#/news?cat=rules"}" data-clock-kind="${escapeHtml(d.kind)}">
+        <span class="ov-clock-badge${d.days_until <= 7 ? " is-urgent" : ""}">${escapeHtml(countdownText(d.days_until))}</span>
+        <span class="ov-clock-body">
+          <span class="ov-clock-title">${escapeHtml(d.title)}</span>
+          <span class="ov-clock-meta">${escapeHtml([
+			kindLabel(d.kind) + " " + fmtDate(d.date),
+			d.agency_short,
+			d.citation || ""
+		].filter(Boolean).join(" · "))}</span>
+        </span>
+      </a>`;
+	}).join("");
+	const gravityBlock = grav.willful || grav.repeat || grav.serious || grav.gdc || grav.fatality || grav.total_penalty_usd > 0 ? `
+    <div class="ov-sub-group">
+      <div class="ov-sub-head">
+        <h3 class="ov-sub-label">Enforcement Gravity</h3>
+        <a class="inline-link" href="#/news?cat=enforcement">Open Enforcement ${icon("chevronRight")}</a>
+      </div>
+      <div class="ov-grav-grid">
+        <a class="ov-grav-cell${grav.fatality ? " is-alert" : ""}" href="#/news?cat=enforcement&fatality=1">
+          <span class="ov-grav-val">${fmt(grav.fatality)}</span>
+          <span class="ov-grav-lbl">Fatality / Catastrophe</span>
+        </a>
+        <a class="ov-grav-cell${grav.willful ? " is-alert" : ""}" href="#/news?cat=enforcement&gravity=W">
+          <span class="ov-grav-val">${fmt(grav.willful)}</span>
+          <span class="ov-grav-lbl">Willful Citations</span>
+        </a>
+        <a class="ov-grav-cell" href="#/news?cat=enforcement&gravity=R">
+          <span class="ov-grav-val">${fmt(grav.repeat)}</span>
+          <span class="ov-grav-lbl">Repeat Citations</span>
+        </a>
+        <a class="ov-grav-cell" href="#/news?cat=enforcement&gdc=1">
+          <span class="ov-grav-val">${fmt(grav.gdc)}</span>
+          <span class="ov-grav-lbl">5(a)(1) General Duty</span>
+        </a>
+      </div>
+    </div>` : !dolConfigured ? `
+    <div class="ov-sub-group">
+      <div class="ov-note-row">
+        <span>Enforcement gravity metrics activate with a free DOL Open Data key.</span>
+        <button type="button" class="inline-link" data-open-env="dol_api_key">Configure DOL key ${icon("chevronRight")}</button>
+      </div>
+    </div>` : "";
+	const agendaBlock = ag?.installed && ag.major_active_count > 0 ? `
+    <div class="ov-sub-group">
+      <div class="ov-sub-head">
+        <h3 class="ov-sub-label">Unified Agenda · ${fmt(ag.major_active_count)} Active Major Rules</h3>
+        <a class="inline-link" href="#/news?cat=agenda">Browse Agenda ${icon("chevronRight")}</a>
+      </div>
+      <div class="ov-clock-list">
+        ${ag.major_rules.slice(0, 3).map((r) => `
+          <a class="ov-clock-row" href="#/news/agenda/${encodeURIComponent(r.rin)}">
+            <span class="ov-clock-badge is-major">Major</span>
+            <span class="ov-clock-body">
+              <span class="ov-clock-title">${escapeHtml(r.title)}</span>
+              <span class="ov-clock-meta">${escapeHtml([
+		r.rin,
+		r.parent_acronym || r.agency_acronym || "",
+		r.stage || ""
+	].filter(Boolean).join(" · "))}</span>
+            </span>
+          </a>`).join("")}
+      </div>
+    </div>` : "";
+	return `
+    <section class="ov-col" aria-labelledby="ov-clock-h">
+      <header class="ov-sec-head">
+        <h2 class="ov-sec-title" id="ov-clock-h">Clocks &amp; Gravity</h2>
+        <span class="ov-sec-meta">Upcoming effective dates, comment closures &amp; severity</span>
+      </header>
+      <div class="ov-sub-group">
+        <h3 class="ov-sub-label">Imminent Federal Register Clocks (Next 45d)</h3>
+        ${deadlineRows ? `<div class="ov-clock-list">${deadlineRows}</div>` : "<p class=\"ins-muted\">No upcoming effective dates or comment deadlines in the next 45 days.</p>"}
+      </div>
+      ${gravityBlock}
+      ${agendaBlock}
+    </section>`;
+}
+function renderNewsOverviewBodyHtml(opts) {
+	const { overview: ov, win, onlyMine, expandedGuids, dolConfigured } = opts;
+	const projects = loadProjects();
+	const pinIndex = buildWorkspacePinIndex(projects);
+	const installedCount = state.installedTitles.length;
+	const annotated = (ov.highlights || []).map((h) => ({
+		item: h,
+		rel: matchArticleRelevance(h, pinIndex)
+	}));
+	const relevantHighlightCount = annotated.filter((x) => x.rel.touchesInstalled || x.rel.workspaceNames.length > 0).length;
+	const installedCfrWindowCount = (ov.by_cfr_title || []).filter((t) => titleInstalled(t.title_num)).reduce((acc, t) => acc + t.article_count, 0);
+	const myScopeCount = Math.max(installedCfrWindowCount, relevantHighlightCount);
+	const visibleHighlights = onlyMine ? annotated.filter((x) => x.rel.touchesInstalled || x.rel.workspaceNames.length > 0) : annotated;
+	const winMeta = OVERVIEW_WINDOWS.find((w) => w.key === win) || OVERVIEW_WINDOWS[0];
+	const cats = ov.totals.categories || {};
+	const totalInWin = ov.totals.window_count;
+	const quietBanner = ov.is_quiet_window && ov.latest_published_at ? `
+    <div class="ov-quiet-banner" role="status">
+      <span class="ov-quiet-dot" aria-hidden="true"></span>
+      <span class="ov-quiet-text"><strong>0 releases in the ${escapeHtml(winMeta.label.toLowerCase())}</strong> (weekend / federal publishing pause) · showing the latest publishing day (<strong>${escapeHtml(fmtDate(ov.latest_published_at))}</strong>, ${fmt(totalInWin)} ${totalInWin === 1 ? "item" : "items"}).</span>
+      ${win === "24h" ? "<button type=\"button\" class=\"inline-link\" data-ov-win=\"7d\">Switch to 7 days</button>" : ""}
+    </div>` : "";
+	const nearestClock = ov.deadlines?.[0];
+	const clockSub = nearestClock ? `${escapeHtml(nearestClock.agency_short)} · ${nearestClock.days_until === 0 ? "today" : `in ${nearestClock.days_until}d`}` : "Next 45 days";
+	const catSummary = joinSep([
+		cats.rules ? `<a class="metric-link" href="#/news?cat=rules">${fmt(cats.rules)} final</a>` : "",
+		cats.rulemaking ? `<a class="metric-link" href="#/news?cat=rulemaking">${fmt(cats.rulemaking)} proposed</a>` : "",
+		cats.public_inspection ? `<a class="metric-link" href="#/news?cat=public_inspection">${fmt(cats.public_inspection)} on deck</a>` : "",
+		cats.enforcement ? `<a class="metric-link" href="#/news?cat=enforcement">${fmt(cats.enforcement)} enforcement</a>` : "",
+		cats.notices ? `<a class="metric-link" href="#/news?cat=notices">${fmt(cats.notices)} notices</a>` : ""
+	].filter(Boolean));
+	const highSubBits = [
+		cats.rules ? `${fmt(cats.rules)} binding ${cats.rules === 1 ? "rule" : "rules"}` : "",
+		ov.gravity.willful + ov.gravity.fatality > 0 ? `${fmt(ov.gravity.willful + ov.gravity.fatality)} willful/fatality` : "",
+		ov.totals.total_penalty_usd > 0 ? `${fmtMoney(ov.totals.total_penalty_usd)} penalties` : ""
+	].filter(Boolean).join(" · ") || "Scored from record fields";
+	const fwSub = installedCount > 0 ? `${installedCount} installed CFR ${installedCount === 1 ? "title" : "titles"}${projects.length ? ` · ${projects.length} ${projects.length === 1 ? "workspace" : "workspaces"}` : ""}` : "<a class=\"metric-link\" href=\"#/library\">Install frameworks in Library</a>";
+	return `
+      ${quietBanner}
+      <section class="ov-pulse-strip" aria-label="Situational summary">
+        <div class="ov-pulse-cell">
+          <span class="ov-pulse-lbl">${escapeHtml(ov.is_quiet_window ? "Latest Publishing Batch" : winMeta.label)}</span>
+          <span class="ov-pulse-val">${fmt(totalInWin)} <span class="ov-pulse-unit">${totalInWin === 1 ? "release" : "releases"}</span></span>
+          ${stackedCategoryBarHtml(cats, totalInWin)}
+          <span class="ov-pulse-sub">${catSummary || "No releases in window"}</span>
+        </div>
+        <div class="ov-pulse-cell${ov.totals.high_impact_count > 0 ? " is-accent" : ""}">
+          <span class="ov-pulse-lbl">High Impact &amp; Gravity</span>
+          <span class="ov-pulse-val">${fmt(ov.totals.high_impact_count)} <span class="ov-pulse-unit">priority</span></span>
+          <span class="ov-pulse-sub">${escapeHtml(highSubBits)}</span>
+        </div>
+        <div class="ov-pulse-cell${nearestClock && nearestClock.days_until <= 7 ? " is-warn" : ""}">
+          <span class="ov-pulse-lbl">Imminent Clocks</span>
+          <span class="ov-pulse-val">${fmt(ov.deadlines.length)} <span class="ov-pulse-unit">upcoming</span></span>
+          <span class="ov-pulse-sub">${clockSub}</span>
+        </div>
+        <div class="ov-pulse-cell">
+          <span class="ov-pulse-lbl">Your Frameworks</span>
+          <span class="ov-pulse-val">${fmt(myScopeCount)} <span class="ov-pulse-unit">affecting code</span></span>
+          <span class="ov-pulse-sub">${fwSub}</span>
+        </div>
+      </section>
+
+      <section class="ov-dispatch" aria-labelledby="ov-dispatch-h">
+        <header class="ov-sec-head">
+          <div>
+            <h2 class="ov-sec-title" id="ov-dispatch-h">Priority Dispatch</h2>
+            <p class="ov-sec-desc">Ranked by binding legal effect, CFR breadth, deadline urgency, and enforcement gravity.</p>
+          </div>
+          <span class="ov-sec-meta">${fmt(visibleHighlights.length)} shown</span>
+        </header>
+        ${visibleHighlights.length ? `<div class="ov-dispatch-list">${visibleHighlights.slice(0, 8).map((x, idx) => {
+		const g = x.item.guid || `item-${idx}`;
+		const isOpen = expandedGuids.has(g) || idx === 0 && !expandedGuids.has(`__closed:${g}`);
+		return dispatchRowHtml(x.item, x.rel, isOpen, idx);
+	}).join("")}</div>` : `<div class="empty-state ov-empty"><h3>${onlyMine ? "No priority items touched your installed frameworks in this window" : "No releases in this window"}</h3>
+              <p>${onlyMine ? "Switch back to All federal or widen the release window to 30 days." : "Check for updates or widen the release window."}</p>
+              ${onlyMine ? "<button type=\"button\" class=\"btn btn-sm\" data-ov-scope=\"all\">Show all federal releases</button>" : ""}</div>`}
+      </section>
+
+      <div class="ov-matrix">
+        ${provenanceSectionHtml(ov)}
+        ${clocksAndGravitySectionHtml(ov, dolConfigured)}
+      </div>`;
+}
+function renderNewsOverviewHtml(opts) {
+	const { overview: ov, win, onlyMine } = opts;
+	const installedCount = state.installedTitles.length;
+	return `
+    <div class="ov-desk" id="ov-stage">
+      <div class="ov-toolbar" id="ov-toolbar">
+        <div class="ov-toolbar-left">
+          ${windowSwitchHtml(win)}
+          ${scopeSwitchHtml(onlyMine, installedCount)}
+        </div>
+        <a class="inline-link ov-all-link" id="ov-all-link" href="#/news?cat=all">Browse chronological feed (${fmt(ov.totals.store_total)}) ${icon("arrowRight")}</a>
+      </div>
+      <div class="ov-body" id="ov-body">
+        ${renderNewsOverviewBodyHtml(opts)}
+      </div>
+    </div>`;
+}
+function syncOverviewToolbarDom(root, win, onlyMine) {
+	const winIdx = Math.max(0, OVERVIEW_WINDOWS.findIndex((w) => w.key === win));
+	const winSeg = root.querySelector(".ov-seg:not(.ov-seg-scope)");
+	if (winSeg) {
+		winSeg.style.setProperty("--seg-idx", String(winIdx));
+		for (const btn of winSeg.querySelectorAll("[data-ov-win]")) {
+			const on = btn.dataset.ovWin === win;
+			btn.classList.toggle("is-on", on);
+			btn.setAttribute("aria-pressed", String(on));
+		}
+	}
+	const scopeSeg = root.querySelector(".ov-seg-scope");
+	if (scopeSeg) {
+		scopeSeg.style.setProperty("--seg-idx", onlyMine ? "1" : "0");
+		for (const btn of scopeSeg.querySelectorAll("[data-ov-scope]")) {
+			const on = btn.dataset.ovScope === "mine" === onlyMine;
+			btn.classList.toggle("is-on", on);
+			btn.setAttribute("aria-pressed", String(on));
+		}
+	}
+}
 // src/views/news_case.ts
 var autoEnrichedCases = /* @__PURE__ */ new Set();
 var lastCaseData = null;
@@ -17672,21 +18371,138 @@ async function loadInspection(activityNr) {
 	}
 }
 // src/views/news.ts
-var NEWS_SCOPES = { 29: {
-	title: 29,
-	agency: "OSHA",
-	agencySourceLabel: "OSHA.gov",
-	exampleSection: "1910.1030"
-} };
+var NEWS_SCOPES = {
+	3: {
+		title: 3,
+		agency: "The President",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "100.1"
+	},
+	5: {
+		title: 5,
+		agency: "OPM",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "531.602"
+	},
+	11: {
+		title: 11,
+		agency: "FEC",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "100.1"
+	},
+	12: {
+		title: 12,
+		agency: "Banking Agencies",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "226.1"
+	},
+	15: {
+		title: 15,
+		agency: "Commerce",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "744.1"
+	},
+	17: {
+		title: 17,
+		agency: "SEC & CFTC",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "240.10b-5"
+	},
+	21: {
+		title: 21,
+		agency: "FDA",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "117.1"
+	},
+	26: {
+		title: 26,
+		agency: "IRS",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "1.61-1"
+	},
+	29: {
+		title: 29,
+		agency: "OSHA",
+		agencySourceLabel: "OSHA.gov",
+		exampleSection: "1910.1030"
+	},
+	31: {
+		title: 31,
+		agency: "Treasury & FinCEN",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "1010.380"
+	},
+	38: {
+		title: 38,
+		agency: "VA",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "3.1"
+	},
+	40: {
+		title: 40,
+		agency: "EPA",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "261.3"
+	},
+	42: {
+		title: 42,
+		agency: "HHS & CMS",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "482.1"
+	},
+	48: {
+		title: 48,
+		agency: "FAR",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "52.204-21"
+	},
+	49: {
+		title: 49,
+		agency: "DOT",
+		agencySourceLabel: "Federal Register",
+		exampleSection: "172.101"
+	}
+};
 function newsScope(titleNum) {
-	return NEWS_SCOPES[titleNum && NEWS_SCOPES[titleNum] ? titleNum : 29];
+	if (titleNum && NEWS_SCOPES[titleNum]) return NEWS_SCOPES[titleNum];
+	if (titleNum && titleNum >= 1 && titleNum <= 50) return {
+		title: titleNum,
+		agency: `${titleNum} CFR`,
+		agencySourceLabel: "Federal Register",
+		exampleSection: "1.1"
+	};
+	return NEWS_SCOPES[29];
 }
-function articleNewsTitle(a) {
-	if (typeof a.title_num === "number" && a.title_num > 0) return a.title_num;
-	const firstPart = a.cfr_parts?.[0]?.title;
-	return typeof firstPart === "number" && firstPart > 0 ? firstPart : 29;
+function newsEyebrow(view) {
+	if (view.cat === "overview") return "FRAMEWORK Newsroom · Situational Briefing";
+	if (view.cat === "enforcement") return "FRAMEWORK Newsroom · DOL & OSHA";
+	if (view.cfr_title) {
+		const t = parseInt(view.cfr_title, 10);
+		const known = NEWS_SCOPES[t];
+		return known && known.agency !== `${t} CFR` ? `FRAMEWORK Newsroom · ${t} CFR · ${known.agency}` : `FRAMEWORK Newsroom · ${t} CFR`;
+	}
+	if (view.cat === "public_inspection") return "FRAMEWORK Newsroom · Public Inspection";
+	return "FRAMEWORK Newsroom · Federal Register & Agencies";
+}
+function newsSubtitle(view) {
+	if (view.cat === "overview") return "What released, where it came from, upcoming effective clocks, and regulatory gravity.";
+	if (view.cat === "enforcement") return "OSHA inspection case files, high-gravity citations, and DOL Open Data archive search.";
+	if (view.cat === "public_inspection") return "Unpublished Federal Register filings queued for upcoming publication.";
+	if (view.cat === "rules") return "Binding final rules, amendments, and effective dates across federal agencies.";
+	if (view.cat === "rulemaking") return "Proposed rules, notices of proposed rulemaking, and open comment windows.";
+	if (view.cat === "notices") return "Agency notices, meetings, information collections, and orders.";
+	return "Chronological stream across Federal Register filings, Public Inspection, and DOL enforcement.";
+}
+function newsSearchPlaceholder(view) {
+	if (view.cat === "enforcement") return "Filter cases, employer, or § 1910.147…";
+	if (view.cfr_title) return `Filter rules, docket, or § ${newsScope(parseInt(view.cfr_title, 10)).exampleSection}…`;
+	return "Filter rules, agency, or § section…";
 }
 var NEWS_CATEGORIES = [
+	{
+		key: "overview",
+		label: "Overview"
+	},
 	{
 		key: "all",
 		label: "All"
@@ -17722,6 +18538,9 @@ function newsSnippetHtml(snippet) {
 var newsState = {
 	view: null,
 	data: null,
+	overview: null,
+	overviews: {},
+	expandedGuids: /* @__PURE__ */ new Set(),
 	status: null,
 	facets: null,
 	summary: null,
@@ -17731,17 +18550,19 @@ var newsState = {
 		error: "",
 		data: null
 	},
+	facetsOpen: false,
+	dolOpen: false,
+	overviewSeq: 0,
 	watchToken: 0
 };
 function newsViewFromParams(params) {
 	const get = (k) => (params?.get(k) || "").trim();
-	const cat = NEWS_CATEGORIES.some((c) => c.key === get("cat")) ? get("cat") : "all";
+	const rawCat = get("cat");
 	const jur = get("jurisdiction");
 	const dm = get("dol_mode");
 	const ctRaw = get("cfr_title");
 	const ctNum = /^\d{1,2}$/.test(ctRaw) ? parseInt(ctRaw, 10) : 0;
-	return {
-		cat,
+	const parsed = {
 		q: get("q"),
 		cfr_title: ctNum >= 1 && ctNum <= 50 ? String(ctNum) : "",
 		section: get("section"),
@@ -17761,6 +18582,14 @@ function newsViewFromParams(params) {
 			"standard",
 			"hazsub"
 		].includes(dm) ? dm : get("dol_q") ? "employer" : ""
+	};
+	const hasEnfFilter = Boolean(parsed.state || parsed.min_penalty || parsed.gravity || parsed.naics || parsed.gdc || parsed.fatality || parsed.jurisdiction || parsed.emphasis || parsed.dol_q);
+	const hasFeedFilter = hasEnfFilter || Boolean(parsed.q || parsed.cfr_title || parsed.section || parsed.part);
+	return {
+		cat: NEWS_CATEGORIES.some((c) => c.key === rawCat) ? rawCat : hasEnfFilter ? "enforcement" : hasFeedFilter ? "all" : "overview",
+		win: normalizeOverviewWindow(get("win")),
+		scope: get("scope") === "mine" ? "mine" : "",
+		...parsed
 	};
 }
 function isDefaultNewsView(view) {
@@ -17784,14 +18613,58 @@ var NEWS_QUERY_KEYS = [
 ];
 function newsHash(view) {
 	const p = new URLSearchParams();
-	if (view.cat && view.cat !== "all") p.set("cat", view.cat);
+	if (view.cat === "overview") {
+		if (view.win && view.win !== "24h") p.set("win", view.win);
+		if (view.scope === "mine") p.set("scope", "mine");
+		const qs = p.toString();
+		return "#/news" + (qs ? "?" + qs : "");
+	}
+	if (view.cat) p.set("cat", view.cat);
 	for (const k of NEWS_QUERY_KEYS) if (view[k]) p.set(k, view[k]);
 	const qs = p.toString();
 	return "#/news" + (qs ? "?" + qs : "");
 }
+function newsTabTargetView(current, nextCat) {
+	if (nextCat === "overview") return {
+		...current,
+		cat: "overview",
+		q: "",
+		cfr_title: "",
+		section: "",
+		part: "",
+		state: "",
+		min_penalty: "",
+		gravity: "",
+		naics: "",
+		gdc: "",
+		fatality: "",
+		jurisdiction: "",
+		emphasis: "",
+		dol_q: "",
+		dol_mode: ""
+	};
+	if (nextCat !== "enforcement") return {
+		...current,
+		cat: nextCat,
+		state: "",
+		min_penalty: "",
+		gravity: "",
+		naics: "",
+		gdc: "",
+		fatality: "",
+		jurisdiction: "",
+		emphasis: "",
+		dol_q: "",
+		dol_mode: ""
+	};
+	return {
+		...current,
+		cat: nextCat
+	};
+}
 function newsApiUrl(view, offset = 0) {
 	const p = new URLSearchParams();
-	if (view.cat && view.cat !== "all") p.set("category", view.cat);
+	if (view.cat && view.cat !== "all" && view.cat !== "overview") p.set("category", view.cat);
 	for (const k of NEWS_QUERY_KEYS) {
 		if (k === "dol_q" || k === "dol_mode") continue;
 		if (view[k]) p.set(k, view[k]);
@@ -17843,6 +18716,18 @@ function preservingNewsScroll(fn) {
 	}
 	dom.main.scrollTop = top;
 }
+async function fetchOverviewPayload(win, signal) {
+	const days = windowDaysFor(win);
+	try {
+		return await getJSON(`/api/news/overview?days=${days}`, { signal });
+	} catch (err) {
+		if (err?.name === "AbortError") throw err;
+		const feed = await getJSON("/api/news?limit=100", { signal });
+		const syn = synthesizeOverviewFromArticles(feed.articles || [], days);
+		syn.totals.store_total = feed.total || syn.totals.store_total;
+		return syn;
+	}
+}
 async function loadNews(params) {
 	const seq = state.routeSeq;
 	state.currentSection = null;
@@ -17852,11 +18737,16 @@ async function loadNews(params) {
 	setViewHead("");
 	document.title = "News · FRAMEWORK";
 	const view = newsViewFromParams(params);
+	const ovSeq = ++newsState.overviewSeq;
+	if (view.dol_q) newsState.dolOpen = true;
 	const firstPaint = !dom.view.querySelector(".news-front");
-	const cacheable = isDefaultNewsView(view);
+	const isOverview = view.cat === "overview";
+	const cacheable = !isOverview && isDefaultNewsView(view);
 	const cached = cacheable ? lsGetJSON(`newsCache:v1:${view.cat}`) : null;
+	const cachedOv = isOverview ? lsGetJSON(`newsCache:v2:overview:${view.win}`) : null;
 	const cachedStatus = lsGetJSON("newsCache:v1:status");
-	if (cached && cached.data && cachedStatus && cachedStatus.data) renderNews(view, cached.data, cachedStatus.data, {
+	if (isOverview && cachedOv && cachedOv.data && cachedStatus && cachedStatus.data) renderNewsOverviewPage(view, cachedOv.data, cachedStatus.data, { enter: firstPaint });
+	else if (!isOverview && cached && cached.data && cachedStatus && cachedStatus.data) renderNews(view, cached.data, cachedStatus.data, {
 		enter: firstPaint,
 		fromCache: true
 	});
@@ -17864,41 +18754,49 @@ async function loadNews(params) {
 		dom.view.innerHTML = skeletonHtml("cards", "Loading news…");
 		if (firstPaint) enterView();
 	}
-	let data;
+	let data = null;
+	let overviewData = null;
 	let status;
 	try {
-		const wantEnf = view.cat === "enforcement";
-		const [feedRes, statusRes] = await Promise.all([getJSON(newsApiUrl(view)), getJSON("/api/news/status")]);
-		data = feedRes;
-		status = statusRes;
-		if (wantEnf) {
-			const extras = [];
-			if (status.dol_configured && !newsState.facets) extras.push(getJSON("/api/news/facets").then((f) => {
-				newsState.facets = f;
-			}).catch(() => {}));
-			if (view.naics) {
-				const fed = view.jurisdiction === "federal" ? "?federal_only=true" : "";
-				extras.push(getJSON(`/api/news/enforcement/naics/${encodeURIComponent(view.naics)}${fed}`).then((n) => {
-					newsState.naicsSummary = n;
-				}).catch(() => {
-					newsState.naicsSummary = null;
-				}));
+		if (isOverview) {
+			const [ovRes, statusRes] = await Promise.all([fetchOverviewPayload(view.win, state.routeAbort?.signal), getJSON("/api/news/status", { signal: state.routeAbort?.signal })]);
+			overviewData = ovRes;
+			status = statusRes;
+			newsState.naicsSummary = null;
+		} else {
+			const wantEnf = view.cat === "enforcement";
+			const [feedRes, statusRes] = await Promise.all([getJSON(newsApiUrl(view), { signal: state.routeAbort?.signal }), getJSON("/api/news/status", { signal: state.routeAbort?.signal })]);
+			data = feedRes;
+			status = statusRes;
+			if (wantEnf) {
+				const extras = [];
+				if (status.dol_configured && !newsState.facets) extras.push(getJSON("/api/news/facets", { signal: state.routeAbort?.signal }).then((f) => {
+					newsState.facets = f;
+				}).catch(() => {}));
+				if (view.naics) {
+					const fed = view.jurisdiction === "federal" ? "?federal_only=true" : "";
+					extras.push(getJSON(`/api/news/enforcement/naics/${encodeURIComponent(view.naics)}${fed}`, { signal: state.routeAbort?.signal }).then((n) => {
+						newsState.naicsSummary = n;
+					}).catch(() => {
+						newsState.naicsSummary = null;
+					}));
+				} else newsState.naicsSummary = null;
+				extras.push(getJSON("/api/news/enforcement/summary", { signal: state.routeAbort?.signal }).then((s) => {
+					newsState.summary = s;
+				}).catch(() => {}));
+				await Promise.all(extras);
 			} else newsState.naicsSummary = null;
-			extras.push(getJSON("/api/news/enforcement/summary").then((s) => {
-				newsState.summary = s;
-			}).catch(() => {}));
-			await Promise.all(extras);
-		} else newsState.naicsSummary = null;
+		}
 	} catch (e) {
-		if (seq !== state.routeSeq) return;
-		const scope = newsScope(state.currentTitle);
+		if (e?.name === "AbortError" || seq !== state.routeSeq) return;
 		const msg = e instanceof Error ? e.message : String(e);
-		if (cached && cached.data) markNewsOffline(cached.t);
+		if (isOverview && cachedOv && cachedOv.data) markNewsOffline(cachedOv.t);
+		else if (!isOverview && cached && cached.data) markNewsOffline(cached.t);
 		else {
 			dom.view.innerHTML = `
-        <div class="news-front"><div class="news-head"><div>
-          <div class="doc-kicker">FRAMEWORK Newsroom</div><h1 class="doc-title">${escapeHtml(scope.agency)} Regulatory News</h1>
-        </div></div>
+        <div class="news-front"><header class="news-masthead"><div class="news-folio">
+          <span class="news-folio-left">${escapeHtml(newsEyebrow(view))}</span>
+        </div><div class="news-head"><div class="news-title-copy"><h1 class="doc-title news-display">Regulatory News</h1></div></div></header>
         <div class="empty-state"><h2>Couldn’t reach the news service</h2>
         <p>${escapeHtml(msg)}</p>
         <button type="button" class="btn" data-news-act="reload">Try again</button></div></div>`;
@@ -17907,21 +18805,35 @@ async function loadNews(params) {
 		return;
 	}
 	if (seq !== state.routeSeq) return;
-	if (cacheable) {
-		lsSetJSON(`newsCache:v1:${view.cat}`, {
+	if (isOverview && overviewData) {
+		if (ovSeq !== newsState.overviewSeq) return;
+		newsState.overviews[view.win] = overviewData;
+		lsSetJSON(`newsCache:v2:overview:${view.win}`, {
 			t: Date.now(),
-			data: trimNewsForCache(data)
+			data: overviewData
 		});
 		lsSetJSON("newsCache:v1:status", {
 			t: Date.now(),
 			data: status
 		});
-	}
-	if (!cached || !cached.data || !cachedStatus || !cachedStatus.data || newsChanged(cached.data, data, cachedStatus.data, status) || view.cat === "enforcement") preservingNewsScroll(() => renderNews(view, data, status, { enter: firstPaint && !(cached && cached.data) }));
-	else {
-		newsState.view = view;
-		newsState.data = data;
-		newsState.status = status;
+		renderNewsOverviewPage(view, overviewData, status, { enter: firstPaint && !(cachedOv && cachedOv.data) });
+	} else if (data) {
+		if (cacheable) {
+			lsSetJSON(`newsCache:v1:${view.cat}`, {
+				t: Date.now(),
+				data: trimNewsForCache(data)
+			});
+			lsSetJSON("newsCache:v1:status", {
+				t: Date.now(),
+				data: status
+			});
+		}
+		if (!cached || !cached.data || !cachedStatus || !cachedStatus.data || newsChanged(cached.data, data, cachedStatus.data, status) || view.cat === "enforcement") preservingNewsScroll(() => renderNews(view, data, status, { enter: firstPaint && !(cached && cached.data) }));
+		else {
+			newsState.view = view;
+			newsState.data = data;
+			newsState.status = status;
+		}
 	}
 	let watch = Boolean(status.syncing);
 	if (status.sync_enabled && status.due && !status.syncing) {
@@ -17974,15 +18886,39 @@ function watchNewsSync(seq, view) {
 			setTimeout(tick, 3e3);
 			return;
 		}
+		const activeView = newsState.view || view;
+		if (activeView.cat === "overview") {
+			const ovTickSeq = newsState.overviewSeq;
+			let ovData;
+			try {
+				ovData = await fetchOverviewPayload(activeView.win);
+			} catch {
+				return;
+			}
+			if (seq !== state.routeSeq || token !== newsState.watchToken || ovTickSeq !== newsState.overviewSeq) return;
+			const latestView = newsState.view || activeView;
+			if (latestView.cat !== "overview" || latestView.win !== activeView.win) return;
+			newsState.overviews[latestView.win] = ovData;
+			lsSetJSON(`newsCache:v2:overview:${latestView.win}`, {
+				t: Date.now(),
+				data: ovData
+			});
+			lsSetJSON("newsCache:v1:status", {
+				t: Date.now(),
+				data: status
+			});
+			renderNewsOverviewPage(latestView, ovData, status, {});
+			return;
+		}
 		let data;
 		try {
-			data = await getJSON(newsApiUrl(view));
+			data = await getJSON(newsApiUrl(activeView));
 		} catch {
 			return;
 		}
 		if (seq !== state.routeSeq || token !== newsState.watchToken) return;
-		if (isDefaultNewsView(view)) {
-			lsSetJSON(`newsCache:v1:${view.cat}`, {
+		if (isDefaultNewsView(activeView)) {
+			lsSetJSON(`newsCache:v1:${activeView.cat}`, {
 				t: Date.now(),
 				data: trimNewsForCache(data)
 			});
@@ -17991,7 +18927,7 @@ function watchNewsSync(seq, view) {
 				data: status
 			});
 		}
-		if (newsChanged(newsState.data, data, newsState.status, status)) preservingNewsScroll(() => renderNews(view, data, status, {}));
+		if (newsChanged(newsState.data, data, newsState.status, status)) preservingNewsScroll(() => renderNews(activeView, data, status, {}));
 		else {
 			newsState.status = status;
 			const s = document.getElementById("news-head-status");
@@ -18078,8 +19014,9 @@ function newsActionsHtml(a) {
 function newsCardHtml(a, { hero = false } = {}) {
 	const tag = hero ? "section" : "article";
 	const figure = a.penalty_usd ? `<span class="news-figure">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : "";
+	const defaultTitle = articleNewsTitle(a);
 	const rows = (a.takeaways || []).map((t, i) => {
-		const text = i === 0 && a.snippet ? newsSnippetHtml(a.snippet) : linkifyNewsText(t.text);
+		const text = i === 0 && a.snippet ? newsSnippetHtml(a.snippet) : linkifyNewsText(t.text, defaultTitle);
 		return `<dt>${escapeHtml(t.label)}</dt><dd>${text}</dd>`;
 	}).join("");
 	const actNr = inspectionActivityNr(a);
@@ -18087,8 +19024,8 @@ function newsCardHtml(a, { hero = false } = {}) {
 	const titleHtml = actNr ? `<a href="#/news/inspection/${actNr}">${escapeHtml(a.title)}</a>` : frDoc ? `<a href="#/news/fr/${encodeURIComponent(frDoc)}">${escapeHtml(a.title)}</a>` : extLink(a.link, escapeHtml(a.title));
 	return `
     <${tag} class="news-card${hero ? " news-hero" : ""}" data-guid="${escapeHtml(a.guid || "")}" data-cat="${escapeHtml(a.category)}">
-      <div class="news-card-top"><span class="news-kicker">${escapeHtml(newsKicker(a))}</span>${figure}</div>
-      <h3 class="news-card-title">${titleHtml}</h3>
+      <div class="news-card-top"><span class="news-kicker-wrap"><span class="ov-cat-pip" data-cat="${escapeHtml(a.category)}" aria-hidden="true"></span><span class="news-kicker">${escapeHtml(newsKicker(a))}</span></span>${figure}</div>
+      <h2 class="news-card-title">${titleHtml}</h2>
       ${newsBylineHtml(a)}
       ${rows ? `<dl class="news-takeaways">${rows}</dl>` : ""}
       ${newsChipsHtml(a)}
@@ -18100,8 +19037,21 @@ function newsTabsHtml(view, status) {
 	return `<div class="lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
 		const on = view.cat === c.key;
 		const n = counts[c.key];
-		return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ""}</button>`;
+		return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ""}</button>`;
 	}).join("")}</div>`;
+}
+var ENFORCEMENT_FACET_KEYS = [
+	"state",
+	"min_penalty",
+	"gravity",
+	"jurisdiction",
+	"naics",
+	"emphasis",
+	"gdc",
+	"fatality"
+];
+function activeEnforcementFacetCount(view) {
+	return ENFORCEMENT_FACET_KEYS.reduce((n, k) => n + (view[k] ? 1 : 0), 0);
 }
 function newsFilterChipsHtml(view) {
 	const chips = [];
@@ -18124,7 +19074,30 @@ function newsFilterChipsHtml(view) {
 	if (view.jurisdiction === "federal") chip("jurisdiction", "Federal OSHA");
 	else if (view.jurisdiction === "state_plan") chip("jurisdiction", "State Plan");
 	if (view.emphasis) chip("emphasis", `Emphasis ${view.emphasis}`);
-	return chips.length ? `<div class="news-filter-chips">${chips.join("")}</div>` : "";
+	if (view.dol_q) chip("dol_q", `DOL archive: “${view.dol_q}”`);
+	if (!chips.length) return "";
+	const clearAll = chips.length >= 2 ? `<button type="button" class="inline-link news-filter-clear" data-news-act="clear-all-filters">Clear all</button>` : "";
+	return `<div class="news-filter-chips">${chips.join("")}${clearAll}</div>`;
+}
+function enforcementToolbarHtml(view, status) {
+	if (view.cat !== "enforcement" || !status || !status.dol_configured) return "";
+	const facetCount = activeEnforcementFacetCount(view);
+	const facetsOpen = newsState.facetsOpen;
+	const dolOpen = newsState.dolOpen;
+	const dolActive = Boolean(view.dol_q || newsState.dolArchive.data);
+	return `<div class="news-enf-tools" role="toolbar" aria-label="Enforcement tools">
+    <button type="button" class="btn btn-sm${facetsOpen || facetCount ? " is-active" : ""}"
+      data-news-act="toggle-facets" aria-expanded="${facetsOpen}" aria-controls="news-facets-drawer">
+      <span>Filters${facetCount ? ` · ${facetCount}` : ""}</span>
+      ${icon(facetsOpen ? "chevronUp" : "chevronDown")}
+    </button>
+    <button type="button" class="btn btn-sm${dolOpen || dolActive ? " is-active" : ""}"
+      data-news-act="toggle-dol" aria-expanded="${dolOpen}" aria-controls="dol-archive-panel">
+      ${icon("search")}
+      <span>Search DOL Archive</span>
+      ${icon(dolOpen ? "chevronUp" : "chevronDown")}
+    </button>
+  </div>`;
 }
 function newsFacetsHtml(view, status) {
 	if (view.cat !== "enforcement" || !status || !status.dol_configured) return "";
@@ -18132,12 +19105,12 @@ function newsFacetsHtml(view, status) {
 	const naicsList = newsState.facets?.top_naics || [];
 	const emphList = newsState.facets?.emphasis_codes || [];
 	const sel = (v, cur) => v === cur ? " selected" : "";
-	return `<div class="news-facets">
-    <select data-news-facet="state" aria-label="State">
+	return `<div class="news-facets" id="news-facets-drawer"${newsState.facetsOpen ? "" : " hidden"}>
+    <select name="state" data-news-facet="state" aria-label="State">
       <option value="">All states</option>
       ${states.map((s) => `<option value="${escapeHtml(s.code)}"${sel(s.code, view.state)}>${escapeHtml(stateName(s.code))} (${s.count})</option>`).join("")}
     </select>
-    <select data-news-facet="min_penalty" aria-label="Minimum penalty">
+    <select name="min_penalty" data-news-facet="min_penalty" aria-label="Minimum penalty">
       <option value="">Any penalty</option>
       ${[
 		25e3,
@@ -18145,7 +19118,7 @@ function newsFacetsHtml(view, status) {
 		25e4
 	].map((v) => `<option value="${v}"${sel(String(v), view.min_penalty)}>Over ${fmtMoney(v)}</option>`).join("")}
     </select>
-    <select data-news-facet="gravity" aria-label="Violation gravity">
+    <select name="gravity" data-news-facet="gravity" aria-label="Violation gravity">
       <option value="">Any gravity</option>
       ${[
 		["W", "Willful"],
@@ -18153,16 +19126,16 @@ function newsFacetsHtml(view, status) {
 		["S", "Serious"]
 	].map(([v, l]) => `<option value="${v}"${sel(v, view.gravity)}>${l}</option>`).join("")}
     </select>
-    <select data-news-facet="jurisdiction" aria-label="Jurisdiction">
+    <select name="jurisdiction" data-news-facet="jurisdiction" aria-label="Jurisdiction">
       <option value="">Federal &amp; State Plan</option>
       <option value="federal"${sel("federal", view.jurisdiction)}>Federal OSHA</option>
       <option value="state_plan"${sel("state_plan", view.jurisdiction)}>State Plan</option>
     </select>
-    ${naicsList.length ? `<select data-news-facet="naics" aria-label="Industry NAICS">
+    ${naicsList.length ? `<select name="naics" data-news-facet="naics" aria-label="Industry NAICS">
       <option value="">All industries (NAICS)</option>
       ${naicsList.map((n) => `<option value="${escapeHtml(n.code)}"${sel(n.code, view.naics)}>NAICS ${escapeHtml(n.code)} (${n.count})</option>`).join("")}
     </select>` : ""}
-    ${emphList.length ? `<select data-news-facet="emphasis" aria-label="Emphasis program">
+    ${emphList.length ? `<select name="emphasis" data-news-facet="emphasis" aria-label="Emphasis program">
       <option value="">All emphasis programs</option>
       ${emphList.map((e) => `<option value="${escapeHtml(e.code)}"${sel(e.code, view.emphasis)}>${escapeHtml(e.code)} (${e.count})</option>`).join("")}
     </select>` : ""}
@@ -18199,12 +19172,14 @@ function newsEmptyHtml(view, status) {
 	}
 	if (neverSynced) return `<div class="empty-state">${statPill("busy", "Fetching from the Federal Register…")}
       <p class="dr-note">The first sync takes a few seconds.</p></div>`;
-	return "<div class=\"empty-state\"><h2>Nothing here yet</h2><p>No items in this view.</p></div>";
+	if (view.cat === "public_inspection") return `<div class="empty-state"><h2>No filings on Public Inspection right now</h2>
+      <p>Public Inspection holds unpublished Federal Register rules and notices queued for upcoming publication.</p>
+      <button type="button" class="btn btn-sm" data-news-act="refresh">Check now</button></div>`;
+	return "<div class=\"empty-state\"><h2>Nothing here yet</h2><p>No items match this view.</p></div>";
 }
 function enforcementSummaryHtml(view) {
 	const s = newsState.summary;
 	if (view.cat !== "enforcement" || !isDefaultNewsView(view) || !s || !s.total_cases) return "";
-	const scope = newsScope(state.currentTitle);
 	const g = s.gravity_counts || {};
 	const highGrav = (g.W || 0) + (g.R || 0);
 	const topSec = (s.top_sections || [])[0];
@@ -18228,7 +19203,7 @@ function enforcementSummaryHtml(view) {
 	})}
       ${topSec ? metricCardHtml({
 		label: "Top cited standard",
-		value: `<a class="ins-tile-link" href="${newsSectionHref(scope.title, topSec.section_id)}">§ ${escapeHtml(topSec.section_id)}</a>`,
+		value: `<a class="ins-tile-link" href="${newsSectionHref(29, topSec.section_id)}">§ ${escapeHtml(topSec.section_id)}</a>`,
 		sub: `<button type="button" class="metric-link" data-news-quick-sec="${escapeHtml(topSec.section_id)}">Filter ${plural(topSec.count, "case")} ${icon("chevronRight")}</button>`
 	}) : metricCardHtml({
 		label: "Top cited standard",
@@ -18249,7 +19224,6 @@ function enforcementSummaryHtml(view) {
 function naicsBenchmarkHtml(view) {
 	const n = newsState.naicsSummary;
 	if (view.cat !== "enforcement" || !view.naics || !n || !n.case_count) return "";
-	const scope = newsScope(state.currentTitle);
 	const secs = (n.top_sections || []).slice(0, 6);
 	return `
     <section class="ins-panel ins-naics-bench" aria-label="NAICS industry benchmark">
@@ -18262,7 +19236,7 @@ function naicsBenchmarkHtml(view) {
 		n.fatality_count ? `${n.fatality_count} fatality` : ""
 	].filter(Boolean).join(" · "))}</span>
       </div>
-      ${secs.length ? `<div class="news-chips">${secs.map((s) => `<a class="citation-chip" href="${newsSectionHref(scope.title, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join("")}</div>` : "<p class=\"ins-muted\">No Federal 29 CFR sections mapped yet for this NAICS.</p>"}
+      ${secs.length ? `<div class="news-chips">${secs.map((s) => `<a class="citation-chip" href="${newsSectionHref(29, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join("")}</div>` : "<p class=\"ins-muted\">No Federal 29 CFR sections mapped yet for this NAICS.</p>"}
     </section>`;
 }
 function dolArchiveHtml(view, status) {
@@ -18303,10 +19277,10 @@ function dolArchiveHtml(view, status) {
         ${d.data.has_more ? `<div class="dol-archive-more"><button type="button" class="btn btn-sm" data-news-act="dol-more">Load next 25</button></div>` : ""}`;
 	}
 	return `
-    <section class="ins-panel dol-archive-panel" aria-label="Search full DOL archive">
+    <section class="ins-panel dol-archive-panel" id="dol-archive-panel" aria-label="Search full DOL archive"${newsState.dolOpen ? "" : " hidden"}>
       <div class="ins-panel-head">
         <h2 class="ins-panel-title">Search Full DOL Archive</h2>
-        <span class="ins-panel-meta">Explicit submit only · cached 10m</span>
+        <span class="ins-panel-meta">Explicit submit · cached 10m</span>
       </div>
       <form class="dol-archive-form" data-dol-search>
         <select name="mode" aria-label="DOL search mode">
@@ -18371,11 +19345,73 @@ async function runDolArchiveSearch(opts, seq, append = false) {
 		if (panel) panel.outerHTML = dolArchiveHtml(newsState.view, newsState.status);
 	}
 }
+function newsMastheadHtml(opts) {
+	return `
+    <header class="news-masthead">
+      <div class="news-folio">
+        <span class="news-folio-left doc-kicker">${escapeHtml(opts.eyebrow)}</span>
+        <div class="news-head-status" id="${escapeHtml(opts.statusId)}" aria-live="polite">${opts.statusHtml}</div>
+      </div>
+      <div class="news-head">
+        <div class="news-title-copy">
+          <h1 class="doc-title news-display">Regulatory News</h1>
+          <p class="news-sub">${escapeHtml(opts.subtitle)}</p>
+        </div>
+        ${opts.searchHtml}
+      </div>
+      <div class="news-bar">
+        ${opts.tabsHtml}
+      </div>
+    </header>`;
+}
+function renderNewsOverviewPage(view, overview, status, opts = {}) {
+	newsState.view = view;
+	newsState.overview = overview;
+	newsState.status = status;
+	const qEl = document.getElementById("news-q");
+	const qFocus = qEl && document.activeElement === qEl ? {
+		value: qEl.value,
+		start: qEl.selectionStart ?? qEl.value.length,
+		end: qEl.selectionEnd ?? qEl.value.length
+	} : null;
+	const breaking = newsBreakingHtml(overview.highlights || []);
+	const bodyHtml = !status.sync_enabled && !(status.counts && status.counts.all) ? newsEmptyHtml(view, status) : renderNewsOverviewHtml({
+		overview,
+		win: view.win,
+		onlyMine: view.scope === "mine",
+		expandedGuids: newsState.expandedGuids,
+		dolConfigured: Boolean(status.dol_configured)
+	});
+	dom.view.innerHTML = `
+    <div class="news-front news-overview-front">
+      ${newsMastheadHtml({
+		eyebrow: newsEyebrow(view),
+		subtitle: newsSubtitle(view),
+		statusId: "news-head-status",
+		statusHtml: newsHeadStatusHtml(status),
+		searchHtml: `<input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+          placeholder="${escapeHtml(newsSearchPlaceholder(view))}" aria-label="Search news" autocomplete="off" spellcheck="false">`,
+		tabsHtml: newsTabsHtml(view, status)
+	})}
+      ${breaking}
+      ${bodyHtml}
+    </div>`;
+	if (opts.enter) enterView();
+	if (qFocus) {
+		const q = document.getElementById("news-q");
+		if (q) {
+			q.value = qFocus.value;
+			q.focus();
+			try {
+				q.setSelectionRange(qFocus.start, qFocus.end);
+			} catch {}
+		}
+	}
+}
 function renderNews(view, data, status, opts = {}) {
 	newsState.view = view;
 	newsState.data = data;
 	newsState.status = status;
-	const scope = newsScope(state.currentTitle);
 	const articles = data.articles || [];
 	let hero = null;
 	if (articles.length) {
@@ -18392,24 +19428,22 @@ function renderNews(view, data, status, opts = {}) {
 	} : null;
 	dom.view.innerHTML = `
     <div class="news-front">
-      <div class="news-head">
-        <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · ${escapeHtml(scope.agency)}</div>
-          <h1 class="doc-title">Regulatory News</h1>
-        </div>
-        <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
-      </div>
+      ${newsMastheadHtml({
+		eyebrow: newsEyebrow(view),
+		subtitle: newsSubtitle(view),
+		statusId: "news-head-status",
+		statusHtml: newsHeadStatusHtml(status),
+		searchHtml: `<input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+          placeholder="${escapeHtml(newsSearchPlaceholder(view))}" aria-label="Search news" autocomplete="off" spellcheck="false">`,
+		tabsHtml: newsTabsHtml(view, status)
+	})}
       ${newsBreakingHtml(articles)}
-      <div class="news-bar">
-        ${newsTabsHtml(view, status)}
-        <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
-      </div>
       ${newsFilterChipsHtml(view)}
+      ${enforcementToolbarHtml(view, status)}
       ${newsFacetsHtml(view, status)}
       ${dolArchiveHtml(view, status)}
-      ${naicsBenchmarkHtml(view)}
       ${enforcementSummaryHtml(view)}
+      ${naicsBenchmarkHtml(view)}
       ${articles.length ? `
         ${hero ? newsCardHtml(hero, { hero: true }) : ""}
         <div class="news-grid" id="news-grid">${feed.map((a) => newsCardHtml(a)).join("")}</div>
@@ -18431,10 +19465,20 @@ async function loadMoreNews() {
 	const seq = state.routeSeq;
 	const { view, data } = newsState;
 	if (!view || !data) return;
+	const moreBtn = dom.view.querySelector("[data-news-act=\"more\"]");
+	if (moreBtn) {
+		moreBtn.disabled = true;
+		moreBtn.textContent = "Loading…";
+	}
 	let page;
 	try {
 		page = await getJSON(newsApiUrl(view, data.articles.length));
 	} catch {
+		if (moreBtn && moreBtn.isConnected) {
+			moreBtn.disabled = false;
+			moreBtn.textContent = "Load more";
+		}
+		showToast("Could not load more news");
 		return;
 	}
 	if (seq !== state.routeSeq || newsState.data !== data) return;
@@ -18445,18 +19489,132 @@ async function loadMoreNews() {
 		const shown = new Set([...dom.view.querySelectorAll("[data-guid]")].map((el) => el.dataset.guid));
 		grid.insertAdjacentHTML("beforeend", (page.articles || []).filter((a) => !shown.has(a.guid)).map((a) => newsCardHtml(a)).join(""));
 	}
-	const moreBtn = dom.view.querySelector("[data-news-act=\"more\"]");
-	if (moreBtn && data.articles.length >= data.total) moreBtn.closest(".news-more")?.remove();
+	const btn = dom.view.querySelector("[data-news-act=\"more\"]");
+	if (btn) {
+		if (data.articles.length >= data.total) btn.closest(".news-more")?.remove();
+		else {
+			btn.disabled = false;
+			btn.textContent = "Load more";
+		}
+	}
+}
+async function switchOverviewWindow(nextWin) {
+	if (!newsState.view || newsState.view.cat !== "overview") return;
+	const seq = state.routeSeq;
+	const ovSeq = ++newsState.overviewSeq;
+	const nextView = {
+		...newsState.view,
+		win: nextWin
+	};
+	newsState.view = nextView;
+	history.replaceState(null, "", newsHash(nextView));
+	syncOverviewToolbarDom(dom.view, nextWin, nextView.scope === "mine");
+	const paintBody = (ov) => {
+		const curView = newsState.view || nextView;
+		newsState.overview = ov;
+		const bodyEl = document.getElementById("ov-body");
+		if (bodyEl) {
+			bodyEl.innerHTML = renderNewsOverviewBodyHtml({
+				overview: ov,
+				win: curView.win,
+				onlyMine: curView.scope === "mine",
+				expandedGuids: newsState.expandedGuids,
+				dolConfigured: Boolean(newsState.status?.dol_configured)
+			});
+			animateCalm(bodyEl, {
+				fromY: 6,
+				fromScale: 1,
+				duration: 220
+			});
+		}
+	};
+	const mem = newsState.overviews[nextWin];
+	if (mem) paintBody(mem);
+	try {
+		const fresh = await fetchOverviewPayload(nextWin, state.routeAbort?.signal);
+		if (seq !== state.routeSeq || ovSeq !== newsState.overviewSeq || newsState.view?.win !== nextWin) return;
+		newsState.overviews[nextWin] = fresh;
+		lsSetJSON(`newsCache:v2:overview:${nextWin}`, {
+			t: Date.now(),
+			data: fresh
+		});
+		if (!mem || JSON.stringify(mem.totals) !== JSON.stringify(fresh.totals)) paintBody(fresh);
+	} catch {
+		if (!mem) showToast("Could not load overview window");
+	}
+}
+function switchOverviewScope(nextScope) {
+	if (!newsState.view || newsState.view.cat !== "overview" || !newsState.overview) return;
+	newsState.overviewSeq += 1;
+	const clean = nextScope === "mine" ? "mine" : "";
+	const nextView = {
+		...newsState.view,
+		scope: clean
+	};
+	newsState.view = nextView;
+	history.replaceState(null, "", newsHash(nextView));
+	syncOverviewToolbarDom(dom.view, nextView.win, clean === "mine");
+	const bodyEl = document.getElementById("ov-body");
+	if (bodyEl) {
+		bodyEl.innerHTML = renderNewsOverviewBodyHtml({
+			overview: newsState.overview,
+			win: nextView.win,
+			onlyMine: clean === "mine",
+			expandedGuids: newsState.expandedGuids,
+			dolConfigured: Boolean(newsState.status?.dol_configured)
+		});
+		animateCalm(bodyEl, {
+			fromY: 4,
+			fromScale: 1,
+			duration: 190
+		});
+	}
 }
 onView("click", (e) => {
 	const target = e.target;
 	if (!target) return;
+	const ovWin = target.closest("[data-ov-win]");
+	if (ovWin && newsState.view?.cat === "overview") {
+		switchOverviewWindow(normalizeOverviewWindow(ovWin.dataset.ovWin));
+		return;
+	}
+	const ovScope = target.closest("[data-ov-scope]");
+	if (ovScope && newsState.view?.cat === "overview") {
+		switchOverviewScope(ovScope.dataset.ovScope || "all");
+		return;
+	}
+	const ovToggle = target.closest("[data-ov-toggle]");
+	if (ovToggle) {
+		const guid = ovToggle.dataset.ovToggle || "";
+		const row = ovToggle.closest(".ov-dispatch-row");
+		const collapse = row?.querySelector(".ov-collapse");
+		if (row && collapse) {
+			const nowOpen = row.dataset.state !== "open";
+			row.dataset.state = nowOpen ? "open" : "closed";
+			collapse.inert = !nowOpen;
+			ovToggle.setAttribute("aria-expanded", String(nowOpen));
+			ovToggle.setAttribute("aria-label", nowOpen ? "Hide briefing details" : "Show briefing details");
+			if (guid) {
+				if (nowOpen) {
+					newsState.expandedGuids.add(guid);
+					newsState.expandedGuids.delete(`__closed:${guid}`);
+				} else {
+					newsState.expandedGuids.delete(guid);
+					newsState.expandedGuids.add(`__closed:${guid}`);
+				}
+			}
+		}
+		return;
+	}
 	const tab = target.closest("[data-news-cat]");
 	if (tab && newsState.view) {
-		setNewsView({
-			...newsState.view,
-			cat: tab.dataset.newsCat || "all"
-		});
+		const nextCat = tab.dataset.newsCat || "overview";
+		if (nextCat === "enforcement" && newsState.view.cat !== "enforcement") newsState.dolArchive = {
+			loading: false,
+			error: "",
+			data: null
+		};
+		setNewsView(newsTabTargetView(newsState.view, nextCat));
 		return;
 	}
 	const qGrav = target.closest("[data-news-quick-gravity]");
@@ -18529,11 +19687,62 @@ onView("click", (e) => {
 		...newsState.view,
 		cat: "all"
 	});
-	else if (kind === "clear-filter" && newsState.view && act.dataset.filterKey) setNewsView({
-		...newsState.view,
-		[act.dataset.filterKey]: ""
-	}, { replace: true });
-	else if (kind === "expand-chips") {
+	else if (kind === "toggle-facets") {
+		newsState.facetsOpen = !newsState.facetsOpen;
+		const drawer = document.getElementById("news-facets-drawer");
+		if (drawer) drawer.hidden = !newsState.facetsOpen;
+		act.setAttribute("aria-expanded", String(newsState.facetsOpen));
+		act.classList.toggle("is-active", newsState.facetsOpen || Boolean(newsState.view && activeEnforcementFacetCount(newsState.view)));
+		const svg = act.querySelector("svg:last-of-type");
+		if (svg) svg.outerHTML = icon(newsState.facetsOpen ? "chevronUp" : "chevronDown");
+	} else if (kind === "toggle-dol") {
+		newsState.dolOpen = !newsState.dolOpen;
+		const panel = document.getElementById("dol-archive-panel");
+		if (panel) panel.hidden = !newsState.dolOpen;
+		act.setAttribute("aria-expanded", String(newsState.dolOpen));
+		const dolActive = Boolean(newsState.view?.dol_q || newsState.dolArchive.data);
+		act.classList.toggle("is-active", newsState.dolOpen || dolActive);
+		const svg = act.querySelector("svg:last-of-type");
+		if (svg) svg.outerHTML = icon(newsState.dolOpen ? "chevronUp" : "chevronDown");
+		if (newsState.dolOpen) panel?.querySelector(".dol-q-input")?.focus();
+	} else if (kind === "clear-filter" && newsState.view && act.dataset.filterKey) {
+		const key = act.dataset.filterKey;
+		const patch = { [key]: "" };
+		if (key === "dol_q") {
+			patch.dol_mode = "";
+			newsState.dolArchive = {
+				loading: false,
+				error: "",
+				data: null
+			};
+		}
+		setNewsView({
+			...newsState.view,
+			...patch
+		}, { replace: true });
+	} else if (kind === "clear-all-filters" && newsState.view) {
+		newsState.dolArchive = {
+			loading: false,
+			error: "",
+			data: null
+		};
+		setNewsView({
+			...newsState.view,
+			cfr_title: "",
+			section: "",
+			part: "",
+			state: "",
+			min_penalty: "",
+			gravity: "",
+			naics: "",
+			gdc: "",
+			fatality: "",
+			jurisdiction: "",
+			emphasis: "",
+			dol_q: "",
+			dol_mode: ""
+		}, { replace: true });
+	} else if (kind === "expand-chips") {
 		const row = act.closest(".news-chips");
 		if (row) {
 			row.classList.add("is-expanded");
@@ -18548,8 +19757,11 @@ onView("input", (e) => {
 	clearTimeout(state.newsQTimer);
 	const q = target.value.trim();
 	state.newsQTimer = setTimeout(() => {
-		if (newsState.view && q !== newsState.view.q) setNewsView({
+		if (!newsState.view || q === newsState.view.q) return;
+		const nextCat = q && newsState.view.cat === "overview" ? "all" : newsState.view.cat;
+		setNewsView({
 			...newsState.view,
+			cat: nextCat,
 			q
 		}, { replace: true });
 	}, 250);
@@ -18594,7 +19806,12 @@ onView("submit", (e) => {
 	const fd = new FormData(form);
 	const q = String(fd.get("q") || "").trim();
 	const mode = String(fd.get("mode") || "employer").trim();
-	if (!q) return;
+	if (!q) {
+		form.querySelector(".dol-q-input")?.focus();
+		showToast("Enter an employer, NAICS code, section, or substance to search DOL");
+		return;
+	}
+	newsState.dolOpen = true;
 	const next = {
 		...newsState.view,
 		cat: "enforcement",
@@ -18756,18 +19973,15 @@ function frontHtml(view, body) {
 	} : null;
 	return `
     <div class="news-front agenda-front">
-      <div class="news-head">
-        <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · reginfo.gov</div>
-          <h1 class="doc-title">Regulatory News</h1>
-        </div>
-        <div class="news-head-status" id="agenda-head-status" aria-live="polite">${headActionsHtml(ag.status)}</div>
-      </div>
-      <div class="news-bar">
-        ${newsTabsHtml(nv, tabStatus)}
-        ${ag.status?.installed ? `<input type="search" class="news-q" id="agenda-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter planned rules or a RIN (1218-AD39)…" aria-label="Search the Unified Agenda" autocomplete="off" spellcheck="false">` : ""}
-      </div>
+      ${newsMastheadHtml({
+		eyebrow: "FRAMEWORK Newsroom · reginfo.gov",
+		subtitle: "Semiannual Unified Agenda of planned federal rulemakings, stages, RINs, and timetables.",
+		statusId: "agenda-head-status",
+		statusHtml: headActionsHtml(ag.status),
+		searchHtml: ag.status?.installed ? `<input type="search" class="news-q" id="agenda-q" value="${escapeHtml(view.q)}"
+          placeholder="Filter rules or RIN (1218-AD39)…" aria-label="Search the Unified Agenda" autocomplete="off" spellcheck="false">` : "",
+		tabsHtml: newsTabsHtml(nv, tabStatus)
+	})}
       ${body}
     </div>`;
 }
@@ -18787,10 +20001,10 @@ function filtersHtml(view, f, st) {
 	const agencies = f?.agencies || [];
 	const stages = f?.stages || [];
 	return `<div class="news-facets agenda-facets">
-      <select data-agenda-filter="edition" aria-label="Edition">
+      <select name="edition" data-agenda-filter="edition" aria-label="Edition">
         ${st.editions.map((e, i) => `<option value="${i === 0 ? "" : escapeHtml(e.edition)}"${sel(view.edition || st.editions[0].edition, e.edition)}>${escapeHtml(editionLabel(e.edition))} edition (${fmt(e.entries)})</option>`).join("")}
       </select>
-      <select data-agenda-filter="agency" aria-label="Agency">
+      <select name="agency" data-agenda-filter="agency" aria-label="Agency">
         <option value="">All agencies</option>
         ${agencies.map((a) => `<option value="${escapeHtml(a.code)}"${sel(a.code, view.agency)}>${escapeHtml(a.acronym || a.name || a.code)} (${fmt(a.entries)})</option>`).join("")}
       </select>
@@ -18887,10 +20101,21 @@ async function loadMore() {
 	const seq = state.routeSeq;
 	const { view, list } = ag;
 	if (!view || !list) return;
+	const moreBtn = dom.view.querySelector("[data-agenda-act=\"more\"]");
+	const prevText = moreBtn?.textContent || "Load more";
+	if (moreBtn) {
+		moreBtn.disabled = true;
+		moreBtn.textContent = "Loading…";
+	}
 	let page;
 	try {
 		page = await getJSON(listUrl(view, list.results.length));
 	} catch {
+		if (moreBtn && moreBtn.isConnected) {
+			moreBtn.disabled = false;
+			moreBtn.textContent = prevText;
+		}
+		showToast("Could not load more planned rules");
 		return;
 	}
 	if (seq !== state.routeSeq || ag.list !== list) return;
@@ -18900,8 +20125,10 @@ async function loadMore() {
 	if (box) box.insertAdjacentHTML("beforeend", page.results.map(rowHtml).join(""));
 	const more = dom.view.querySelector("[data-agenda-act=\"more\"]");
 	if (more) {
-		if (list.total > list.results.length) more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
-		else more.closest(".news-more")?.remove();
+		if (list.total > list.results.length) {
+			more.disabled = false;
+			more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
+		} else more.closest(".news-more")?.remove();
 	}
 }
 function cfrChip(s) {
@@ -19095,6 +20322,17 @@ onView("input", (e) => {
 		});
 	}, 250);
 });
+onView("keydown", (e) => {
+	const ke = e;
+	const el = ke.target;
+	if (!el || el.id !== "agenda-q" || ke.key !== "Escape" || !el.value) return;
+	clearTimeout(qTimer);
+	el.value = "";
+	if (ag.view && ag.view.q) setAgendaView({
+		...ag.view,
+		q: ""
+	});
+});
 on$1("jobs:finished", () => {
 	if (dom.view.querySelector(".agenda-front")) loadAgendaTab(new URLSearchParams(location.hash.split("?")[1] || "cat=agenda"));
 });
@@ -19203,7 +20441,9 @@ function openNewsActivityFor(btn, ctx) {
 		return;
 	}
 	activeNewsAnchor = btn;
-	newsPop.setAttribute("aria-label", `Federal Register and OSHA activity for ${ctx.kind === "part" ? "Part " : "§ "}${ctx.id}`);
+	const titleNum = ctx.title || state.currentTitle || 29;
+	const itemLabel = `${ctx.kind === "part" ? "Part " : "§ "}${ctx.id}`;
+	newsPop.setAttribute("aria-label", titleNum === 29 ? `Federal Register and OSHA activity for ${itemLabel}` : `Federal Register activity for ${titleNum} CFR ${itemLabel}`);
 	newsCtrl.open(btn, newsTimelineHtml(ctx), {
 		focusSelector: "#news-pop-filter, a, button",
 		returnFocus: btn

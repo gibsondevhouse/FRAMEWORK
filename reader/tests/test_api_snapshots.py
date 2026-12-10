@@ -135,6 +135,7 @@ class GetRouteSnapshots(SnapshotBase):
         self.snap_get("get_news_enforcement", "/api/news?category=enforcement")
         self.snap_get("get_news_q_section", "/api/news?q=1910.1030")
         self.snap_get("get_news_status", "/api/news/status")
+        self.snap_get("get_news_overview", "/api/news/overview?days=30&as_of=2026-11-16")
         self.snap_get("get_news_facets", "/api/news/facets")
         self.snap_get("get_news_section", "/api/news/section/1910.1030")
         self.snap_get("get_news_part", "/api/news/part/1910")

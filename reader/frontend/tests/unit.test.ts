@@ -33,12 +33,21 @@ import {
 import { isFrameworkRoute } from '../src/nav';
 import { formatCfrCitation, parseCfrHref } from '../src/views/doc_utils';
 import {
+  activeEnforcementFacetCount,
   articleNewsTitle,
+  buildWorkspacePinIndex,
   isDefaultNewsView,
+  matchArticleRelevance,
   newsApiUrl,
   newsChanged,
+  newsEyebrow,
+  newsFilterChipsHtml,
   newsHash,
+  newsScope,
+  newsTabTargetView,
   newsViewFromParams,
+  normalizeOverviewWindow,
+  windowDaysFor,
 } from '../src/views/news';
 import { state } from '../src/state';
 import { openItemFromHash } from '../src/core/chat_context';
@@ -216,6 +225,8 @@ test('news helpers parse queries, build URLs/hashes, detect changes, and format 
   const view = newsViewFromParams(new URLSearchParams('cat=enforcement&state=ca&min_penalty=50000&gravity=W&q=silica'));
   assert.deepEqual(view, {
     cat: 'enforcement',
+    win: '24h',
+    scope: '',
     q: 'silica',
     cfr_title: '',
     section: '',
@@ -232,8 +243,37 @@ test('news helpers parse queries, build URLs/hashes, detect changes, and format 
     dol_mode: '',
   });
   assert.equal(isDefaultNewsView(view), false);
+  assert.equal(activeEnforcementFacetCount(view), 3);
+  assert.match(newsFilterChipsHtml(view), /data-news-act="clear-all-filters"/);
   assert.equal(newsHash(view), '#/news?cat=enforcement&q=silica&state=CA&min_penalty=50000&gravity=W');
   assert.equal(newsApiUrl(view, 25), '/api/news?category=enforcement&q=silica&state=CA&min_penalty=50000&gravity=W&offset=25');
+
+  // Bare #/news defaults to Overview; query-bearing deep links route directly to matching feeds.
+  const defOv = newsViewFromParams(new URLSearchParams(''));
+  assert.equal(defOv.cat, 'overview');
+  assert.equal(defOv.win, '24h');
+  assert.equal(newsHash(defOv), '#/news');
+  assert.equal(newsHash({ ...defOv, win: '7d', scope: 'mine' }), '#/news?win=7d&scope=mine');
+  assert.equal(newsViewFromParams(new URLSearchParams('q=helmet')).cat, 'all');
+  assert.equal(newsViewFromParams(new URLSearchParams('section=1910.134')).cat, 'all');
+  assert.equal(newsViewFromParams(new URLSearchParams('state=TX')).cat, 'enforcement');
+  // Switching back to Overview or to a non-enforcement tab drops incompatible facet params.
+  const backToOv = newsTabTargetView(view, 'overview');
+  assert.equal(newsHash(backToOv), '#/news');
+  assert.equal(newsViewFromParams(new URLSearchParams(newsHash(backToOv).split('?')[1] || '')).cat, 'overview');
+  const toRules = newsTabTargetView(view, 'rules');
+  assert.equal(toRules.gravity, '');
+  assert.equal(toRules.state, '');
+  assert.equal(toRules.q, 'silica');
+  assert.equal(windowDaysFor(normalizeOverviewWindow('30d')), 30);
+
+  const pinIdx = buildWorkspacePinIndex([{
+    id: 'p1', name: 'Silica Audit', tags: [], created_at: '', updated_at: '',
+    sections: [{ title: 29, id: '1910.1053', label: '§ 1910.1053', part: '1910' }],
+  }]);
+  const rel = matchArticleRelevance({ category: 'rules', cfr_parts: [{ title: 29, part: '1910' }], sections: ['1910.1053'] }, pinIdx);
+  assert.equal(rel.touchesInstalled, true);
+  assert.deepEqual(rel.workspaceNames, ['Silica Audit']);
 
   const d1 = { articles: [{ guid: 'a', category: 'rules', title: 'R', link: 'https://x', published_at: '2026-09-10' }], total: 1 };
   const d2 = { articles: [{ guid: 'b', category: 'rules', title: 'R', link: 'https://x', published_at: '2026-09-10' }], total: 1 };
@@ -251,6 +291,13 @@ test('news helpers parse queries, build URLs/hashes, detect changes, and format 
   assert.equal(newsPartHref(40, '261'), '#/library/40');
   assert.match(extLink('javascript:evil()', '<b>X</b>'), /^<b>X<\/b>$/);
   assert.match(linkifyNewsText('Violation of § 1910.134(a)(1)'), /href="#\/title\/29\/section\/1910\.134"/);
+  assert.match(linkifyNewsText('Amends § 261.3(a)', 40), /href="#\/library\/40"/);
+  assert.match(linkifyNewsText('Cross-cites 29 CFR 1910.1200(g)', 40), /href="#\/title\/29\/section\/1910\.1200"/);
+  assert.equal(newsScope(40).agency, 'EPA');
+  assert.equal(newsEyebrow(newsViewFromParams(new URLSearchParams(''))), 'FRAMEWORK Newsroom · Situational Briefing');
+  assert.equal(newsEyebrow(newsViewFromParams(new URLSearchParams('cat=all'))), 'FRAMEWORK Newsroom · Federal Register & Agencies');
+  assert.equal(newsEyebrow(newsViewFromParams(new URLSearchParams('cat=enforcement'))), 'FRAMEWORK Newsroom · DOL & OSHA');
+  assert.equal(newsEyebrow(newsViewFromParams(new URLSearchParams('cfr_title=40'))), 'FRAMEWORK Newsroom · 40 CFR · EPA');
   assert.equal(articleNewsTitle({ category: 'rules', title: 'T', link: 'L', published_at: '2026-09-01', cfr_parts: [{ title: 40, part: 261 }] }), 40);
   NEWS_CITE_RE.lastIndex = 0;
   assert.ok(NEWS_CITE_RE.test('29 CFR 1910.1200'));
