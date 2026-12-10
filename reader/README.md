@@ -61,10 +61,10 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 - **Search & facets inside News.** The filter box finds items by keyword, company, `§ 1910.1030` or `91 FR 55744`; the Enforcement tab can be narrowed by state, penalty and gravity.
 - **Polite syncing.** A background worker fetches each source only after its publication window (FR by 06:15 ET, Public Inspection three times a day, DOL daily), identifies itself honestly, and never scrapes osha.gov. The page paints instantly from a local cache and quietly revalidates.
 
-### Optional Claude assistant
-- **Grounded in your local text.** When enabled, Claude uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
-- **Select to ask.** Highlight any text in a regulation to pop up a one-click **"Ask about this"** prompt.
-- **Completely optional.** Everything else in FRAMEWORK works offline without an API key.
+### Optional Local AI assistant
+- **Grounded in your local text across all six frameworks.** When a local inference server is running (Ollama on `127.0.0.1:11434`, LM Studio, `llama.cpp`, or MLX), **Ask AI** searches and reads your installed Constitution, U.S. Code, Public Laws, CFR, Federal Register, and Unified Agenda databases before answering—even without a CFR title installed—and knows which provision you currently have open.
+- **Select to ask.** Highlight any text in a regulation or statute to pop up a one-click **"Ask about this"** prompt.
+- **Private and optional.** This release runs Ask AI only against a model on your own computer or private LAN. No question, excerpt, or answer leaves this machine, and cloud endpoints are blocked. A future release will add OpenRouter so you can choose a cloud model; it will be opt-in, with a clear notice before the first request, and local models stay the default. Everything else in FRAMEWORK works with no AI runtime running.
 
 ---
 
@@ -75,7 +75,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 | `/` or `Ctrl/Cmd+K` | Focus the search bar (type `>` for commands) |
 | `Ctrl/Cmd+B` | Show or hide the sliding drawer |
 | `Ctrl/Cmd+D` | Pin the current section to a workspace |
-| `Ctrl/Cmd+J` or `Ctrl/Cmd+Shift+K` | Open or close the Claude assistant |
+| `Ctrl/Cmd+J` or `Ctrl/Cmd+Shift+K` | Open or close the Local AI assistant |
 | `G` then `H` / `T` / `C` / `P` / `N` / `L` / `S` | Jump to Home, Title start, Contents, Workspaces, News, Library, or Settings (`G O` also goes Home) |
 | `Alt+1` through `Alt+7` | Same quick jump to each rail item |
 | `Alt/⌥ + click` a section link | Open it side-by-side instead of navigating |
@@ -87,7 +87,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ### 1. What you'll need
 - **Python 3.10 or newer** (the code uses `X | None` type annotations). No Node.js is needed to run the app: the frontend ships pre-built in `reader/static/dist/` with self-hosted fonts.
-- **Optional:** An Anthropic API key from [console.anthropic.com](https://console.anthropic.com) if you want to use the Claude assistant.
+- **Optional:** A local model runtime such as [Ollama](https://ollama.com) (`ollama serve`), LM Studio, `llama.cpp`, or MLX if you want to use the **Ask AI** assistant (no cloud API keys required).
 
 ### 2. Install dependencies
 
@@ -109,22 +109,21 @@ python -m venv .venv
 
 `reader/requirements.txt` is a locked list: every package at one exact version, with checksums that `pip` verifies as it installs. The ranges it is compiled from are in `reader/requirements.in`.
 
-### 3. Configure the assistant (optional)
+### 3. Configure Local AI & news settings (optional)
 
 ```bash
 cp reader/.env.example reader/.env
 ```
 
-Open `reader/.env` and add your key:
+FRAMEWORK auto-detects Ollama at `http://127.0.0.1:11434` by default. To point at another loopback or private-LAN runtime (such as LM Studio `:1234/v1` or `llama.cpp` `:8080/v1`), edit `reader/.env` or use **Settings → Edit API keys**:
 
 ```env
-ANTHROPIC_API_KEY=sk-ant-...
-# Optional preferred model. If unset or unavailable to your key, FRAMEWORK picks
-# the first sonnet/opus/haiku model your key can access.
-ANTHROPIC_MODEL=
+LOCAL_AI_URL=http://127.0.0.1:11434
+LOCAL_AI_PROVIDER=auto
+# Optional preferred model id (e.g. gemma4:e4b-it-qat) and optional bearer token:
+# LOCAL_AI_MODEL=
+# LOCAL_AI_API_KEY=
 ```
-
-*(Note: Anthropic API usage is billed through the Anthropic Console and is separate from a Claude consumer subscription.)*
 
 The same `.env` also configures OSHA News — all optional: `DOL_API_KEY` (free, from [dataportal.dol.gov/registration](https://dataportal.dol.gov/registration)) switches on the Enforcement tab; `NEWS_AGENCIES` (comma-separated Federal Register agency slugs, OSHA by default) chooses which agencies News follows; `NEWS_SYNC=0` turns the background news sync off; `NEWS_RETENTION_DAYS` (default 365) sets how much history is kept. The server only answers under this computer's own name (`localhost`, `127.0.0.1`); to reach it under another name, list that name in `SERVER_ALLOWED_HOSTS` (comma-separated). Anything that is not this computer then has to present the access token: run `python -m app.security` in `reader/` to show it, and when the browser on the other machine asks for a user name and password, type anything as the name and the token as the password (scripts send `Authorization: Bearer <token>`). Over plain `http://` the token and everything else cross the network unencrypted, so use TLS on a network you do not trust. If a reverse proxy on the same computer sits in front, it must add `X-Forwarded-For` to every request (or set `SERVER_REQUIRE_TOKEN=1`); `reader/.env.example` explains why.
 

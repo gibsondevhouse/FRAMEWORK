@@ -2,17 +2,25 @@
   "env_exists": false,
   "env_file": "reader/.env",
   "keys": {
-    "ANTHROPIC_API_KEY": {
-      "configured": false,
-      "masked": null
-    },
-    "ANTHROPIC_MODEL": {
-      "default": "claude-sonnet-5-5",
-      "value": ""
-    },
     "DOL_API_KEY": {
       "configured": false,
       "masked": null
+    },
+    "LOCAL_AI_API_KEY": {
+      "configured": false,
+      "masked": null
+    },
+    "LOCAL_AI_MODEL": {
+      "default": "",
+      "value": ""
+    },
+    "LOCAL_AI_PROVIDER": {
+      "default": "auto",
+      "value": "auto"
+    },
+    "LOCAL_AI_URL": {
+      "default": "http://127.0.0.1:11434",
+      "value": "http://127.0.0.1:11434"
     },
     "NEWS_AGENCIES": {
       "default": "occupational-safety-and-health-administration",

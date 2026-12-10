@@ -42,7 +42,7 @@ except ImportError:
 
 import uvicorn
 
-from app import config, news_store, news_worker
+from app import chat, config, local_ai, news_store, news_worker
 from app.routers import news as news_api
 from app.main import app
 from fake_titles import FakeTitles
@@ -100,7 +100,9 @@ class _Env:
             news_store.record_ok(con, "federal_register_pi", 1, now=ok_at)
             con.commit()
 
+        chat.clear_models_cache()
         self.patches = [
+            mock.patch.object(local_ai, "PROBING_ENABLED", False),
             mock.patch.object(news_worker, "start", lambda: None),
             mock.patch.object(news_worker, "request_sync", lambda force=False: []),
             mock.patch.object(news_api, "datetime", _FrozenDatetime),
@@ -140,6 +142,7 @@ class _Env:
             self.thread.join(timeout=10)
         for p in getattr(self, "patches", []):
             p.stop()
+        chat.clear_models_cache()
         if getattr(self, "fake", None):
             self.fake.remove()
         for k, v in getattr(self, "saved_env", {}).items():
@@ -535,9 +538,9 @@ class BehaviorTests(BrowserCase):
         self.assert_no_external_requests()
 
     def test_home_and_search_without_a_cfr_title(self):
-        """FT-02: no CFR title, but the U.S. Code and the Federal Register are installed. Home
-        and search stay open and search every other framework; chat (title-scoped on the
-        server) stays off, and only the CFR reader routes show the profile picker."""
+        """FT-02: no CFR title, but the U.S. Code and the Federal Register are installed. Home,
+        search, and Local AI chat stay open across other frameworks, and only the CFR reader
+        routes show the profile picker."""
         import json as _json
         page = self.context.new_page()
         page.clock.set_fixed_time(FROZEN)
@@ -570,7 +573,13 @@ class BehaviorTests(BrowserCase):
         page.wait_for_selector(".hm-titles", timeout=15000)
         self.assertEqual(page.locator(".welcome").count(), 0)
         self.assertFalse(page.locator("#search").is_disabled())
-        self.assertTrue(page.locator("#chat-toggle").is_disabled())
+        self.assertFalse(page.locator("#chat-toggle").is_disabled())
+        self.assertEqual(page.inner_text("#chat-toggle .btn-label"), "Ask AI")
+        page.click("#chat-toggle")
+        page.wait_for_selector("#chat:not([hidden]) .setup-card", timeout=15000)
+        self.assertIn("Connect Local AI", page.inner_text("#chat-messages"))
+        page.click("#chat-close")
+        page.wait_for_selector("#chat[hidden]", timeout=15000, state="attached")
 
         # The topbar typeahead lists the other frameworks instead of asking for Title 29.
         page.fill("#search", "flag")
@@ -883,7 +892,7 @@ class BehaviorTests(BrowserCase):
         page.wait_for_selector('#view [data-set], #view [data-open-env]', timeout=5000)
         self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
         set_text = page.inner_text('#view').lower()
-        for section in ("appearance", "claude", "news", "storage", "keyboard"):
+        for section in ("appearance", "local ai", "news", "storage", "keyboard"):
             self.assertIn(section, set_text)
 
         # 2. #/help renders outcome-framed cards, RSS links, and collapsible .env footnote.
@@ -893,10 +902,41 @@ class BehaviorTests(BrowserCase):
         self.assertIn("Connections & API Keys", help_text)
         self.assertIn("What is a .env file?", help_text)
         self.assertEqual(page.locator(".help-card.is-left, .help-card.is-right").count(), 0)
-        page.click('[data-open-env="dol_api_key"]')
-        page.wait_for_selector('#env-modal:not([hidden])', timeout=5000)
+        page.click('[data-open-env="local_ai_url"]')
+        page.wait_for_selector('#env-modal:not([hidden]) #env-local-ai-url', timeout=5000)
         page.keyboard.press("Escape")
         page.wait_for_selector('#env-modal[hidden]', timeout=5000, state="attached")
+        self.assert_no_external_requests()
+
+    def test_ai_only_setup_modal_and_mobile_touch_targets(self):
+        # 1. From a section, opening Ask AI setup shows only the AI-only view (no DOL, NEWS_SYNC, or .env preview).
+        page = self.open_page("/section/1910.135", "#chat-toggle")
+        page.click('#chat-toggle')
+        page.wait_for_selector('#chat:not([hidden]) [data-open-env="local_ai_url"]', timeout=5000)
+        page.click('#chat [data-open-env="local_ai_url"]')
+        page.wait_for_selector('#env-modal:not([hidden]) form[data-env-scope="ai"]', timeout=5000)
+        modal_text = page.inner_text('#env-modal')
+        self.assertIn("Local AI", modal_text)
+        self.assertNotIn("DOL_API_KEY", modal_text)
+        self.assertNotIn("NEWS_SYNC", modal_text)
+        self.assertEqual(page.locator('#env-modal #env-preview').count(), 0)
+        # Clicking "All settings" reveals the full .env editor without closing the modal.
+        page.click('#env-modal [data-env-all-settings]')
+        page.wait_for_selector('#env-modal #env-preview', timeout=5000)
+        page.keyboard.press("Escape")
+        page.wait_for_selector('#env-modal[hidden]', timeout=5000, state="attached")
+
+        # 2. At 390x844 mobile, chat touch targets are >= 42x42 and #chat-text computes to 16px.
+        page.set_viewport_size(MOBILE)
+        page.wait_for_function("() => window.innerWidth <= 900 && getComputedStyle(document.getElementById('chat-text')).fontSize === '16px'", timeout=5000)
+        metrics = page.evaluate("""() => {
+            const send = document.getElementById('chat-send').getBoundingClientRect();
+            const text = getComputedStyle(document.getElementById('chat-text')).fontSize;
+            return { w: send.width, h: send.height, fontSize: text };
+        }""")
+        self.assertGreaterEqual(metrics["w"], 42)
+        self.assertGreaterEqual(metrics["h"], 42)
+        self.assertEqual(metrics["fontSize"], "16px")
         self.assert_no_external_requests()
 
     def test_newsroom_filters_setup_notice_and_activity_popover(self):

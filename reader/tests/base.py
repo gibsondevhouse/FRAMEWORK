@@ -31,9 +31,11 @@ from unittest import mock
 import httpx
 
 TRACKED_KEYS = (
+    "LOCAL_AI_URL",
+    "LOCAL_AI_PROVIDER",
+    "LOCAL_AI_MODEL",
+    "LOCAL_AI_API_KEY",
     "DOL_API_KEY",
-    "ANTHROPIC_API_KEY",
-    "ANTHROPIC_MODEL",
     "NEWS_AGENCIES",
     "NEWS_SYNC",
     "NEWS_RETENTION_DAYS",
@@ -113,6 +115,13 @@ class HermeticTestCase(unittest.TestCase):
         gov_sleep.start()
         self.addCleanup(gov_sleep.stop)
         gov_http.reset_pacing()
+
+        from app import chat, local_ai
+        probe_patch = mock.patch.object(local_ai, "PROBING_ENABLED", False)
+        probe_patch.start()
+        self.addCleanup(probe_patch.stop)
+        chat.clear_models_cache()
+        self.addCleanup(chat.clear_models_cache)
 
         for lib in _http_libraries():
             sync_guard = mock.patch.object(

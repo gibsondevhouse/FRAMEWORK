@@ -1,5 +1,12 @@
 {
+  "base_url": "http://127.0.0.1:11434",
   "configured": false,
   "default": null,
-  "models": []
+  "error": null,
+  "hint": "Start Ollama ('ollama serve') or configure a local /v1 server in Settings.",
+  "kind": "local",
+  "models": [],
+  "privacy": "on-device",
+  "provider": "auto",
+  "reachable": false
 }

@@ -32,15 +32,15 @@ class SettingsEnvEndpointTests(HermeticTestCase):
         self.assertEqual(data["env_file"], "reader/.env")
         self.assertFalse(data["keys"]["DOL_API_KEY"]["configured"])
         self.assertIsNone(data["keys"]["DOL_API_KEY"]["masked"])
-        self.assertFalse(data["keys"]["ANTHROPIC_API_KEY"]["configured"])
+        self.assertFalse(data["keys"]["LOCAL_AI_API_KEY"]["configured"])
+        self.assertEqual(data["keys"]["LOCAL_AI_URL"]["value"], "http://127.0.0.1:11434")
 
     def test_create_env_masks_secrets_and_updates_environ_live(self):
         with mock.patch.object(news_worker, "is_syncing", return_value=False), \
              mock.patch.object(news_worker, "request_sync", return_value=["dol_osha"]) as req_sync:
             res = self.client.post("/api/settings/env", json={
                 "dol_api_key": "dol_live_secret_9876",
-                "anthropic_api_key": "sk-ant-api03-abcdef1234",
-                "anthropic_model": "claude-sonnet-5-5",
+                "local_ai_api_key": "local-secret-token-1234",
                 "news_retention_days": 180,
             })
         self.assertEqual(res.status_code, 200)
@@ -52,51 +52,69 @@ class SettingsEnvEndpointTests(HermeticTestCase):
         # File created and secrets applied immediately in memory.
         env_text = (self.tmp / ".env").read_text(encoding="utf-8")
         self.assertIn("DOL_API_KEY=dol_live_secret_9876", env_text)
-        self.assertIn("ANTHROPIC_API_KEY=sk-ant-api03-abcdef1234", env_text)
+        self.assertIn("LOCAL_AI_API_KEY=local-secret-token-1234", env_text)
         self.assertIn("NEWS_RETENTION_DAYS=180", env_text)
         self.assertEqual(config.dol_api_key(), "dol_live_secret_9876")
-        self.assertEqual(config.anthropic_key(), "sk-ant-api03-abcdef1234")
+        self.assertEqual(config.local_ai_api_key(), "local-secret-token-1234")
 
         # Raw secrets must never be returned by GET or POST.
         dumped = str(body)
         self.assertNotIn("dol_live_secret_9876", dumped)
-        self.assertNotIn("sk-ant-api03-abcdef1234", dumped)
+        self.assertNotIn("local-secret-token-1234", dumped)
         self.assertTrue(body["status"]["env_exists"])
         self.assertTrue(body["status"]["keys"]["DOL_API_KEY"]["configured"])
         self.assertTrue(body["status"]["keys"]["DOL_API_KEY"]["masked"].endswith("9876"))
-        self.assertEqual(body["status"]["keys"]["ANTHROPIC_API_KEY"]["masked"], "sk-ant-••••1234")
+        self.assertTrue(body["status"]["keys"]["LOCAL_AI_API_KEY"]["masked"].endswith("1234"))
 
         get_res = self.client.get("/api/settings/env").json()
         self.assertNotIn("dol_live_secret_9876", str(get_res))
-        self.assertNotIn("sk-ant-api03-abcdef1234", str(get_res))
+        self.assertNotIn("local-secret-token-1234", str(get_res))
 
     def test_partial_update_preserves_other_secret_and_clear_removes(self):
         with mock.patch.object(news_worker, "request_sync", return_value=[]):
             self.client.post("/api/settings/env", json={
                 "dol_api_key": "dol-key-1111",
-                "anthropic_api_key": "sk-ant-key-2222",
+                "local_ai_api_key": "local-key-2222",
             })
-            # Updating only DOL key (leaving anthropic blank) keeps anthropic intact.
+            # Updating only DOL key (leaving local_ai_api_key blank) keeps local token intact.
             self.client.post("/api/settings/env", json={
                 "dol_api_key": "dol-key-3333",
-                "anthropic_api_key": "",
+                "local_ai_api_key": "",
             })
         self.assertEqual(config.dol_api_key(), "dol-key-3333")
-        self.assertEqual(config.anthropic_key(), "sk-ant-key-2222")
+        self.assertEqual(config.local_ai_api_key(), "local-key-2222")
 
         # Explicit clear removes it from both .env and os.environ.
         res = self.client.post("/api/settings/env", json={"clear_dol_api_key": True})
         self.assertEqual(res.status_code, 200)
         self.assertIsNone(config.dol_api_key())
-        self.assertEqual(config.anthropic_key(), "sk-ant-key-2222")
+        self.assertEqual(config.local_ai_api_key(), "local-key-2222")
         self.assertFalse(res.json()["status"]["keys"]["DOL_API_KEY"]["configured"])
 
     def test_rejects_newline_injection(self):
         res = self.client.post("/api/settings/env", json={
-            "dol_api_key": "bad\nANTHROPIC_API_KEY=evil",
+            "dol_api_key": "bad\nLOCAL_AI_API_KEY=evil",
         })
         self.assertEqual(res.status_code, 400)
         self.assertFalse((self.tmp / ".env").exists())
+
+    def test_rejects_non_local_ai_url_and_persists_local_ai_settings(self):
+        for bad_url in ("https://api.openai.com/v1", "http://169.254.169.254/latest"):
+            res = self.client.post("/api/settings/env", json={"local_ai_url": bad_url})
+            self.assertEqual(res.status_code, 400)
+        res = self.client.post("/api/settings/env", json={
+            "local_ai_url": "http://localhost:1234/v1/",
+            "local_ai_provider": "openai",
+            "local_ai_model": "gemma4:e4b-it-qat",
+            "local_ai_api_key": "local-secret-token-9999",
+        })
+        self.assertEqual(res.status_code, 200)
+        body = res.json()["status"]
+        self.assertEqual(body["keys"]["LOCAL_AI_URL"]["value"], "http://localhost:1234/v1")
+        self.assertEqual(body["keys"]["LOCAL_AI_PROVIDER"]["value"], "openai")
+        self.assertEqual(body["keys"]["LOCAL_AI_MODEL"]["value"], "gemma4:e4b-it-qat")
+        self.assertTrue(body["keys"]["LOCAL_AI_API_KEY"]["configured"])
+        self.assertNotIn("local-secret-token-9999", str(body))
 
 
 class HelpAndModalContractTests(HermeticTestCase):

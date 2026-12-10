@@ -15,7 +15,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
-from .. import agenda, config, constitution, fr_store, library, news_store, plaw, profiles, store, usc_store
+from .. import agenda, chat, config, constitution, fr_store, library, news_store, plaw, profiles, store, usc_store
 from ..citations import graph
 from . import deps
 
@@ -69,7 +69,7 @@ def _missing_sections(m: dict) -> dict:
 def list_titles() -> list[dict]:
     """List all installed CFR titles and their metadata."""
     installed = config.installed_titles()
-    ai_on = config.anthropic_key() is not None
+    ai_on = chat.is_ai_ready_cached()
     results = []
     for t in installed:
         m, _unreadable = store.safe_meta(t)
@@ -91,7 +91,7 @@ def titles_snapshot(response: Response) -> dict:
     """Offline-safe living snapshot of installed titles for the Home screen."""
     response.headers["Cache-Control"] = "no-store"
     blurbs = library._BLURBS.get("titles", {})
-    ai_on = config.anthropic_key() is not None
+    ai_on = chat.is_ai_ready_cached()
     rows = []
     for t in config.installed_titles():
         m, unreadable = store.safe_meta(t)
@@ -190,7 +190,7 @@ def get_title_meta(title: int = Depends(deps.valid_installed_title)) -> dict:
         "edition": m.get("edition"),
         "built_at": m.get("built_at"),
         "section_count": _safe_int(m.get("section_count"), 0),
-        "ai_configured": config.anthropic_key() is not None,
+        "ai_configured": chat.is_ai_ready_cached(),
         **_missing_sections(m),
     }
 

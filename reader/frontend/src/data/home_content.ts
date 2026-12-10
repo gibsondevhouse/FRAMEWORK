@@ -14,7 +14,7 @@ export interface HomeTitleContent {
 
 export const HOME_CONTENT: Record<number, HomeTitleContent> = {
   29: {
-    tagline: 'Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.',
+    tagline: 'Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and local AI.',
     cards: [
       { part: '1910', kicker: 'OSHA Safety', title: 'Part 1910 — General Industry', desc: 'PPE, hazard communication, walking-working surfaces, fire protection, and machinery.' },
       { part: '1926', kicker: 'OSHA Safety', title: 'Part 1926 — Construction', desc: 'Scaffolds, fall protection, cranes, excavations, and electrical safety on sites.' },
@@ -25,7 +25,7 @@ export const HOME_CONTENT: Record<number, HomeTitleContent> = {
     ],
   },
   40: {
-    tagline: 'EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.',
+    tagline: 'EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and local AI.',
     cards: [
       { part: '50', kicker: 'Air', title: 'Part 50 — Air Quality Standards', desc: 'National ambient air quality standards (NAAQS) for ozone, particulates, lead, and more.' },
       { part: '70', kicker: 'Air Permits', title: 'Part 70 — Operating Permits', desc: 'State operating permit programs for major stationary sources (Title V).' },
@@ -36,7 +36,7 @@ export const HOME_CONTENT: Record<number, HomeTitleContent> = {
     ],
   },
   49: {
-    tagline: 'DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.',
+    tagline: 'DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and local AI.',
     cards: [
       { part: '172', kicker: 'Hazmat', title: 'Part 172 — Hazmat Table & Communication', desc: 'The hazardous materials table, shipping papers, marking, labeling, and placarding.' },
       { part: '173', kicker: 'Hazmat', title: 'Part 173 — Packaging Requirements', desc: 'General shipment and packaging requirements by hazard class.' },

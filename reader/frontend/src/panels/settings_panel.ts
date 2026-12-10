@@ -3,16 +3,16 @@ import { getJSON } from '../api/client';
 import { emit, on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import { updateChatContext } from '../components/chat';
-import { loadStorage } from '../components/env_modal';
+import { loadStorage, refreshModelsConfig, formatModelOptionLabel, LOCAL_AI_MODEL_LS_KEY } from '../components/env_modal';
 import { adjustFontSize, applyFontSize } from '../components/rail';
 import { clearTreeSelection } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
-import { enterView, escapeHtml, getMotionLevel, applyMotionLevel, icon, isMac, lsGet, plural, showToast } from '../dom';
+import { enterView, escapeHtml, getMotionLevel, applyMotionLevel, icon, isMac, lsGet, lsSet, plural, showToast } from '../dom';
 import { drawerShown, mqMobile, navState, registerDrawerPanel, setNavMode } from '../nav';
 import { drLabel, setPanel } from '../panels/shared';
 import { dom } from '../state_init';
 import { timeAgo } from '../usage';
-import { SEP, fmtBytes, segmentedHtml } from '../components/ui';
+import { SEP, fmtBytes, segmentedHtml, statPill } from '../components/ui';
 import { bindSwitchboardKeys, pageMastheadHtml, switchboardHtml } from '../components/page_shell';
 import { dataSourcesHtml, loadDataSources } from '../views/data_sources';
 import { integrityHtml, loadIntegrity } from '../views/integrity';
@@ -68,11 +68,34 @@ export const settingSeg = (name: string, value: string, opts: Array<[string, str
   items: opts.map(([v, label]) => ({ value: v, label, attrs: disabled ? 'disabled' : '' })),
 });
 
-export function settingsClaudeHtml(): string {
-  return state.chatConfig.configured && state.chatConfig.models.length
-    ? `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map(m =>
-        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>`
-    : '<p class="dr-note">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
+export function settingsLocalAiHtml(): string {
+  const cfg = state.chatConfig;
+  const provLabel = cfg.provider === 'openai' ? 'Local server' : 'Ollama';
+  if (cfg.configured && cfg.models.length) {
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        ${statPill('synced', `Connected (${provLabel})`)}
+        <code style="font:12px var(--mono);color:var(--fg-2)">${escapeHtml(cfg.base_url || 'http://127.0.0.1:11434')}</code>
+      </div>
+      <select class="set-select" data-set-model aria-label="Local AI model" style="width:100%;margin:0;height:32px">${cfg.models.map(m =>
+        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || lsGet(LOCAL_AI_MODEL_LS_KEY) || cfg.default) === m.id ? ' selected' : ''}>${escapeHtml(formatModelOptionLabel(m))}</option>`).join('')}</select>
+      <p class="dr-note">4B+ tool-capable models are the sweet spot; 1–3B models use Auto-search and shorter answers. Local models stay the default; opt-in OpenRouter cloud support is planned.</p>
+      <div class="setup-card-actions">
+        <button type="button" class="btn btn-sm" data-set-act="ai-refresh">${icon('refresh')} Refresh models</button>
+        <button type="button" class="btn btn-sm" data-open-env="local_ai_url">${icon('key')} Change endpoint</button>
+      </div>`;
+  }
+  const pill = statPill(cfg.reachable ? 'stale' : 'uninstalled', cfg.reachable ? 'No models' : 'Offline');
+  return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      ${pill}
+      ${cfg.base_url ? `<code style="font:12px var(--mono);color:var(--fg-3)">${escapeHtml(cfg.base_url)}</code>` : ''}
+    </div>
+    <p class="dr-note">${escapeHtml(cfg.error || 'No local AI server detected.')}${cfg.hint ? ' ' + escapeHtml(cfg.hint) : ''}</p>
+    <div class="setup-card-actions">
+      <button type="button" class="btn btn-sm btn-accent" data-set-act="ai-refresh">${icon('refresh')} Check connection</button>
+      <button type="button" class="btn btn-sm" data-open-env="local_ai_url">${icon('key')} Set up local AI</button>
+    </div>`;
 }
 
 export function settingsStorageHtml(): string {
@@ -95,7 +118,7 @@ export function settingsKeysHtml(): string {
   const mod = isMac ? '⌘' : 'Ctrl ';
   const keys: Array<[string, string]> = [
     [`${mod} K`, 'Search or jump to a section'], ['/', 'Search'], ['>', 'Commands, in search'],
-    [`${mod} B`, 'Toggle sidebar or framework drawer'], [`${mod} J`, 'Ask Claude'], [`${mod} D`, 'Pin section to a workspace'],
+    [`${mod} B`, 'Toggle sidebar or framework drawer'], [`${mod} J`, 'Ask AI'], [`${mod} D`, 'Pin section to a workspace'],
     ['G H', 'Home'], ['G P', 'Workspaces'], ['G N', 'Newsroom'], ['G L', 'Library'], ['G S', 'Settings'],
     ['G T', 'Framework start'], ['G C', 'Framework contents'],
     [isMac ? '⌥ 1–7' : 'Alt 1–7', 'Main pages & framework shortcuts'], ['Esc', 'Close the floating drawer'],
@@ -106,11 +129,8 @@ export function settingsKeysHtml(): string {
 export function renderSettingsPanel() {
   const size = parseInt(lsGet('fontSize') || '', 10) || 16;
   const envKeys = state.navEnvStatus && state.navEnvStatus.keys;
-  const configuredKeysCount = envKeys
-    ? (envKeys.DOL_API_KEY?.configured ? 1 : 0) + (envKeys.ANTHROPIC_API_KEY?.configured ? 1 : 0)
-    : null;
-  const settingsMeta = configuredKeysCount == null ? 'Claude · News · Storage · Keyboard'
-    : `${configuredKeysCount} of 2 optional keys set`;
+  const dolConfigured = Boolean(envKeys?.DOL_API_KEY?.configured);
+  const settingsMeta = `${state.chatConfig.configured ? 'Local AI on' : 'Local AI off'} · ${dolConfigured ? 'DOL key set' : 'News · Storage'}`;
   setPanel('settings', `
     <section class="dr-sec">${drLabel('Quick settings')}
       <div class="set-row"><span class="set-name">Reading text</span>
@@ -143,7 +163,7 @@ function settingsTabsHtml(): string {
     id: 'set-tabs', idPrefix: 'set-tab', dataAttr: 'set-tab', panelId: 'set-tab-body', label: 'Settings sections',
     active: settingsTab,
     tabs: [
-      { id: 'general', label: 'General', abbr: 'GEN', sub: 'Appearance, Claude, news, storage, keys', href: '#/settings' },
+      { id: 'general', label: 'General', abbr: 'GEN', sub: 'Appearance, Local AI, news, storage, keys', href: '#/settings' },
       { id: 'sources', label: 'Data sources', abbr: 'DATA', sub: 'What to download and keep up to date', href: '#/settings/sources' },
       { id: 'integrity', label: 'Data integrity', abbr: 'CHECK', sub: 'Where each store came from, and whether it is intact', href: '#/settings/integrity' },
     ],
@@ -225,7 +245,7 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
       ${pageMastheadHtml({
         folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
         title: 'Settings',
-        subHtml: 'Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href="#/settings/sources">Data sources</a>.',
+        subHtml: 'Appearance, Local AI, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href="#/settings/sources">Data sources</a>.',
         actionsHtml: `<button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>`,
         tabsHtml: settingsTabsHtml(),
       })}
@@ -243,8 +263,8 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
           <p class="dr-note">Full uses slow, soothing glides and tactile settling. Less keeps quiet fades without movement. No turns motion off.</p>
         </section>
         <section class="set-card">
-          <h2 class="set-card-label">Claude</h2>
-          ${settingsClaudeHtml()}
+          <h2 class="set-card-label">Local AI</h2>
+          ${settingsLocalAiHtml()}
         </section>
         <section class="set-card">
           <h2 class="set-card-label">News</h2>
@@ -288,6 +308,18 @@ export async function runSettingsAction(btn: HTMLButtonElement): Promise<void> {
   if (act === 'font-dec') adjustFontSize(-1);
   else if (act === 'font-inc') adjustFontSize(1);
   else if (act === 'news-refresh') emit('news:refresh');
+  else if (act === 'ai-refresh') {
+    const prevHtml = btn.innerHTML;
+    btn.disabled = true;
+    btn.textContent = 'Checking…';
+    await refreshModelsConfig(true);
+    btn.disabled = false;
+    btn.innerHTML = prevHtml;
+    showToast(state.chatConfig.configured
+      ? `Connected (${plural(state.chatConfig.models.length, 'local model')})`
+      : (state.chatConfig.error || 'No local AI server detected'));
+    refreshSettingsViews();
+  }
   else if (act === 'prune') {
     btn.disabled = true;
     try {
@@ -348,6 +380,9 @@ bindSwitchboardKeys('#set-tabs', 'set-tab', () => ['general', 'sources', 'integr
 });
 on('nav:mode-changed', () => refreshSettingsViews());
 on('env:saved', () => refreshSettingsViews());
+on('models:updated', () => {
+  if (navState.panel === 'settings' || onSettingsPage()) refreshSettingsViews();
+});
 on('jobs:finished', () => {
   if (drawerShown() || onSettingsPage()) refreshSettingsViews();
 });

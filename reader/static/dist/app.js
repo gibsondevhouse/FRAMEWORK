@@ -40,6 +40,8 @@ var state = {
 		default: null
 	},
 	chatHistory: [],
+	chatClearArmed: false,
+	chatShowThinking: false,
 	isGenerating: false,
 	routeSeq: 0,
 	jobs: {
@@ -113,6 +115,8 @@ state.chatConfig = {
 	default: null
 };
 state.chatHistory = [];
+state.chatClearArmed = false;
+state.chatShowThinking = false;
 state.isGenerating = false;
 state.routeSeq = 0;
 state.routeAbort = null;
@@ -159,9 +163,11 @@ var dom = {
 	viewHead: byId("view-head"),
 	citePop: byId("cite-pop"),
 	chat: byId("chat"),
+	chatStatus: byId("chat-status"),
 	modelSelect: byId("model-select"),
 	chatNew: byId("chat-new"),
 	chatClose: byId("chat-close"),
+	chatJump: byId("chat-jump"),
 	chatContext: byId("chat-context"),
 	contextToggle: byId("context-toggle"),
 	contextLabel: byId("context-label"),
@@ -169,6 +175,8 @@ var dom = {
 	chatForm: byId("chat-form"),
 	chatText: byId("chat-text"),
 	chatSend: byId("chat-send"),
+	chatInputHint: byId("chat-input-hint"),
+	chatThinking: byId("chat-thinking"),
 	askFloat: byId("ask-float"),
 	toast: byId("toast")
 };
@@ -228,7 +236,7 @@ function onView(type, handler) {
 // src/data/home_content.ts
 var HOME_CONTENT = {
 	29: {
-		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.",
+		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and local AI.",
 		cards: [
 			{
 				part: "1910",
@@ -269,7 +277,7 @@ var HOME_CONTENT = {
 		]
 	},
 	40: {
-		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.",
+		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and local AI.",
 		cards: [
 			{
 				part: "50",
@@ -310,7 +318,7 @@ var HOME_CONTENT = {
 		]
 	},
 	49: {
-		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.",
+		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and local AI.",
 		cards: [
 			{
 				part: "172",
@@ -5537,8 +5545,30 @@ function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
 function fetchLibraryJobs(opts) {
 	return getJSON("/api/library/jobs", opts);
 }
-function fetchTitleModels(titleNum, opts) {
-	return tryGetJSON(`/api/${titleNum}/models`, opts);
+async function fetchAiModels(refresh = false, opts) {
+	try {
+		const res = await fetch(`/api/ai/models${refresh ? "?refresh=true" : ""}`, opts);
+		if (res.ok) return await res.json();
+		if (res.status === 404 || res.status === 422) return {
+			configured: false,
+			reachable: false,
+			models: [],
+			default: null,
+			error: `FRAMEWORK backend needs a restart to load the new Local AI routes (HTTP ${res.status} on /api/ai/models).`,
+			hint: "Stop your running FRAMEWORK server (Ctrl+C in its terminal) and start it again — or run uvicorn with --reload — then click Refresh Connection."
+		};
+		return null;
+	} catch {
+		return null;
+	}
+}
+function testAiConnection(payload, opts) {
+	return getJSON("/api/ai/test", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(payload || {}),
+		...opts
+	});
 }
 function fetchNewsPreview(limit = 3, opts) {
 	return tryGetJSON(`/api/news?limit=${limit}`, opts);
@@ -9223,8 +9253,9 @@ function activeRouteKind() {
 	if (/^\/(?:title\/\d+(?:\/|$)|part\/|section\/)/.test(p)) return "cfr";
 	return "platform";
 }
-/** The search box works when any framework is installed, not only a CFR title. */
+/** The search box and Local AI chat work when any framework is installed, not only a CFR title. */
 var searchOn = () => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
+var chatOn = () => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
 function searchPlaceholderFor(on) {
 	if (!on) return "Install a federal code or browse Federal Register…";
 	if (window.matchMedia("(max-width: 600px)").matches) return "Search…";
@@ -9239,10 +9270,13 @@ function setSearchEnabled(on) {
 	dom.search.disabled = !on;
 	dom.search.placeholder = searchPlaceholderFor(on);
 }
-/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
-function setReaderEnabled(on) {
-	setSearchEnabled(on);
+function setChatEnabled(on) {
 	dom.chatToggle.disabled = !on;
+}
+/** The CFR reader (contents, edition); search and chat remain active when other frameworks exist. */
+function setReaderEnabled(on) {
+	setSearchEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
+	setChatEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
 	if (!on) {
 		dom.edition.textContent = "";
 		dom.tree.innerHTML = "<div class=\"side-empty\">No CFR title is installed yet. <a href=\"#/library/cfr\">Add one from the library</a>.</div>";
@@ -9262,7 +9296,10 @@ on$1("route:changed", () => {
 on$1("titles:refreshed", ({ hadNone, list }) => {
 	fillTitleSelect();
 	if (hadNone && list.length) setReaderEnabled(true);
-	else if (!list.length) setSearchEnabled(searchOn());
+	else if (!list.length) {
+		setSearchEnabled(searchOn());
+		setChatEnabled(chatOn());
+	}
 });
 function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 	syncCorporaState();
@@ -9886,7 +9923,7 @@ if (dom.mainTabs) dom.mainTabs.addEventListener("click", (e) => {
 });
 // src/core/chat_context.ts
 /**
-* What Claude should know is open when the reader is on a non-CFR page (TL-09).
+* What the local AI should know is open when the reader is on a non-CFR page (TL-09).
 *
 * `openItemFromHash` reads the current hash route and returns the unit on screen as the
 * store keys it: `{corpus, key, collection?}`. The server (`chat.open_ref`) turns that into
@@ -9969,306 +10006,336 @@ function openItemFromHash(hash) {
 	}
 	return null;
 }
-// src/components/chat.ts
-var chatAbort = null;
-var chatGenSeq = 0;
-function abortActiveChat() {
-	if (chatAbort) {
+// src/components/chat_sse.ts
+function parseSseChunk(buffer) {
+	const blocks = buffer.replace(/\r\n/g, "\n").split("\n\n");
+	const rest = blocks.pop() ?? "";
+	const events = [];
+	for (const block of blocks) {
+		if (!block.trim()) continue;
+		const dataLines = [];
+		for (const rawLine of block.split("\n")) if (rawLine.startsWith("data:")) {
+			const val = rawLine.slice(5);
+			dataLines.push(val.startsWith(" ") ? val.slice(1) : val);
+		}
+		if (!dataLines.length) continue;
+		const payload = dataLines.join("\n").trim();
+		if (!payload || payload === "[DONE]") continue;
 		try {
-			chatAbort.abort();
+			const parsed = JSON.parse(payload);
+			if (parsed && typeof parsed === "object" && "type" in parsed) events.push(parsed);
 		} catch {}
-		chatAbort = null;
 	}
-	chatGenSeq++;
+	return {
+		events,
+		rest
+	};
 }
-function toggleChat() {
-	if (state.noTitles) return;
-	if (dom.chat.hidden) openChat();
-	else closeChat();
-}
-function openChat() {
-	dom.chat.hidden = false;
-	dom.layout.classList.add("chat-open");
-	applyNav();
-	dom.chatToggle.classList.add("is-active");
-	dom.chatToggle.setAttribute("aria-expanded", "true");
-	if (state.chatHistory.length === 0) renderChatWelcome();
-	dom.chatText.focus();
-}
-function closeChat() {
-	abortActiveChat();
-	const hadFocus = dom.chat.contains(document.activeElement);
-	dom.chat.hidden = true;
-	dom.layout.classList.remove("chat-open");
-	applyNav();
-	dom.chatToggle.classList.remove("is-active");
-	dom.chatToggle.setAttribute("aria-expanded", "false");
-	if (hadFocus) dom.chatToggle.focus();
-}
-/** The non-CFR unit on screen (U.S.C., Constitution, law, FR document, Agenda rule), if any. */
-function currentOpenItem() {
-	if (state.currentSection) return null;
-	return openItemFromHash(location.hash);
-}
-function updateChatContext() {
-	const open = currentOpenItem();
-	if (state.currentSection) {
-		dom.chatContext.hidden = false;
-		dom.contextLabel.textContent = `${state.currentSection.label} (Title ${state.currentTitle})`;
-	} else if (open) {
-		dom.chatContext.hidden = false;
-		dom.contextLabel.textContent = open.label;
-	} else dom.chatContext.hidden = true;
-	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
-}
-on$1("route:changed", () => updateChatContext());
-var HOME_PROMPTS = {
-	29: [
-		"How do overtime exemptions work under Part 541?",
-		"What are OSHA’s main hazard communication rules?",
-		"What are employer responsibilities under FMLA?"
-	],
-	40: [
-		"What makes a waste “hazardous” under RCRA?",
-		"When does a facility need a Title V operating permit?",
-		"What has to be reported after a chemical spill, and to whom?"
-	],
-	49: [
-		"What are the placarding rules for hazmat shipments?",
-		"Who needs a CDL, and what disqualifies a driver?",
-		"Which carriers are subject to the FMCSA safety regulations?"
-	]
-};
-function renderChatWelcome() {
-	if (!state.chatConfig.configured) {
-		dom.chatMessages.innerHTML = `
-      <div class="setup-card">
-        <h3>Connect Claude</h3>
-        <p>Reading and search work without it. To ask questions and summarize sections, add an Anthropic API key:</p>
-        <ol>
-          <li>Create a key at <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a></li>
-          <li>Save it to <code>reader/.env</code> using the built-in key editor (no restart required).</li>
-        </ol>
-        <div class="setup-card-actions">
-          <button type="button" class="btn btn-sm btn-accent" data-open-env="anthropic_api_key">${icon("key")} Enter Anthropic Key</button>
-          <a class="btn btn-sm" href="#/help">${icon("help")} Setup Guide</a>
-        </div>
-      </div>
-    `;
-		return;
-	}
-	if (state.chatConfig.error) {
-		dom.chatMessages.innerHTML = `
-      <div class="setup-card">
-        <h3>Claude isn’t available</h3>
-        <p class="setup-error">${escapeHtml(state.chatConfig.error)}</p>
-        <p>Reading and search still work in the meantime.</p>
-      </div>
-    `;
-		return;
-	}
-	let prompts = [
-		"What are the key requirements in this section?",
-		"Who is exempt and who is covered?",
-		"Draft an audit and compliance checklist for this rule."
-	];
-	const open = currentOpenItem();
-	if (open) prompts = [
-		"Explain this in plain English.",
-		"Which regulations or statutes connect to this?",
-		"What are the key dates and obligations here?"
-	];
-	else if (!state.currentSection) prompts = HOME_PROMPTS[state.currentTitle] || [
-		"What does this title cover, at a high level?",
-		"What are the most important definitions in this title?",
-		"Find the penalty and enforcement provisions in this title."
-	];
-	const titleList = state.installedTitles.map((t) => "Title " + t.title).join(", ") || `Title ${state.currentTitle}`;
-	dom.chatMessages.innerHTML = `
-    <div class="chat-empty">
-      <h3>Ask Claude about ${state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : "Title " + state.currentTitle}</h3>
-      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, the CFR (${escapeHtml(titleList)}), the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
-      <div class="suggestions">
-        ${prompts.map((p) => `<button type="button" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
-      </div>
-    </div>
-  `;
-	dom.chatMessages.querySelectorAll(".suggestions button").forEach((b) => {
-		b.addEventListener("click", () => {
-			dom.chatText.value = b.dataset.prompt || "";
-			submitChat();
-		});
-	});
-}
-var TOOL_LABELS = {
-	search_regulations: "Searching the regulations…",
-	read_section: "Reading a section…",
-	list_part: "Looking through a part…"
-};
-async function submitChat() {
-	const text = dom.chatText.value.trim();
-	if (!text || state.isGenerating) return;
-	if (!state.chatConfig.configured) {
-		openChat();
-		return;
-	}
-	if (!(dom.modelSelect.value || state.chatConfig.default)) {
-		showToast(state.chatConfig.error || "Claude isn’t available right now.", 5e3);
-		return;
-	}
-	dom.chatText.value = "";
-	dom.chatText.style.height = "auto";
-	state.chatHistory.push({
-		role: "user",
-		content: text
-	});
-	appendChatMessage("user", text);
-	const assistantMsgEl = appendChatMessage("assistant", "");
-	state.isGenerating = true;
-	dom.chatSend.disabled = true;
-	const model = dom.modelSelect.value || state.chatConfig.default;
-	const includeContext = dom.contextToggle.checked;
-	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
-	const openItem = includeContext ? currentOpenItem() : null;
-	const open = openItem ? {
-		corpus: openItem.corpus,
-		key: openItem.key,
-		...openItem.collection ? { collection: openItem.collection } : {}
-	} : null;
-	let replyText = "";
+// src/components/chat_stream.ts
+function createStreamView(assistantEl, opts) {
+	const wrap = document.createElement("div");
+	wrap.className = "msg-stream";
+	const statusEl = document.createElement("div");
+	statusEl.className = "msg-status";
+	statusEl.setAttribute("aria-hidden", "true");
+	const statusSpinner = document.createElement("span");
+	statusSpinner.className = "msg-spinner";
+	const statusText = document.createElement("span");
+	statusText.className = "msg-status-text";
+	statusText.textContent = "Thinking…";
+	statusEl.append(statusSpinner, statusText);
+	const thinkingEl = document.createElement("details");
+	thinkingEl.className = "msg-thinking";
+	thinkingEl.hidden = true;
+	const thinkingSummary = document.createElement("summary");
+	thinkingSummary.className = "msg-thinking-summary";
+	thinkingSummary.textContent = "Thinking…";
+	const thinkingBody = document.createElement("div");
+	thinkingBody.className = "msg-thinking-body";
+	thinkingEl.append(thinkingSummary, thinkingBody);
+	const toolsEl = document.createElement("details");
+	toolsEl.className = "msg-tools";
+	toolsEl.hidden = true;
+	const toolsSummary = document.createElement("summary");
+	toolsSummary.className = "msg-tools-summary";
+	const toolsList = document.createElement("ol");
+	toolsList.className = "msg-tools-list";
+	toolsEl.append(toolsSummary, toolsList);
+	const mdEl = document.createElement("div");
+	mdEl.className = "md";
+	mdEl.hidden = true;
+	wrap.append(statusEl, thinkingEl, toolsEl, mdEl);
+	assistantEl.appendChild(wrap);
+	let stick = true;
+	let hasNonWsAnswer = false;
+	let hasThinking = false;
+	let thinkingStartedAt = 0;
+	let thinkingFinalized = false;
+	let thinkingUserToggled = false;
+	let toolsUserToggled = false;
+	let suppressToggleTrack = false;
+	let loadTimer = null;
 	let renderRaf = 0;
-	let contentDiv = null;
-	abortActiveChat();
-	chatAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
-	const seq = chatGenSeq;
+	let reply = "";
+	let lastRenderedReply = "";
+	let lastAnnouncedStage = "";
+	const steps = [];
+	const stepEls = [];
+	thinkingEl.addEventListener("toggle", () => {
+		if (!suppressToggleTrack) thinkingUserToggled = true;
+	});
+	toolsEl.addEventListener("toggle", () => {
+		if (!suppressToggleTrack) toolsUserToggled = true;
+	});
+	const isNearBottom = (el, threshold = 64) => el.scrollHeight - el.scrollTop - el.clientHeight <= threshold;
+	const onScroll = () => {
+		stick = isNearBottom(opts.scrollEl, 64);
+		if (stick && opts.jumpEl) opts.jumpEl.hidden = true;
+	};
+	opts.scrollEl.addEventListener("scroll", onScroll, { passive: true });
+	const scrollNow = (smooth = false) => {
+		const noMotion = document.documentElement.dataset.motion === "none" || document.documentElement.dataset.motion === "less";
+		if (smooth && !noMotion) opts.scrollEl.scrollTo({
+			top: opts.scrollEl.scrollHeight,
+			behavior: "smooth"
+		});
+		else opts.scrollEl.scrollTop = opts.scrollEl.scrollHeight;
+	};
+	const onContentUpdated = () => {
+		if (stick) {
+			scrollNow(false);
+			if (opts.jumpEl) opts.jumpEl.hidden = true;
+		} else if (opts.jumpEl) opts.jumpEl.hidden = false;
+	};
+	const announceStage = (key, msg) => {
+		if (key === lastAnnouncedStage) return;
+		lastAnnouncedStage = key;
+		opts.onStageAnnounce(msg);
+	};
+	const clearLoadTimer = () => {
+		if (loadTimer !== null) {
+			clearTimeout(loadTimer);
+			loadTimer = null;
+		}
+	};
+	const hideStatus = () => {
+		statusEl.hidden = true;
+	};
+	const setDetailsOpen = (el, open) => {
+		suppressToggleTrack = true;
+		el.open = open;
+		suppressToggleTrack = false;
+	};
+	const finalizeThinkingSummary = () => {
+		if (!hasThinking || thinkingFinalized) return;
+		thinkingFinalized = true;
+		const elapsedSec = Math.max(.1, (performance.now() - thinkingStartedAt) / 1e3);
+		const label = elapsedSec < 10 ? `Thought for ${elapsedSec.toFixed(1)}s` : `Thought for ${Math.round(elapsedSec)}s`;
+		thinkingSummary.textContent = label;
+		if (!thinkingUserToggled) setDetailsOpen(thinkingEl, false);
+	};
+	const renderToolsSummary = () => {
+		const running = [...steps].reverse().find((s) => s.state === "running");
+		if (running) {
+			toolsSummary.textContent = "";
+			const sp = document.createElement("span");
+			sp.className = "msg-spinner";
+			sp.setAttribute("aria-hidden", "true");
+			const txt = document.createElement("span");
+			txt.textContent = running.label;
+			toolsSummary.append(sp, txt);
+			if (!toolsUserToggled) setDetailsOpen(toolsEl, true);
+			return;
+		}
+		toolsSummary.textContent = plural(steps.length, "research step");
+		if ((hasNonWsAnswer || steps.every((s) => s.state !== "running")) && !toolsUserToggled && hasNonWsAnswer) setDetailsOpen(toolsEl, false);
+	};
+	const syncStepEl = (idx) => {
+		const step = steps[idx];
+		const li = stepEls[idx];
+		if (!step || !li) return;
+		li.className = `msg-tool-step is-${step.state}`;
+		li.textContent = step.state === "running" ? step.label : step.summary || step.label;
+	};
 	const flushMarkdown = () => {
 		renderRaf = 0;
-		if (seq !== chatGenSeq || !assistantMsgEl.isConnected) return;
-		if (!contentDiv) {
-			contentDiv = document.createElement("div");
-			contentDiv.className = "md";
-			assistantMsgEl.appendChild(contentDiv);
-		}
-		contentDiv.innerHTML = renderMarkdown(replyText);
-		dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+		if (!assistantEl.isConnected) return;
+		if (reply === lastRenderedReply) return;
+		lastRenderedReply = reply;
+		mdEl.hidden = false;
+		mdEl.innerHTML = renderMarkdown(reply);
+		onContentUpdated();
 	};
 	const scheduleMarkdown = () => {
 		if (!renderRaf) renderRaf = requestAnimationFrame(flushMarkdown);
 	};
-	try {
-		const res = await fetch("/api/" + state.currentTitle + "/chat", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			signal: chatAbort?.signal,
-			body: JSON.stringify({
-				messages: state.chatHistory,
-				section_id: sectionId,
-				open,
-				model
-			})
-		});
-		if (!res.ok) {
-			assistantMsgEl.innerHTML = `<div class="msg-error">${escapeHtml((await res.json()).detail || "Request failed")}</div>`;
-			return;
-		}
-		const reader = res.body?.getReader();
-		if (!reader) return;
-		const decoder = new TextDecoder();
-		let buffer = "";
-		let toolsEl = null;
-		while (true) {
-			const { done, value } = await reader.read();
-			if (done || seq !== chatGenSeq) break;
-			buffer += decoder.decode(value, { stream: true });
-			const lines = buffer.split("\n\n");
-			buffer = lines.pop() ?? "";
-			for (const line of lines) {
-				if (!line.startsWith("data: ")) continue;
-				const ev = JSON.parse(line.slice(6));
-				if (ev.type === "tool") {
-					if (!toolsEl) {
-						toolsEl = document.createElement("div");
-						toolsEl.className = "tool-activity";
-						assistantMsgEl.prepend(toolsEl);
-					}
-					const chip = document.createElement("span");
-					chip.className = "tool-chip running";
-					chip.id = `tool-${Date.now()}`;
-					chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
-					toolsEl.appendChild(chip);
-				} else if (ev.type === "tool_result") {
-					if (toolsEl && toolsEl.lastElementChild) {
-						toolsEl.lastElementChild.className = "tool-chip";
-						toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
-					}
-				} else if (ev.type === "text") {
-					replyText += ev.text || "";
-					scheduleMarkdown();
-				} else if (ev.type === "error") {
-					const errDiv = document.createElement("div");
-					errDiv.className = "msg-error";
-					errDiv.textContent = ev.message || "Chat error";
-					assistantMsgEl.appendChild(errDiv);
+	return {
+		get contentEl() {
+			return mdEl;
+		},
+		get replyText() {
+			return reply;
+		},
+		startWaiting() {
+			statusEl.hidden = false;
+			statusText.textContent = "Thinking…";
+			announceStage("wait", "Generating response…");
+			clearLoadTimer();
+			loadTimer = setTimeout(() => {
+				if (!hasThinking && !hasNonWsAnswer && steps.length === 0 && assistantEl.isConnected) {
+					statusText.textContent = "Loading model into memory…";
+					announceStage("loading", "Loading model into memory…");
 				}
+			}, 8e3);
+		},
+		addThinking(chunk) {
+			if (!chunk) return;
+			clearLoadTimer();
+			hideStatus();
+			if (!hasThinking) {
+				hasThinking = true;
+				thinkingStartedAt = performance.now();
+				thinkingEl.hidden = false;
+				thinkingSummary.textContent = "Thinking…";
+				if (!thinkingUserToggled) setDetailsOpen(thinkingEl, true);
+				announceStage("thinking", "Model is thinking…");
 			}
+			const near = isNearBottom(thinkingBody, 32);
+			thinkingBody.appendChild(document.createTextNode(chunk));
+			if (near) thinkingBody.scrollTop = thinkingBody.scrollHeight;
+			onContentUpdated();
+		},
+		startTool(name) {
+			clearLoadTimer();
+			const label = opts.toolLabels[name] || `Using ${name || "tool"}…`;
+			if (!hasThinking && !hasNonWsAnswer) {
+				statusEl.hidden = false;
+				statusText.textContent = label;
+			}
+			announceStage(`tool:${name}`, label);
+			toolsEl.hidden = false;
+			const step = {
+				name,
+				label,
+				state: "running",
+				summary: ""
+			};
+			steps.push(step);
+			const li = document.createElement("li");
+			stepEls.push(li);
+			toolsList.appendChild(li);
+			syncStepEl(steps.length - 1);
+			renderToolsSummary();
+			onContentUpdated();
+		},
+		finishTool(name, summary) {
+			const idx = [...steps].reverse().findIndex((s) => s.state === "running" && (!name || s.name === name));
+			const realIdx = idx === -1 ? steps.length - 1 : steps.length - 1 - idx;
+			if (realIdx >= 0 && steps[realIdx]) {
+				steps[realIdx].state = "done";
+				steps[realIdx].summary = summary || `Finished ${steps[realIdx].name || "tool"}`;
+				syncStepEl(realIdx);
+			}
+			renderToolsSummary();
+			onContentUpdated();
+		},
+		addText(chunk) {
+			if (!chunk) return;
+			reply += chunk;
+			if (!hasNonWsAnswer && chunk.trim()) {
+				hasNonWsAnswer = true;
+				clearLoadTimer();
+				hideStatus();
+				finalizeThinkingSummary();
+				if (steps.length > 0 && !toolsUserToggled) setDetailsOpen(toolsEl, false);
+				announceStage("answering", "Streaming answer…");
+			}
+			scheduleMarkdown();
+		},
+		flushMarkdown,
+		showHttpError(message) {
+			clearLoadTimer();
+			hideStatus();
+			thinkingEl.hidden = true;
+			toolsEl.hidden = true;
+			mdEl.hidden = true;
+			const errDiv = document.createElement("div");
+			errDiv.className = "msg-error";
+			errDiv.setAttribute("role", "alert");
+			errDiv.textContent = message;
+			wrap.appendChild(errDiv);
+			onContentUpdated();
+		},
+		appendMidStreamError(message) {
+			clearLoadTimer();
+			hideStatus();
+			const errDiv = document.createElement("div");
+			errDiv.className = "msg-error";
+			errDiv.setAttribute("role", "alert");
+			errDiv.textContent = message;
+			wrap.appendChild(errDiv);
+			onContentUpdated();
+		},
+		showStopped() {
+			clearLoadTimer();
+			hideStatus();
+			const stoppedDiv = document.createElement("div");
+			stoppedDiv.className = "msg-stopped";
+			stoppedDiv.textContent = "Generation stopped.";
+			wrap.appendChild(stoppedDiv);
+			onContentUpdated();
+		},
+		finalize(hadError, stoppedByUser) {
+			clearLoadTimer();
+			if (renderRaf) {
+				cancelAnimationFrame(renderRaf);
+				flushMarkdown();
+			}
+			hideStatus();
+			finalizeThinkingSummary();
+			for (let i = 0; i < steps.length; i++) if (steps[i].state === "running") {
+				steps[i].state = "stopped";
+				syncStepEl(i);
+			}
+			if (steps.length > 0) {
+				toolsSummary.textContent = plural(steps.length, "research step");
+				if (!toolsUserToggled) setDetailsOpen(toolsEl, false);
+			}
+			if (opts.jumpEl) opts.jumpEl.hidden = true;
+			if (!reply && !hadError && !stoppedByUser) assistantEl.remove();
+		},
+		forceStick() {
+			stick = true;
+			if (opts.jumpEl) opts.jumpEl.hidden = true;
+			scrollNow(false);
+		},
+		jumpToBottom() {
+			stick = true;
+			if (opts.jumpEl) opts.jumpEl.hidden = true;
+			scrollNow(true);
+		},
+		destroy() {
+			clearLoadTimer();
+			if (renderRaf) {
+				cancelAnimationFrame(renderRaf);
+				renderRaf = 0;
+			}
+			opts.scrollEl.removeEventListener("scroll", onScroll);
+			if (opts.jumpEl) opts.jumpEl.hidden = true;
 		}
-		if (renderRaf) {
-			cancelAnimationFrame(renderRaf);
-			flushMarkdown();
-		}
-	} catch (err) {
-		if (renderRaf) cancelAnimationFrame(renderRaf);
-		if (err instanceof Error && err.name === "AbortError") return;
-		assistantMsgEl.innerHTML = `<div class="msg-error">Chat error: ${escapeHtml(err instanceof Error ? err.message : "Unexpected error")}</div>`;
-	} finally {
-		if (seq === chatGenSeq) {
-			if (replyText) state.chatHistory.push({
-				role: "assistant",
-				content: replyText
-			});
-			else state.chatHistory.pop();
-		}
-		chatAbort = null;
-		state.isGenerating = false;
-		dom.chatSend.disabled = false;
-	}
+	};
 }
-function appendChatMessage(role, content) {
-	const empty = dom.chatMessages.querySelector(".chat-empty, .setup-card");
-	if (empty) empty.remove();
-	const msg = document.createElement("div");
-	msg.className = `msg msg-${role}`;
-	if (role === "user") msg.textContent = content;
-	else if (content) msg.innerHTML = `<div class="md">${renderMarkdown(content)}</div>`;
-	dom.chatMessages.appendChild(msg);
-	dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
-	return msg;
-}
-dom.chatText?.addEventListener("input", () => {
-	dom.chatText.style.height = "auto";
-	dom.chatText.style.height = Math.min(dom.chatText.scrollHeight, 180) + "px";
-});
-dom.chatText?.addEventListener("keydown", (e) => {
-	if (e.key === "Enter" && !e.shiftKey) {
-		e.preventDefault();
-		submitChat();
-	}
-});
-dom.chatForm?.addEventListener("submit", (e) => {
-	e.preventDefault();
-	submitChat();
-});
-dom.chatNew?.addEventListener("click", () => {
-	abortActiveChat();
-	state.chatHistory = [];
-	renderChatWelcome();
-});
-dom.chatToggle?.addEventListener("click", toggleChat);
-dom.chatClose?.addEventListener("click", closeChat);
-on$1("models:updated", () => {
-	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
-});
 // src/components/env_modal.ts
+var LOCAL_AI_MODEL_LS_KEY = "localAiModel";
+function formatModelOptionLabel(m) {
+	const parts = [];
+	if (m.parameter_size) parts.push(m.parameter_size);
+	const ctx = m.context_length ?? m.profile?.num_ctx;
+	if (ctx) parts.push(ctx >= 1024 ? `${Math.round(ctx / 1024)}k` : `${ctx}`);
+	if (m.supports_tools === true) parts.push("tools");
+	else if (m.supports_tools === false) parts.push("auto-search");
+	return parts.length ? `${m.id} (${parts.join(" · ")})` : m.name || m.id;
+}
 var envModalEl = typeof document !== "undefined" ? document.getElementById("env-modal") : null;
 var envModalDialog = envModalEl ? envModalEl.querySelector(".modal-dialog") : null;
 state.envModalReturnFocus = null;
@@ -10277,43 +10344,159 @@ function envPreviewText(form, snapshot) {
 	const keys = snapshot && snapshot.keys || {};
 	const dolInput = form.querySelector("#env-dol-key");
 	const dolClear = form.querySelector("#env-dol-clear");
-	const antInput = form.querySelector("#env-ant-key");
-	const antClear = form.querySelector("#env-ant-clear");
-	const modelInput = form.querySelector("#env-ant-model");
+	const localUrlInput = form.querySelector("#env-local-ai-url");
+	const localProvSelect = form.querySelector("#env-local-ai-provider");
+	const localModelInput = form.querySelector("#env-local-ai-model");
+	const localKeyInput = form.querySelector("#env-local-ai-key");
+	const localKeyClear = form.querySelector("#env-local-ai-clear");
 	const syncInput = form.querySelector("#env-news-sync");
 	const retInput = form.querySelector("#env-news-retention");
 	const dolVal = dolClear && dolClear.checked ? "" : dolInput && dolInput.value.trim() ? "••••(new key)" : keys.DOL_API_KEY && keys.DOL_API_KEY.masked || "";
-	const antVal = antClear && antClear.checked ? "" : antInput && antInput.value.trim() ? "••••(new key)" : keys.ANTHROPIC_API_KEY && keys.ANTHROPIC_API_KEY.masked || "";
-	const modelVal = modelInput && modelInput.value.trim() || "";
+	const localUrlVal = localUrlInput && localUrlInput.value.trim() || "http://127.0.0.1:11434";
+	const localProvVal = localProvSelect && localProvSelect.value || "auto";
+	const localModelVal = localModelInput && localModelInput.value.trim() || "";
+	const localKeyVal = localKeyClear && localKeyClear.checked ? "" : localKeyInput && localKeyInput.value.trim() ? "••••(new key)" : keys.LOCAL_AI_API_KEY && keys.LOCAL_AI_API_KEY.masked || "";
 	const syncVal = syncInput && syncInput.checked ? "1" : "0";
 	const retVal = retInput && retInput.value.trim() || "365";
-	return [
-		`ANTHROPIC_API_KEY=${antVal}`,
-		`ANTHROPIC_MODEL=${modelVal}`,
-		`DOL_API_KEY=${dolVal}`,
-		`NEWS_SYNC=${syncVal}`,
-		`NEWS_RETENTION_DAYS=${retVal}`
-	].join("\n");
+	const lines = [
+		`LOCAL_AI_URL=${localUrlVal}`,
+		`LOCAL_AI_PROVIDER=${localProvVal}`,
+		`LOCAL_AI_MODEL=${localModelVal}`
+	];
+	if (localKeyVal) lines.push(`LOCAL_AI_API_KEY=${localKeyVal}`);
+	lines.push(`DOL_API_KEY=${dolVal}`, `NEWS_SYNC=${syncVal}`, `NEWS_RETENTION_DAYS=${retVal}`);
+	return lines.join("\n");
 }
 function renderEnvModal(env, focusKey = "") {
 	if (!envModalDialog) return;
 	const keys = env && env.keys || {};
 	const dol = keys.DOL_API_KEY || {};
-	const ant = keys.ANTHROPIC_API_KEY || {};
-	const model = String(keys.ANTHROPIC_MODEL && keys.ANTHROPIC_MODEL.value || "");
-	const modelDefault = keys.ANTHROPIC_MODEL && keys.ANTHROPIC_MODEL.default || "claude-sonnet-5-5";
+	const localUrl = String(keys.LOCAL_AI_URL && keys.LOCAL_AI_URL.value || "http://127.0.0.1:11434");
+	const localProv = String(keys.LOCAL_AI_PROVIDER && keys.LOCAL_AI_PROVIDER.value || "auto");
+	const localModel = String(keys.LOCAL_AI_MODEL && keys.LOCAL_AI_MODEL.value || "");
+	const localKey = keys.LOCAL_AI_API_KEY || {};
 	const newsSync = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
 	const retDays = Number(keys.NEWS_RETENTION_DAYS && keys.NEWS_RETENTION_DAYS.value || 365);
+	const provLabel = state.chatConfig.provider === "openai" ? "Local server" : "Ollama";
+	const aiPillHtml = state.chatConfig.configured ? statPill("synced", `Connected (${provLabel})`) : statPill(state.chatConfig.reachable ? "stale" : "uninstalled", state.chatConfig.reachable ? "No models" : "Offline");
+	if (focusKey.startsWith("local_ai")) {
+		const models = state.chatConfig.models || [];
+		const hasSavedInList = !localModel || models.some((m) => m.id === localModel);
+		const selectOptionsHtml = [
+			`<option value=""${localModel === "" ? " selected" : ""}>Auto (recommended)</option>`,
+			...!hasSavedInList ? [`<option value="${escapeHtml(localModel)}" selected>${escapeHtml(localModel)}</option>`] : [],
+			...models.map((m) => `<option value="${escapeHtml(m.id)}"${localModel === m.id ? " selected" : ""}>${escapeHtml(formatModelOptionLabel(m))}</option>`)
+		].join("");
+		envModalDialog.innerHTML = `
+      <div class="modal-head">
+        <div>
+          <h2 id="env-modal-title" class="modal-title">Local AI</h2>
+        </div>
+        <button type="button" class="icon-btn" data-env-close aria-label="Close modal">${icon("close")}</button>
+      </div>
+      <form id="env-modal-form" class="modal-body" data-env-scope="ai" autocomplete="off">
+        <p class="modal-intro">Ask AI runs on this computer. Nothing is sent to a cloud.</p>
+
+        <div class="env-field">
+          <div class="env-field-head">
+            <label for="env-local-ai-url">Endpoint</label>
+            <span id="env-local-ai-pill">${aiPillHtml}</span>
+          </div>
+          <div class="env-secret-row">
+            <input id="env-local-ai-url" name="local_ai_url" type="url" value="${escapeHtml(localUrl)}" placeholder="http://127.0.0.1:11434" spellcheck="false" autocomplete="off">
+            <button type="button" class="btn btn-sm" id="env-local-ai-test" data-env-test>${icon("activity")} Test connection</button>
+          </div>
+          <p class="env-field-help" id="env-local-ai-status" aria-live="polite" hidden></p>
+        </div>
+
+        <div class="env-field">
+          <label for="env-local-ai-model">Model</label>
+          <select id="env-local-ai-model" name="local_ai_model" class="set-select" style="width:100%;margin:0;height:32px">${selectOptionsHtml}</select>
+          <p class="env-field-help">4B+ tool-capable models are the sweet spot; 1–3B models use Auto-search and shorter answers.</p>
+        </div>
+
+        <details class="env-advanced"${focusKey === "local_ai_api_key" ? " open" : ""}>
+          <summary>Connection type and token</summary>
+          <div class="env-advanced-body">
+            <div class="env-field">
+              <label for="env-local-ai-provider">Connection type <code>LOCAL_AI_PROVIDER</code></label>
+              <select id="env-local-ai-provider" name="local_ai_provider" class="set-select" style="width:100%;margin:0;height:32px">
+                <option value="auto"${localProv === "auto" ? " selected" : ""}>Auto-detect (Ollama or /v1)</option>
+                <option value="ollama"${localProv === "ollama" ? " selected" : ""}>Ollama</option>
+                <option value="openai"${localProv === "openai" ? " selected" : ""}>OpenAI-compatible (/v1)</option>
+              </select>
+            </div>
+            <div class="env-field">
+              <div class="env-field-head">
+                <label for="env-local-ai-key">Token <code>LOCAL_AI_API_KEY</code></label>
+                ${localKey.configured ? statPill("synced", `Saved (${localKey.masked || "set"})`) : statPill("uninstalled", "Not set")}
+              </div>
+              <div class="env-secret-row">
+                <input id="env-local-ai-key" name="local_ai_api_key" type="password" placeholder="${localKey.configured ? "Leave blank to keep existing token" : "Optional bearer token for protected local servers"}" spellcheck="false" autocomplete="off">
+                <button type="button" class="btn btn-sm" data-env-reveal="env-local-ai-key" aria-label="Show or hide Local AI token">${icon("eye")}</button>
+              </div>
+              ${localKey.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-local-ai-clear" name="clear_local_ai_api_key"> Remove saved token</label>` : ""}
+            </div>
+          </div>
+        </details>
+
+        <p class="modal-error" id="env-modal-error" role="alert" hidden></p>
+
+        <div class="modal-foot">
+          <button type="button" class="btn" data-env-close>Cancel</button>
+          <button type="button" class="btn" data-env-all-settings>All settings</button>
+          <button type="submit" class="btn btn-accent" id="env-modal-save">${icon("check")} Save</button>
+        </div>
+      </form>`;
+		const aiForm = document.getElementById("env-modal-form");
+		if (aiForm) aiForm.addEventListener("submit", submitEnvModal);
+		requestAnimationFrame(() => {
+			const targetId = focusKey === "local_ai_model" ? "env-local-ai-model" : focusKey === "local_ai_api_key" ? "env-local-ai-key" : "env-local-ai-url";
+			(document.getElementById(targetId) || envModalDialog.querySelector("input, select, button"))?.focus();
+		});
+		return;
+	}
+	const modelOptionsHtml = state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"></option>`).join("");
 	envModalDialog.innerHTML = `
     <div class="modal-head">
       <div>
         <div class="doc-kicker">${env && env.env_exists ? "Update local settings" : "Create reader/.env"}</div>
-        <h2 id="env-modal-title" class="modal-title">Configure API Keys &amp; Sync Settings</h2>
+        <h2 id="env-modal-title" class="modal-title">Configure Local AI &amp; Sync Settings</h2>
       </div>
       <button type="button" class="icon-btn" data-env-close aria-label="Close modal">${icon("close")}</button>
     </div>
     <form id="env-modal-form" class="modal-body" autocomplete="off">
-      <p class="modal-intro">Keys are saved privately to <code>reader/.env</code> on your computer and take effect immediately—no restart needed. Leave an existing key blank to keep it unchanged.</p>
+      <p class="modal-intro">Settings are saved privately to <code>reader/.env</code> on your computer and take effect immediately—no restart needed. Leave an existing key blank to keep it unchanged.</p>
+
+      <div class="env-field">
+        <div class="env-field-head">
+          <label for="env-local-ai-url">Local AI Endpoint <code>LOCAL_AI_URL</code></label>
+          <span id="env-local-ai-pill">${aiPillHtml}</span>
+        </div>
+        <p class="env-field-help">Loopback or private LAN URL for Ollama (<code>http://127.0.0.1:11434</code>), LM Studio (<code>:1234/v1</code>), or <code>llama.cpp</code> / MLX (<code>:8080/v1</code>). This release runs Ask AI only against a model on your own computer or private LAN; cloud endpoints are blocked (future releases will add opt-in OpenRouter).</p>
+        <div class="env-secret-row">
+          <input id="env-local-ai-url" name="local_ai_url" type="url" value="${escapeHtml(localUrl)}" placeholder="http://127.0.0.1:11434" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-sm" id="env-local-ai-test" data-env-test>${icon("activity")} Test connection</button>
+        </div>
+        <p class="env-field-help" id="env-local-ai-status" aria-live="polite" hidden></p>
+      </div>
+
+      <div class="env-field-row">
+        <div class="env-field" style="flex:1 1 200px;min-width:0">
+          <label for="env-local-ai-provider">Runtime Protocol <code>LOCAL_AI_PROVIDER</code></label>
+          <select id="env-local-ai-provider" name="local_ai_provider" class="set-select" style="width:100%;margin:0;height:32px">
+            <option value="auto"${localProv === "auto" ? " selected" : ""}>Auto-detect (Ollama or /v1)</option>
+            <option value="ollama"${localProv === "ollama" ? " selected" : ""}>Ollama native</option>
+            <option value="openai"${localProv === "openai" ? " selected" : ""}>OpenAI-compatible (/v1)</option>
+          </select>
+        </div>
+        <div class="env-field" style="flex:1 1 200px;min-width:0">
+          <label for="env-local-ai-model">Preferred Model <code>LOCAL_AI_MODEL</code></label>
+          <input id="env-local-ai-model" name="local_ai_model" type="text" list="env-local-ai-models" value="${escapeHtml(localModel)}" placeholder="Auto (first tool-capable)" spellcheck="false">
+          <datalist id="env-local-ai-models">${modelOptionsHtml}</datalist>
+          <p class="env-field-help">4B+ tool-capable models are the sweet spot; 1–3B models use Auto-search and shorter answers.</p>
+        </div>
+      </div>
 
       <div class="env-field">
         <div class="env-field-head">
@@ -10328,25 +10511,19 @@ function renderEnvModal(env, focusKey = "") {
         ${dol.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-dol-clear" name="clear_dol_api_key"> Remove saved DOL key</label>` : ""}
       </div>
 
-      <div class="env-field">
-        <div class="env-field-head">
-          <label for="env-ant-key">Anthropic API Key <code>ANTHROPIC_API_KEY</code></label>
-          ${ant.configured ? statPill("synced", `Saved (${ant.masked || "set"})`) : statPill("uninstalled", "Not set")}
-        </div>
-        <p class="env-field-help">From <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a> to enable the Ask Claude side panel.</p>
-        <div class="env-secret-row">
-          <input id="env-ant-key" name="anthropic_api_key" type="password" placeholder="${ant.configured ? "Leave blank to keep existing key, or paste new key" : "sk-ant-…"}" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-sm" data-env-reveal="env-ant-key" aria-label="Show or hide Anthropic key">${icon("eye")}</button>
-        </div>
-        ${ant.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-ant-clear" name="clear_anthropic_api_key"> Remove saved Anthropic key</label>` : ""}
-      </div>
-
-      <details class="env-advanced"${focusKey === "news_sync" ? " open" : ""}>
-        <summary>Advanced options (Claude model &amp; News sync)</summary>
+      <details class="env-advanced"${focusKey === "news_sync" || focusKey === "local_ai_api_key" ? " open" : ""}>
+        <summary>Advanced options (Local AI bearer token &amp; News sync)</summary>
         <div class="env-advanced-body">
           <div class="env-field">
-            <label for="env-ant-model">Preferred Claude Model <code>ANTHROPIC_MODEL</code></label>
-            <input id="env-ant-model" name="anthropic_model" type="text" value="${escapeHtml(model)}" placeholder="${escapeHtml(modelDefault)}" spellcheck="false">
+            <div class="env-field-head">
+              <label for="env-local-ai-key">Optional Local AI Token <code>LOCAL_AI_API_KEY</code></label>
+              ${localKey.configured ? statPill("synced", `Saved (${localKey.masked || "set"})`) : statPill("uninstalled", "Not set")}
+            </div>
+            <div class="env-secret-row">
+              <input id="env-local-ai-key" name="local_ai_api_key" type="password" placeholder="${localKey.configured ? "Leave blank to keep existing token" : "Optional bearer token for protected local servers"}" spellcheck="false" autocomplete="off">
+              <button type="button" class="btn btn-sm" data-env-reveal="env-local-ai-key" aria-label="Show or hide Local AI token">${icon("eye")}</button>
+            </div>
+            ${localKey.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-local-ai-clear" name="clear_local_ai_api_key"> Remove saved Local AI token</label>` : ""}
           </div>
           <div class="env-field-row">
             <label class="env-toggle-row"><input type="checkbox" id="env-news-sync" name="news_sync"${newsSync ? " checked" : ""}> <span>Enable background news sync (<code>NEWS_SYNC</code>)</span></label>
@@ -10363,7 +10540,7 @@ function renderEnvModal(env, focusKey = "") {
         <pre class="env-preview" id="env-preview"></pre>
       </div>
 
-      <p class="modal-error" id="env-modal-error" hidden></p>
+      <p class="modal-error" id="env-modal-error" role="alert" hidden></p>
 
       <div class="modal-foot">
         <button type="button" class="btn" data-env-close>Cancel</button>
@@ -10381,7 +10558,7 @@ function renderEnvModal(env, focusKey = "") {
 	form.addEventListener("change", syncPreview);
 	form.addEventListener("submit", submitEnvModal);
 	requestAnimationFrame(() => {
-		const targetId = focusKey === "dol_api_key" ? "env-dol-key" : focusKey === "anthropic_api_key" ? "env-ant-key" : focusKey === "news_sync" ? "env-news-sync" : "env-dol-key";
+		const targetId = focusKey === "dol_api_key" ? "env-dol-key" : focusKey === "local_ai_url" || focusKey === "local_ai_model" ? "env-local-ai-url" : focusKey === "local_ai_api_key" ? "env-local-ai-key" : focusKey === "news_sync" ? "env-news-sync" : "env-local-ai-url";
 		(document.getElementById(targetId) || envModalDialog.querySelector("input, button"))?.focus();
 	});
 }
@@ -10413,22 +10590,32 @@ function closeEnvModal(restoreFocus = true) {
 	if (restoreFocus && state.envModalReturnFocus && document.contains(state.envModalReturnFocus)) state.envModalReturnFocus.focus?.();
 	state.envModalReturnFocus = null;
 }
-async function refreshModelsConfig() {
-	if (state.noTitles) return;
+async function refreshModelsConfig(force = false) {
+	if (state.noTitles && !otherFrameworkInstalled(state.installedFrameworks)) return;
 	try {
-		const cfg = await fetchTitleModels(state.currentTitle);
+		const prevSelected = dom.modelSelect?.value || lsGet("localAiModel");
+		const cfg = await fetchAiModels(force);
 		if (!cfg) return;
 		state.chatConfig = cfg;
 		const modelSelect = dom.modelSelect;
 		if (state.chatConfig.configured && state.chatConfig.models.length > 0) {
+			const selected = prevSelected && state.chatConfig.models.some((m) => m.id === prevSelected) ? prevSelected : state.chatConfig.default;
+			if (selected) lsSet(LOCAL_AI_MODEL_LS_KEY, selected);
 			modelSelect.innerHTML = state.chatConfig.models.map((m) => `
-        <option value="${escapeHtml(m.id)}" ${m.id === state.chatConfig.default ? "selected" : ""}>
-          ${escapeHtml(m.name)}
+        <option value="${escapeHtml(m.id)}" ${m.id === selected ? "selected" : ""}>
+          ${escapeHtml(formatModelOptionLabel(m))}
         </option>
       `).join("");
+			const selectedMeta = state.chatConfig.models.find((m) => m.id === selected) || state.chatConfig.models[0];
+			if (selectedMeta) {
+				const cap = selectedMeta.supports_tools === false ? "Auto-search" : "Tool-capable";
+				const think = selectedMeta.supports_thinking ? " · Thinking" : "";
+				modelSelect.title = `${formatModelOptionLabel(selectedMeta)} · ${cap}${think}`;
+			}
 			modelSelect.hidden = false;
 		} else {
 			modelSelect.innerHTML = "";
+			modelSelect.title = "Local AI model";
 			modelSelect.hidden = true;
 		}
 		emit("models:updated");
@@ -10437,6 +10624,7 @@ async function refreshModelsConfig() {
 async function submitEnvModal(e) {
 	e.preventDefault();
 	const form = e.currentTarget;
+	const isAiOnly = form.dataset.envScope === "ai";
 	const saveBtn = document.getElementById("env-modal-save");
 	const errEl = document.getElementById("env-modal-error");
 	if (errEl) {
@@ -10445,12 +10633,25 @@ async function submitEnvModal(e) {
 	}
 	if (saveBtn) saveBtn.disabled = true;
 	const val = (name) => form.elements.namedItem(name);
-	const payload = {
+	let payload;
+	if (isAiOnly) {
+		payload = {
+			local_ai_url: val("local_ai_url")?.value ?? null,
+			local_ai_model: val("local_ai_model")?.value ?? ""
+		};
+		const provEl = form.elements.namedItem("local_ai_provider");
+		if (provEl) payload.local_ai_provider = provEl.value;
+		const keyEl = val("local_ai_api_key");
+		if (keyEl && keyEl.value.trim()) payload.local_ai_api_key = keyEl.value;
+		if (val("clear_local_ai_api_key")?.checked) payload.clear_local_ai_api_key = true;
+	} else payload = {
+		local_ai_url: val("local_ai_url")?.value ?? null,
+		local_ai_provider: val("local_ai_provider")?.value ?? null,
+		local_ai_model: val("local_ai_model")?.value ?? null,
+		local_ai_api_key: val("local_ai_api_key")?.value ?? null,
+		clear_local_ai_api_key: Boolean(val("clear_local_ai_api_key")?.checked),
 		dol_api_key: val("dol_api_key")?.value ?? null,
 		clear_dol_api_key: Boolean(val("clear_dol_api_key")?.checked),
-		anthropic_api_key: val("anthropic_api_key")?.value ?? null,
-		clear_anthropic_api_key: Boolean(val("clear_anthropic_api_key")?.checked),
-		anthropic_model: val("anthropic_model")?.value ?? null,
 		news_sync: Boolean(val("news_sync")?.checked),
 		news_retention_days: val("news_retention_days") ? Number(val("news_retention_days").value) || 365 : 365
 	};
@@ -10462,6 +10663,13 @@ async function submitEnvModal(e) {
 		});
 		state.navEnvStatus = res.status;
 		state.envModalSnapshot = res.status;
+		if (isAiOnly) {
+			await refreshModelsConfig();
+			closeEnvModal(true);
+			showToast("Saved. Local AI settings updated.");
+			emit("env:saved");
+			return;
+		}
 		const [newsSt] = await Promise.all([getJSON("/api/news/status").catch(() => null), refreshModelsConfig()]);
 		if (newsSt) state.navNewsStatus = newsSt;
 		closeEnvModal(true);
@@ -10469,7 +10677,7 @@ async function submitEnvModal(e) {
 		emit("env:saved");
 	} catch (err) {
 		if (errEl) {
-			errEl.textContent = (err instanceof Error ? err.message : "") || "Could not save reader/.env";
+			errEl.textContent = (err instanceof Error ? err.message : "") || (isAiOnly ? "Could not save Local AI settings" : "Could not save reader/.env");
 			errEl.hidden = false;
 		}
 		if (saveBtn) saveBtn.disabled = false;
@@ -10479,6 +10687,15 @@ if (envModalEl) envModalEl.addEventListener("click", (e) => {
 	const t = e.target;
 	if (t === envModalEl || t?.closest("[data-env-close]")) {
 		closeEnvModal(true);
+		return;
+	}
+	const testBtn = t?.closest("[data-env-test]");
+	if (testBtn) {
+		runEnvAiTest(testBtn);
+		return;
+	}
+	if (t?.closest("[data-env-all-settings]")) {
+		renderEnvModal(state.envModalSnapshot, "");
 		return;
 	}
 	const rev = t?.closest("[data-env-reveal]");
@@ -10491,6 +10708,59 @@ if (envModalEl) envModalEl.addEventListener("click", (e) => {
 		}
 	}
 });
+async function runEnvAiTest(btn) {
+	const urlInput = document.getElementById("env-local-ai-url");
+	const provSelect = document.getElementById("env-local-ai-provider");
+	const pillWrap = document.getElementById("env-local-ai-pill");
+	const statusEl = document.getElementById("env-local-ai-status");
+	const datalist = document.getElementById("env-local-ai-models");
+	const modelSelect = document.querySelector("select#env-local-ai-model");
+	btn.disabled = true;
+	btn.textContent = "Testing…";
+	if (pillWrap) pillWrap.innerHTML = statPill("busy", "Testing…");
+	if (statusEl) {
+		statusEl.hidden = false;
+		statusEl.style.color = "";
+		statusEl.textContent = "Probing local AI endpoint…";
+	}
+	try {
+		const res = await testAiConnection({
+			url: urlInput?.value.trim() || void 0,
+			provider: provSelect?.value || void 0
+		});
+		const provLabel = res.provider === "openai" ? "Local server" : "Ollama";
+		if (res.configured && res.models.length) {
+			if (pillWrap) pillWrap.innerHTML = statPill("synced", `Connected (${provLabel})`);
+			if (datalist) datalist.innerHTML = res.models.map((m) => `<option value="${escapeHtml(m.id)}"></option>`).join("");
+			if (modelSelect) {
+				const curVal = modelSelect.value;
+				const selVal = curVal !== "" && res.models.some((m) => m.id === curVal) ? curVal : "";
+				modelSelect.innerHTML = [`<option value=""${selVal === "" ? " selected" : ""}>Auto (recommended)</option>`, ...res.models.map((m) => `<option value="${escapeHtml(m.id)}"${selVal === m.id ? " selected" : ""}>${escapeHtml(formatModelOptionLabel(m))}</option>`)].join("");
+			}
+			if (statusEl) {
+				const sample = res.models.slice(0, 3).map((m) => m.name).join(", ");
+				const more = res.models.length > 3 ? `, +${res.models.length - 3} more` : "";
+				statusEl.style.color = "var(--ok)";
+				statusEl.textContent = `Connected via ${provLabel} · ${plural(res.models.length, "model")} available (${sample}${more}).`;
+			}
+		} else {
+			if (pillWrap) pillWrap.innerHTML = statPill(res.reachable ? "stale" : "uninstalled", res.reachable ? "No models" : "Offline");
+			if (statusEl) {
+				statusEl.style.color = res.reachable ? "var(--warn)" : "var(--danger)";
+				statusEl.textContent = [res.error || "No local AI server detected.", res.hint || ""].filter(Boolean).join(" ");
+			}
+		}
+	} catch (err) {
+		if (pillWrap) pillWrap.innerHTML = statPill("stale", "Invalid URL");
+		if (statusEl) {
+			statusEl.style.color = "var(--danger)";
+			statusEl.textContent = (err instanceof Error ? err.message : "") || "Could not reach local AI endpoint.";
+		}
+	} finally {
+		btn.disabled = false;
+		btn.innerHTML = `${icon("activity")} Test connection`;
+	}
+}
 if (typeof document !== "undefined") document.addEventListener("keydown", (e) => {
 	if (!envModalEl || envModalEl.hidden) return;
 	if (e.key === "Escape") {
@@ -10540,6 +10810,726 @@ async function loadStorage() {
 }
 on$1("titles:refreshed", ({ hadNone, list }) => {
 	if (hadNone && list.length) refreshModelsConfig();
+});
+// src/components/chat.ts
+var chatAbort = null;
+var chatGenSeq = 0;
+var chatStoppedByUser = false;
+var chatClearTimer = null;
+var chatLiveRaf = 0;
+var activeStreamView = null;
+var chatNewDefaultHtml = dom.chatNew?.innerHTML || "";
+state.chatShowThinking = lsGet("chatShowThinking") === "1";
+function resizeChatInput() {
+	if (!dom.chatText) return;
+	dom.chatText.style.height = "auto";
+	dom.chatText.style.height = Math.min(dom.chatText.scrollHeight, 180) + "px";
+}
+function disarmChatClear() {
+	if (chatClearTimer !== null) {
+		clearTimeout(chatClearTimer);
+		chatClearTimer = null;
+	}
+	state.chatClearArmed = false;
+	if (dom.chatNew) {
+		dom.chatNew.classList.remove("is-armed");
+		if (chatNewDefaultHtml) dom.chatNew.innerHTML = chatNewDefaultHtml;
+		dom.chatNew.title = "New conversation";
+		dom.chatNew.setAttribute("aria-label", "New conversation");
+	}
+}
+function getChatStopBtn() {
+	return document.getElementById("chat-stop");
+}
+function announceChat(msg) {
+	const live = document.getElementById("chat-live");
+	if (!live) return;
+	if (chatLiveRaf) {
+		cancelAnimationFrame(chatLiveRaf);
+		chatLiveRaf = 0;
+	}
+	live.textContent = "";
+	if (msg) chatLiveRaf = requestAnimationFrame(() => {
+		chatLiveRaf = 0;
+		live.textContent = msg;
+	});
+}
+function syncHeaderStatus() {
+	const cfg = state.chatConfig;
+	const provLabel = cfg.provider === "openai" ? "Local server" : "Ollama";
+	const endpoint = cfg.base_url || "http://127.0.0.1:11434";
+	const ready = Boolean(cfg.configured && cfg.models.length > 0 && !cfg.error);
+	let dotCls = "is-uninstalled";
+	let statusText = "Local AI offline";
+	let chatState = "offline";
+	if (state.isGenerating && ready) {
+		dotCls = "is-synced";
+		statusText = `Generating with ${provLabel} (${endpoint})`;
+		chatState = "generating";
+	} else if (ready) {
+		dotCls = "is-synced";
+		statusText = `Connected via ${provLabel} (${endpoint})`;
+		chatState = "ready";
+	} else if (cfg.reachable) {
+		dotCls = "is-stale";
+		statusText = `Reachable, no models at ${provLabel} (${endpoint})`;
+		chatState = "offline";
+	} else {
+		statusText = `Offline (${endpoint})`;
+		chatState = "offline";
+	}
+	if (dom.chat) dom.chat.dataset.chatState = chatState;
+	if (dom.chatStatus) {
+		dom.chatStatus.title = statusText;
+		dom.chatStatus.setAttribute("aria-label", statusText);
+		const dot = dom.chatStatus.querySelector(".stat-dot");
+		if (dot) dot.className = `stat-dot ${dotCls}`;
+		const sr = dom.chatStatus.querySelector(".sr-only");
+		if (sr) sr.textContent = statusText;
+	}
+}
+function syncThinkingToggle() {
+	if (!dom.chatThinking) return;
+	const activeId = dom.modelSelect?.value || lsGet("localAiModel") || state.chatConfig.default || "";
+	const meta = state.chatConfig.models.find((m) => m.id === activeId);
+	const canThink = Boolean(meta?.supports_thinking);
+	dom.chatThinking.hidden = !canThink;
+	dom.chatThinking.setAttribute("aria-pressed", state.chatShowThinking ? "true" : "false");
+	dom.chatThinking.classList.toggle("is-active", state.chatShowThinking);
+}
+function syncSendState() {
+	if (!dom.chatSend || !dom.chatText) return;
+	const stopBtn = getChatStopBtn();
+	const generating = state.isGenerating;
+	dom.chatSend.hidden = generating;
+	dom.chatSend.disabled = generating || dom.chatText.value.trim().length === 0;
+	if (stopBtn) {
+		stopBtn.hidden = !generating;
+		stopBtn.disabled = false;
+	}
+	if (dom.chatNew) dom.chatNew.disabled = generating;
+	if (dom.modelSelect) dom.modelSelect.disabled = generating;
+	if (dom.chatInputHint) dom.chatInputHint.textContent = generating ? "Responding… Esc to stop" : "Enter to send · Shift+Enter for a new line";
+	dom.chat?.classList.toggle("is-generating", generating);
+	syncHeaderStatus();
+}
+function syncChatPlaceholder() {
+	if (!dom.chatText) return;
+	if (!Boolean(state.chatConfig.configured && !state.chatConfig.error)) dom.chatText.placeholder = "Set up a local model to ask questions…";
+	else if (state.currentSection) dom.chatText.placeholder = "Ask about this section…";
+	else if (currentOpenItem()) dom.chatText.placeholder = "Ask about this document…";
+	else dom.chatText.placeholder = "Ask about federal law…";
+}
+function abortActiveChat(preservePartial = false) {
+	chatStoppedByUser = preservePartial;
+	if (chatAbort) {
+		try {
+			chatAbort.abort();
+		} catch {}
+		chatAbort = null;
+	}
+	if (!preservePartial) chatGenSeq++;
+}
+function stopActiveChat() {
+	if (!state.isGenerating) return;
+	abortActiveChat(true);
+}
+function toggleChat() {
+	if (dom.chatToggle?.disabled) return;
+	if (dom.chat.hidden) openChat();
+	else closeChat();
+}
+function openChat() {
+	dom.chat.hidden = false;
+	dom.layout.classList.add("chat-open");
+	applyNav();
+	dom.chatToggle.classList.add("is-active");
+	dom.chatToggle.setAttribute("aria-expanded", "true");
+	if (state.chatHistory.length === 0) renderChatWelcome();
+	syncChatPlaceholder();
+	syncThinkingToggle();
+	syncSendState();
+	dom.chatText.focus();
+}
+function closeChat() {
+	disarmChatClear();
+	if (state.isGenerating) {
+		showToast("Response stopped");
+		announceChat("Response stopped");
+	}
+	abortActiveChat(false);
+	const hadFocus = dom.chat.contains(document.activeElement);
+	dom.chat.hidden = true;
+	dom.layout.classList.remove("chat-open");
+	applyNav();
+	dom.chatToggle.classList.remove("is-active");
+	dom.chatToggle.setAttribute("aria-expanded", "false");
+	syncSendState();
+	if (hadFocus) dom.chatToggle.focus();
+}
+/** The non-CFR unit on screen (U.S.C., Constitution, law, FR document, Agenda rule), if any. */
+function currentOpenItem() {
+	if (state.currentSection) return null;
+	return openItemFromHash(location.hash);
+}
+function updateChatContext() {
+	const open = currentOpenItem();
+	if (state.currentSection) {
+		const label = `${state.currentSection.label} (Title ${state.currentTitle})`;
+		dom.chatContext.hidden = false;
+		dom.contextLabel.textContent = label;
+		dom.contextLabel.title = label;
+	} else if (open) {
+		dom.chatContext.hidden = false;
+		dom.contextLabel.textContent = open.label;
+		dom.contextLabel.title = open.label;
+	} else {
+		dom.chatContext.hidden = true;
+		dom.contextLabel.removeAttribute("title");
+	}
+	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
+}
+on$1("route:changed", () => {
+	disarmChatClear();
+	updateChatContext();
+});
+var HOME_PROMPTS = {
+	29: [
+		"How do overtime exemptions work under Part 541?",
+		"What are OSHA’s main hazard communication rules?",
+		"What are employer responsibilities under FMLA?"
+	],
+	40: [
+		"What makes a waste “hazardous” under RCRA?",
+		"When does a facility need a Title V operating permit?",
+		"What has to be reported after a chemical spill, and to whom?"
+	],
+	49: [
+		"What are the placarding rules for hazmat shipments?",
+		"Who needs a CDL, and what disqualifies a driver?",
+		"Which carriers are subject to the FMCSA safety regulations?"
+	]
+};
+function renderChatWelcome() {
+	syncChatPlaceholder();
+	if (!state.chatConfig.configured || state.chatConfig.error) {
+		const endpoint = state.chatConfig.base_url || "http://127.0.0.1:11434";
+		const errText = state.chatConfig.error || "No local AI model is currently connected.";
+		const hint = state.chatConfig.hint || "Start Ollama (ollama serve) or configure a local /v1 server in Settings.";
+		const dotClass = state.chatConfig.reachable ? "is-stale" : "is-uninstalled";
+		const statusLabel = state.chatConfig.reachable ? "No models" : "Offline";
+		dom.chatMessages.innerHTML = `
+      <div class="setup-card">
+        <div class="setup-card-head">
+          <h3>Connect Local AI</h3>
+          <span class="chat-badge"><span class="stat-dot ${dotClass}" aria-hidden="true"></span>${escapeHtml(statusLabel)}</span>
+        </div>
+        <p>This release runs Ask AI only against a model on your own computer or private LAN (no question, excerpt, or answer leaves this machine; opt-in OpenRouter support is planned).</p>
+        <p class="setup-error" role="alert">${escapeHtml(errText)}</p>
+        <p class="setup-endpoint">Endpoint: <code>${escapeHtml(endpoint)}</code></p>
+        <p>${escapeHtml(hint)}</p>
+        <div class="setup-card-actions">
+          <button type="button" class="btn btn-sm btn-accent" data-chat-act="refresh-models">${icon("refresh")} Check connection</button>
+          <button type="button" class="btn btn-sm" data-open-env="local_ai_url">${icon("key")} Set up local AI</button>
+          <a class="btn btn-sm" href="#/help">${icon("help")} Setup Guide</a>
+        </div>
+      </div>
+    `;
+		return;
+	}
+	let prompts = [
+		"What are the key requirements in this section?",
+		"Who is exempt and who is covered?",
+		"Draft an audit and compliance checklist for this rule."
+	];
+	const open = currentOpenItem();
+	if (open) prompts = [
+		"Explain this in plain English.",
+		"Which regulations or statutes connect to this?",
+		"What are the key dates and obligations here?"
+	];
+	else if (state.noTitles) prompts = [
+		"Search installed federal frameworks for due process.",
+		"Summarize key statutory provisions in the installed U.S. Code.",
+		"What rules or notices are in the Federal Register archive?"
+	];
+	else if (!state.currentSection) prompts = HOME_PROMPTS[state.currentTitle] || [
+		"What does this title cover, at a high level?",
+		"What are the most important definitions in this title?",
+		"Find the penalty and enforcement provisions in this title."
+	];
+	const activeId = dom.modelSelect.value || lsGet("localAiModel") || state.chatConfig.default || "";
+	const activeMeta = state.chatConfig.models.find((m) => m.id === activeId);
+	const provLabel = state.chatConfig.provider === "openai" ? "Local server" : "Ollama";
+	const isAutoSearch = activeMeta?.supports_tools === false;
+	const badgeText = `${provLabel} · ${activeId || "local"}${isAutoSearch ? " · Auto-search" : ""}`;
+	const badgeTitle = isAutoSearch ? "The app finds and reads the best matches before the model answers." : badgeText;
+	const isHomeRoute = state.activeRoute === "/" || state.activeRoute === "";
+	const scopeTitle = state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : state.noTitles || isHomeRoute ? "federal law" : `Title ${state.currentTitle}`;
+	const titleList = state.installedTitles.map((t) => "Title " + t.title).join(", ");
+	const cfrClause = titleList ? `, the CFR (${escapeHtml(titleList)})` : "";
+	dom.chatMessages.innerHTML = `
+    <div class="chat-empty">
+      <div class="chat-runtime-bar">
+        <span class="chat-badge" title="${escapeHtml(badgeTitle)}"><span class="stat-dot is-synced" aria-hidden="true"></span><span class="chat-badge-text">${escapeHtml(badgeText)}</span></span>
+        <button type="button" class="btn btn-sm" data-chat-act="refresh-models" title="Refresh local models" aria-label="Refresh local models">${icon("refresh")} Refresh models</button>
+      </div>
+      <h3>Ask AI about ${scopeTitle}</h3>
+      <p>Local AI searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws${cfrClause}, the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
+      <div class="suggestions">
+        ${prompts.map((p) => `<button type="button" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
+      </div>
+    </div>
+  `;
+}
+var TOOL_LABELS = {
+	search_federal: "Searching federal frameworks…",
+	read_provision: "Reading provision…",
+	search_enforcement: "Searching local enforcement cache…",
+	search_regulations: "Searching CFR regulations…",
+	read_section: "Reading CFR section…",
+	list_part: "Listing CFR part contents…"
+};
+function xrefClassForSource(s) {
+	if (s.framework === "usc") return "xref xref-usc";
+	if (s.framework === "fr") return "xref xref-fr";
+	return "xref";
+}
+function linkifyVerifiedCitations(root, sources) {
+	if (!sources.length) return;
+	const patterns = [];
+	for (const s of sources) {
+		if (!s.route || !s.citation) continue;
+		patterns.push({
+			needle: s.citation,
+			source: s
+		});
+		const noSec = s.citation.replace(/\s*§\s*/g, " ").replace(/\s+/g, " ").trim();
+		if (noSec && noSec !== s.citation) patterns.push({
+			needle: noSec,
+			source: s
+		});
+	}
+	if (!patterns.length) return;
+	patterns.sort((a, b) => b.needle.length - a.needle.length);
+	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+	const textNodes = [];
+	let cur;
+	while (cur = walker.nextNode()) {
+		const parent = cur.parentElement;
+		if (!parent || parent.closest("a, code, pre, script, style")) continue;
+		if (cur.nodeValue && cur.nodeValue.trim()) textNodes.push(cur);
+	}
+	for (const node of textNodes) {
+		const text = node.nodeValue || "";
+		const matches = [];
+		for (const { needle, source } of patterns) {
+			let idx = text.indexOf(needle);
+			while (idx !== -1) {
+				const end = idx + needle.length;
+				if (!matches.some((m) => idx < m.end && end > m.start)) matches.push({
+					start: idx,
+					end,
+					source
+				});
+				idx = text.indexOf(needle, end);
+			}
+		}
+		if (!matches.length) continue;
+		matches.sort((a, b) => a.start - b.start);
+		const frag = document.createDocumentFragment();
+		let pos = 0;
+		for (const m of matches) {
+			if (m.start > pos) frag.appendChild(document.createTextNode(text.slice(pos, m.start)));
+			const a = document.createElement("a");
+			a.className = xrefClassForSource(m.source);
+			a.href = `#${m.source.route.replace(/^#/, "")}`;
+			if (m.source.heading) a.title = m.source.heading;
+			a.textContent = text.slice(m.start, m.end);
+			frag.appendChild(a);
+			pos = m.end;
+		}
+		if (pos < text.length) frag.appendChild(document.createTextNode(text.slice(pos)));
+		node.parentNode?.replaceChild(frag, node);
+	}
+}
+function renderSourcesRead(assistantMsgEl, sources) {
+	if (!sources.length) return;
+	const wrap = document.createElement("div");
+	wrap.className = "chat-sources";
+	const label = document.createElement("span");
+	label.className = "chat-sources-label";
+	label.textContent = "Sources read";
+	wrap.appendChild(label);
+	const list = document.createElement("ul");
+	list.className = "chat-sources-list";
+	for (const s of sources) {
+		const li = document.createElement("li");
+		if (s.route) {
+			const a = document.createElement("a");
+			a.className = xrefClassForSource(s);
+			a.href = `#${s.route.replace(/^#/, "")}`;
+			a.textContent = s.citation;
+			li.appendChild(a);
+		} else {
+			const span = document.createElement("span");
+			span.textContent = s.citation;
+			li.appendChild(span);
+		}
+		if (s.heading) {
+			const head = document.createElement("span");
+			head.className = "chat-source-heading";
+			head.textContent = ` — ${s.heading}`;
+			li.appendChild(head);
+		}
+		list.appendChild(li);
+	}
+	wrap.appendChild(list);
+	assistantMsgEl.appendChild(wrap);
+}
+function formatUsageStats(usage, isAutoSearch = false) {
+	const bits = [];
+	if (isAutoSearch) bits.push("Auto-search");
+	if (usage?.duration_ms && usage.duration_ms > 0) bits.push(`${(usage.duration_ms / 1e3).toFixed(1)}s`);
+	if (usage?.output_tokens && usage.output_tokens > 0) bits.push(`${usage.output_tokens.toLocaleString()} tokens`);
+	return bits.join(" · ");
+}
+function renderMsgFooter(assistantMsgEl, opts) {
+	assistantMsgEl.querySelector(".chat-msg-footer")?.remove();
+	assistantMsgEl.dataset.userIndex = String(opts.userIndex);
+	assistantMsgEl.dataset.replyText = opts.replyText;
+	const footer = document.createElement("div");
+	footer.className = "chat-msg-footer";
+	const actions = document.createElement("div");
+	actions.className = "chat-msg-actions";
+	const addAct = (act, label) => {
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "chat-act-btn";
+		btn.dataset.chatAct = act;
+		btn.textContent = label;
+		actions.appendChild(btn);
+	};
+	if (opts.replyText) addAct("copy", "Copy");
+	if (opts.isError) addAct("retry", "Retry");
+	else if (opts.replyText) addAct("regenerate", "Regenerate");
+	if (opts.isCutoff) addAct("continue", "Continue");
+	footer.appendChild(actions);
+	const statsText = formatUsageStats(opts.usage, Boolean(opts.isAutoSearch));
+	if (statsText) {
+		const stats = document.createElement("span");
+		stats.className = "chat-msg-stats";
+		stats.textContent = statsText;
+		if (opts.usage?.tokens_per_sec && opts.usage.tokens_per_sec > 0) stats.title = `${opts.usage.tokens_per_sec} tok/s`;
+		else if (opts.isAutoSearch) stats.title = "The app finds and reads the best matches before the model answers.";
+		footer.appendChild(stats);
+	}
+	assistantMsgEl.appendChild(footer);
+}
+async function submitChat() {
+	const text = dom.chatText.value.trim();
+	if (!text || state.isGenerating) return;
+	if (!state.chatConfig.configured || state.chatConfig.error) {
+		if (dom.chat.hidden) openChat();
+		showToast(state.chatConfig.error || "Connect a local AI model first.", 4500);
+		dom.chatMessages.querySelector("[data-chat-act=\"refresh-models\"]")?.focus();
+		return;
+	}
+	if (!(dom.modelSelect.value || state.chatConfig.default)) {
+		showToast(state.chatConfig.error || "No local AI model is available right now.", 5e3);
+		return;
+	}
+	disarmChatClear();
+	dom.chatText.value = "";
+	resizeChatInput();
+	const userMsgIdx = state.chatHistory.length;
+	state.chatHistory.push({
+		role: "user",
+		content: text
+	});
+	const userMsgEl = appendChatMessage("user", text);
+	userMsgEl.dataset.userIndex = String(userMsgIdx);
+	const assistantMsgEl = appendChatMessage("assistant", "");
+	assistantMsgEl.classList.add("is-streaming");
+	assistantMsgEl.setAttribute("aria-busy", "true");
+	assistantMsgEl.dataset.userIndex = String(userMsgIdx);
+	abortActiveChat(false);
+	state.isGenerating = true;
+	syncSendState();
+	const model = dom.modelSelect.value || lsGet("localAiModel") || state.chatConfig.default;
+	const isAutoSearch = state.chatConfig.models.find((m) => m.id === model)?.supports_tools === false;
+	const includeContext = dom.contextToggle.checked;
+	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
+	const openItem = includeContext ? currentOpenItem() : null;
+	const open = openItem ? {
+		corpus: openItem.corpus,
+		key: openItem.key,
+		...openItem.collection ? { collection: openItem.collection } : {}
+	} : null;
+	let doneSources = [];
+	let doneUsage;
+	let doneStopReason;
+	let hadError = false;
+	chatAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+	const seq = chatGenSeq;
+	const streamView = createStreamView(assistantMsgEl, {
+		scrollEl: dom.chatMessages,
+		jumpEl: dom.chatJump,
+		toolLabels: TOOL_LABELS,
+		onStageAnnounce: announceChat
+	});
+	activeStreamView = streamView;
+	streamView.forceStick();
+	streamView.startWaiting();
+	try {
+		const res = await fetch("/api/ai/chat", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			signal: chatAbort?.signal,
+			body: JSON.stringify({
+				messages: state.chatHistory,
+				title: state.noTitles ? null : state.currentTitle,
+				section_id: sectionId,
+				open,
+				model,
+				thinking: state.chatShowThinking
+			})
+		});
+		if (!res.ok) {
+			const msg = (await res.json()).detail || "Request failed";
+			hadError = true;
+			streamView.showHttpError(msg);
+			return;
+		}
+		const reader = res.body?.getReader();
+		if (!reader) return;
+		const decoder = new TextDecoder();
+		let buffer = "";
+		while (true) {
+			const { done, value } = await reader.read();
+			if (done || seq !== chatGenSeq) break;
+			buffer += decoder.decode(value, { stream: true });
+			const parsed = parseSseChunk(buffer);
+			buffer = parsed.rest;
+			for (const ev of parsed.events) if (ev.type === "thinking") streamView.addThinking(ev.text || "");
+			else if (ev.type === "tool") streamView.startTool(ev.name || "tool");
+			else if (ev.type === "tool_result") streamView.finishTool(ev.name || "", ev.summary || "");
+			else if (ev.type === "text") streamView.addText(ev.text || "");
+			else if (ev.type === "error") {
+				hadError = true;
+				streamView.appendMidStreamError(ev.message || "Chat error");
+			} else if (ev.type === "done") {
+				doneSources = Array.isArray(ev.sources) ? ev.sources : [];
+				doneUsage = ev.usage;
+				doneStopReason = ev.stop_reason;
+			}
+		}
+		if (buffer.trim()) {
+			const tail = parseSseChunk(buffer + "\n\n");
+			for (const ev of tail.events) if (ev.type === "text") streamView.addText(ev.text || "");
+			else if (ev.type === "done") {
+				doneSources = Array.isArray(ev.sources) ? ev.sources : [];
+				doneUsage = ev.usage;
+				doneStopReason = ev.stop_reason;
+			}
+		}
+		streamView.flushMarkdown();
+		if (streamView.replyText && doneSources.length) linkifyVerifiedCitations(streamView.contentEl, doneSources);
+		if (doneSources.length) renderSourcesRead(assistantMsgEl, doneSources);
+	} catch (err) {
+		if (err instanceof Error && err.name === "AbortError") {
+			if (chatStoppedByUser && seq === chatGenSeq) {
+				streamView.flushMarkdown();
+				if (!streamView.replyText) streamView.showStopped();
+				announceChat("Response stopped.");
+			}
+			return;
+		}
+		hadError = true;
+		const msg = err instanceof Error ? err.message : "Unexpected error";
+		streamView.appendMidStreamError(`Chat error: ${msg}`);
+	} finally {
+		const replyText = streamView.replyText;
+		const stoppedByUser = chatStoppedByUser;
+		streamView.finalize(hadError, stoppedByUser);
+		streamView.destroy();
+		if (activeStreamView === streamView) activeStreamView = null;
+		assistantMsgEl.removeAttribute("aria-busy");
+		assistantMsgEl.classList.remove("is-streaming");
+		if (seq === chatGenSeq) {
+			const isCutoff = doneStopReason === "max_tokens" || replyText.includes("Reply cut off at length limit.");
+			if (replyText) {
+				state.chatHistory.push({
+					role: "assistant",
+					content: replyText
+				});
+				if (!stoppedByUser && !hadError) announceChat("Response ready.");
+			} else if (!hadError) state.chatHistory.pop();
+			if (replyText || hadError) renderMsgFooter(assistantMsgEl, {
+				replyText,
+				usage: doneUsage,
+				isError: hadError,
+				isCutoff,
+				isAutoSearch,
+				userIndex: userMsgIdx
+			});
+		}
+		chatAbort = null;
+		chatStoppedByUser = false;
+		state.isGenerating = false;
+		syncSendState();
+	}
+}
+function appendChatMessage(role, content) {
+	const empty = dom.chatMessages.querySelector(".chat-empty, .setup-card");
+	if (empty) empty.remove();
+	const msg = document.createElement("div");
+	msg.className = `msg msg-${role}`;
+	if (role === "user") msg.textContent = content;
+	else if (content) msg.innerHTML = `<div class="md">${renderMarkdown(content)}</div>`;
+	dom.chatMessages.appendChild(msg);
+	dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+	return msg;
+}
+dom.chatText?.addEventListener("input", () => {
+	resizeChatInput();
+	syncSendState();
+});
+dom.chatText?.addEventListener("keydown", (e) => {
+	if (e.key === "Enter" && !e.shiftKey) {
+		e.preventDefault();
+		submitChat();
+	}
+});
+dom.chat?.addEventListener("keydown", (e) => {
+	if (e.key !== "Escape" || e.defaultPrevented) return;
+	if (state.isGenerating) {
+		e.preventDefault();
+		e.stopPropagation();
+		stopActiveChat();
+	} else if (!(e.target instanceof HTMLSelectElement)) {
+		e.preventDefault();
+		e.stopPropagation();
+		closeChat();
+	}
+});
+dom.chatForm?.addEventListener("submit", (e) => {
+	e.preventDefault();
+	submitChat();
+});
+dom.chatForm?.addEventListener("click", (e) => {
+	if (e.target?.closest("#chat-stop")) stopActiveChat();
+});
+dom.chatJump?.addEventListener("click", () => {
+	activeStreamView?.jumpToBottom();
+});
+dom.chatThinking?.addEventListener("click", () => {
+	state.chatShowThinking = !state.chatShowThinking;
+	lsSet("chatShowThinking", state.chatShowThinking ? "1" : "0");
+	syncThinkingToggle();
+});
+dom.chatNew?.addEventListener("click", () => {
+	if (state.isGenerating) return;
+	if (state.chatHistory.length > 0 && !state.chatClearArmed) {
+		state.chatClearArmed = true;
+		dom.chatNew.classList.add("is-armed");
+		dom.chatNew.textContent = "Clear";
+		dom.chatNew.title = "Click again to clear this chat";
+		dom.chatNew.setAttribute("aria-label", "Click again to clear this chat");
+		showToast("Click New conversation again to clear this chat.", 4e3);
+		chatClearTimer = setTimeout(disarmChatClear, 4e3);
+		return;
+	}
+	disarmChatClear();
+	abortActiveChat(false);
+	state.isGenerating = false;
+	state.chatHistory = [];
+	renderChatWelcome();
+	syncSendState();
+	announceChat("Conversation cleared.");
+	showToast("Conversation cleared.");
+	dom.chatText?.focus();
+});
+dom.modelSelect?.addEventListener("change", () => {
+	if (dom.modelSelect.value) lsSet(LOCAL_AI_MODEL_LS_KEY, dom.modelSelect.value);
+	const selectedMeta = state.chatConfig.models.find((m) => m.id === dom.modelSelect.value);
+	if (selectedMeta) {
+		const cap = selectedMeta.supports_tools === false ? "Auto-search" : "Tool-capable";
+		const think = selectedMeta.supports_thinking ? " · Thinking" : "";
+		dom.modelSelect.title = `${formatModelOptionLabel(selectedMeta)} · ${cap}${think}`;
+	}
+	syncThinkingToggle();
+	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
+	syncSendState();
+});
+dom.chatToggle?.addEventListener("click", toggleChat);
+dom.chatClose?.addEventListener("click", closeChat);
+dom.chatMessages?.addEventListener("click", async (e) => {
+	const t = e.target;
+	const promptBtn = t?.closest(".suggestions button[data-prompt]");
+	if (promptBtn) {
+		dom.chatText.value = promptBtn.dataset.prompt || "";
+		submitChat();
+		return;
+	}
+	const actBtn = t?.closest("[data-chat-act]");
+	if (!actBtn) return;
+	const act = actBtn.dataset.chatAct;
+	if (act === "copy") {
+		const reply = actBtn.closest(".msg-assistant")?.dataset.replyText || "";
+		if (reply) {
+			await copyText(reply);
+			actBtn.textContent = "Copied";
+			setTimeout(() => {
+				if (actBtn.isConnected) actBtn.textContent = "Copy";
+			}, 1500);
+		}
+		return;
+	}
+	if (act === "continue") {
+		if (state.isGenerating) return;
+		dom.chatText.value = "Continue from where you left off.";
+		submitChat();
+		return;
+	}
+	if (act === "regenerate" || act === "retry") {
+		if (state.isGenerating) return;
+		const msgEl = actBtn.closest(".msg-assistant");
+		const idx = Number(msgEl?.dataset.userIndex ?? "-1");
+		const prompt = idx >= 0 ? state.chatHistory[idx]?.content : "";
+		if (!prompt) return;
+		state.chatHistory = state.chatHistory.slice(0, idx);
+		let node = dom.chatMessages.querySelector(`.msg-user[data-user-index="${idx}"]`) || msgEl;
+		while (node) {
+			const next = node.nextElementSibling;
+			node.remove();
+			node = next;
+		}
+		dom.chatText.value = prompt;
+		submitChat();
+		return;
+	}
+	if (act === "refresh-models") {
+		actBtn.disabled = true;
+		actBtn.classList.add("is-busy");
+		actBtn.setAttribute("aria-busy", "true");
+		try {
+			await refreshModelsConfig(true);
+		} finally {
+			actBtn.disabled = false;
+			actBtn.classList.remove("is-busy");
+			actBtn.removeAttribute("aria-busy");
+		}
+		const statusMsg = state.chatConfig.configured ? `Connected to ${state.chatConfig.provider || "local"} (${state.chatConfig.models.length} models)` : state.chatConfig.error || "No local AI server detected";
+		showToast(statusMsg);
+		announceChat(statusMsg);
+	}
+});
+on$1("models:updated", () => {
+	syncChatPlaceholder();
+	syncThinkingToggle();
+	syncSendState();
+	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
 // src/core/constitution_text.ts
 var ARTICLE_NAMES = {
@@ -12157,8 +13147,30 @@ var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
 		attrs: disabled ? "disabled" : ""
 	}))
 });
-function settingsClaudeHtml() {
-	return state.chatConfig.configured && state.chatConfig.models.length ? `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>` : "<p class=\"dr-note\">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
+function settingsLocalAiHtml() {
+	const cfg = state.chatConfig;
+	const provLabel = cfg.provider === "openai" ? "Local server" : "Ollama";
+	if (cfg.configured && cfg.models.length) return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+        ${statPill("synced", `Connected (${provLabel})`)}
+        <code style="font:12px var(--mono);color:var(--fg-2)">${escapeHtml(cfg.base_url || "http://127.0.0.1:11434")}</code>
+      </div>
+      <select class="set-select" data-set-model aria-label="Local AI model" style="width:100%;margin:0;height:32px">${cfg.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || lsGet("localAiModel") || cfg.default) === m.id ? " selected" : ""}>${escapeHtml(formatModelOptionLabel(m))}</option>`).join("")}</select>
+      <p class="dr-note">4B+ tool-capable models are the sweet spot; 1–3B models use Auto-search and shorter answers. Local models stay the default; opt-in OpenRouter cloud support is planned.</p>
+      <div class="setup-card-actions">
+        <button type="button" class="btn btn-sm" data-set-act="ai-refresh">${icon("refresh")} Refresh models</button>
+        <button type="button" class="btn btn-sm" data-open-env="local_ai_url">${icon("key")} Change endpoint</button>
+      </div>`;
+	return `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap">
+      ${statPill(cfg.reachable ? "stale" : "uninstalled", cfg.reachable ? "No models" : "Offline")}
+      ${cfg.base_url ? `<code style="font:12px var(--mono);color:var(--fg-3)">${escapeHtml(cfg.base_url)}</code>` : ""}
+    </div>
+    <p class="dr-note">${escapeHtml(cfg.error || "No local AI server detected.")}${cfg.hint ? " " + escapeHtml(cfg.hint) : ""}</p>
+    <div class="setup-card-actions">
+      <button type="button" class="btn btn-sm btn-accent" data-set-act="ai-refresh">${icon("refresh")} Check connection</button>
+      <button type="button" class="btn btn-sm" data-open-env="local_ai_url">${icon("key")} Set up local AI</button>
+    </div>`;
 }
 function settingsStorageHtml() {
 	const st = state.navStorage;
@@ -12182,7 +13194,7 @@ function settingsKeysHtml() {
 		["/", "Search"],
 		[">", "Commands, in search"],
 		[`${mod} B`, "Toggle sidebar or framework drawer"],
-		[`${mod} J`, "Ask Claude"],
+		[`${mod} J`, "Ask AI"],
 		[`${mod} D`, "Pin section to a workspace"],
 		["G H", "Home"],
 		["G P", "Workspaces"],
@@ -12198,8 +13210,8 @@ function settingsKeysHtml() {
 function renderSettingsPanel() {
 	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
 	const envKeys = state.navEnvStatus && state.navEnvStatus.keys;
-	const configuredKeysCount = envKeys ? (envKeys.DOL_API_KEY?.configured ? 1 : 0) + (envKeys.ANTHROPIC_API_KEY?.configured ? 1 : 0) : null;
-	const settingsMeta = configuredKeysCount == null ? "Claude · News · Storage · Keyboard" : `${configuredKeysCount} of 2 optional keys set`;
+	const dolConfigured = Boolean(envKeys?.DOL_API_KEY?.configured);
+	const settingsMeta = `${state.chatConfig.configured ? "Local AI on" : "Local AI off"} · ${dolConfigured ? "DOL key set" : "News · Storage"}`;
 	setPanel("settings", `
     <section class="dr-sec">${drLabel("Quick settings")}
       <div class="set-row"><span class="set-name">Reading text</span>
@@ -12241,7 +13253,7 @@ function settingsTabsHtml() {
 				id: "general",
 				label: "General",
 				abbr: "GEN",
-				sub: "Appearance, Claude, news, storage, keys",
+				sub: "Appearance, Local AI, news, storage, keys",
 				href: "#/settings"
 			},
 			{
@@ -12334,7 +13346,7 @@ function renderSettingsPage(opts = {}) {
       ${pageMastheadHtml({
 		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
 		title: "Settings",
-		subHtml: "Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
+		subHtml: "Appearance, Local AI, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
 		actionsHtml: `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
 		tabsHtml: settingsTabsHtml()
 	})}
@@ -12356,8 +13368,8 @@ function renderSettingsPage(opts = {}) {
           <p class="dr-note">Full uses slow, soothing glides and tactile settling. Less keeps quiet fades without movement. No turns motion off.</p>
         </section>
         <section class="set-card">
-          <h2 class="set-card-label">Claude</h2>
-          ${settingsClaudeHtml()}
+          <h2 class="set-card-label">Local AI</h2>
+          ${settingsLocalAiHtml()}
         </section>
         <section class="set-card">
           <h2 class="set-card-label">News</h2>
@@ -12397,7 +13409,16 @@ async function runSettingsAction(btn) {
 	if (act === "font-dec") adjustFontSize(-1);
 	else if (act === "font-inc") adjustFontSize(1);
 	else if (act === "news-refresh") emit("news:refresh");
-	else if (act === "prune") {
+	else if (act === "ai-refresh") {
+		const prevHtml = btn.innerHTML;
+		btn.disabled = true;
+		btn.textContent = "Checking…";
+		await refreshModelsConfig(true);
+		btn.disabled = false;
+		btn.innerHTML = prevHtml;
+		showToast(state.chatConfig.configured ? `Connected (${plural(state.chatConfig.models.length, "local model")})` : state.chatConfig.error || "No local AI server detected");
+		refreshSettingsViews();
+	} else if (act === "prune") {
 		btn.disabled = true;
 		try {
 			const res = await getJSON("/api/library/storage/prune", { method: "POST" });
@@ -12457,6 +13478,9 @@ bindSwitchboardKeys("#set-tabs", "set-tab", () => [
 });
 on$1("nav:mode-changed", () => refreshSettingsViews());
 on$1("env:saved", () => refreshSettingsViews());
+on$1("models:updated", () => {
+	if (navState.panel === "settings" || onSettingsPage()) refreshSettingsViews();
+});
 on$1("jobs:finished", () => {
 	if (drawerShown() || onSettingsPage()) refreshSettingsViews();
 });
@@ -15789,10 +16813,10 @@ var HELP_LOGOS = {
     <path d="m21 24-4 9h8l-4-9Zm22 0-4 9h8l-4-9Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
     <path d="M25 44h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
   </svg>`,
-	anthropic: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+	local_ai: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <rect x="8" y="8" width="48" height="48" rx="14" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M25.5 44 33 20l7.5 24M28.2 36.5h9.6" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M18.5 44 26 20h3.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>
+    <path d="M32 18v28M18 32h28" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="8" stroke="currentColor" stroke-width="2.2"/>
   </svg>`,
 	fr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <rect x="10" y="10" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
@@ -15845,7 +16869,12 @@ async function loadHelp() {
 function renderHelp(env, opts = {}) {
 	const keys = env && env.keys || {};
 	const dol = keys.DOL_API_KEY || {};
-	const ant = keys.ANTHROPIC_API_KEY || {};
+	const localUrl = String(keys.LOCAL_AI_URL && keys.LOCAL_AI_URL.value || state.chatConfig.base_url || "http://127.0.0.1:11434");
+	const aiOn = state.chatConfig.configured && state.chatConfig.models.length > 0;
+	const aiReachable = Boolean(state.chatConfig.reachable);
+	const provLabel = state.chatConfig.provider === "openai" ? "Local server" : "Ollama";
+	const aiStatusState = aiOn ? "synced" : aiReachable ? "stale" : "uninstalled";
+	const aiStatusText = aiOn ? `Connected (${provLabel})` : aiReachable ? "No models" : "Offline";
 	const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
 	const retDays = Number(keys.NEWS_RETENTION_DAYS ? keys.NEWS_RETENTION_DAYS.value : 365);
 	const titleCount = state.installedTitles.length;
@@ -15858,7 +16887,7 @@ function renderHelp(env, opts = {}) {
       ${chip("federal-register", syncOn ? "synced" : "stale", syncOn ? "Federal Register · On" : "Federal Register · Sync off")}
       ${chip("ecfr", "synced", `CFR Library · ${titlesWord}`)}
       ${chip("dol", dol.configured ? "synced" : "uninstalled", `DOL enforcement · ${dol.configured ? "On" : "Off"}`)}
-      ${chip("anthropic", ant.configured ? "synced" : "uninstalled", `Claude assistant · ${ant.configured ? "On" : "Off"}`)}
+      ${chip("local-ai", aiStatusState, `Local AI · ${aiOn ? "Connected" : aiReachable ? "No models" : "Offline"}`)}
     </nav>`;
 	const optionalCards = [{
 		id: "dol",
@@ -15872,26 +16901,30 @@ function renderHelp(env, opts = {}) {
 		actions: `
         <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon("key")} ${dol.configured ? "Update DOL key" : "Add DOL key"}</button>
         <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener">${icon("external")} Get a free DOL key</a>`
-	}, {
-		id: "anthropic",
-		logo: HELP_LOGOS.anthropic,
-		provider: "Anthropic · Paid key",
-		title: "Claude Regulatory Assistant",
-		pill: ant.configured ? statPill("synced", `On (${ant.masked || "key saved"})`) : statPill("uninstalled", "Off"),
-		body: `
-        <p><strong>What this key allows:</strong> Turns on the <em>Ask Claude</em> side panel so you can ask plain-English compliance questions, summarize long sections, and trace requirements across your installed CFR titles.</p>
-        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it—this key is only for the AI assistant.</p>`,
-		actions: `
-        <button type="button" class="btn btn-accent" data-open-env="anthropic_api_key">${icon("key")} ${ant.configured ? "Update Anthropic key" : "Add Anthropic key"}</button>
-        <a class="btn" href="https://console.anthropic.com" target="_blank" rel="noopener">${icon("external")} Get an Anthropic key</a>`
 	}];
-	const includedCards = [{
-		id: "federal-register",
-		logo: HELP_LOGOS.fr,
-		provider: "Federal Register · No key needed",
-		title: "OSHA Rulemaking & Official RSS Feeds",
-		pill: syncOn ? statPill("synced", `On · ${retDays}d history`) : statPill("stale", "Sync off"),
-		body: `
+	const includedCards = [
+		{
+			id: "local-ai",
+			logo: HELP_LOGOS.local_ai,
+			provider: "Ollama / Local server · Local only (no key needed)",
+			title: "Local AI Research Assistant",
+			pill: statPill(aiStatusState, aiStatusText),
+			body: `
+        <p><strong>How it works:</strong> Powers the <em>Ask AI</em> side panel using local models on your machine or private LAN (such as Ollama at <code>${escapeHtml(localUrl)}</code>, LM Studio, or <code>llama.cpp</code> / MLX).</p>
+        <p>This release runs Ask AI only against a model on your own computer or private LAN. No question, excerpt, or answer leaves this machine, and cloud endpoints are blocked. A future release will add OpenRouter so you can choose a cloud model; it will be opt-in, with a clear notice before the first request, and local models stay the default.</p>
+        <p class="help-fineprint"><strong>Recommended models:</strong> 4B+ tool-capable models (for example <code>gemma4:e4b-it-qat</code> or <code>qwen2.5:7b</code>) are the sweet spot; 1–3B models automatically use Auto-search and shorter answers.</p>
+        ${aiOn ? `<p class="help-fineprint">Ready at <code>${escapeHtml(localUrl)}</code> with ${plural(state.chatConfig.models.length, "model")} available.</p>` : state.chatConfig.error ? `<p class="help-fineprint">${escapeHtml(state.chatConfig.error)}${state.chatConfig.hint ? " " + escapeHtml(state.chatConfig.hint) : ""}</p>` : ""}`,
+			actions: `
+        <button type="button" class="btn btn-accent" data-open-env="local_ai_url">${icon("key")} ${aiOn ? "Change endpoint" : "Set up local AI"}</button>
+        <button type="button" class="btn" data-set-act="ai-refresh">${icon("refresh")} ${aiOn ? "Refresh models" : "Check connection"}</button>`
+		},
+		{
+			id: "federal-register",
+			logo: HELP_LOGOS.fr,
+			provider: "Federal Register · No key needed",
+			title: "OSHA Rulemaking & Official RSS Feeds",
+			pill: syncOn ? statPill("synced", `On · ${retDays}d history`) : statPill("stale", "Sync off"),
+			body: `
         <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with OSHA Final Rules, Proposed Rules, Notices, and Public Inspection filings—automatically, with no key or setup.</p>
         <div class="help-rss-list">${FR_RSS_FEEDS.map((f) => `
           <div class="help-rss-row">
@@ -15903,20 +16936,22 @@ function renderHelp(env, opts = {}) {
           </div>`).join("")}
         </div>
         <p class="help-fineprint">The same updates, as official Federal Register feeds for any external RSS reader. FRAMEWORK itself reads the richer JSON API and skips <code>osha.gov/rss</code>, which rejects automated readers.</p>`,
-		actions: `
+			actions: `
         <button type="button" class="btn" data-open-env="news_sync">${icon("key")} Sync settings</button>
         <a class="btn" href="#/news">${icon("news")} Open Newsroom</a>`
-	}, {
-		id: "ecfr",
-		logo: HELP_LOGOS.ecfr,
-		provider: "eCFR · No key needed",
-		title: "Federal Regulations Library (Titles 1–50)",
-		pill: statPill("synced", `On · ${titlesWord} installed`),
-		body: `
+		},
+		{
+			id: "ecfr",
+			logo: HELP_LOGOS.ecfr,
+			provider: "eCFR · No key needed",
+			title: "Federal Regulations Library (Titles 1–50)",
+			pill: statPill("synced", `On · ${titlesWord} installed`),
+			body: `
         <p><strong>What this source allows:</strong> Downloads full Code of Federal Regulations titles, parts, or individual sections directly from <code>ecfr.gov</code> into your local SQLite library for fast offline reading and search.</p>`,
-		actions: `
+			actions: `
         <a class="btn" href="#/library">${icon("book")} Browse CFR Library</a>`
-	}];
+		}
+	];
 	const cardHtml = (c) => `
     <article class="help-card" id="help-${c.id}">
       <div class="help-logo" aria-hidden="true">${c.logo}</div>
@@ -15963,6 +16998,9 @@ function renderHelp(env, opts = {}) {
 	if (opts.enter) enterView();
 }
 on$1("env:saved", () => {
+	if (state.activeRoute === "/help" || state.activeRoute === "/help/") renderHelp(state.navEnvStatus);
+});
+on$1("models:updated", () => {
 	if (state.activeRoute === "/help" || state.activeRoute === "/help/") renderHelp(state.navEnvStatus);
 });
 // src/views/library_usc.ts
@@ -23722,7 +24760,7 @@ function commandList() {
 			`${mod}B`
 		],
 		[
-			"Ask Claude",
+			"Ask AI",
 			"cmd:chat",
 			`${mod}J`
 		],
@@ -25556,7 +26594,10 @@ for (const root of [
 ].filter(Boolean)) root.addEventListener("click", (e) => handleCfrLinkClick(e, root));
 // src/main.js
 var chatKbd = document.getElementById("chat-kbd");
-if (chatKbd) chatKbd.textContent = isMac ? "⌘J" : "Ctrl J";
+if (chatKbd) {
+	chatKbd.textContent = isMac ? "⌘J" : "Ctrl J";
+	chatKbd.hidden = false;
+}
 async function init() {
 	try {
 		const [cfrTitles, uscTitles, frameworks] = await Promise.all([
@@ -25576,6 +26617,8 @@ async function init() {
 		if (state.noTitles) {
 			setReaderEnabled(false);
 			setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
+			setChatEnabled(chatOn());
+			if (chatOn()) await refreshModelsConfig();
 		} else {
 			const [meta] = await Promise.all([
 				fetchTitleMeta(state.currentTitle).catch(() => null),

@@ -170,17 +170,59 @@ export interface SectionDocData {
   next?: SectionNeighbor | null;
 }
 
+export interface ChatModelProfile {
+  tier: 'tiny' | 'standard';
+  num_ctx: number;
+  max_tool_rounds: number;
+  read_chunk_chars: number;
+  search_hits_per_framework: number;
+  max_tools: number;
+  max_history_chars: number;
+  max_predict: number;
+  compact_prompt: boolean;
+}
+
 export interface ChatModelOption {
   id: string;
   name: string;
+  provider?: string;
+  size_bytes?: number | null;
+  parameter_size?: string | null;
+  quantization?: string | null;
+  context_length?: number | null;
+  supports_tools?: boolean | null;
+  supports_thinking?: boolean;
+  thinking?: boolean;
+  profile?: ChatModelProfile;
+}
+
+export interface ChatSource {
+  citation: string;
+  id: string;
+  route: string | null;
+  framework: string;
+  heading: string;
+}
+
+export interface ChatUsage {
+  input_tokens?: number;
+  output_tokens?: number;
+  duration_ms?: number;
+  tokens_per_sec?: number;
 }
 
 export interface ChatConfig {
   configured: boolean;
+  reachable?: boolean;
+  provider?: string;
+  kind?: 'local' | 'cloud';
+  privacy?: 'on-device' | 'cloud';
+  base_url?: string;
   models: ChatModelOption[];
   default: string | null;
   selected?: string | null;
-  error?: string;
+  error?: string | null;
+  hint?: string | null;
 }
 
 export interface ChatMessage {
@@ -467,9 +509,11 @@ export interface EnvStatusSnapshot {
   env_exists: boolean;
   env_file: string;
   keys: {
+    LOCAL_AI_URL?: EnvKeyEntry;
+    LOCAL_AI_PROVIDER?: EnvKeyEntry;
+    LOCAL_AI_MODEL?: EnvKeyEntry;
+    LOCAL_AI_API_KEY?: EnvKeyEntry;
     DOL_API_KEY?: EnvKeyEntry;
-    ANTHROPIC_API_KEY?: EnvKeyEntry;
-    ANTHROPIC_MODEL?: EnvKeyEntry;
     NEWS_SYNC?: EnvKeyEntry;
     NEWS_RETENTION_DAYS?: EnvKeyEntry;
     [k: string]: EnvKeyEntry | undefined;
@@ -607,6 +651,8 @@ export interface AppState {
   metaInfo: Partial<InstalledTitleMeta> & { scope?: string };
   chatConfig: ChatConfig;
   chatHistory: ChatMessage[];
+  chatClearArmed: boolean;
+  chatShowThinking: boolean;
   isGenerating: boolean;
   routeSeq: number;
   jobs: JobsSnapshot;
@@ -688,6 +734,8 @@ export const state: AppState = {
   metaInfo: {},
   chatConfig: { configured: false, models: [], default: null },
   chatHistory: [],
+  chatClearArmed: false,
+  chatShowThinking: false,
   isGenerating: false,
   routeSeq: 0,
   jobs: { current: null, queued: [], recent: [] },

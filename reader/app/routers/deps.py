@@ -8,12 +8,13 @@ so test patches on module attributes (`config.installed_titles`,
 from __future__ import annotations
 
 from fastapi import HTTPException, Path
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
 from .. import config
 
 NO_STORE = {"Cache-Control": "no-store"}
 STREAM_HEADERS = {"Cache-Control": "no-cache", "X-Accel-Buffering": "no"}
+MAX_TOTAL_MESSAGE_CHARS = 200_000
 
 
 class ChatMessage(BaseModel):
@@ -30,16 +31,27 @@ class OpenItem(BaseModel):
     collection: str | None = Field(default=None, max_length=16)
 
 
-class ChatRequest(BaseModel):
+class _BaseChatRequest(BaseModel):
     messages: list[ChatMessage] = Field(max_length=100)
     section_id: str | None = Field(default=None, max_length=200)
     open: OpenItem | None = None
-    model: str = Field(min_length=1, max_length=120)
+    thinking: bool = False
+
+    @model_validator(mode="after")
+    def _check_total_chars(self) -> "_BaseChatRequest":
+        total = sum(len(m.content) for m in self.messages)
+        if total > MAX_TOTAL_MESSAGE_CHARS:
+            raise ValueError(f"Conversation exceeds {MAX_TOTAL_MESSAGE_CHARS:,} characters; start a new chat.")
+        return self
 
 
-def require_key() -> None:
-    if not config.anthropic_key():
-        raise HTTPException(400, "No ANTHROPIC_API_KEY configured. Add it to reader/.env and restart.")
+class ChatRequest(_BaseChatRequest):
+    model: str = Field(min_length=1, max_length=160)
+
+
+class AiChatRequest(_BaseChatRequest):
+    title: int | None = Field(default=None, ge=1, le=50)
+    model: str | None = Field(default=None, max_length=160)
 
 
 def valid_installed_title(title: int = Path(ge=1, le=50)) -> int:
