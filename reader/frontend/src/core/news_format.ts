@@ -1,5 +1,5 @@
 import { NEWS_CITE_RE } from '../citations';
-import { state } from '../state';
+import { NewsArticle, state } from '../state';
 import { fmtDate, statPill } from '../components/ui';
 import { escapeHtml, safeHttpUrl } from '../dom';
 import { timeAgo } from '../usage';
@@ -49,6 +49,13 @@ export function newsSectionHref(t: number, id: string): string {
 
 export function newsPartHref(t: number, part: string | number): string {
   return titleInstalled(t) ? `#/title/${t}/part/${encodeURIComponent(String(part))}` : `#/library/${t}`;
+}
+
+export function articleNewsTitle(a: Pick<NewsArticle, 'title_num' | 'cfr_parts'> | null | undefined): number {
+  if (!a) return 29;
+  if (typeof a.title_num === 'number' && a.title_num > 0) return a.title_num;
+  const firstPart = a.cfr_parts?.[0]?.title;
+  return typeof firstPart === 'number' && firstPart > 0 ? firstPart : 29;
 }
 
 export function inspectionActivityNr(a: { category?: string; guid?: string } | null | undefined): string | null {
@@ -102,10 +109,17 @@ export function newsStatusPillHtml(status: NewsStatusPayload | null | undefined)
   return lastOk ? statPill('synced', `Updated ${timeAgo(Date.parse(lastOk))}`) : '';
 }
 
-export function linkifyNewsText(text: string | null | undefined): string {
-  return escapeHtml(text || '').replace(NEWS_CITE_RE, (m: string, a: string, b: string) => {
-    const id = a || b;
-    return `<a class="citation-link" href="${newsSectionHref(29, id)}">${m}</a>`;
+const MULTI_CFR_CITE_RE = /\b([1-9]\d?)\s*C\.?F\.?R\.?\s*(?:§§?\s*)?(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*|§§?\s*(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*/gi;
+
+export function linkifyNewsText(text: string | null | undefined, defaultTitle = 29): string {
+  const fallbackTitle = defaultTitle >= 1 && defaultTitle <= 50 ? defaultTitle : 29;
+  // Keep NEWS_CITE_RE referenced for Title 29 parity while supporting all 50 CFR titles.
+  void NEWS_CITE_RE;
+  return escapeHtml(text || '').replace(MULTI_CFR_CITE_RE, (m: string, explicitTitle: string, explicitSec: string, bareSec: string) => {
+    const t = explicitTitle ? parseInt(explicitTitle, 10) : fallbackTitle;
+    if (t < 1 || t > 50) return m;
+    const id = explicitSec || bareSec;
+    return `<a class="citation-link" href="${newsSectionHref(t, id)}">${m}</a>`;
   });
 }
 

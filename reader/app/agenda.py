@@ -431,6 +431,41 @@ def facets(edition: str | None = None) -> dict:
     return {"installed": True, "edition": ed, "agencies": agencies, "stages": stages}
 
 
+def major_pulse(limit: int = 4) -> dict:
+    """Compact summary of active Major planned rules in the newest Unified Agenda edition."""
+    empty = {"installed": False, "edition": None, "major_active_count": 0, "major_rules": []}
+    with read_con() as con:
+        if con is None:
+            return empty
+        ed_row = con.execute("SELECT max(edition) FROM editions").fetchone()
+        ed = ed_row[0] if ed_row else None
+        if not ed:
+            return empty
+        cnt = int(
+            con.execute(
+                """SELECT count(*) FROM entries
+                   WHERE edition = ? AND lower(COALESCE(major, '')) LIKE 'yes%'
+                     AND stage IN ('Proposed Rule Stage', 'Final Rule Stage')""",
+                (ed,),
+            ).fetchone()[0] or 0
+        )
+        rows = con.execute(
+            """SELECT rin, edition, parent_acronym, agency_acronym, title, stage, priority
+               FROM entries
+               WHERE edition = ? AND lower(COALESCE(major, '')) LIKE 'yes%'
+                 AND stage IN ('Proposed Rule Stage', 'Final Rule Stage')
+               ORDER BY CASE WHEN stage = 'Final Rule Stage' THEN 0 ELSE 1 END, parent_code, rin
+               LIMIT ?""",
+            (ed, int(limit)),
+        ).fetchall()
+    return {
+        "installed": True,
+        "edition": ed,
+        "major_active_count": cnt,
+        "major_rules": [dict(r) for r in rows],
+    }
+
+
 def fr_documents_for(rin: str, fr_citations: list[str]) -> list[dict]:
     """Federal Register corpus documents for a RIN (its regulation_id_numbers) or for the
     timetable's FR citations. [] when the FR corpus isn't built."""

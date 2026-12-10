@@ -627,6 +627,21 @@ Read-only freshness report: `dol_configured`, `sync_enabled`, `agencies`, `synci
 (Mon–Fri, America/New_York): Federal Register at **06:15 ET**, Public Inspection at
 **09:00 / 11:30 / 16:30 ET**, DOL every **24 h**.
 
+### `GET /api/news/overview`
+Read-only situational-awareness briefing for the Newsroom **Overview** landing tab.
+Query params: `days` (`1..90`, default `1` for last 24 h; `7` and `30` power the `7d` and
+`30d` window pills) and optional `as_of=YYYY-MM-DD` (pins the reference date for
+deterministic snapshots). When `strict_window_count` is `0` on weekends or federal holidays,
+`is_quiet_window` is `true` and `effective_start` falls back to `latest_published_at` so the
+latest publishing batch is still returned. Returns `totals` (`window_count`,
+`strict_window_count`, `store_total`, `high_impact_count`, `total_penalty_usd`, per-category
+`categories`), `by_agency` (issuing agency counts and top CFR title), `by_cfr_title`
+(affected CFR titles and part counts), `gravity` (Willful, Repeat, Serious, `5(a)(1)`,
+Fatality, penalty totals), store-wide upcoming `deadlines` (`effective_on`,
+`comments_close_on`, `scheduled_on` within 45 days), deterministically scored `highlights`
+(`impact_score`, `impact_tier`, field-derived `impact_reasons`, no LLM), and `agenda_pulse`
+(active `Major` planned rules when `agenda.sqlite3` is installed).
+
 ### `GET /api/news/facets`
 States present among enforcement rows: `{"states": [{"code": "TX", "count": 12}]}`.
 

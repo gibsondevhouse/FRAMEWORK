@@ -12,13 +12,14 @@ from __future__ import annotations
 from contextlib import closing
 import html
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
+from zoneinfo import ZoneInfo
 import sqlite3
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from .. import config, fr_store, news, news_schedule as sched, news_store, news_worker, render
+from .. import agenda, config, fr_store, news, news_schedule as sched, news_store, news_worker, render
 from .. import store as reg_store
 
 
@@ -125,6 +126,37 @@ def news_status() -> dict:
         "sources": sources,
         "counts": counts,
     }
+
+
+_ET = ZoneInfo("America/New_York")
+
+
+@news_router.get("/overview")
+def news_overview(
+    days: int = Query(1, ge=1, le=90),
+    as_of: str | None = Query(None, pattern=r"^\d{4}-\d{2}-\d{2}$"),
+) -> dict:
+    """Situational-awareness briefing across a 24h / 7d / 30d release window."""
+    if as_of:
+        try:
+            today = date.fromisoformat(as_of)
+        except ValueError:
+            raise HTTPException(422, "as_of must be a valid YYYY-MM-DD calendar date.") from None
+    else:
+        today = datetime.now(_ET).date()
+    with news_store.read_con() as con:
+        if con is None:
+            out = news_store.empty_overview(days=days, today=today)
+        else:
+            try:
+                out = news_store.overview_summary(con, days=days, today=today)
+            except sqlite3.Error:
+                out = news_store.empty_overview(days=days, today=today)
+    try:
+        out["agenda_pulse"] = agenda.major_pulse()
+    except sqlite3.Error:
+        pass
+    return out
 
 
 @news_router.get("/facets")
