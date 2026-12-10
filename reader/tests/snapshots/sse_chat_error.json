@@ -1,6 +1,6 @@
 [
   {
-    "message": "Couldn't reach the Anthropic API. Check your internet connection.",
+    "message": "Unexpected local AI error: IndexError",
     "type": "error"
   }
 ]

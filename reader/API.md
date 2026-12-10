@@ -703,49 +703,71 @@ backed by a 10-minute server TTL cache (`cached: true`).
 ## Settings (reader/.env)
 
 ### `GET /api/settings/env`
-Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"DOL_API_KEY": {"configured", "masked"}, "ANTHROPIC_API_KEY": {…}}, …}`. Masked previews show only the key's tail (e.g. `sk-ant-••••1234`). `Cache-Control: no-store`.
+Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"LOCAL_AI_URL", "LOCAL_AI_PROVIDER", "LOCAL_AI_MODEL", "LOCAL_AI_API_KEY": {"configured", "masked"}, "DOL_API_KEY": {"configured", "masked"}, …}}`. Masked previews show only the key's tail. `Cache-Control: no-store`.
 
 ### `POST /api/settings/env`
-Create or update `reader/.env` and apply the change live (no restart). Body fields, all optional: `dol_api_key`, `clear_dol_api_key`, `anthropic_api_key`, `clear_anthropic_api_key`, `anthropic_model`, `news_sync` (bool), `news_retention_days` (1–3650). Values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — setting a DOL key queues a news sync when one isn't already running.
+Create or update `reader/.env` and apply the change live (no restart). Body fields, all optional: `local_ai_url`, `local_ai_provider` (`auto` | `ollama` | `openai`), `local_ai_model`, `local_ai_api_key`, `clear_local_ai_api_key`, `dol_api_key`, `clear_dol_api_key`, `news_sync` (bool), `news_retention_days` (1–3650). Non-local `local_ai_url` values (public hosts or `169.254.0.0/16`) and values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — updating Local AI fields clears the model discovery cache, and setting a DOL key queues a news sync when one isn't already running.
 
 ---
 
-## Claude assistant
+## Local AI assistant
 
-### `GET /api/{title}/models`
-Models the configured key can access.
+This release runs Ask AI only against a model on your own computer or private LAN. No question, excerpt, or answer leaves this machine, and cloud endpoints are blocked. A future release will add OpenRouter so you can choose a cloud model; it will be opt-in, with a clear notice before the first request, and local models stay the default. (`Ollama` native or OpenAI-compatible `/v1` via `app/local_ai.py`.)
+
+### `GET /api/ai/models`
+Discovers models from the configured `LOCAL_AI_URL` (`?refresh=true` bypasses the 60s/5s cache).
 
 ```json
-{"configured": true, "models": [{"id": "…", "name": "…"}], "default": "…"}
+{
+  "configured": true,
+  "reachable": true,
+  "provider": "ollama",
+  "kind": "local",
+  "privacy": "on-device",
+  "base_url": "http://127.0.0.1:11434",
+  "models": [{"id": "gemma4:e4b-it-qat", "name": "gemma4:e4b-it-qat (7.5B · Q4_0)", "provider": "ollama", "supports_tools": true, "profile": {"tier": "standard", "num_ctx": 16384}}],
+  "default": "gemma4:e4b-it-qat",
+  "error": null,
+  "hint": null
+}
 ```
 
-With no `ANTHROPIC_API_KEY`: `{"configured": false, "models": [], "default": null}`.
+`Cache-Control: no-store`.
 
-### `POST /api/{title}/chat`
-Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user.
+### `POST /api/ai/test`
+Probes the current saved runtime (or optional `{"url", "provider"}` override after `validate_local_ai_url` validation) and returns the same status payload as `GET /api/ai/models`.
+
+### `POST /api/ai/chat`
+Framework-agnostic grounded streaming conversation (works with or without any CFR title installed). Returns `400` if no local AI runtime/model is available; last message must be from the user.
 
 Request:
 
 ```json
 {
-  "messages": [{"role": "user", "content": "What must a hazard communication program include?"}],
+  "messages": [{"role": "user", "content": "What does the Fourteenth Amendment say about due process?"}],
+  "title": 29,
   "section_id": "1910.1200",
-  "model": "<model id from /api/{title}/models>"
+  "model": "<optional model id from /api/ai/models>",
+  "thinking": false
 }
 ```
 
-`section_id` (optional) is the CFR section open in the reader; its text is given to Claude as context. `open` (optional) does the same for a page of another framework: `{"corpus": "usc" | "constitution" | "plaw" | "fr" | "agenda", "key": "<the store's own id>", "collection": "<U.S.C. title, or Agenda edition YYYYMM>"}`, for example `{"corpus": "usc", "collection": "42", "key": "2000e–2"}` or `{"corpus": "constitution", "key": "amdt14-s1"}`. It is turned into a canonical id (`app/ids.py`); a value that is not one is ignored, and an unknown `corpus` is a `422`. When both are sent, `section_id` wins.
+### `GET /api/{title}/models` and `POST /api/{title}/chat`
+Title-scoped delegates to the same local AI runtime (plus legacy `/api/models` and `/api/chat` for Title 29).
 
-Claude may call six local, read-only tools: `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR-only work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search) and `search_enforcement` (reads locally cached `osha_news.sqlite3` only). No tool makes a network request or writes anything. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
+`section_id` (optional) is the CFR section open in the reader; its text is given to the model as context (capped at `24,000` chars). `open` (optional) does the same for a page of another framework: `{"corpus": "usc" | "constitution" | "plaw" | "fr" | "agenda", "key": "<the store's own id>", "collection": "<U.S.C. title, or Agenda edition YYYYMM>"}`, for example `{"corpus": "usc", "collection": "42", "key": "2000e–2"}` or `{"corpus": "constitution", "key": "amdt14-s1"}`. It is turned into a canonical id (`app/ids.py`); a value that is not one is ignored, and an unknown `corpus` is a `422`. When both are sent, `section_id` wins.
+
+The local assistant profiles each discovered model (`tiny` vs `standard` via `ModelProfile`), trims conversation history within the model's budget without orphaning tool-call pairs, uses a profile-gated tool schema (`search_federal`, `read_provision`, plus `list_part` and `search_enforcement` on `standard` models when installed), recovers inline `<tool_call>` blocks, breaks duplicate tool-call loops, retries transient pre-token connection failures once, and falls back to server-assisted pre-retrieval (auto-reading top hits and follow-up context) when a local model lacks tool support. No tool makes a network request or writes anything. Every tool result reaches the model inside a `<retrieved>` fence that the text cannot close (`SEC-009`).
 
 Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type`s:
 
 | `type` | Payload | Meaning |
 |:---|:---|:---|
 | `text` | `{"type": "text", "text": "…"}` | A chunk of the reply (Markdown). |
-| `tool` | `{"type": "tool", "name": "read_section", "input": {…}}` | Claude is calling a tool. |
-| `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
-| `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
+| `thinking` | `{"type": "thinking", "text": "…"}` | Optional reasoning chunk when `thinking: true` and the model supports it. |
+| `tool` | `{"type": "tool", "name": "read_provision", "input": {…}}` | The assistant is calling a tool. |
+| `tool_result` | `{"type": "tool_result", "name": "read_provision", "summary": "…"}` | Short description of what the tool returned. |
+| `done` | `{"type": "done", "usage": {…}, "sources": [… ], "stop_reason": "end_turn"}` | Stream finished; `usage` reports token counts, `duration_ms`, and `tokens_per_sec`, `sources` lists every provision read (`{citation, id, route, framework, heading}`), and `stop_reason` reports why generation ended (e.g. `end_turn` or `max_tokens`). |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
 
 ---

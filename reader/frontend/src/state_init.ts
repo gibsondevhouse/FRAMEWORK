@@ -15,6 +15,8 @@ state.activeRoute = '';
 state.metaInfo = {};
 state.chatConfig = { configured: false, models: [], default: null };
 state.chatHistory = [];
+state.chatClearArmed = false;
+state.chatShowThinking = false;
 state.isGenerating = false;
 
 // Bumped on every route change. A loader that awaited the network checks it before painting,
@@ -68,9 +70,11 @@ export interface DomRefs {
   viewHead: HTMLElement;
   citePop: HTMLElement;
   chat: HTMLElement;
+  chatStatus: HTMLElement;
   modelSelect: HTMLSelectElement;
   chatNew: HTMLButtonElement;
   chatClose: HTMLButtonElement;
+  chatJump: HTMLButtonElement;
   chatContext: HTMLElement;
   contextToggle: HTMLInputElement;
   contextLabel: HTMLElement;
@@ -78,6 +82,8 @@ export interface DomRefs {
   chatForm: HTMLFormElement;
   chatText: HTMLTextAreaElement;
   chatSend: HTMLButtonElement;
+  chatInputHint: HTMLElement;
+  chatThinking: HTMLButtonElement;
   askFloat: HTMLElement;
   toast: HTMLElement;
 }
@@ -106,9 +112,11 @@ export const dom: DomRefs = {
   viewHead: byId('view-head'),
   citePop: byId('cite-pop'),
   chat: byId('chat'),
+  chatStatus: byId('chat-status'),
   modelSelect: byId<HTMLSelectElement>('model-select'),
   chatNew: byId<HTMLButtonElement>('chat-new'),
   chatClose: byId<HTMLButtonElement>('chat-close'),
+  chatJump: byId<HTMLButtonElement>('chat-jump'),
   chatContext: byId('chat-context'),
   contextToggle: byId<HTMLInputElement>('context-toggle'),
   contextLabel: byId('context-label'),
@@ -116,6 +124,8 @@ export const dom: DomRefs = {
   chatForm: byId<HTMLFormElement>('chat-form'),
   chatText: byId<HTMLTextAreaElement>('chat-text'),
   chatSend: byId<HTMLButtonElement>('chat-send'),
+  chatInputHint: byId('chat-input-hint'),
+  chatThinking: byId<HTMLButtonElement>('chat-thinking'),
   askFloat: byId('ask-float'),
   toast: byId('toast'),
 };

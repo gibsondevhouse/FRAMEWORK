@@ -27,8 +27,9 @@ function activeRouteKind(): 'cfr' | 'usc' | 'fr' | 'corpus' | 'platform' {
   return 'platform';
 }
 
-/** The search box works when any framework is installed, not only a CFR title. */
+/** The search box and Local AI chat work when any framework is installed, not only a CFR title. */
 const searchOn = (): boolean => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
+export const chatOn = (): boolean => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
 
 export function searchPlaceholderFor(on: boolean): string {
   if (!on) return 'Install a federal code or browse Federal Register…';
@@ -46,10 +47,14 @@ export function setSearchEnabled(on: boolean): void {
   dom.search.placeholder = searchPlaceholderFor(on);
 }
 
-/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
-export function setReaderEnabled(on: boolean): void {
-  setSearchEnabled(on);
+export function setChatEnabled(on: boolean): void {
   dom.chatToggle.disabled = !on;
+}
+
+/** The CFR reader (contents, edition); search and chat remain active when other frameworks exist. */
+export function setReaderEnabled(on: boolean): void {
+  setSearchEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
+  setChatEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
   if (!on) {
     dom.edition.textContent = '';
     dom.tree.innerHTML = '<div class="side-empty">No CFR title is installed yet. <a href="#/library/cfr">Add one from the library</a>.</div>';
@@ -73,7 +78,10 @@ on('route:changed', () => {
 on('titles:refreshed', ({ hadNone, list }) => {
   fillTitleSelect();
   if (hadNone && list.length) setReaderEnabled(true);
-  else if (!list.length) setSearchEnabled(searchOn());
+  else if (!list.length) {
+    setSearchEnabled(searchOn());
+    setChatEnabled(chatOn());
+  }
 });
 
 function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {

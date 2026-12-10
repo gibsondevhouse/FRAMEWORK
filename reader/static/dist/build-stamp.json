@@ -1,5 +1,5 @@
 {
-  "sha256": "060011b34fd52de9c1207ed17183e428dd7b8194eb70241668833ceb86a356df",
+  "sha256": "3ae867b6ab4d06f286caedd55f39156a8ca0358414c898867c232c19c11d9259",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -7,6 +7,8 @@
     "src/citations.ts",
     "src/components/cfr_resolver.ts",
     "src/components/chat.ts",
+    "src/components/chat_sse.ts",
+    "src/components/chat_stream.ts",
     "src/components/corpora.ts",
     "src/components/env_modal.ts",
     "src/components/news_activity.ts",

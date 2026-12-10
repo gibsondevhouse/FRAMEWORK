@@ -1,5 +1,5 @@
 /**
- * What Claude should know is open when the reader is on a non-CFR page (TL-09).
+ * What the local AI should know is open when the reader is on a non-CFR page (TL-09).
  *
  * `openItemFromHash` reads the current hash route and returns the unit on screen as the
  * store keys it: `{corpus, key, collection?}`. The server (`chat.open_ref`) turns that into

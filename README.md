@@ -4,7 +4,7 @@ Welcome to **FRAMEWORK**, a calm, local-first, **federal-only** platform for rea
 
 Working with federal law shouldn't feel like wrestling with clunky government websites or waiting on slow page loads. FRAMEWORK puts federal texts right on your own machine in fast, offline SQLite databases—so searching across thousands of pages takes milliseconds, citations link straight to where they belong, and your notes and workspaces stay with you.
 
-The only times FRAMEWORK reaches out to the internet are when you choose to download or update corpora from official federal sources (eCFR, OLRC U.S. Code, GovInfo bulk data for the Constitution and Public Laws, reginfo.gov for the Unified Agenda, Federal Register API, or optional DOL API), or optionally hook up an Anthropic API key to chat with Claude about the text you have open. Everything else—reading, searching, organizing workspaces—works completely offline.
+The only times FRAMEWORK reaches out to the internet are when you choose to download or update corpora from official federal sources (eCFR, OLRC U.S. Code, GovInfo bulk data for the Constitution and Public Laws, reginfo.gov for the Unified Agenda, Federal Register API, or optional DOL API). Everything else—including reading, searching, organizing workspaces, and **Ask AI** (via Ollama or a local OpenAI-compatible `/v1` server)—runs locally. This release runs Ask AI only against a model on your own computer or private LAN. No question, excerpt, or answer leaves this machine, and cloud endpoints are blocked. A future release will add OpenRouter so you can choose a cloud model; it will be opt-in, with a clear notice before the first request, and local models stay the default.
 
 *(Scope note: FRAMEWORK focuses exclusively on federal codes and laws. State-law coverage and HSE-specific suites are out of scope.)*
 
@@ -24,7 +24,7 @@ The only times FRAMEWORK reaches out to the internet are when you choose to down
 - **Follow Federal Register rulemaking without leaving the app.** The **Newsroom** (`#/news`) opens on an **Overview** situational-awareness briefing — showing what released in the last 24 hours (or 7/30 days, with automatic latest-publishing-day fallback on weekends and holidays), which agencies and CFR titles it comes from, deterministic impact/gravity tags, upcoming effective dates and comment deadlines, and releases touching your installed frameworks or Workspaces — alongside dedicated tabs for `All`, `Final Rules`, `Proposed Rules`, `Enforcement & Penalties`, `Public Inspection`, `Notices`, and the `Unified Agenda`. Every item states the facts in three fixed bullets built from the records themselves, with citation chips that jump straight into the reader, and published Federal Register documents open in an in-app preamble reader. *(An optional free DOL API key also unlocks historical OSHA enforcement records and case files.)*
 - **Choose exactly what data you keep, with checkboxes.** **Settings → Data sources** lets you switch each federal source (Constitution, U.S. Code, Public Laws, CFR, Federal Register archive, Unified Agenda, Newsroom, and optional DOL enforcement) on or off, pick how often it updates, and tick the titles, Congresses, agencies, or stages you want. Start from a template, save your own, and share it as a file; nothing downloads until you review and apply the exact plan on screen.
 - **Navigate across federal frameworks cleanly.** A two-layer sidebar separates app-level navigation (Home, Workspaces, Newsroom, Library, Settings, API & Sources) from the contextual framework drawer that opens while you are inside a legal framework.
-- **Ask Claude when you want a second pair of eyes (optional).** Highlight any passage to ask about it, or open the assistant drawer. Claude reads directly from your local regulatory databases so its answers stay grounded in the actual text.
+- **Ask AI with a local model when you want a second pair of eyes (optional).** Highlight any passage to ask about it, or open the assistant drawer. Local AI searches and reads across all six installed federal frameworks on your machine so answers stay grounded in the actual text.
 
 ---
 
@@ -64,9 +64,9 @@ cd reader
 ../.venv/bin/python -m app.build --title 40
 ```
 
-### Setting up the Claude assistant (optional)
+### Setting up the Local AI assistant (optional)
 
-Reading, searching, and project dossiers all work without an API key. If you'd like to use the built-in Claude assistant, copy `reader/.env.example` to `reader/.env` and add your `ANTHROPIC_API_KEY`.
+Reading, searching, and project dossiers all work without an AI server or API key. To enable **Ask AI** across your installed federal frameworks, run a local model server such as [Ollama](https://ollama.com) (`ollama serve` and e.g. `ollama pull gemma4:e4b-it-qat`) on `http://127.0.0.1:11434`, or configure any loopback/private-LAN OpenAI-compatible `/v1` endpoint (LM Studio, `llama.cpp`, MLX) in **Settings → Local AI** or `reader/.env`.
 
 ### Setting up OSHA enforcement news (optional)
 

@@ -247,8 +247,37 @@ export function fetchEnvSettings(opts?: RequestInit): Promise<EnvStatusSnapshot>
   return getJSON<EnvStatusSnapshot>('/api/settings/env', opts);
 }
 
-export function fetchTitleModels(titleNum: number, opts?: RequestInit): Promise<ChatConfig | null> {
-  return tryGetJSON<ChatConfig>(`/api/${titleNum}/models`, opts);
+export async function fetchAiModels(refresh = false, opts?: RequestInit): Promise<ChatConfig | null> {
+  try {
+    const res = await fetch(`/api/ai/models${refresh ? '?refresh=true' : ''}`, opts);
+    if (res.ok) return (await res.json()) as ChatConfig;
+    if (res.status === 404 || res.status === 422) {
+      return {
+        configured: false,
+        reachable: false,
+        models: [],
+        default: null,
+        error: `FRAMEWORK backend needs a restart to load the new Local AI routes (HTTP ${res.status} on /api/ai/models).`,
+        hint: 'Stop your running FRAMEWORK server (Ctrl+C in its terminal) and start it again — or run uvicorn with --reload — then click Refresh Connection.',
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function testAiConnection(payload?: { url?: string; provider?: string }, opts?: RequestInit): Promise<ChatConfig> {
+  return getJSON<ChatConfig>('/api/ai/test', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload || {}),
+    ...opts,
+  });
+}
+
+export function fetchTitleModels(_titleNum?: number, opts?: RequestInit): Promise<ChatConfig | null> {
+  return fetchAiModels(false, opts);
 }
 
 export function fetchNewsPreview(limit = 3, opts?: RequestInit): Promise<{ articles?: NewsArticle[] } | null> {

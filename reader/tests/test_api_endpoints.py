@@ -152,15 +152,15 @@ class TestApiEndpoints(HermeticTestCase):
             with self.subTest(url=url):
                 self.assertEqual(self.client.get(url).status_code, 200)
 
-    def test_chat_without_key_is_400(self):
-        from unittest import mock
-        from app import config
-        with mock.patch.object(config, "anthropic_key", lambda: None):
-            res = self.client.post("/api/29/chat", json={"messages": [{"role": "user", "content": "hi"}], "model": "x"})
+    def test_chat_without_local_server_is_400(self):
+        res = self.client.post("/api/29/chat", json={"messages": [{"role": "user", "content": "hi"}], "model": "x"})
         self.assertEqual(res.status_code, 400)
-        models = self.client.get("/api/29/models").json() if not config.anthropic_key() else None
-        if models is not None:
-            self.assertEqual(models, {"configured": False, "models": [], "default": None})
+        models = self.client.get("/api/29/models").json()
+        self.assertFalse(models["configured"])
+        self.assertEqual(models["models"], [])
+        self.assertIsNone(models["default"])
+        ai_models = self.client.get("/api/ai/models").json()
+        self.assertFalse(ai_models["configured"])
 
     def test_titles_snapshot_and_fault_isolation(self):
         from unittest import mock
@@ -216,7 +216,7 @@ class TestApiEndpoints(HermeticTestCase):
     def test_chat_search_tool_uses_section_heading(self):
         from app import chat
 
-        out, _summary = chat.run_tool("search_regulations", {"query": "respirator", "title": 29})
+        out, _summary = chat.run_tool("search_federal", {"query": "respirator", "frameworks": ["cfr"]})
         self.assertIn("Respiratory protection.", out)
         self.assertNotIn("§ 1910.134 29 ", out)
 
@@ -225,15 +225,18 @@ class TestApiEndpoints(HermeticTestCase):
         import shutil
         import tempfile
         from unittest import mock
-        from app import chat, config
+        from app import chat, config, local_ai
 
-        chat._models_cache = (1e18, [{"id": "old-model", "name": "Old"}])
+        chat._status_cache = (
+            1e18,
+            local_ai.ProviderStatus(configured=True, reachable=True, provider="ollama", base_url="http://127.0.0.1:11434"),
+        )
         tmp = Path(tempfile.mkdtemp())
         try:
             with mock.patch.object(config, "ROOT_DIR", tmp):
-                res = self.client.post("/api/settings/env", json={"anthropic_api_key": "sk-ant-new-test-key"})
+                res = self.client.post("/api/settings/env", json={"local_ai_url": "http://127.0.0.1:11434"})
             self.assertEqual(res.status_code, 200)
-            self.assertIsNone(chat._models_cache)
+            self.assertIsNone(chat._status_cache)
         finally:
             shutil.rmtree(tmp, ignore_errors=True)
 

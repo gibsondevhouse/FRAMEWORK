@@ -51,6 +51,7 @@ import {
 } from '../src/views/news';
 import { state } from '../src/state';
 import { openItemFromHash } from '../src/core/chat_context';
+import { parseSseChunk } from '../src/components/chat_sse';
 
 test('escapeHtml & cleanInlineLabel sanitize inline HTML safely', () => {
   assert.equal(escapeHtml('<script>"a" & \'b\'</script>'), '&lt;script&gt;&quot;a&quot; &amp; &#39;b&#39;&lt;/script&gt;');
@@ -544,4 +545,21 @@ test('An incomplete CFR title says how many sections are missing (FT-08)', () =>
   assert.equal(incompleteTitleNotice({ missing_sections: 1, missing_sample: ['1910.999'] }),
     '1 section listed in eCFR’s table of contents had no text in this download (for example §\u00a01910.999), so it isn’t in this copy.');
   assert.match(incompleteTitleNotice({ missing_sections: 12, missing_sample: ['1', '2', '3', '4'] }), /^12 sections .*\(for example §\u00a01, §\u00a02, §\u00a03\), so they aren’t/);
+});
+
+test('parseSseChunk handles split frames, CRLF, and skips malformed JSON', () => {
+  const first = parseSseChunk('data: {"type":"text","text":"hel');
+  assert.equal(first.events.length, 0);
+  const second = parseSseChunk(first.rest + 'lo"}\n\n');
+  assert.deepEqual(second.events, [{ type: 'text', text: 'hello' }]);
+  assert.equal(second.rest, '');
+
+  const crlf = parseSseChunk('data:{"type":"thinking","text":"hmm"}\r\n\r\ndata: {"type":"done","stop_reason":"end_turn"}\r\n\r\n');
+  assert.deepEqual(crlf.events, [
+    { type: 'thinking', text: 'hmm' },
+    { type: 'done', stop_reason: 'end_turn' },
+  ]);
+
+  const badThenGood = parseSseChunk('data: {bad json\n\ndata: {"type":"text","text":"ok"}\n\n');
+  assert.deepEqual(badThenGood.events, [{ type: 'text', text: 'ok' }]);
 });

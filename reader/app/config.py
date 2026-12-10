@@ -23,6 +23,8 @@ load_dotenv(ROOT_DIR / ".env")
 DEFAULT_TITLE = 29
 ECFR_BASE = "https://www.ecfr.gov"
 ECFR_API = f"{ECFR_BASE}/api/versioner/v1"
+DEFAULT_LOCAL_AI_URL = "http://127.0.0.1:11434"
+LOCAL_AI_PROVIDERS = ("auto", "ollama", "openai")
 
 
 def db_path(title: int = DEFAULT_TITLE) -> Path:
@@ -63,11 +65,6 @@ def installed_titles() -> list[int]:
     return sorted(titles)
 
 
-def anthropic_key() -> str | None:
-    key = os.getenv("ANTHROPIC_API_KEY", "").strip()
-    return key or None
-
-
 def dol_api_key() -> str | None:
     key = os.getenv("DOL_API_KEY", "").strip()
     return key or None
@@ -104,14 +101,30 @@ def fr_corpus_years() -> int:
         return 5
 
 
-def preferred_model() -> str | None:
-    model = os.getenv("ANTHROPIC_MODEL", "").strip()
+def local_ai_url() -> str:
+    return os.getenv("LOCAL_AI_URL", "").strip() or DEFAULT_LOCAL_AI_URL
+
+
+def local_ai_provider() -> str:
+    raw = os.getenv("LOCAL_AI_PROVIDER", "auto").strip().lower()
+    return raw if raw in LOCAL_AI_PROVIDERS else "auto"
+
+
+def local_ai_model() -> str | None:
+    model = os.getenv("LOCAL_AI_MODEL", "").strip()
     return model or None
 
 
-ENV_SECRET_KEYS = ("DOL_API_KEY", "ANTHROPIC_API_KEY")
+def local_ai_api_key() -> str | None:
+    key = os.getenv("LOCAL_AI_API_KEY", "").strip()
+    return key or None
+
+
+ENV_SECRET_KEYS = ("DOL_API_KEY", "LOCAL_AI_API_KEY")
 ENV_DEFAULTS = {
-    "ANTHROPIC_MODEL": "claude-sonnet-5-5",
+    "LOCAL_AI_URL": DEFAULT_LOCAL_AI_URL,
+    "LOCAL_AI_PROVIDER": "auto",
+    "LOCAL_AI_MODEL": "",
     "NEWS_AGENCIES": "occupational-safety-and-health-administration",
     "NEWS_SYNC": "1",
     "NEWS_RETENTION_DAYS": "365",
@@ -151,17 +164,25 @@ def _retention_days_env() -> int:
 def env_status() -> dict:
     """Read-only snapshot of reader/.env presence and masked/effective settings."""
     dol = dol_api_key()
-    ant = anthropic_key()
+    local_key = local_ai_api_key()
     return {
         "env_exists": env_path().exists(),
         "env_file": "reader/.env",
         "keys": {
-            "DOL_API_KEY": {"configured": dol is not None, "masked": mask_secret(dol)},
-            "ANTHROPIC_API_KEY": {"configured": ant is not None, "masked": mask_secret(ant)},
-            "ANTHROPIC_MODEL": {
-                "value": os.getenv("ANTHROPIC_MODEL", "").strip(),
-                "default": ENV_DEFAULTS["ANTHROPIC_MODEL"],
+            "LOCAL_AI_URL": {
+                "value": local_ai_url(),
+                "default": DEFAULT_LOCAL_AI_URL,
             },
+            "LOCAL_AI_PROVIDER": {
+                "value": local_ai_provider(),
+                "default": ENV_DEFAULTS["LOCAL_AI_PROVIDER"],
+            },
+            "LOCAL_AI_MODEL": {
+                "value": os.getenv("LOCAL_AI_MODEL", "").strip(),
+                "default": ENV_DEFAULTS["LOCAL_AI_MODEL"],
+            },
+            "LOCAL_AI_API_KEY": {"configured": local_key is not None, "masked": mask_secret(local_key)},
+            "DOL_API_KEY": {"configured": dol is not None, "masked": mask_secret(dol)},
             "NEWS_AGENCIES": {
                 "value": os.getenv("NEWS_AGENCIES", ENV_DEFAULTS["NEWS_AGENCIES"]).strip()
                 or ENV_DEFAULTS["NEWS_AGENCIES"],

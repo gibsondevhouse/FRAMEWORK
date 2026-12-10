@@ -58,7 +58,7 @@ import { pollJobsIfActive, setJobs } from './api/jobs';
 import { refreshModelsConfig } from './components/env_modal';
 import { ensureTreeLoaded, switchTitle } from './components/sidebar';
 import { syncCorporaState } from './components/corpora';
-import { fillTitleSelect, setReaderEnabled, setSearchEnabled } from './components/title_switcher';
+import { chatOn, fillTitleSelect, setChatEnabled, setReaderEnabled, setSearchEnabled } from './components/title_switcher';
 import { isMac } from './dom';
 import { updateRailBadge, updateRailHome } from './nav';
 import { restoreSessionTabsSnapshot } from './components/reader_tabs';
@@ -68,7 +68,10 @@ import { dom } from './state_init';
 
 export const chatKbd = document.getElementById('chat-kbd');
 
-if (chatKbd) chatKbd.textContent = isMac ? '⌘J' : 'Ctrl J';
+if (chatKbd) {
+  chatKbd.textContent = isMac ? '⌘J' : 'Ctrl J';
+  chatKbd.hidden = false;
+}
  // ⌘K is search
 
 
@@ -94,11 +97,12 @@ export async function init() {
     updateRailBadge();
 
     if (state.noTitles) {
-      // No CFR title: no contents, metadata or models to load. With nothing installed the
-      // router shows the profile picker on Home and reader routes; with another framework
-      // installed, Home and search stay open and only the CFR reader routes show it.
+      // No CFR title: no contents or CFR metadata to load. With another framework installed,
+      // Home, search, and Local AI chat stay open; models still load via /api/ai/models.
       setReaderEnabled(false);
       setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
+      setChatEnabled(chatOn());
+      if (chatOn()) await refreshModelsConfig();
     } else {
       const [meta] = await Promise.all([
         fetchTitleMeta(state.currentTitle).catch(() => null),

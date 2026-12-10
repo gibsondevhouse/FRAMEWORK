@@ -18,7 +18,7 @@ import anthropic
 import httpx
 from fastapi.testclient import TestClient
 
-from app import chat, config, library, news, news_store, news_worker
+from app import chat, config, library, local_ai, news, news_store, news_worker
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import HermeticTestCase
@@ -96,6 +96,7 @@ class GetRouteSnapshots(SnapshotBase):
         self.snap_get("get_titles", "/api/titles")
         self.snap_get("get_titles_snapshot", "/api/titles/snapshot")
         self.snap_get("get_profiles", "/api/profiles")
+        self.snap_get("get_ai_models", "/api/ai/models")
 
     def test_legacy_title29_aliases(self):
         self.snap_get("get_meta_legacy", "/api/meta")
@@ -253,112 +254,77 @@ class ErrorShapeSnapshots(SnapshotBase):
 
 
 # ---------------------------------------------------------------------------
-# Chat SSE streams via a scripted fake AsyncAnthropic
+# Chat SSE streams via a scripted fake ChatProvider
 # ---------------------------------------------------------------------------
 
-class _Delta:
-    type = "text_delta"
 
-    def __init__(self, text):
-        self.text = text
+class _FakeProvider:
+    def __init__(self, turns):
+        self._turns = list(turns)
 
+    async def probe(self):
+        return local_ai.ProviderStatus(
+            configured=True,
+            reachable=True,
+            provider="ollama",
+            base_url="http://127.0.0.1:11434",
+            models=[local_ai.ModelInfo(id="gemma4:e4b-it-qat", name="gemma4:e4b-it-qat", provider="ollama", supports_tools=True)],
+            default="gemma4:e4b-it-qat",
+        )
 
-class _DeltaEvent:
-    type = "content_block_delta"
-
-    def __init__(self, text):
-        self.delta = _Delta(text)
-
-
-class _TextBlock:
-    type = "text"
-
-    def __init__(self, text):
-        self.text = text
-
-
-class _ToolBlock:
-    type = "tool_use"
-
-    def __init__(self, name, input, id):
-        self.name, self.input, self.id = name, input, id
-
-
-class _Usage:
-    def __init__(self, d):
-        self._d = d
-
-    def model_dump(self):
-        return dict(self._d)
-
-
-class _Final:
-    def __init__(self, stop_reason, content, usage):
-        self.stop_reason, self.content, self.usage = stop_reason, content, _Usage(usage)
-
-
-class _FakeStream:
-    def __init__(self, events, final):
-        self._events, self._final = list(events), final
-
-    async def __aenter__(self):
-        return self
-
-    async def __aexit__(self, *exc):
-        return False
-
-    def __aiter__(self):
-        return self
-
-    async def __anext__(self):
-        if not self._events:
-            raise StopAsyncIteration
-        return self._events.pop(0)
-
-    async def get_final_message(self):
-        return self._final
-
-
-class _FakeMessages:
-    def __init__(self, streams):
-        self._streams = list(streams)
-
-    def stream(self, **kwargs):
-        item = self._streams.pop(0)
+    async def stream_turn(self, messages, system_text, model_id, tools, on_delta, model_info=None):
+        item = self._turns.pop(0)
         if isinstance(item, Exception):
             raise item
-        return item
-
-
-class _FakeAnthropic:
-    def __init__(self, streams):
-        self.messages = _FakeMessages(streams)
+        deltas, result = item
+        for d in deltas:
+            await on_delta(d)
+        return result
 
 
 def scripted_tool_use_rounds():
-    round1 = _FakeStream(
-        [_DeltaEvent("Checking the regulation.")],
-        _Final("tool_use",
-               [_TextBlock("Checking the regulation."),
-                _ToolBlock("read_section", {"section_id": "1910.135", "title": 29}, "toolu_01")],
-               {"input_tokens": 120, "output_tokens": 30}))
-    round2 = _FakeStream(
-        [_DeltaEvent("Head protection is required under § 1910.135.")],
-        _Final("end_turn",
-               [_TextBlock("Head protection is required under § 1910.135.")],
-               {"input_tokens": 150, "output_tokens": 20}))
+    round1 = (
+        ["Checking the regulation."],
+        local_ai.TurnResult(
+            text="Checking the regulation.",
+            tool_calls=[local_ai.ToolCall(id="toolu_01", name="read_provision", arguments={"ref": "29 CFR 1910.135"})],
+            stop_reason="tool_use",
+            usage={"input_tokens": 120, "output_tokens": 30},
+        ),
+    )
+    round2 = (
+        ["Head protection is required under § 1910.135."],
+        local_ai.TurnResult(
+            text="Head protection is required under § 1910.135.",
+            tool_calls=[],
+            stop_reason="end_turn",
+            usage={"input_tokens": 150, "output_tokens": 20},
+        ),
+    )
     return [round1, round2]
 
 
 class ChatSseSnapshots(SnapshotBase):
-    def post_chat(self, url, streams):
-        key_patch = mock.patch.object(config, "anthropic_key", lambda: "sk-test")
-        client_patch = mock.patch.object(chat, "client", lambda: _FakeAnthropic(streams))
-        with key_patch, client_patch:
+    def post_chat(self, url, turns):
+        prov = _FakeProvider(turns)
+        status_patch = mock.patch.object(
+            chat,
+            "provider_status",
+            return_value=local_ai.ProviderStatus(
+                configured=True,
+                reachable=True,
+                provider="ollama",
+                base_url="http://127.0.0.1:11434",
+                models=[local_ai.ModelInfo(id="gemma4:e4b-it-qat", name="gemma4:e4b-it-qat", provider="ollama", supports_tools=True)],
+                default="gemma4:e4b-it-qat",
+            ),
+        )
+        prov_patch = mock.patch.object(chat, "provider", lambda: prov)
+        with status_patch, prov_patch:
             res = self.client.post(url, json={
                 "messages": [{"role": "user", "content": "Do my workers need hard hats?"}],
                 "section_id": "1910.135",
-                "model": "claude-sonnet-5-5",
+                "model": "gemma4:e4b-it-qat",
             })
         self.assertEqual(res.status_code, 200)
         self.assertTrue(res.headers["content-type"].startswith("text/event-stream"))
@@ -371,7 +337,7 @@ class ChatSseSnapshots(SnapshotBase):
         assert_snapshot(self, "sse_chat_title", self.post_chat("/api/29/chat", scripted_tool_use_rounds()))
 
     def test_chat_sse_error_event(self):
-        err = anthropic.APIConnectionError(request=httpx.Request("POST", "https://api.anthropic.com/v1/messages"))
+        err = httpx.ConnectError("connection refused", request=httpx.Request("POST", "http://127.0.0.1:11434/api/chat"))
         assert_snapshot(self, "sse_chat_error", self.post_chat("/api/chat", [err]))
 
 

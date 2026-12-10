@@ -5,7 +5,7 @@ import { updateChatContext } from '../components/chat';
 import { clearTreeSelection } from '../components/sidebar';
 import { statPill } from '../components/ui';
 import { setViewHead } from '../components/view_head';
-import { enterView, escapeHtml, icon, skeletonHtml } from '../dom';
+import { enterView, escapeHtml, icon, plural, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 
 export const HELP_LOGOS = {
@@ -15,10 +15,10 @@ export const HELP_LOGOS = {
     <path d="m21 24-4 9h8l-4-9Zm22 0-4 9h8l-4-9Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
     <path d="M25 44h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
   </svg>`,
-  anthropic: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+  local_ai: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <rect x="8" y="8" width="48" height="48" rx="14" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M25.5 44 33 20l7.5 24M28.2 36.5h9.6" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M18.5 44 26 20h3.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>
+    <path d="M32 18v28M18 32h28" stroke="var(--accent)" stroke-width="2.4" stroke-linecap="round"/>
+    <circle cx="32" cy="32" r="8" stroke="currentColor" stroke-width="2.2"/>
   </svg>`,
   fr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
     <rect x="10" y="10" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
@@ -86,7 +86,12 @@ interface HelpCardSpec {
 export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { enter?: boolean } = {}) {
   const keys = (env && env.keys) || {};
   const dol = keys.DOL_API_KEY || {};
-  const ant = keys.ANTHROPIC_API_KEY || {};
+  const localUrl = String((keys.LOCAL_AI_URL && keys.LOCAL_AI_URL.value) || state.chatConfig.base_url || 'http://127.0.0.1:11434');
+  const aiOn = state.chatConfig.configured && state.chatConfig.models.length > 0;
+  const aiReachable = Boolean(state.chatConfig.reachable);
+  const provLabel = state.chatConfig.provider === 'openai' ? 'Local server' : 'Ollama';
+  const aiStatusState = aiOn ? 'synced' : (aiReachable ? 'stale' : 'uninstalled');
+  const aiStatusText = aiOn ? `Connected (${provLabel})` : (aiReachable ? 'No models' : 'Offline');
   const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
   const retDays = Number(keys.NEWS_RETENTION_DAYS ? keys.NEWS_RETENTION_DAYS.value : 365);
   const titleCount = state.installedTitles.length;
@@ -100,7 +105,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
       ${chip('federal-register', syncOn ? 'synced' : 'stale', syncOn ? 'Federal Register · On' : 'Federal Register · Sync off')}
       ${chip('ecfr', 'synced', `CFR Library · ${titlesWord}`)}
       ${chip('dol', dol.configured ? 'synced' : 'uninstalled', `DOL enforcement · ${dol.configured ? 'On' : 'Off'}`)}
-      ${chip('anthropic', ant.configured ? 'synced' : 'uninstalled', `Claude assistant · ${ant.configured ? 'On' : 'Off'}`)}
+      ${chip('local-ai', aiStatusState, `Local AI · ${aiOn ? 'Connected' : (aiReachable ? 'No models' : 'Offline')}`)}
     </nav>`;
 
   const optionalCards: HelpCardSpec[] = [
@@ -117,22 +122,26 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
         <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon('key')} ${dol.configured ? 'Update DOL key' : 'Add DOL key'}</button>
         <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener">${icon('external')} Get a free DOL key</a>`,
     },
-    {
-      id: 'anthropic',
-      logo: HELP_LOGOS.anthropic,
-      provider: 'Anthropic · Paid key',
-      title: 'Claude Regulatory Assistant',
-      pill: ant.configured ? statPill('synced', `On (${ant.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
-      body: `
-        <p><strong>What this key allows:</strong> Turns on the <em>Ask Claude</em> side panel so you can ask plain-English compliance questions, summarize long sections, and trace requirements across your installed CFR titles.</p>
-        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it—this key is only for the AI assistant.</p>`,
-      actions: `
-        <button type="button" class="btn btn-accent" data-open-env="anthropic_api_key">${icon('key')} ${ant.configured ? 'Update Anthropic key' : 'Add Anthropic key'}</button>
-        <a class="btn" href="https://console.anthropic.com" target="_blank" rel="noopener">${icon('external')} Get an Anthropic key</a>`,
-    },
   ];
 
   const includedCards: HelpCardSpec[] = [
+    {
+      id: 'local-ai',
+      logo: HELP_LOGOS.local_ai,
+      provider: 'Ollama / Local server · Local only (no key needed)',
+      title: 'Local AI Research Assistant',
+      pill: statPill(aiStatusState, aiStatusText),
+      body: `
+        <p><strong>How it works:</strong> Powers the <em>Ask AI</em> side panel using local models on your machine or private LAN (such as Ollama at <code>${escapeHtml(localUrl)}</code>, LM Studio, or <code>llama.cpp</code> / MLX).</p>
+        <p>This release runs Ask AI only against a model on your own computer or private LAN. No question, excerpt, or answer leaves this machine, and cloud endpoints are blocked. A future release will add OpenRouter so you can choose a cloud model; it will be opt-in, with a clear notice before the first request, and local models stay the default.</p>
+        <p class="help-fineprint"><strong>Recommended models:</strong> 4B+ tool-capable models (for example <code>gemma4:e4b-it-qat</code> or <code>qwen2.5:7b</code>) are the sweet spot; 1–3B models automatically use Auto-search and shorter answers.</p>
+        ${aiOn
+          ? `<p class="help-fineprint">Ready at <code>${escapeHtml(localUrl)}</code> with ${plural(state.chatConfig.models.length, 'model')} available.</p>`
+          : (state.chatConfig.error ? `<p class="help-fineprint">${escapeHtml(state.chatConfig.error)}${state.chatConfig.hint ? ' ' + escapeHtml(state.chatConfig.hint) : ''}</p>` : '')}`,
+      actions: `
+        <button type="button" class="btn btn-accent" data-open-env="local_ai_url">${icon('key')} ${aiOn ? 'Change endpoint' : 'Set up local AI'}</button>
+        <button type="button" class="btn" data-set-act="ai-refresh">${icon('refresh')} ${aiOn ? 'Refresh models' : 'Check connection'}</button>`,
+    },
     {
       id: 'federal-register',
       logo: HELP_LOGOS.fr,
@@ -216,5 +225,9 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
 }
 
 on('env:saved', () => {
+  if (state.activeRoute === '/help' || state.activeRoute === '/help/') renderHelp(state.navEnvStatus);
+});
+
+on('models:updated', () => {
   if (state.activeRoute === '/help' || state.activeRoute === '/help/') renderHelp(state.navEnvStatus);
 });

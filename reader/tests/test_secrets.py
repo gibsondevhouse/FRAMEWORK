@@ -18,7 +18,7 @@ import anthropic
 import httpx
 from fastapi.testclient import TestClient
 
-from app import chat, config, dol_catalog, govinfo, news, news_store, store
+from app import chat, config, dol_catalog, govinfo, local_ai, news, news_store, store
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import HermeticTestCase
@@ -35,11 +35,11 @@ def sdk_http():
             return importlib.import_module(root)
     raise AssertionError("the Anthropic client is built on an HTTP library this test does not know")
 
-ANT = "sk-ant-api03-SENTINELanthropic000000000000"
+LOCAL_TOK = "local-ai-SENTINELtoken999999999999"
 DOL = "dolSENTINEL-1111-2222-3333"
 GOV = "govSENTINEL+4444/5555=="                 # needs URL-encoding inside a query string
-KEYS = (ANT, DOL, GOV, quote(GOV, safe=""))
-ENV = {"ANTHROPIC_API_KEY": ANT, "DOL_API_KEY": DOL, "GOVINFO_API_KEY": GOV}
+KEYS = (LOCAL_TOK, DOL, GOV, quote(GOV, safe=""))
+ENV = {"LOCAL_AI_API_KEY": LOCAL_TOK, "DOL_API_KEY": DOL, "GOVINFO_API_KEY": GOV}
 
 
 @contextlib.contextmanager
@@ -99,7 +99,7 @@ class EnvFileTests(SecretsCase):
 
     @unittest.skipUnless(os.name == "posix", "POSIX file modes")
     def test_a_new_key_file_is_readable_by_its_owner_only(self):
-        config.write_env_updates({"DOL_API_KEY": DOL, "ANTHROPIC_API_KEY": ANT})
+        config.write_env_updates({"DOL_API_KEY": DOL, "LOCAL_AI_API_KEY": LOCAL_TOK})
         self.assertEqual(self.mode(), 0o600)
         self.assertIn(f"DOL_API_KEY={DOL}", self.env.read_text(encoding="utf-8"))
         self.assertEqual(self.leftovers(), [])                           # no temporary copy of the keys
@@ -117,7 +117,7 @@ class EnvFileTests(SecretsCase):
         from app import news_worker
         with mock.patch.object(news_worker, "request_sync", return_value=[]), \
                 mock.patch.object(news_worker, "is_syncing", return_value=False):
-            res = TestClient(app).post("/api/settings/env", json={"dol_api_key": DOL, "anthropic_api_key": ANT})
+            res = TestClient(app).post("/api/settings/env", json={"dol_api_key": DOL, "local_ai_api_key": LOCAL_TOK})
         self.assertEqual(res.status_code, 200)
         self.assertEqual(self.mode(), 0o600)
         self.assert_no_key(res.text)
@@ -167,7 +167,7 @@ class RedactionTests(SecretsCase):
         """The record cleaner redacts, then checks its own result by redacting again: if the
         marker itself were matched, every cleaned record would look dirty."""
         for text in (f"GET /healthz?api_key=sample-secret-1234 and X-API-KEY={DOL}&x=1",
-                     f"https://api.govinfo.gov/x?api_key={quote(GOV, safe='')}", f"key {ANT} twice {ANT}",
+                     f"https://api.govinfo.gov/x?api_key={quote(GOV, safe='')}", f"key {LOCAL_TOK} twice {LOCAL_TOK}",
                      "api_key=[redacted]", "x-api-key=[redacted]&api_key=[redacted]] trailing"):
             once = config.redact_secrets(text)
             self.assertEqual(config.redact_secrets(once), once, text)
@@ -175,7 +175,7 @@ class RedactionTests(SecretsCase):
         self.assertEqual(config.redact_secrets("/healthz?api_key=sample-secret-1234"), "/healthz?api_key=[redacted]")
 
     def test_a_configured_key_is_removed_wherever_it_appears(self):
-        text = f"headers={{'x-api-key': '{ANT}'}} tried {DOL} then {GOV} then {quote(GOV, safe='')}"
+        text = f"headers={{'x-api-key': '{LOCAL_TOK}'}} tried {DOL} then {GOV} then {quote(GOV, safe='')}"
         clean = config.redact_secrets(text)
         self.assert_no_key(clean)
         self.assertEqual(clean.count("[redacted]"), 4)
@@ -196,9 +196,9 @@ class RedactionTests(SecretsCase):
         with everything_logged() as lines:
             log.info('HTTP Request: %s %s "%s %d %s"', "GET", url, "HTTP/1.1", 200, "OK")     # the HTTP client's line
             log.warning(f"calling {url}")                                                      # pre-formatted
-            log.error("with %(key)s", {"key": ANT})                                            # mapping arguments
+            log.error("with %(key)s", {"key": LOCAL_TOK})                                      # mapping arguments
             log.debug("govinfo %s", f"https://api.govinfo.gov/x?api_key={quote(GOV, safe='')}")
-            log.info("%r", {"authorization": f"Bearer {ANT}"})                                 # only repr() shows it
+            log.info("%r", {"authorization": f"Bearer {LOCAL_TOK}"})                           # only repr() shows it
             try:
                 httpx.Response(403, request=httpx.Request("GET", url)).raise_for_status()
             except httpx.HTTPStatusError:
@@ -220,7 +220,7 @@ class RedactionTests(SecretsCase):
         access.setLevel(logging.INFO)
         access.propagate = False
         self.addCleanup(access.removeHandler, handler)
-        access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "GET", f"/api/search?q={ANT}", "1.1", 200)
+        access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "GET", f"/api/search?q={LOCAL_TOK}", "1.1", 200)
         access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "GET", "/api/titles", "1.1", 200)
         # A key-named query parameter, whatever its value (not one of the configured keys).
         access.info('%s - "%s %s HTTP/%s" %d', "127.0.0.1:5", "GET", "/healthz?api_key=sample-secret-1234&x=1", "1.1", 200)
@@ -337,42 +337,49 @@ class NoKeyInLogsOrErrorsTests(SecretsCase):
                 self.assert_no_key(res.text)
         self.assert_no_key("\n".join(lines))
 
-    def test_the_chat_stream_and_the_logs_when_anthropic_fails(self):
-        """The real Anthropic client over a fake wire, with its own debug logging captured."""
+    def test_the_chat_stream_and_the_logs_when_local_ai_fails(self):
+        """Local AI HTTP client over a fake wire with LOCAL_AI_API_KEY and DEBUG logs captured."""
         fake = FakeTitles()
         fake.install()
         self.addCleanup(fake.remove)
-        wire = sdk_http()
         sent: list = []
 
-        def api(status: int):
+        def fake_client(status: int):
             def handler(request):
                 sent.append(request)
-                return wire.Response(status, request=request, json={
-                    "type": "error", "error": {"type": "api_error", "message": "request refused"}})
-            return anthropic.AsyncAnthropic(
-                api_key=config.anthropic_key(), max_retries=0,
-                http_client=wire.AsyncClient(transport=wire.MockTransport(handler)))
+                return httpx.Response(status, request=request, json={
+                    "error": {"message": f"local server error ({status})"}
+                })
+            return httpx.AsyncClient(
+                transport=httpx.MockTransport(handler),
+                headers={"Authorization": f"Bearer {config.local_ai_api_key()}"},
+            )
 
         client = TestClient(app)
-        with everything_logged() as lines:
-            for status in (400, 401, 403, 429, 500):
-                with mock.patch.object(chat, "client", lambda status=status: api(status)):
-                    res = client.post("/api/29/chat", json={
+        with everything_logged() as lines, \
+             mock.patch.object(local_ai, "PROBING_ENABLED", True):
+            for status in (401, 403, 429, 500):
+                with mock.patch.object(local_ai, "make_async_client", lambda timeout, s=status: fake_client(s)), \
+                     mock.patch.object(chat, "provider_status", return_value=local_ai.ProviderStatus(
+                         configured=True, reachable=True, provider="ollama",
+                         base_url="http://127.0.0.1:11434",
+                         models=[local_ai.ModelInfo(id="gemma4:e4b-it-qat", name="gemma4:e4b-it-qat")],
+                         default="gemma4:e4b-it-qat",
+                     )):
+                    res = client.post("/api/ai/chat", json={
                         "messages": [{"role": "user", "content": "Do my workers need hard hats?"}],
-                        "section_id": "1910.135", "model": "claude-sonnet-5-5"})
+                        "title": 29, "section_id": "1910.135", "model": "gemma4:e4b-it-qat",
+                    })
                 self.assertEqual(res.status_code, 200)
                 self.assertIn('"type": "error"', res.text)
                 self.assert_no_key(res.text)
-            with mock.patch.object(chat, "client", lambda: api(401)):
+            with mock.patch.object(local_ai, "make_async_client", lambda timeout: fake_client(401)):
                 chat.clear_models_cache()
-                self.addCleanup(chat.clear_models_cache)
-                self.assert_no_key(client.get("/api/29/models").text)
-        # The key really was sent (as `x-api-key` or `Authorization`, depending on the client's version).
-        self.assertTrue(sent and all(any(ANT in value for value in r.headers.values()) for r in sent))
+                self.assert_no_key(client.get("/api/ai/models?refresh=true").text)
+        self.assertTrue(sent and all(any(LOCAL_TOK in value for value in r.headers.values()) for r in sent))
         said = "\n".join(lines)
         self.assert_no_key(said)
-        self.assertIn("api.anthropic.com", said)                            # the client did log its requests
+        self.assertIn("127.0.0.1:11434", said)
 
 
 if __name__ == "__main__":
