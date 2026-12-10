@@ -85,6 +85,9 @@ html[data-motion="less"] .wire-pending,
 html[data-motion="less"] .skel,
 html[data-motion="less"] .loading:not(.is-skel)::before,
 html[data-motion="less"] .dock-fill.is-indeterminate { animation: none; }
+html[data-motion="less"] .ov-seg-thumb,
+html[data-motion="less"] .ov-meter-fill,
+html[data-motion="less"] .ov-collapse { transition-timing-function: var(--ease-out); transition-duration: var(--t-quick); }
 
 @media print {
   .topbar, .sidebar, .activity-rail, .chat, .nav-backdrop, .ask-float, .toast, .doc-actions, .view-head, .transfer-dock, .pin-pop, .news-pop, .cite-pop, .split-pane, .modal-backdrop { display: none !important; }

@@ -136,8 +136,12 @@ export function openNewsActivityFor(btn: Element | null, ctx: NewsActivityCtx | 
     return;
   }
   activeNewsAnchor = btn;
+  const titleNum = ctx.title || state.currentTitle || 29;
+  const itemLabel = `${ctx.kind === 'part' ? 'Part ' : '§ '}${ctx.id}`;
   newsPop.setAttribute('aria-label',
-    `Federal Register and OSHA activity for ${ctx.kind === 'part' ? 'Part ' : '§ '}${ctx.id}`);
+    titleNum === 29
+      ? `Federal Register and OSHA activity for ${itemLabel}`
+      : `Federal Register activity for ${titleNum} CFR ${itemLabel}`);
   newsCtrl.open(btn, newsTimelineHtml(ctx), {
     focusSelector: '#news-pop-filter, a, button',
     returnFocus: btn,

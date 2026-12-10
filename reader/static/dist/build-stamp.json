@@ -1,5 +1,5 @@
 {
-  "sha256": "45e7c0ee311c78e06626b4f145a0adf172309d464b7e76779eaa38b20bc63e54",
+  "sha256": "060011b34fd52de9c1207ed17183e428dd7b8194eb70241668833ceb86a356df",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -82,6 +82,7 @@
     "src/views/news_agenda.ts",
     "src/views/news_case.ts",
     "src/views/news_fr.ts",
+    "src/views/news_overview.ts",
     "src/views/projects.ts",
     "src/views/reader.ts",
     "src/views/reader_constitution.ts",

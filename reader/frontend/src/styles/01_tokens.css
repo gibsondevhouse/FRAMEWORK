@@ -79,6 +79,18 @@
   --motion-y: 6px;
   --motion-x: 16px;
   --motion-scale: .975;
+  /* CSS-only spring curves & control ladder (Apache-2.0 baby-ui mechanics, zero JS runtime) */
+  --spring-snappy: linear(
+    0, 0.356 9.1%, 0.654 18.7%, 0.858 28.9%, 0.971 39.5%,
+    1.018 50.8%, 1.023 63.2%, 1.008 79.4%, 1
+  );
+  --spring-smooth: linear(
+    0, 0.245 8.4%, 0.518 17.6%, 0.747 27.6%, 0.903 38.4%,
+    0.985 50.2%, 1.012 63.8%, 1.005 80.5%, 1
+  );
+  --ctrl-sm: 30px;
+  --ctrl-md: 36px;
+  --ctrl-touch: 42px;
 
   /* Yakuza Editorial Obsidian Surface & Ink Hierarchy */
   --bg: #070708;            /* Deep canvas void */

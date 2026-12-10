@@ -15,7 +15,7 @@ import { setViewHead } from '../components/view_head';
 import { copyText, enterView, escapeHtml, icon, safeHttpUrl, showToast, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { fmt } from '../usage';
-import { NewsStatusResponse, newsState, newsTabsHtml, newsViewFromParams } from './news';
+import { newsMastheadHtml, NewsStatusResponse, newsState, newsTabsHtml, newsViewFromParams } from './news';
 
 // --- Newsroom → Unified Agenda (#/news?cat=agenda, #/news/agenda/{RIN}) ---
 // The Agenda is what agencies plan to do: every rule in reginfo.gov's spring and fall
@@ -80,18 +80,15 @@ function frontHtml(view: AgendaView, body: string): string {
   const tabStatus = ns ? { ...ns, counts: { ...(ns.counts || {}), agenda: entries || 0 } } : null;
   return `
     <div class="news-front agenda-front">
-      <div class="news-head">
-        <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · reginfo.gov</div>
-          <h1 class="doc-title">Regulatory News</h1>
-        </div>
-        <div class="news-head-status" id="agenda-head-status" aria-live="polite">${headActionsHtml(ag.status)}</div>
-      </div>
-      <div class="news-bar">
-        ${newsTabsHtml(nv, tabStatus)}
-        ${ag.status?.installed ? `<input type="search" class="news-q" id="agenda-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter planned rules or a RIN (1218-AD39)…" aria-label="Search the Unified Agenda" autocomplete="off" spellcheck="false">` : ''}
-      </div>
+      ${newsMastheadHtml({
+        eyebrow: 'FRAMEWORK Newsroom · reginfo.gov',
+        subtitle: 'Semiannual Unified Agenda of planned federal rulemakings, stages, RINs, and timetables.',
+        statusId: 'agenda-head-status',
+        statusHtml: headActionsHtml(ag.status),
+        searchHtml: ag.status?.installed ? `<input type="search" class="news-q" id="agenda-q" value="${escapeHtml(view.q)}"
+          placeholder="Filter rules or RIN (1218-AD39)…" aria-label="Search the Unified Agenda" autocomplete="off" spellcheck="false">` : '',
+        tabsHtml: newsTabsHtml(nv, tabStatus),
+      })}
       ${body}
     </div>`;
 }
@@ -114,10 +111,10 @@ function filtersHtml(view: AgendaView, f: AgendaFacets | null, st: AgendaStatus)
   const agencies = f?.agencies || [];
   const stages = f?.stages || [];
   return `<div class="news-facets agenda-facets">
-      <select data-agenda-filter="edition" aria-label="Edition">
+      <select name="edition" data-agenda-filter="edition" aria-label="Edition">
         ${st.editions.map((e, i) => `<option value="${i === 0 ? '' : escapeHtml(e.edition)}"${sel(view.edition || st.editions[0].edition, e.edition)}>${escapeHtml(editionLabel(e.edition))} edition (${fmt(e.entries)})</option>`).join('')}
       </select>
-      <select data-agenda-filter="agency" aria-label="Agency">
+      <select name="agency" data-agenda-filter="agency" aria-label="Agency">
         <option value="">All agencies</option>
         ${agencies.map(a => `<option value="${escapeHtml(a.code)}"${sel(a.code, view.agency)}>${escapeHtml(a.acronym || a.name || a.code)} (${fmt(a.entries)})</option>`).join('')}
       </select>
@@ -223,17 +220,36 @@ async function loadMore(): Promise<void> {
   const seq = state.routeSeq;
   const { view, list } = ag;
   if (!view || !list) return;
+  const moreBtn = dom.view.querySelector<HTMLButtonElement>('[data-agenda-act="more"]');
+  const prevText = moreBtn?.textContent || 'Load more';
+  if (moreBtn) {
+    moreBtn.disabled = true;
+    moreBtn.textContent = 'Loading…';
+  }
   let page: AgendaListResponse;
-  try { page = await getJSON<AgendaListResponse>(listUrl(view, list.results.length)); } catch { return; }
+  try {
+    page = await getJSON<AgendaListResponse>(listUrl(view, list.results.length));
+  } catch {
+    if (moreBtn && moreBtn.isConnected) {
+      moreBtn.disabled = false;
+      moreBtn.textContent = prevText;
+    }
+    showToast('Could not load more planned rules');
+    return;
+  }
   if (seq !== state.routeSeq || ag.list !== list) return;
   list.results = list.results.concat(page.results);
   list.total = page.total;
   const box = document.getElementById('agenda-list');
   if (box) box.insertAdjacentHTML('beforeend', page.results.map(rowHtml).join(''));
-  const more = dom.view.querySelector<HTMLElement>('[data-agenda-act="more"]');
+  const more = dom.view.querySelector<HTMLButtonElement>('[data-agenda-act="more"]');
   if (more) {
-    if (list.total > list.results.length) more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
-    else more.closest('.news-more')?.remove();
+    if (list.total > list.results.length) {
+      more.disabled = false;
+      more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
+    } else {
+      more.closest('.news-more')?.remove();
+    }
   }
 }
 
@@ -423,6 +439,15 @@ onView('input', (e: Event) => {
   if (!el || el.id !== 'agenda-q' || !ag.view) return;
   clearTimeout(qTimer);
   qTimer = setTimeout(() => { if (ag.view) setAgendaView({ ...ag.view, q: el.value.trim() }); }, 250);
+});
+
+onView('keydown', (e: Event) => {
+  const ke = e as KeyboardEvent;
+  const el = ke.target as HTMLInputElement | null;
+  if (!el || el.id !== 'agenda-q' || ke.key !== 'Escape' || !el.value) return;
+  clearTimeout(qTimer);
+  el.value = '';
+  if (ag.view && ag.view.q) setAgendaView({ ...ag.view, q: '' });
 });
 
 // A finished download or update repaints the tab when it is on screen.

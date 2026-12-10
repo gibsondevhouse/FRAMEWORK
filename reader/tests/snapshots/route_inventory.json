@@ -30,6 +30,7 @@
   "GET /api/search",
   "GET /api/news",
   "GET /api/news/status",
+  "GET /api/news/overview",
   "GET /api/news/facets",
   "GET /api/news/enforcement/naics/{code}",
   "POST /api/news/refresh",

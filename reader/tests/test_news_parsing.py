@@ -221,6 +221,23 @@ class TakeawaysTests(HermeticTestCase):
         self.assertEqual(t["action"], "See the document for details.")
         self.assertEqual(t["dates"], "Published Jan 2, 2026")
 
+    def test_first_sentence_does_not_truncate_on_us_or_legal_abbreviations(self):
+        item = {
+            **news.empty_item(),
+            "category": "rules",
+            "doc_type": "Rule",
+            "action": "Final rule.",
+            "description": (
+                "The U.S. Environmental Protection Agency (EPA) is issuing a final rule "
+                "under Pub. L. No. 116-260 and 40 C.F.R. part 84. This second sentence is omitted."
+            ),
+            "published_at": "2026-12-09",
+        }
+        t = {x["key"]: x["text"] for x in news.takeaways(item)}
+        self.assertIn("Environmental Protection Agency", t["action"])
+        self.assertIn("40 C.F.R. part 84.", t["action"])
+        self.assertNotIn("second sentence", t["action"])
+
     def test_pi_bullets(self):
         t = {x["label"]: x["text"] for x in self.kinds()["pi"]["takeaways"]}
         self.assertEqual(t["Filing"], "Notice filed for public inspection Nov 16, 2026")

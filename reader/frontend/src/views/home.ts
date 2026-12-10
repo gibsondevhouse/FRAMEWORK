@@ -9,7 +9,7 @@ import { emit, on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import { amendedWeek, isStale, jobFor, LibraryTitleRow } from '../core/library_meta';
 import {
-  fmtMoney, frDocumentNumber, inspectionActivityNr, linkifyNewsText,
+  articleNewsTitle, fmtMoney, frDocumentNumber, inspectionActivityNr, linkifyNewsText,
   newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml, titleInstalled,
 } from '../core/news_format';
 import { loadProjects, projDot, WorkspaceRecord } from '../core/projects_store';
@@ -1066,7 +1066,7 @@ function newsDispatchCardHtml(a: HomeNewsItem): string {
         </span>
       </div>
       <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
-      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ''}
+      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway, articleNewsTitle(a))}</p>` : ''}
       <div class="hm-news-foot">
         ${pulseChipsHtml(a)}
         <div class="hm-news-meta-row">
@@ -1620,10 +1620,10 @@ function frLeadSpotlightHtml(
       ${lead.takeaways.slice(0, 3).map(t => `
         <div class="hm-fr-takeaway-row">
           <dt>${escapeHtml(t.label)}</dt>
-          <dd>${linkifyNewsText(t.text)}</dd>
+          <dd>${linkifyNewsText(t.text, articleNewsTitle(lead))}</dd>
         </div>`).join('')}
     </dl>` : (lead.action || lead.snippet) ? `
-    <p class="hm-fr-lead-dek">${linkifyNewsText(lead.action || lead.snippet || '')}</p>` : '';
+    <p class="hm-fr-lead-dek">${linkifyNewsText(lead.action || lead.snippet || '', articleNewsTitle(lead))}</p>` : '';
 
   // Deadlines & effective dates watchlist across all FR articles
   const datedFilings = allFrArticles
