@@ -17,6 +17,7 @@ from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Iterator
+from zoneinfo import ZoneInfo
 
 from . import config, migrate, store
 from .citations.parser import FR_RE as _FR_CITATION, SEC_NUM
@@ -641,6 +642,13 @@ def _article(row: sqlite3.Row) -> dict:
             d[c] = json.loads(d.get(c) or "[]")
         except (TypeError, ValueError):
             d[c] = []
+    if d.get("category") not in ("enforcement", "public_inspection") and d.get("description"):
+        tks = d.get("takeaways")
+        if isinstance(tks, list) and tks and isinstance(tks[0], dict):
+            first_txt = str(tks[0].get("text") or "")
+            from . import news as _news_mod
+            if _news_mod.is_abbreviation_ending(first_txt):
+                d["takeaways"] = _news_mod.takeaways(d)
     d.pop("fetched_at", None)
     d.setdefault("snippet", None)
     return d
@@ -1203,6 +1211,395 @@ def naics_summary(
         {"code": r["code"], "count": int(r["cnt"]), "total_penalty_usd": round(float(r["pen"]), 2)}
         for r in rows
     ]
+
+
+_AGENCY_ACRONYMS: dict[str, str] = {
+    "occupational-safety-and-health-administration": "OSHA",
+    "environmental-protection-agency": "EPA",
+    "personnel-management-office": "OPM",
+    "financial-crimes-enforcement-network": "FinCEN",
+    "transportation-department": "DOT",
+    "federal-aviation-administration": "FAA",
+    "pipeline-and-hazardous-materials-safety-administration": "PHMSA",
+    "federal-motor-carrier-safety-administration": "FMCSA",
+    "treasury-department": "Treasury",
+    "internal-revenue-service": "IRS",
+    "veterans-affairs-department": "VA",
+    "federal-election-commission": "FEC",
+    "health-and-human-services-department": "HHS",
+    "food-and-drug-administration": "FDA",
+    "centers-for-medicare-medicaid-services": "CMS",
+    "securities-and-exchange-commission": "SEC",
+    "commodity-futures-trading-commission": "CFTC",
+    "labor-department": "DOL",
+    "mine-safety-and-health-administration": "MSHA",
+    "wage-and-hour-division": "WHD",
+    "employee-benefits-security-administration": "EBSA",
+    "commerce-department": "Commerce",
+    "defense-department": "DoD",
+    "energy-department": "DOE",
+    "homeland-security-department": "DHS",
+    "justice-department": "DOJ",
+    "agriculture-department": "USDA",
+    "interior-department": "DOI",
+}
+
+
+def format_agency_label(slug: str | None, source: str | None = None) -> tuple[str, str]:
+    """Return (short_label, full_label) for a Federal Register agency slug or DOL source."""
+    raw = (slug or "").strip()
+    if source == "dol_osha":
+        return ("OSHA", "DOL · Occupational Safety & Health Administration")
+    low = raw.lower()
+    full = " ".join(w.capitalize() for w in low.split("-") if w) if "-" in raw else (raw or "Federal Register")
+    short = _AGENCY_ACRONYMS.get(low)
+    if not short:
+        short = full if len(full) <= 18 else "".join(w[0].upper() for w in low.split("-") if w and w not in ("and", "of", "the", "for"))[:6] or full[:18]
+    return (short, full)
+
+
+def _safe_iso_date(val: str | None) -> date | None:
+    if not val or len(val) < 10:
+        return None
+    try:
+        return date.fromisoformat(val[:10])
+    except ValueError:
+        return None
+
+
+def score_article_impact(art: dict, today: date, *, is_fatality: bool = False) -> tuple[int, str, list[str]]:
+    """Deterministic, non-LLM impact/gravity score, tier, and factual field tags."""
+    cat = art.get("category") or ""
+    score = 0
+    reasons: list[str] = []
+
+    if cat == "enforcement":
+        score += 20
+        vtypes = {str(v).upper() for v in (art.get("violation_types") or [])}
+        pen = float(art.get("penalty_usd") or 0.0)
+        gdc = int(art.get("general_duty") or 0)
+        if is_fatality:
+            score += 55
+            reasons.append("Fatality / Catastrophe")
+        if "W" in vtypes:
+            score += 45
+            reasons.append("Willful")
+        if "R" in vtypes:
+            score += 30
+            reasons.append("Repeat")
+        if gdc > 0:
+            score += 20
+            reasons.append("5(a)(1) General Duty")
+        if pen >= 250_000:
+            score += 35
+            reasons.append("$250k+ penalty")
+        elif pen >= 100_000:
+            score += 24
+            reasons.append("$100k+ penalty")
+        elif pen >= 50_000:
+            score += 14
+            reasons.append("$50k+ penalty")
+        elif "S" in vtypes and not reasons:
+            reasons.append("Serious citation")
+    else:
+        if cat == "rules":
+            score += 50
+            reasons.append("Binding Final Rule")
+        elif cat == "public_inspection":
+            score += 42
+            reasons.append("Public Inspection")
+        elif cat == "rulemaking":
+            score += 28
+            reasons.append("Proposed Rule")
+        else:
+            score += 10
+            reasons.append("Agency Notice")
+
+        parts = art.get("cfr_parts") or []
+        titles = {int(p["title"]) for p in parts if isinstance(p, dict) and isinstance(p.get("title"), int)}
+        if len(titles) >= 2:
+            score += 18
+            reasons.append(f"{len(titles)} CFR titles")
+        elif len(parts) >= 3:
+            score += 14
+            reasons.append(f"{len(parts)} CFR parts")
+
+        eff = _safe_iso_date(art.get("effective_on"))
+        if eff is not None:
+            delta = (eff - today).days
+            if 0 <= delta <= 30:
+                score += 22
+                reasons.append("Effective today" if delta == 0 else f"Effective in {delta}d")
+        close_d = _safe_iso_date(art.get("comments_close_on"))
+        if close_d is not None:
+            delta = (close_d - today).days
+            if 0 <= delta <= 21:
+                score += 20
+                reasons.append("Comments close today" if delta == 0 else f"Comments close in {delta}d")
+        sched_d = _safe_iso_date(art.get("scheduled_on"))
+        if sched_d is not None:
+            delta = (sched_d - today).days
+            if 0 <= delta <= 7:
+                score += 12
+                reasons.append("Publishes today" if delta == 0 else f"Publishes in {delta}d")
+
+    tier = (
+        "critical" if score >= 65
+        else "high" if score >= 42
+        else "moderate" if score >= 25
+        else "routine"
+    )
+    return (score, tier, reasons[:4])
+
+
+_ET = ZoneInfo("America/New_York")
+
+
+def empty_overview(*, days: int = 1, today: date | None = None) -> dict:
+    td = today or datetime.now(_ET).date()
+    win_start = (td - timedelta(days=max(1, int(days)))).isoformat()
+    return {
+        "days": int(days),
+        "as_of": td.isoformat(),
+        "window_start": win_start,
+        "effective_start": win_start,
+        "is_quiet_window": False,
+        "latest_published_at": None,
+        "totals": {
+            "window_count": 0,
+            "strict_window_count": 0,
+            "store_total": 0,
+            "high_impact_count": 0,
+            "total_penalty_usd": 0.0,
+            "categories": {c: 0 for c in CATEGORIES},
+        },
+        "by_agency": [],
+        "by_cfr_title": [],
+        "gravity": {
+            "willful": 0, "repeat": 0, "serious": 0, "gdc": 0, "fatality": 0,
+            "total_penalty_usd": 0.0, "max_penalty_usd": 0.0,
+        },
+        "deadlines": [],
+        "highlights": [],
+        "agenda_pulse": {
+            "installed": False, "edition": None, "major_active_count": 0, "major_rules": [],
+        },
+    }
+
+
+def overview_summary(con: sqlite3.Connection, *, days: int = 1, today: date | None = None) -> dict:
+    """Situational-awareness briefing across a release window + store-wide upcoming clocks."""
+    td = today or datetime.now(_ET).date()
+    out = empty_overview(days=days, today=td)
+    meta_row = con.execute(
+        "SELECT count(*) AS cnt, max(published_at) AS latest FROM articles"
+    ).fetchone()
+    store_total = int(meta_row["cnt"] or 0) if meta_row else 0
+    latest_pub = meta_row["latest"] if meta_row else None
+    out["totals"]["store_total"] = store_total
+    out["latest_published_at"] = latest_pub
+    if not store_total:
+        return out
+
+    win_start = out["window_start"]
+    strict_cnt = int(
+        con.execute("SELECT count(*) FROM articles WHERE published_at >= ?", (win_start,)).fetchone()[0] or 0
+    )
+    out["totals"]["strict_window_count"] = strict_cnt
+    if strict_cnt == 0 and latest_pub:
+        effective_start = str(latest_pub)
+        out["is_quiet_window"] = True
+    else:
+        effective_start = win_start
+    out["effective_start"] = effective_start
+
+    fatality_guids: set[str] = set()
+    try:
+        for (act_nr,) in con.execute(
+            """SELECT ec.activity_nr FROM enforcement_cases ec
+               WHERE json_extract(ec.details_json, '$.insp_type') = 'M'
+                  OR EXISTS (SELECT 1 FROM json_each(ec.accidents_json) ac
+                             WHERE COALESCE(json_extract(ac.value, '$.fatality'), '') != '')"""
+        ):
+            fatality_guids.add(f"dol-insp:{act_nr}")
+    except sqlite3.OperationalError:
+        pass
+
+    rows = con.execute(
+        "SELECT *, NULL AS snippet FROM articles WHERE published_at >= ? ORDER BY published_at DESC, guid",
+        (effective_start,),
+    ).fetchall()
+    articles = [_article(r) for r in rows]
+    out["totals"]["window_count"] = len(articles)
+
+    cats = {c: 0 for c in CATEGORIES}
+    grav = out["gravity"]
+    agency_buckets: dict[str, dict] = {}
+    scored: list[tuple[tuple, dict]] = []
+    high_impact = 0
+    window_pen = 0.0
+
+    for art in articles:
+        cat = art.get("category") or ""
+        if cat in cats:
+            cats[cat] += 1
+        guid = str(art.get("guid") or "")
+        is_fat = guid in fatality_guids or "fatality" in str(art.get("title") or "").lower()
+        score, tier, reasons = score_article_impact(art, td, is_fatality=is_fat)
+        if tier in ("critical", "high"):
+            high_impact += 1
+
+        pen = float(art.get("penalty_usd") or 0.0)
+        if cat == "enforcement":
+            if pen > 0:
+                window_pen += pen
+                grav["total_penalty_usd"] += pen
+                if pen > grav["max_penalty_usd"]:
+                    grav["max_penalty_usd"] = pen
+            vtypes = {str(v).upper() for v in (art.get("violation_types") or [])}
+            if "W" in vtypes:
+                grav["willful"] += 1
+            if "R" in vtypes:
+                grav["repeat"] += 1
+            if "S" in vtypes:
+                grav["serious"] += 1
+            if int(art.get("general_duty") or 0) > 0:
+                grav["gdc"] += 1
+            if is_fat:
+                grav["fatality"] += 1
+
+        ag_slug = str(art.get("agency") or "")
+        src = str(art.get("source") or "")
+        ag_key = "dol_osha" if src == "dol_osha" else (ag_slug or src or "federal_register")
+        short_lbl, full_lbl = format_agency_label(ag_slug, src)
+        b = agency_buckets.get(ag_key)
+        if b is None:
+            b = {
+                "key": ag_key,
+                "agency": ag_slug,
+                "source": src,
+                "short_label": short_lbl,
+                "label": full_lbl,
+                "count": 0,
+                "rules_count": 0,
+                "proposed_count": 0,
+                "enforcement_count": 0,
+                "high_impact_count": 0,
+                "cfr_titles": {},
+            }
+            agency_buckets[ag_key] = b
+        b["count"] += 1
+        if cat == "rules":
+            b["rules_count"] += 1
+        elif cat == "rulemaking":
+            b["proposed_count"] += 1
+        elif cat == "enforcement":
+            b["enforcement_count"] += 1
+        if tier in ("critical", "high"):
+            b["high_impact_count"] += 1
+        for p in (art.get("cfr_parts") or []):
+            t_num = p.get("title") if isinstance(p, dict) else None
+            if isinstance(t_num, int) and t_num > 0:
+                b["cfr_titles"][t_num] = b["cfr_titles"].get(t_num, 0) + 1
+        if cat == "enforcement" and not b["cfr_titles"]:
+            b["cfr_titles"][29] = b["cfr_titles"].get(29, 0) + 1
+
+        enriched_art = {
+            **art,
+            "agency_short": short_lbl,
+            "agency_label": full_lbl,
+            "impact_score": score,
+            "impact_tier": tier,
+            "impact_reasons": reasons,
+        }
+        scored.append(((-score, str(art.get("published_at") or ""), -pen, guid), enriched_art))
+
+    out["totals"]["categories"] = cats
+    out["totals"]["high_impact_count"] = high_impact
+    out["totals"]["total_penalty_usd"] = round(window_pen, 2)
+    grav["total_penalty_usd"] = round(grav["total_penalty_usd"], 2)
+    grav["max_penalty_usd"] = round(grav["max_penalty_usd"], 2)
+
+    ag_list = []
+    for b in agency_buckets.values():
+        cfr_map: dict[int, int] = b.pop("cfr_titles")
+        top_title = max(cfr_map.items(), key=lambda kv: (kv[1], -kv[0]))[0] if cfr_map else None
+        ag_list.append({**b, "top_cfr_title": top_title})
+    ag_list.sort(key=lambda x: (-x["count"], -x["high_impact_count"], x["short_label"]))
+    out["by_agency"] = ag_list[:10]
+
+    cfr_rows = con.execute(
+        """SELECT c.title_num,
+                  count(DISTINCT c.article_guid) AS article_count,
+                  count(DISTINCT CASE WHEN c.part_id != '' THEN c.part_id END) AS part_count,
+                  count(DISTINCT CASE WHEN a.category = 'rules' THEN c.article_guid END) AS rules_count
+           FROM article_citations c
+           JOIN articles a ON a.guid = c.article_guid
+           WHERE a.published_at >= ?
+           GROUP BY c.title_num
+           ORDER BY article_count DESC, rules_count DESC, c.title_num
+           LIMIT 12""",
+        (effective_start,),
+    ).fetchall()
+    out["by_cfr_title"] = [
+        {
+            "title_num": int(r["title_num"]),
+            "article_count": int(r["article_count"]),
+            "part_count": int(r["part_count"]),
+            "rules_count": int(r["rules_count"]),
+        }
+        for r in cfr_rows
+    ]
+
+    scored.sort(key=lambda pair: (-pair[1]["impact_score"], pair[1].get("published_at") or ""))
+    # Sort descending by score, then newest published_at, then penalty, then guid
+    scored.sort(
+        key=lambda pair: (
+            -pair[1]["impact_score"],
+            -(_safe_iso_date(pair[1].get("published_at")) or date.min).toordinal(),
+            -float(pair[1].get("penalty_usd") or 0.0),
+            str(pair[1].get("guid") or ""),
+        )
+    )
+    out["highlights"] = [item for _, item in scored[:10]]
+
+    horizon_end = (td + timedelta(days=45)).isoformat()
+    today_iso = td.isoformat()
+    dl_rows = con.execute(
+        """SELECT guid, title, category, agency, source, citation,
+                  effective_on, comments_close_on, scheduled_on, cfr_parts
+           FROM articles
+           WHERE (effective_on >= ? AND effective_on <= ?)
+              OR (comments_close_on >= ? AND comments_close_on <= ?)
+              OR (scheduled_on >= ? AND scheduled_on <= ?)""",
+        (today_iso, horizon_end, today_iso, horizon_end, today_iso, horizon_end),
+    ).fetchall()
+    deadlines: list[dict] = []
+    kind_rank = {"publish": 0, "comments": 1, "effective": 2}
+    for r in dl_rows:
+        cfr_parts = _json_load(r["cfr_parts"], [])
+        short_lbl, _ = format_agency_label(r["agency"], r["source"])
+        for col, kind in (("scheduled_on", "publish"), ("comments_close_on", "comments"), ("effective_on", "effective")):
+            val = r[col]
+            d_obj = _safe_iso_date(val)
+            if d_obj is None:
+                continue
+            d_iso = d_obj.isoformat()
+            if today_iso <= d_iso <= horizon_end:
+                deadlines.append({
+                    "kind": kind,
+                    "date": d_iso,
+                    "days_until": (d_obj - td).days,
+                    "guid": r["guid"],
+                    "title": r["title"],
+                    "category": r["category"],
+                    "agency_short": short_lbl,
+                    "citation": r["citation"],
+                    "cfr_parts": cfr_parts,
+                })
+    deadlines.sort(key=lambda d: (d["days_until"], kind_rank.get(d["kind"], 9), str(d["guid"])))
+    out["deadlines"] = deadlines[:10]
+    return out
 
 
 def save_dol_catalog(con: sqlite3.Connection, entries: list[dict], now: datetime | None = None) -> int:

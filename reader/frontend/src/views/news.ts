@@ -5,15 +5,20 @@ import { getJSON } from '../api/client';
 import { emit, on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import {
-  extLink, fmtMoney, frDocumentNumber, inspectionActivityNr, linkifyNewsText, moneyFmt, NEWS_SOURCE_LABELS,
-  newsBylineHtml, newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml,
+  articleNewsTitle, extLink, fmtMoney, frDocumentNumber, inspectionActivityNr, linkifyNewsText, moneyFmt,
+  NEWS_SOURCE_LABELS, newsBylineHtml, newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml,
   NewsStatusPayload, stateName, titleInstalled, US_STATE_NAMES,
 } from '../core/news_format';
+import {
+  buildWorkspacePinIndex, matchArticleRelevance, NewsOverviewPayload, normalizeOverviewWindow,
+  OverviewWindowKey, renderNewsOverviewBodyHtml, renderNewsOverviewHtml, syncOverviewToolbarDom,
+  synthesizeOverviewFromArticles, windowDaysFor,
+} from './news_overview';
 import { clipCurrentInspection, enrichInspection, loadInspection, renderInspectionCase } from './news_case';
 import { updateChatContext } from '../components/chat';
 import { clearTreeSelection, plural } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
-import { enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, safeHttpUrl, showToast, skeletonHtml } from '../dom';
+import { animateCalm, enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, safeHttpUrl, showToast, skeletonHtml } from '../dom';
 import { routeTarget } from '../nav';
 import { timeUntil } from '../panels/settings_panel';
 import { dom } from '../state_init';
@@ -21,10 +26,11 @@ import { fmt, timeAgo, titleHref } from '../usage';
 import { SEP, emptyStateHtml, fmtDate, joinSep, metricCardHtml, statPill } from '../components/ui';
 
 export {
-  enrichInspection, extLink, fmtMoney, inspectionActivityNr, linkifyNewsText, loadInspection,
-  lsGetJSON, lsSetJSON, moneyFmt, NEWS_SOURCE_LABELS, newsBylineHtml, newsKicker, newsPartHref,
-  newsSectionHref, newsStatusPillHtml, renderInspectionCase, safeHttpUrl, stateName,
-  titleInstalled, US_STATE_NAMES,
+  articleNewsTitle, buildWorkspacePinIndex, enrichInspection, extLink, fmtMoney, inspectionActivityNr,
+  linkifyNewsText, loadInspection, lsGetJSON, lsSetJSON, matchArticleRelevance, moneyFmt,
+  NEWS_SOURCE_LABELS, newsBylineHtml, newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml,
+  normalizeOverviewWindow, renderInspectionCase, safeHttpUrl, stateName, titleInstalled, US_STATE_NAMES,
+  windowDaysFor,
 };
 
 // --- News (#/news): agency rulemaking and enforcement from sanctioned APIs ---
@@ -44,26 +50,71 @@ export interface NewsScopeMeta {
 }
 
 export const NEWS_SCOPES: Record<number, NewsScopeMeta> = {
-  29: {
-    title: 29,
-    agency: 'OSHA',
-    agencySourceLabel: 'OSHA.gov',
-    exampleSection: '1910.1030',
-  },
+  3: { title: 3, agency: 'The President', agencySourceLabel: 'Federal Register', exampleSection: '100.1' },
+  5: { title: 5, agency: 'OPM', agencySourceLabel: 'Federal Register', exampleSection: '531.602' },
+  11: { title: 11, agency: 'FEC', agencySourceLabel: 'Federal Register', exampleSection: '100.1' },
+  12: { title: 12, agency: 'Banking Agencies', agencySourceLabel: 'Federal Register', exampleSection: '226.1' },
+  15: { title: 15, agency: 'Commerce', agencySourceLabel: 'Federal Register', exampleSection: '744.1' },
+  17: { title: 17, agency: 'SEC & CFTC', agencySourceLabel: 'Federal Register', exampleSection: '240.10b-5' },
+  21: { title: 21, agency: 'FDA', agencySourceLabel: 'Federal Register', exampleSection: '117.1' },
+  26: { title: 26, agency: 'IRS', agencySourceLabel: 'Federal Register', exampleSection: '1.61-1' },
+  29: { title: 29, agency: 'OSHA', agencySourceLabel: 'OSHA.gov', exampleSection: '1910.1030' },
+  31: { title: 31, agency: 'Treasury & FinCEN', agencySourceLabel: 'Federal Register', exampleSection: '1010.380' },
+  38: { title: 38, agency: 'VA', agencySourceLabel: 'Federal Register', exampleSection: '3.1' },
+  40: { title: 40, agency: 'EPA', agencySourceLabel: 'Federal Register', exampleSection: '261.3' },
+  42: { title: 42, agency: 'HHS & CMS', agencySourceLabel: 'Federal Register', exampleSection: '482.1' },
+  48: { title: 48, agency: 'FAR', agencySourceLabel: 'Federal Register', exampleSection: '52.204-21' },
+  49: { title: 49, agency: 'DOT', agencySourceLabel: 'Federal Register', exampleSection: '172.101' },
 };
 
 export function newsScope(titleNum?: number | null): NewsScopeMeta {
-  const n = titleNum && NEWS_SCOPES[titleNum] ? titleNum : 29;
-  return NEWS_SCOPES[n];
+  if (titleNum && NEWS_SCOPES[titleNum]) return NEWS_SCOPES[titleNum];
+  if (titleNum && titleNum >= 1 && titleNum <= 50) {
+    return {
+      title: titleNum,
+      agency: `${titleNum} CFR`,
+      agencySourceLabel: 'Federal Register',
+      exampleSection: '1.1',
+    };
+  }
+  return NEWS_SCOPES[29];
 }
 
-export function articleNewsTitle(a: NewsArticle): number {
-  if (typeof a.title_num === 'number' && a.title_num > 0) return a.title_num;
-  const firstPart = a.cfr_parts?.[0]?.title;
-  return typeof firstPart === 'number' && firstPart > 0 ? firstPart : 29;
+export function newsEyebrow(view: Pick<NewsViewQuery, 'cat' | 'cfr_title'>): string {
+  if (view.cat === 'overview') return 'FRAMEWORK Newsroom · Situational Briefing';
+  if (view.cat === 'enforcement') return 'FRAMEWORK Newsroom · DOL & OSHA';
+  if (view.cfr_title) {
+    const t = parseInt(view.cfr_title, 10);
+    const known = NEWS_SCOPES[t];
+    return known && known.agency !== `${t} CFR`
+      ? `FRAMEWORK Newsroom · ${t} CFR · ${known.agency}`
+      : `FRAMEWORK Newsroom · ${t} CFR`;
+  }
+  if (view.cat === 'public_inspection') return 'FRAMEWORK Newsroom · Public Inspection';
+  return 'FRAMEWORK Newsroom · Federal Register & Agencies';
+}
+
+export function newsSubtitle(view: Pick<NewsViewQuery, 'cat' | 'cfr_title'>): string {
+  if (view.cat === 'overview') return 'What released, where it came from, upcoming effective clocks, and regulatory gravity.';
+  if (view.cat === 'enforcement') return 'OSHA inspection case files, high-gravity citations, and DOL Open Data archive search.';
+  if (view.cat === 'public_inspection') return 'Unpublished Federal Register filings queued for upcoming publication.';
+  if (view.cat === 'rules') return 'Binding final rules, amendments, and effective dates across federal agencies.';
+  if (view.cat === 'rulemaking') return 'Proposed rules, notices of proposed rulemaking, and open comment windows.';
+  if (view.cat === 'notices') return 'Agency notices, meetings, information collections, and orders.';
+  return 'Chronological stream across Federal Register filings, Public Inspection, and DOL enforcement.';
+}
+
+export function newsSearchPlaceholder(view: Pick<NewsViewQuery, 'cat' | 'cfr_title'>): string {
+  if (view.cat === 'enforcement') return 'Filter cases, employer, or § 1910.147…';
+  if (view.cfr_title) {
+    const scope = newsScope(parseInt(view.cfr_title, 10));
+    return `Filter rules, docket, or § ${scope.exampleSection}…`;
+  }
+  return 'Filter rules, agency, or § section…';
 }
 
 export const NEWS_CATEGORIES: Array<{ key: string; label: string }> = [
+  { key: 'overview', label: 'Overview' },
   { key: 'all', label: 'All' },
   { key: 'rules', label: 'Final Rules' },
   { key: 'rulemaking', label: 'Proposed Rules' },
@@ -80,6 +131,8 @@ export function newsSnippetHtml(snippet?: string | null): string {
 
 export interface NewsViewQuery {
   cat: string;
+  win: OverviewWindowKey;
+  scope: string;
   q: string;
   cfr_title: string;
   section: string;
@@ -168,28 +221,35 @@ export interface EnforcementSummaryResponse {
 export interface NewsState {
   view: NewsViewQuery | null;
   data: NewsFeedPayload | null;
+  overview: NewsOverviewPayload | null;
+  overviews: Partial<Record<OverviewWindowKey, NewsOverviewPayload>>;
+  expandedGuids: Set<string>;
   status: NewsStatusResponse | null;
   facets: NewsFacetsResponse | null;
   summary: EnforcementSummaryResponse | null;
   naicsSummary: NaicsSummaryResponse | null;
   dolArchive: { loading: boolean; error: string; data: DolArchivePayload | null };
+  facetsOpen: boolean;
+  dolOpen: boolean;
+  overviewSeq: number;
   watchToken: number;
 }
 
 export const newsState: NewsState = {
-  view: null, data: null, status: null, facets: null, summary: null,
-  naicsSummary: null, dolArchive: { loading: false, error: '', data: null }, watchToken: 0,
+  view: null, data: null, overview: null, overviews: {}, expandedGuids: new Set<string>(),
+  status: null, facets: null, summary: null,
+  naicsSummary: null, dolArchive: { loading: false, error: '', data: null },
+  facetsOpen: false, dolOpen: false, overviewSeq: 0, watchToken: 0,
 };
 
 export function newsViewFromParams(params?: URLSearchParams | null): NewsViewQuery {
   const get = (k: string) => (params?.get(k) || '').trim();
-  const cat = NEWS_CATEGORIES.some(c => c.key === get('cat')) ? get('cat') : 'all';
+  const rawCat = get('cat');
   const jur = get('jurisdiction');
   const dm = get('dol_mode');
   const ctRaw = get('cfr_title');
   const ctNum = /^\d{1,2}$/.test(ctRaw) ? parseInt(ctRaw, 10) : 0;
-  return {
-    cat,
+  const parsed = {
     q: get('q'),
     cfr_title: ctNum >= 1 && ctNum <= 50 ? String(ctNum) : '',
     section: get('section'),
@@ -204,6 +264,20 @@ export function newsViewFromParams(params?: URLSearchParams | null): NewsViewQue
     emphasis: /^[A-Za-z0-9_-]{1,24}$/.test(get('emphasis')) ? get('emphasis').toUpperCase() : '',
     dol_q: get('dol_q'),
     dol_mode: ['employer', 'naics', 'standard', 'hazsub'].includes(dm) ? dm : (get('dol_q') ? 'employer' : ''),
+  };
+  const hasEnfFilter = Boolean(
+    parsed.state || parsed.min_penalty || parsed.gravity || parsed.naics
+    || parsed.gdc || parsed.fatality || parsed.jurisdiction || parsed.emphasis || parsed.dol_q,
+  );
+  const hasFeedFilter = hasEnfFilter || Boolean(parsed.q || parsed.cfr_title || parsed.section || parsed.part);
+  const cat = NEWS_CATEGORIES.some(c => c.key === rawCat)
+    ? rawCat
+    : (hasEnfFilter ? 'enforcement' : hasFeedFilter ? 'all' : 'overview');
+  return {
+    cat,
+    win: normalizeOverviewWindow(get('win')),
+    scope: get('scope') === 'mine' ? 'mine' : '',
+    ...parsed,
   };
 }
 
@@ -220,7 +294,13 @@ const NEWS_QUERY_KEYS = [
 
 export function newsHash(view: NewsViewQuery): string {
   const p = new URLSearchParams();
-  if (view.cat && view.cat !== 'all') p.set('cat', view.cat);
+  if (view.cat === 'overview') {
+    if (view.win && view.win !== '24h') p.set('win', view.win);
+    if (view.scope === 'mine') p.set('scope', 'mine');
+    const qs = p.toString();
+    return '#/news' + (qs ? '?' + qs : '');
+  }
+  if (view.cat) p.set('cat', view.cat);
   for (const k of NEWS_QUERY_KEYS) {
     if (view[k]) p.set(k, view[k]);
   }
@@ -228,9 +308,30 @@ export function newsHash(view: NewsViewQuery): string {
   return '#/news' + (qs ? '?' + qs : '');
 }
 
+export function newsTabTargetView(current: NewsViewQuery, nextCat: string): NewsViewQuery {
+  if (nextCat === 'overview') {
+    return {
+      ...current,
+      cat: 'overview',
+      q: '', cfr_title: '', section: '', part: '',
+      state: '', min_penalty: '', gravity: '', naics: '', gdc: '', fatality: '',
+      jurisdiction: '', emphasis: '', dol_q: '', dol_mode: '',
+    };
+  }
+  if (nextCat !== 'enforcement') {
+    return {
+      ...current,
+      cat: nextCat,
+      state: '', min_penalty: '', gravity: '', naics: '', gdc: '', fatality: '',
+      jurisdiction: '', emphasis: '', dol_q: '', dol_mode: '',
+    };
+  }
+  return { ...current, cat: nextCat };
+}
+
 export function newsApiUrl(view: NewsViewQuery, offset = 0): string {
   const p = new URLSearchParams();
-  if (view.cat && view.cat !== 'all') p.set('category', view.cat);
+  if (view.cat && view.cat !== 'all' && view.cat !== 'overview') p.set('category', view.cat);
   for (const k of NEWS_QUERY_KEYS) {
     if (k === 'dol_q' || k === 'dol_mode') continue;
     if (view[k]) p.set(k, view[k]);
@@ -292,6 +393,20 @@ export function preservingNewsScroll(fn: () => void): void {
   dom.main.scrollTop = top;
 }
 
+async function fetchOverviewPayload(win: OverviewWindowKey, signal?: AbortSignal): Promise<NewsOverviewPayload> {
+  const days = windowDaysFor(win);
+  try {
+    return await getJSON<NewsOverviewPayload>(`/api/news/overview?days=${days}`, { signal });
+  } catch (err) {
+    if ((err as Error)?.name === 'AbortError') throw err;
+    // Graceful fallback if an un-restarted local dev server predates GET /api/news/overview.
+    const feed = await getJSON<NewsFeedPayload>('/api/news?limit=100', { signal });
+    const syn = synthesizeOverviewFromArticles(feed.articles || [], days);
+    syn.totals.store_total = feed.total || syn.totals.store_total;
+    return syn;
+  }
+}
+
 interface NewsCachedItem<T> {
   t: number;
   data: T;
@@ -306,54 +421,72 @@ export async function loadNews(params?: URLSearchParams | null): Promise<void> {
   setViewHead('');
   document.title = 'News · FRAMEWORK';
   const view = newsViewFromParams(params);
+  const ovSeq = ++newsState.overviewSeq;
+  if (view.dol_q) newsState.dolOpen = true;
   const firstPaint = !dom.view.querySelector('.news-front');
-  const cacheable = isDefaultNewsView(view);
+  const isOverview = view.cat === 'overview';
+  const cacheable = !isOverview && isDefaultNewsView(view);
   const cached = cacheable ? lsGetJSON(`newsCache:v1:${view.cat}`) as NewsCachedItem<NewsFeedPayload> | null : null;
+  const cachedOv = isOverview ? lsGetJSON(`newsCache:v2:overview:${view.win}`) as NewsCachedItem<NewsOverviewPayload> | null : null;
   const cachedStatus = lsGetJSON('newsCache:v1:status') as NewsCachedItem<NewsStatusResponse> | null;
-  if (cached && cached.data && cachedStatus && cachedStatus.data) {
+
+  if (isOverview && cachedOv && cachedOv.data && cachedStatus && cachedStatus.data) {
+    renderNewsOverviewPage(view, cachedOv.data, cachedStatus.data, { enter: firstPaint });
+  } else if (!isOverview && cached && cached.data && cachedStatus && cachedStatus.data) {
     renderNews(view, cached.data, cachedStatus.data, { enter: firstPaint, fromCache: true });
   } else {
     dom.view.innerHTML = skeletonHtml('cards', 'Loading news…');
     if (firstPaint) enterView();
   }
 
-  let data: NewsFeedPayload;
+  let data: NewsFeedPayload | null = null;
+  let overviewData: NewsOverviewPayload | null = null;
   let status: NewsStatusResponse;
   try {
-    const wantEnf = view.cat === 'enforcement';
-    const [feedRes, statusRes] = await Promise.all([
-      getJSON<NewsFeedPayload>(newsApiUrl(view)),
-      getJSON<NewsStatusResponse>('/api/news/status'),
-    ]);
-    data = feedRes;
-    status = statusRes;
-    if (wantEnf) {
-      const extras: Array<Promise<unknown>> = [];
-      if (status.dol_configured && !newsState.facets) {
-        extras.push(getJSON<NewsFacetsResponse>('/api/news/facets').then(f => { newsState.facets = f; }).catch(() => {}));
-      }
-      if (view.naics) {
-        const fed = view.jurisdiction === 'federal' ? '?federal_only=true' : '';
-        extras.push(getJSON<NaicsSummaryResponse>(`/api/news/enforcement/naics/${encodeURIComponent(view.naics)}${fed}`)
-          .then(n => { newsState.naicsSummary = n; }).catch(() => { newsState.naicsSummary = null; }));
+    if (isOverview) {
+      const [ovRes, statusRes] = await Promise.all([
+        fetchOverviewPayload(view.win, state.routeAbort?.signal),
+        getJSON<NewsStatusResponse>('/api/news/status', { signal: state.routeAbort?.signal }),
+      ]);
+      overviewData = ovRes;
+      status = statusRes;
+      newsState.naicsSummary = null;
+    } else {
+      const wantEnf = view.cat === 'enforcement';
+      const [feedRes, statusRes] = await Promise.all([
+        getJSON<NewsFeedPayload>(newsApiUrl(view), { signal: state.routeAbort?.signal }),
+        getJSON<NewsStatusResponse>('/api/news/status', { signal: state.routeAbort?.signal }),
+      ]);
+      data = feedRes;
+      status = statusRes;
+      if (wantEnf) {
+        const extras: Array<Promise<unknown>> = [];
+        if (status.dol_configured && !newsState.facets) {
+          extras.push(getJSON<NewsFacetsResponse>('/api/news/facets', { signal: state.routeAbort?.signal }).then(f => { newsState.facets = f; }).catch(() => {}));
+        }
+        if (view.naics) {
+          const fed = view.jurisdiction === 'federal' ? '?federal_only=true' : '';
+          extras.push(getJSON<NaicsSummaryResponse>(`/api/news/enforcement/naics/${encodeURIComponent(view.naics)}${fed}`, { signal: state.routeAbort?.signal })
+            .then(n => { newsState.naicsSummary = n; }).catch(() => { newsState.naicsSummary = null; }));
+        } else {
+          newsState.naicsSummary = null;
+        }
+        extras.push(getJSON<EnforcementSummaryResponse>('/api/news/enforcement/summary', { signal: state.routeAbort?.signal }).then(s => { newsState.summary = s; }).catch(() => {}));
+        await Promise.all(extras);
       } else {
         newsState.naicsSummary = null;
       }
-      extras.push(getJSON<EnforcementSummaryResponse>('/api/news/enforcement/summary').then(s => { newsState.summary = s; }).catch(() => {}));
-      await Promise.all(extras);
-    } else {
-      newsState.naicsSummary = null;
     }
   } catch (e) {
-    if (seq !== state.routeSeq) return;
-    const scope = newsScope(state.currentTitle);
+    if ((e as Error)?.name === 'AbortError' || seq !== state.routeSeq) return;
     const msg = e instanceof Error ? e.message : String(e);
-    if (cached && cached.data) markNewsOffline(cached.t);
+    if (isOverview && cachedOv && cachedOv.data) markNewsOffline(cachedOv.t);
+    else if (!isOverview && cached && cached.data) markNewsOffline(cached.t);
     else {
       dom.view.innerHTML = `
-        <div class="news-front"><div class="news-head"><div>
-          <div class="doc-kicker">FRAMEWORK Newsroom</div><h1 class="doc-title">${escapeHtml(scope.agency)} Regulatory News</h1>
-        </div></div>
+        <div class="news-front"><header class="news-masthead"><div class="news-folio">
+          <span class="news-folio-left">${escapeHtml(newsEyebrow(view))}</span>
+        </div><div class="news-head"><div class="news-title-copy"><h1 class="doc-title news-display">Regulatory News</h1></div></div></header>
         <div class="empty-state"><h2>Couldn’t reach the news service</h2>
         <p>${escapeHtml(msg)}</p>
         <button type="button" class="btn" data-news-act="reload">Try again</button></div></div>`;
@@ -362,18 +495,26 @@ export async function loadNews(params?: URLSearchParams | null): Promise<void> {
     return;
   }
   if (seq !== state.routeSeq) return;
-  if (cacheable) {
-    lsSetJSON(`newsCache:v1:${view.cat}`, { t: Date.now(), data: trimNewsForCache(data) });
+  if (isOverview && overviewData) {
+    if (ovSeq !== newsState.overviewSeq) return;
+    newsState.overviews[view.win] = overviewData;
+    lsSetJSON(`newsCache:v2:overview:${view.win}`, { t: Date.now(), data: overviewData });
     lsSetJSON('newsCache:v1:status', { t: Date.now(), data: status });
-  }
-  if (!cached || !cached.data || !cachedStatus || !cachedStatus.data
-      || newsChanged(cached.data, data, cachedStatus.data, status)
-      || view.cat === 'enforcement') {
-    preservingNewsScroll(() => renderNews(view, data, status, { enter: firstPaint && !(cached && cached.data) }));
-  } else {
-    newsState.view = view;
-    newsState.data = data;
-    newsState.status = status;
+    renderNewsOverviewPage(view, overviewData, status, { enter: firstPaint && !(cachedOv && cachedOv.data) });
+  } else if (data) {
+    if (cacheable) {
+      lsSetJSON(`newsCache:v1:${view.cat}`, { t: Date.now(), data: trimNewsForCache(data) });
+      lsSetJSON('newsCache:v1:status', { t: Date.now(), data: status });
+    }
+    if (!cached || !cached.data || !cachedStatus || !cachedStatus.data
+        || newsChanged(cached.data, data, cachedStatus.data, status)
+        || view.cat === 'enforcement') {
+      preservingNewsScroll(() => renderNews(view, data!, status, { enter: firstPaint && !(cached && cached.data) }));
+    } else {
+      newsState.view = view;
+      newsState.data = data;
+      newsState.status = status;
+    }
   }
 
   // Refresh-on-open: only this POST can start a sync, and only for due sources.
@@ -415,15 +556,29 @@ export function watchNewsSync(seq: number, view: NewsViewQuery): void {
     try { status = await getJSON<NewsStatusResponse>('/api/news/status'); } catch { return; }
     if (seq !== state.routeSeq || token !== newsState.watchToken) return;
     if (status.syncing) { setTimeout(tick, 3000); return; }
+    const activeView = newsState.view || view;
+    if (activeView.cat === 'overview') {
+      const ovTickSeq = newsState.overviewSeq;
+      let ovData: NewsOverviewPayload;
+      try { ovData = await fetchOverviewPayload(activeView.win); } catch { return; }
+      if (seq !== state.routeSeq || token !== newsState.watchToken || ovTickSeq !== newsState.overviewSeq) return;
+      const latestView = newsState.view || activeView;
+      if (latestView.cat !== 'overview' || latestView.win !== activeView.win) return;
+      newsState.overviews[latestView.win] = ovData;
+      lsSetJSON(`newsCache:v2:overview:${latestView.win}`, { t: Date.now(), data: ovData });
+      lsSetJSON('newsCache:v1:status', { t: Date.now(), data: status });
+      renderNewsOverviewPage(latestView, ovData, status, {});
+      return;
+    }
     let data: NewsFeedPayload;
-    try { data = await getJSON<NewsFeedPayload>(newsApiUrl(view)); } catch { return; }
+    try { data = await getJSON<NewsFeedPayload>(newsApiUrl(activeView)); } catch { return; }
     if (seq !== state.routeSeq || token !== newsState.watchToken) return;
-    if (isDefaultNewsView(view)) {
-      lsSetJSON(`newsCache:v1:${view.cat}`, { t: Date.now(), data: trimNewsForCache(data) });
+    if (isDefaultNewsView(activeView)) {
+      lsSetJSON(`newsCache:v1:${activeView.cat}`, { t: Date.now(), data: trimNewsForCache(data) });
       lsSetJSON('newsCache:v1:status', { t: Date.now(), data: status });
     }
     if (newsChanged(newsState.data, data, newsState.status, status)) {
-      preservingNewsScroll(() => renderNews(view, data, status, {}));
+      preservingNewsScroll(() => renderNews(activeView, data, status, {}));
     } else {
       newsState.status = status;
       const s = document.getElementById('news-head-status');
@@ -528,8 +683,9 @@ export function newsCardHtml(a: NewsArticle, { hero = false }: { hero?: boolean 
   const tag = hero ? 'section' : 'article';
   // The penalty figure is plain tabular text, never a statPill (pills mean sync state).
   const figure = a.penalty_usd ? `<span class="news-figure">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : '';
+  const defaultTitle = articleNewsTitle(a);
   const rows = (a.takeaways || []).map((t, i) => {
-    const text = i === 0 && a.snippet ? newsSnippetHtml(a.snippet) : linkifyNewsText(t.text);
+    const text = i === 0 && a.snippet ? newsSnippetHtml(a.snippet) : linkifyNewsText(t.text, defaultTitle);
     return `<dt>${escapeHtml(t.label)}</dt><dd>${text}</dd>`;
   }).join('');
   const actNr = inspectionActivityNr(a);
@@ -541,8 +697,8 @@ export function newsCardHtml(a: NewsArticle, { hero = false }: { hero?: boolean 
       : extLink(a.link, escapeHtml(a.title));
   return `
     <${tag} class="news-card${hero ? ' news-hero' : ''}" data-guid="${escapeHtml(a.guid || '')}" data-cat="${escapeHtml(a.category)}">
-      <div class="news-card-top"><span class="news-kicker">${escapeHtml(newsKicker(a))}</span>${figure}</div>
-      <h3 class="news-card-title">${titleHtml}</h3>
+      <div class="news-card-top"><span class="news-kicker-wrap"><span class="ov-cat-pip" data-cat="${escapeHtml(a.category)}" aria-hidden="true"></span><span class="news-kicker">${escapeHtml(newsKicker(a))}</span></span>${figure}</div>
+      <h2 class="news-card-title">${titleHtml}</h2>
       ${newsBylineHtml(a)}
       ${rows ? `<dl class="news-takeaways">${rows}</dl>` : ''}
       ${newsChipsHtml(a)}
@@ -555,8 +711,16 @@ export function newsTabsHtml(view: NewsViewQuery, status: NewsStatusResponse | n
   return `<div class="lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map(c => {
     const on = view.cat === c.key;
     const n = counts[c.key];
-    return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ''}</button>`;
+    return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ''}</button>`;
   }).join('')}</div>`;
+}
+
+const ENFORCEMENT_FACET_KEYS = [
+  'state', 'min_penalty', 'gravity', 'jurisdiction', 'naics', 'emphasis', 'gdc', 'fatality',
+] as const;
+
+export function activeEnforcementFacetCount(view: NewsViewQuery): number {
+  return ENFORCEMENT_FACET_KEYS.reduce((n, k) => n + (view[k] ? 1 : 0), 0);
 }
 
 export function newsFilterChipsHtml(view: NewsViewQuery): string {
@@ -575,7 +739,33 @@ export function newsFilterChipsHtml(view: NewsViewQuery): string {
   if (view.jurisdiction === 'federal') chip('jurisdiction', 'Federal OSHA');
   else if (view.jurisdiction === 'state_plan') chip('jurisdiction', 'State Plan');
   if (view.emphasis) chip('emphasis', `Emphasis ${view.emphasis}`);
-  return chips.length ? `<div class="news-filter-chips">${chips.join('')}</div>` : '';
+  if (view.dol_q) chip('dol_q', `DOL archive: “${view.dol_q}”`);
+  if (!chips.length) return '';
+  const clearAll = chips.length >= 2
+    ? `<button type="button" class="inline-link news-filter-clear" data-news-act="clear-all-filters">Clear all</button>`
+    : '';
+  return `<div class="news-filter-chips">${chips.join('')}${clearAll}</div>`;
+}
+
+export function enforcementToolbarHtml(view: NewsViewQuery, status: NewsStatusResponse | null | undefined): string {
+  if (view.cat !== 'enforcement' || !status || !status.dol_configured) return '';
+  const facetCount = activeEnforcementFacetCount(view);
+  const facetsOpen = newsState.facetsOpen;
+  const dolOpen = newsState.dolOpen;
+  const dolActive = Boolean(view.dol_q || newsState.dolArchive.data);
+  return `<div class="news-enf-tools" role="toolbar" aria-label="Enforcement tools">
+    <button type="button" class="btn btn-sm${facetsOpen || facetCount ? ' is-active' : ''}"
+      data-news-act="toggle-facets" aria-expanded="${facetsOpen}" aria-controls="news-facets-drawer">
+      <span>Filters${facetCount ? ` · ${facetCount}` : ''}</span>
+      ${icon(facetsOpen ? 'chevronUp' : 'chevronDown')}
+    </button>
+    <button type="button" class="btn btn-sm${dolOpen || dolActive ? ' is-active' : ''}"
+      data-news-act="toggle-dol" aria-expanded="${dolOpen}" aria-controls="dol-archive-panel">
+      ${icon('search')}
+      <span>Search DOL Archive</span>
+      ${icon(dolOpen ? 'chevronUp' : 'chevronDown')}
+    </button>
+  </div>`;
 }
 
 export function newsFacetsHtml(view: NewsViewQuery, status: NewsStatusResponse | null | undefined): string {
@@ -586,29 +776,30 @@ export function newsFacetsHtml(view: NewsViewQuery, status: NewsStatusResponse |
   const naicsList = newsState.facets?.top_naics || [];
   const emphList = newsState.facets?.emphasis_codes || [];
   const sel = (v: string, cur: string) => (v === cur ? ' selected' : '');
-  return `<div class="news-facets">
-    <select data-news-facet="state" aria-label="State">
+  const hidden = newsState.facetsOpen ? '' : ' hidden';
+  return `<div class="news-facets" id="news-facets-drawer"${hidden}>
+    <select name="state" data-news-facet="state" aria-label="State">
       <option value="">All states</option>
       ${states.map(s => `<option value="${escapeHtml(s.code)}"${sel(s.code, view.state)}>${escapeHtml(stateName(s.code))} (${s.count})</option>`).join('')}
     </select>
-    <select data-news-facet="min_penalty" aria-label="Minimum penalty">
+    <select name="min_penalty" data-news-facet="min_penalty" aria-label="Minimum penalty">
       <option value="">Any penalty</option>
       ${[25000, 100000, 250000].map(v => `<option value="${v}"${sel(String(v), view.min_penalty)}>Over ${fmtMoney(v)}</option>`).join('')}
     </select>
-    <select data-news-facet="gravity" aria-label="Violation gravity">
+    <select name="gravity" data-news-facet="gravity" aria-label="Violation gravity">
       <option value="">Any gravity</option>
       ${[['W', 'Willful'], ['R', 'Repeat'], ['S', 'Serious']].map(([v, l]) => `<option value="${v}"${sel(v, view.gravity)}>${l}</option>`).join('')}
     </select>
-    <select data-news-facet="jurisdiction" aria-label="Jurisdiction">
+    <select name="jurisdiction" data-news-facet="jurisdiction" aria-label="Jurisdiction">
       <option value="">Federal &amp; State Plan</option>
       <option value="federal"${sel('federal', view.jurisdiction)}>Federal OSHA</option>
       <option value="state_plan"${sel('state_plan', view.jurisdiction)}>State Plan</option>
     </select>
-    ${naicsList.length ? `<select data-news-facet="naics" aria-label="Industry NAICS">
+    ${naicsList.length ? `<select name="naics" data-news-facet="naics" aria-label="Industry NAICS">
       <option value="">All industries (NAICS)</option>
       ${naicsList.map(n => `<option value="${escapeHtml(n.code)}"${sel(n.code, view.naics)}>NAICS ${escapeHtml(n.code)} (${n.count})</option>`).join('')}
     </select>` : ''}
-    ${emphList.length ? `<select data-news-facet="emphasis" aria-label="Emphasis program">
+    ${emphList.length ? `<select name="emphasis" data-news-facet="emphasis" aria-label="Emphasis program">
       <option value="">All emphasis programs</option>
       ${emphList.map(e => `<option value="${escapeHtml(e.code)}"${sel(e.code, view.emphasis)}>${escapeHtml(e.code)} (${e.count})</option>`).join('')}
     </select>` : ''}
@@ -653,13 +844,17 @@ export function newsEmptyHtml(view: NewsViewQuery, status: NewsStatusResponse | 
     return `<div class="empty-state">${statPill('busy', 'Fetching from the Federal Register…')}
       <p class="dr-note">The first sync takes a few seconds.</p></div>`;
   }
-  return '<div class="empty-state"><h2>Nothing here yet</h2><p>No items in this view.</p></div>';
+  if (view.cat === 'public_inspection') {
+    return `<div class="empty-state"><h2>No filings on Public Inspection right now</h2>
+      <p>Public Inspection holds unpublished Federal Register rules and notices queued for upcoming publication.</p>
+      <button type="button" class="btn btn-sm" data-news-act="refresh">Check now</button></div>`;
+  }
+  return '<div class="empty-state"><h2>Nothing here yet</h2><p>No items match this view.</p></div>';
 }
 
 export function enforcementSummaryHtml(view: NewsViewQuery): string {
   const s = newsState.summary;
   if (view.cat !== 'enforcement' || !isDefaultNewsView(view) || !s || !s.total_cases) return '';
-  const scope = newsScope(state.currentTitle);
   const g = s.gravity_counts || {};
   const highGrav = (g.W || 0) + (g.R || 0);
   const topSec = (s.top_sections || [])[0];
@@ -687,7 +882,7 @@ export function enforcementSummaryHtml(view: NewsViewQuery): string {
       ${topSec
         ? metricCardHtml({
           label: 'Top cited standard',
-          value: `<a class="ins-tile-link" href="${newsSectionHref(scope.title, topSec.section_id)}">§ ${escapeHtml(topSec.section_id)}</a>`,
+          value: `<a class="ins-tile-link" href="${newsSectionHref(29, topSec.section_id)}">§ ${escapeHtml(topSec.section_id)}</a>`,
           sub: `<button type="button" class="metric-link" data-news-quick-sec="${escapeHtml(topSec.section_id)}">Filter ${plural(topSec.count, 'case')} ${icon('chevronRight')}</button>`,
         })
         : metricCardHtml({ label: 'Top cited standard', value: '—', sub: 'No CFR mappings yet' })}
@@ -704,7 +899,6 @@ export function enforcementSummaryHtml(view: NewsViewQuery): string {
 export function naicsBenchmarkHtml(view: NewsViewQuery): string {
   const n = newsState.naicsSummary;
   if (view.cat !== 'enforcement' || !view.naics || !n || !n.case_count) return '';
-  const scope = newsScope(state.currentTitle);
   const secs = (n.top_sections || []).slice(0, 6);
   return `
     <section class="ins-panel ins-naics-bench" aria-label="NAICS industry benchmark">
@@ -717,7 +911,7 @@ export function naicsBenchmarkHtml(view: NewsViewQuery): string {
           n.fatality_count ? `${n.fatality_count} fatality` : '',
         ].filter(Boolean).join(' · '))}</span>
       </div>
-      ${secs.length ? `<div class="news-chips">${secs.map(s => `<a class="citation-chip" href="${newsSectionHref(scope.title, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join('')}</div>` : '<p class="ins-muted">No Federal 29 CFR sections mapped yet for this NAICS.</p>'}
+      ${secs.length ? `<div class="news-chips">${secs.map(s => `<a class="citation-chip" href="${newsSectionHref(29, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join('')}</div>` : '<p class="ins-muted">No Federal 29 CFR sections mapped yet for this NAICS.</p>'}
     </section>`;
 }
 
@@ -763,11 +957,12 @@ export function dolArchiveHtml(view: NewsViewQuery, status: NewsStatusResponse |
         ${d.data.has_more ? `<div class="dol-archive-more"><button type="button" class="btn btn-sm" data-news-act="dol-more">Load next 25</button></div>` : ''}`;
     }
   }
+  const hidden = newsState.dolOpen ? '' : ' hidden';
   return `
-    <section class="ins-panel dol-archive-panel" aria-label="Search full DOL archive">
+    <section class="ins-panel dol-archive-panel" id="dol-archive-panel" aria-label="Search full DOL archive"${hidden}>
       <div class="ins-panel-head">
         <h2 class="ins-panel-title">Search Full DOL Archive</h2>
-        <span class="ins-panel-meta">Explicit submit only · cached 10m</span>
+        <span class="ins-panel-meta">Explicit submit · cached 10m</span>
       </div>
       <form class="dol-archive-form" data-dol-search>
         <select name="mode" aria-label="DOL search mode">
@@ -825,6 +1020,83 @@ export async function runDolArchiveSearch(
   }
 }
 
+export function newsMastheadHtml(opts: {
+  eyebrow: string;
+  subtitle: string;
+  statusId: string;
+  statusHtml: string;
+  searchHtml: string;
+  tabsHtml: string;
+}): string {
+  return `
+    <header class="news-masthead">
+      <div class="news-folio">
+        <span class="news-folio-left doc-kicker">${escapeHtml(opts.eyebrow)}</span>
+        <div class="news-head-status" id="${escapeHtml(opts.statusId)}" aria-live="polite">${opts.statusHtml}</div>
+      </div>
+      <div class="news-head">
+        <div class="news-title-copy">
+          <h1 class="doc-title news-display">Regulatory News</h1>
+          <p class="news-sub">${escapeHtml(opts.subtitle)}</p>
+        </div>
+        ${opts.searchHtml}
+      </div>
+      <div class="news-bar">
+        ${opts.tabsHtml}
+      </div>
+    </header>`;
+}
+
+export function renderNewsOverviewPage(
+  view: NewsViewQuery,
+  overview: NewsOverviewPayload,
+  status: NewsStatusResponse,
+  opts: { enter?: boolean } = {},
+): void {
+  newsState.view = view;
+  newsState.overview = overview;
+  newsState.status = status;
+
+  const qEl = document.getElementById('news-q') as HTMLInputElement | null;
+  const qFocus = qEl && document.activeElement === qEl
+    ? { value: qEl.value, start: qEl.selectionStart ?? qEl.value.length, end: qEl.selectionEnd ?? qEl.value.length } : null;
+
+  const breaking = newsBreakingHtml(overview.highlights || []);
+  const bodyHtml = (!status.sync_enabled && !(status.counts && status.counts.all))
+    ? newsEmptyHtml(view, status)
+    : renderNewsOverviewHtml({
+        overview,
+        win: view.win,
+        onlyMine: view.scope === 'mine',
+        expandedGuids: newsState.expandedGuids,
+        dolConfigured: Boolean(status.dol_configured),
+      });
+
+  dom.view.innerHTML = `
+    <div class="news-front news-overview-front">
+      ${newsMastheadHtml({
+        eyebrow: newsEyebrow(view),
+        subtitle: newsSubtitle(view),
+        statusId: 'news-head-status',
+        statusHtml: newsHeadStatusHtml(status),
+        searchHtml: `<input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+          placeholder="${escapeHtml(newsSearchPlaceholder(view))}" aria-label="Search news" autocomplete="off" spellcheck="false">`,
+        tabsHtml: newsTabsHtml(view, status),
+      })}
+      ${breaking}
+      ${bodyHtml}
+    </div>`;
+  if (opts.enter) enterView();
+  if (qFocus) {
+    const q = document.getElementById('news-q') as HTMLInputElement | null;
+    if (q) {
+      q.value = qFocus.value;
+      q.focus();
+      try { q.setSelectionRange(qFocus.start, qFocus.end); } catch { /* type=search quirks */ }
+    }
+  }
+}
+
 export function renderNews(
   view: NewsViewQuery,
   data: NewsFeedPayload,
@@ -834,7 +1106,6 @@ export function renderNews(
   newsState.view = view;
   newsState.data = data;
   newsState.status = status;
-  const scope = newsScope(state.currentTitle);
   const articles = data.articles || [];
   // The lead hero: the newest Final Rule within 30 days on All, else the tab's newest.
   let hero: NewsArticle | null = null;
@@ -853,24 +1124,22 @@ export function renderNews(
 
   dom.view.innerHTML = `
     <div class="news-front">
-      <div class="news-head">
-        <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · ${escapeHtml(scope.agency)}</div>
-          <h1 class="doc-title">Regulatory News</h1>
-        </div>
-        <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
-      </div>
+      ${newsMastheadHtml({
+        eyebrow: newsEyebrow(view),
+        subtitle: newsSubtitle(view),
+        statusId: 'news-head-status',
+        statusHtml: newsHeadStatusHtml(status),
+        searchHtml: `<input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+          placeholder="${escapeHtml(newsSearchPlaceholder(view))}" aria-label="Search news" autocomplete="off" spellcheck="false">`,
+        tabsHtml: newsTabsHtml(view, status),
+      })}
       ${newsBreakingHtml(articles)}
-      <div class="news-bar">
-        ${newsTabsHtml(view, status)}
-        <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
-      </div>
       ${newsFilterChipsHtml(view)}
+      ${enforcementToolbarHtml(view, status)}
       ${newsFacetsHtml(view, status)}
       ${dolArchiveHtml(view, status)}
-      ${naicsBenchmarkHtml(view)}
       ${enforcementSummaryHtml(view)}
+      ${naicsBenchmarkHtml(view)}
       ${articles.length ? `
         ${hero ? newsCardHtml(hero, { hero: true }) : ''}
         <div class="news-grid" id="news-grid">${feed.map(a => newsCardHtml(a)).join('')}</div>
@@ -891,8 +1160,22 @@ export async function loadMoreNews(): Promise<void> {
   const seq = state.routeSeq;
   const { view, data } = newsState;
   if (!view || !data) return;
+  const moreBtn = dom.view.querySelector<HTMLButtonElement>('[data-news-act="more"]');
+  if (moreBtn) {
+    moreBtn.disabled = true;
+    moreBtn.textContent = 'Loading…';
+  }
   let page: NewsFeedPayload;
-  try { page = await getJSON<NewsFeedPayload>(newsApiUrl(view, data.articles.length)); } catch { return; }
+  try {
+    page = await getJSON<NewsFeedPayload>(newsApiUrl(view, data.articles.length));
+  } catch {
+    if (moreBtn && moreBtn.isConnected) {
+      moreBtn.disabled = false;
+      moreBtn.textContent = 'Load more';
+    }
+    showToast('Could not load more news');
+    return;
+  }
   if (seq !== state.routeSeq || newsState.data !== data) return;
   data.articles = data.articles.concat(page.articles || []);
   data.total = page.total;
@@ -902,17 +1185,120 @@ export async function loadMoreNews(): Promise<void> {
     grid.insertAdjacentHTML('beforeend',
       (page.articles || []).filter(a => !shown.has(a.guid)).map(a => newsCardHtml(a)).join(''));
   }
-  const moreBtn = dom.view.querySelector('[data-news-act="more"]');
-  if (moreBtn && data.articles.length >= data.total) moreBtn.closest('.news-more')?.remove();
+  const btn = dom.view.querySelector<HTMLButtonElement>('[data-news-act="more"]');
+  if (btn) {
+    if (data.articles.length >= data.total) btn.closest('.news-more')?.remove();
+    else {
+      btn.disabled = false;
+      btn.textContent = 'Load more';
+    }
+  }
+}
+
+async function switchOverviewWindow(nextWin: OverviewWindowKey): Promise<void> {
+  if (!newsState.view || newsState.view.cat !== 'overview') return;
+  const seq = state.routeSeq;
+  const ovSeq = ++newsState.overviewSeq;
+  const nextView: NewsViewQuery = { ...newsState.view, win: nextWin };
+  newsState.view = nextView;
+  history.replaceState(null, '', newsHash(nextView));
+  syncOverviewToolbarDom(dom.view, nextWin, nextView.scope === 'mine');
+
+  const paintBody = (ov: NewsOverviewPayload) => {
+    const curView = newsState.view || nextView;
+    newsState.overview = ov;
+    const bodyEl = document.getElementById('ov-body');
+    if (bodyEl) {
+      bodyEl.innerHTML = renderNewsOverviewBodyHtml({
+        overview: ov,
+        win: curView.win,
+        onlyMine: curView.scope === 'mine',
+        expandedGuids: newsState.expandedGuids,
+        dolConfigured: Boolean(newsState.status?.dol_configured),
+      });
+      animateCalm(bodyEl, { fromY: 6, fromScale: 1, duration: 220 });
+    }
+  };
+
+  const mem = newsState.overviews[nextWin];
+  if (mem) paintBody(mem);
+
+  try {
+    const fresh = await fetchOverviewPayload(nextWin, state.routeAbort?.signal);
+    if (seq !== state.routeSeq || ovSeq !== newsState.overviewSeq || newsState.view?.win !== nextWin) return;
+    newsState.overviews[nextWin] = fresh;
+    lsSetJSON(`newsCache:v2:overview:${nextWin}`, { t: Date.now(), data: fresh });
+    if (!mem || JSON.stringify(mem.totals) !== JSON.stringify(fresh.totals)) paintBody(fresh);
+  } catch {
+    if (!mem) showToast('Could not load overview window');
+  }
+}
+
+function switchOverviewScope(nextScope: string): void {
+  if (!newsState.view || newsState.view.cat !== 'overview' || !newsState.overview) return;
+  newsState.overviewSeq += 1;
+  const clean = nextScope === 'mine' ? 'mine' : '';
+  const nextView: NewsViewQuery = { ...newsState.view, scope: clean };
+  newsState.view = nextView;
+  history.replaceState(null, '', newsHash(nextView));
+  syncOverviewToolbarDom(dom.view, nextView.win, clean === 'mine');
+  const bodyEl = document.getElementById('ov-body');
+  if (bodyEl) {
+    bodyEl.innerHTML = renderNewsOverviewBodyHtml({
+      overview: newsState.overview,
+      win: nextView.win,
+      onlyMine: clean === 'mine',
+      expandedGuids: newsState.expandedGuids,
+      dolConfigured: Boolean(newsState.status?.dol_configured),
+    });
+    animateCalm(bodyEl, { fromY: 4, fromScale: 1, duration: 190 });
+  }
 }
 
 // Delegated events for the whole newsroom (no inline handlers).
 onView('click', (e) => {
   const target = e.target as Element | null;
   if (!target) return;
+  const ovWin = target.closest<HTMLElement>('[data-ov-win]');
+  if (ovWin && newsState.view?.cat === 'overview') {
+    void switchOverviewWindow(normalizeOverviewWindow(ovWin.dataset.ovWin));
+    return;
+  }
+  const ovScope = target.closest<HTMLElement>('[data-ov-scope]');
+  if (ovScope && newsState.view?.cat === 'overview') {
+    switchOverviewScope(ovScope.dataset.ovScope || 'all');
+    return;
+  }
+  const ovToggle = target.closest<HTMLButtonElement>('[data-ov-toggle]');
+  if (ovToggle) {
+    const guid = ovToggle.dataset.ovToggle || '';
+    const row = ovToggle.closest<HTMLElement>('.ov-dispatch-row');
+    const collapse = row?.querySelector<HTMLElement>('.ov-collapse');
+    if (row && collapse) {
+      const nowOpen = row.dataset.state !== 'open';
+      row.dataset.state = nowOpen ? 'open' : 'closed';
+      collapse.inert = !nowOpen;
+      ovToggle.setAttribute('aria-expanded', String(nowOpen));
+      ovToggle.setAttribute('aria-label', nowOpen ? 'Hide briefing details' : 'Show briefing details');
+      if (guid) {
+        if (nowOpen) {
+          newsState.expandedGuids.add(guid);
+          newsState.expandedGuids.delete(`__closed:${guid}`);
+        } else {
+          newsState.expandedGuids.delete(guid);
+          newsState.expandedGuids.add(`__closed:${guid}`);
+        }
+      }
+    }
+    return;
+  }
   const tab = target.closest<HTMLElement>('[data-news-cat]');
   if (tab && newsState.view) {
-    setNewsView({ ...newsState.view, cat: tab.dataset.newsCat || 'all' });
+    const nextCat = tab.dataset.newsCat || 'overview';
+    if (nextCat === 'enforcement' && newsState.view.cat !== 'enforcement') {
+      newsState.dolArchive = { loading: false, error: '', data: null };
+    }
+    setNewsView(newsTabTargetView(newsState.view, nextCat));
     return;
   }
   const qGrav = target.closest<HTMLElement>('[data-news-quick-gravity]');
@@ -966,8 +1352,41 @@ onView('click', (e) => {
       true,
     );
   } else if (kind === 'search-all' && newsState.view) setNewsView({ ...newsState.view, cat: 'all' });
-  else if (kind === 'clear-filter' && newsState.view && act.dataset.filterKey) {
-    setNewsView({ ...newsState.view, [act.dataset.filterKey]: '' }, { replace: true });
+  else if (kind === 'toggle-facets') {
+    newsState.facetsOpen = !newsState.facetsOpen;
+    const drawer = document.getElementById('news-facets-drawer');
+    if (drawer) drawer.hidden = !newsState.facetsOpen;
+    act.setAttribute('aria-expanded', String(newsState.facetsOpen));
+    act.classList.toggle('is-active', newsState.facetsOpen || Boolean(newsState.view && activeEnforcementFacetCount(newsState.view)));
+    const svg = act.querySelector('svg:last-of-type');
+    if (svg) svg.outerHTML = icon(newsState.facetsOpen ? 'chevronUp' : 'chevronDown');
+  } else if (kind === 'toggle-dol') {
+    newsState.dolOpen = !newsState.dolOpen;
+    const panel = document.getElementById('dol-archive-panel');
+    if (panel) panel.hidden = !newsState.dolOpen;
+    act.setAttribute('aria-expanded', String(newsState.dolOpen));
+    const dolActive = Boolean(newsState.view?.dol_q || newsState.dolArchive.data);
+    act.classList.toggle('is-active', newsState.dolOpen || dolActive);
+    const svg = act.querySelector('svg:last-of-type');
+    if (svg) svg.outerHTML = icon(newsState.dolOpen ? 'chevronUp' : 'chevronDown');
+    if (newsState.dolOpen) {
+      panel?.querySelector<HTMLInputElement>('.dol-q-input')?.focus();
+    }
+  } else if (kind === 'clear-filter' && newsState.view && act.dataset.filterKey) {
+    const key = act.dataset.filterKey;
+    const patch: Record<string, string> = { [key]: '' };
+    if (key === 'dol_q') {
+      patch.dol_mode = '';
+      newsState.dolArchive = { loading: false, error: '', data: null };
+    }
+    setNewsView({ ...newsState.view, ...patch }, { replace: true });
+  } else if (kind === 'clear-all-filters' && newsState.view) {
+    newsState.dolArchive = { loading: false, error: '', data: null };
+    setNewsView({
+      ...newsState.view,
+      cfr_title: '', section: '', part: '', state: '', min_penalty: '', gravity: '',
+      naics: '', gdc: '', fatality: '', jurisdiction: '', emphasis: '', dol_q: '', dol_mode: '',
+    }, { replace: true });
   } else if (kind === 'expand-chips') {
     const row = act.closest('.news-chips');
     if (row) { row.classList.add('is-expanded'); act.remove(); }
@@ -982,7 +1401,9 @@ onView('input', (e) => {
   clearTimeout(state.newsQTimer as ReturnType<typeof setTimeout>);
   const q = target.value.trim();
   state.newsQTimer = setTimeout(() => {
-    if (newsState.view && q !== newsState.view.q) setNewsView({ ...newsState.view, q }, { replace: true });
+    if (!newsState.view || q === newsState.view.q) return;
+    const nextCat = q && newsState.view.cat === 'overview' ? 'all' : newsState.view.cat;
+    setNewsView({ ...newsState.view, cat: nextCat, q }, { replace: true });
   }, 250);
 });
 
@@ -1021,7 +1442,12 @@ onView('submit', (e) => {
   const fd = new FormData(form);
   const q = String(fd.get('q') || '').trim();
   const mode = String(fd.get('mode') || 'employer').trim();
-  if (!q) return;
+  if (!q) {
+    form.querySelector<HTMLInputElement>('.dol-q-input')?.focus();
+    showToast('Enter an employer, NAICS code, section, or substance to search DOL');
+    return;
+  }
+  newsState.dolOpen = true;
   const next = { ...newsState.view, cat: 'enforcement', dol_q: q, dol_mode: mode };
   history.replaceState(null, '', newsHash(next));
   newsState.view = next;

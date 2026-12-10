@@ -613,7 +613,7 @@ class BehaviorTests(BrowserCase):
           const seg = document.querySelector('.news-tabs');
           return { sw: seg.scrollWidth, cw: seg.clientWidth, count: seg.querySelectorAll('button').length };
         }""")
-        self.assertEqual(news_overflow["count"], 7)
+        self.assertEqual(news_overflow["count"], 8)
         self.assertLessEqual(news_overflow["sw"], news_overflow["cw"] + 1)
 
         # 3. Workspaces label consistency in primary sidebar and page heading (drawer stays retracted on main pages).
@@ -902,9 +902,19 @@ class BehaviorTests(BrowserCase):
     def test_newsroom_filters_setup_notice_and_activity_popover(self):
         import json as _json
         page = self.open_page("/news", "#news-q")
-        # 7 tabs rendered (the last, Unified Agenda, has its own view)
-        self.assertEqual(page.locator('.news-tabs [role="tab"]').count(), 7)
-        # Filter input debounces into hash query
+        # 8 tabs rendered (Overview default first, Unified Agenda last)
+        self.assertEqual(page.locator('.news-tabs [role="tab"]').count(), 8)
+        self.assertEqual(page.locator('.news-tabs [data-news-cat="overview"]').get_attribute("aria-selected"), "true")
+        page.wait_for_selector(".ov-desk .ov-pulse-strip", timeout=10000)
+        # Animated window switcher updates ?win=7d in place and expandable dispatch row toggles inert
+        page.click('.ov-seg [data-ov-win="7d"]')
+        page.wait_for_function("() => location.hash.includes('win=7d')", timeout=5000)
+        first_toggle = page.locator(".ov-dispatch-row [data-ov-toggle]").first
+        if first_toggle.count() > 0:
+            was_open = first_toggle.get_attribute("aria-expanded") == "true"
+            first_toggle.click()
+            self.assertEqual(first_toggle.get_attribute("aria-expanded"), "false" if was_open else "true")
+        # Filter input debounces into hash query and transitions to matching All feed
         page.fill('#news-q', 'helmet')
         page.wait_for_function("() => location.hash.includes('q=helmet')", timeout=5000)
         page.fill('#news-q', '')

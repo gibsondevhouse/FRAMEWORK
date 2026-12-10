@@ -1159,8 +1159,31 @@ def extract_all_citations(text: str) -> tuple[list[dict], list[dict]]:
 # ---------------------------------------------------------------------------
 
 _MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
-_SENTENCE = re.compile(r"(.+?[.!?])(?:\s|$)", re.DOTALL)
 TAKEAWAY_MAX_CHARS = 200
+
+_ABBREV_WORDS = frozenset({
+    "u.s.", "u.s.a.", "u.s.c.", "c.f.r.", "d.c.", "e.o.", "f.r.",
+    "pub.", "l.", "no.", "nos.", "sec.", "secs.", "art.", "ch.", "pt.", "pts.",
+    "subpt.", "app.", "vol.", "stat.", "fed.", "reg.", "dept.", "div.", "admin.",
+    "assn.", "inc.", "corp.", "co.", "ltd.", "llc.", "plc.", "bros.",
+    "v.", "vs.", "al.", "seq.", "e.g.", "i.e.", "cf.", "approx.", "est.",
+    "dr.", "mr.", "mrs.", "ms.", "jr.", "sr.", "st.", "mt.", "ft.",
+    "jan.", "feb.", "mar.", "apr.", "jun.", "jul.", "aug.", "sep.", "sept.", "oct.", "nov.", "dec.",
+})
+_INITIALISM_DOT_RE = re.compile(r"^(?:[A-Za-z]\.){1,5}$")
+
+
+def is_abbreviation_ending(text: str) -> bool:
+    """Return True when `text` ends with an abbreviation or initialism period (e.g. 'The U.S.')."""
+    s = (text or "").rstrip()
+    if not s.endswith("."):
+        return False
+    idx = len(s) - 1
+    start = idx
+    while start > 0 and not s[start - 1].isspace() and s[start - 1] not in "([\"'“‘":
+        start -= 1
+    token = s[start:idx + 1]
+    return token.lower() in _ABBREV_WORDS or bool(_INITIALISM_DOT_RE.match(token))
 
 
 def _fmt_date(iso: str | None) -> str:
@@ -1176,9 +1199,15 @@ def _fmt_money(v: float) -> str:
 
 
 def _first_sentence(text: str | None) -> str:
-    s = (text or "").strip()
-    m = _SENTENCE.match(s)
-    return (m.group(1) if m else s).strip()
+    s = " ".join((text or "").split())
+    if not s:
+        return ""
+    for m in re.finditer(r"[.!?](?=\s|$)", s):
+        end = m.end()
+        if s[m.start()] == "." and is_abbreviation_ending(s[:end]):
+            continue
+        return s[:end].strip()
+    return s
 
 
 def _clip(text: str, limit: int = TAKEAWAY_MAX_CHARS) -> str:

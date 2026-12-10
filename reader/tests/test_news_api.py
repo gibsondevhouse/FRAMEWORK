@@ -451,5 +451,67 @@ class InspectionCaseTests(ApiTestCase):
             self.assertEqual(len(fake.requests), before)
 
 
+class OverviewTests(ApiTestCase):
+    def test_overview_active_window_provenance_gravity_and_deadlines(self):
+        epa = news.enrich_item({
+            **news.empty_item(),
+            "guid": "fr:2026-30001", "source": "federal_register",
+            "agency": "environmental-protection-agency", "category": "rules",
+            "doc_type": "Rule", "title": "Hazardous Waste Update under 40 CFR 261.3",
+            "link": "https://www.federalregister.gov/documents/2026-30001",
+            "published_at": "2026-11-16",
+            "effective_on": "2026-11-30",
+            "cfr_parts": [{"title": 40, "part": "261"}, {"title": 40, "part": "262"}, {"title": 40, "part": "264"}],
+        })
+        with closing(news_store.connect()) as con:
+            news_store.upsert_article(con, epa)
+            con.commit()
+
+        r = self.client.get("/api/news/overview?days=7&as_of=2026-11-16")
+        self.assertEqual(r.status_code, 200)
+        self.assertEqual(r.headers["Cache-Control"], "no-store")
+        ov = r.json()
+        self.assertFalse(ov["is_quiet_window"])
+        self.assertGreaterEqual(ov["totals"]["window_count"], 2)
+        self.assertGreaterEqual(ov["totals"]["high_impact_count"], 1)
+        agencies = {a["short_label"] for a in ov["by_agency"]}
+        self.assertIn("EPA", agencies)
+        titles = {t["title_num"] for t in ov["by_cfr_title"]}
+        self.assertIn(40, titles)
+        # Store-wide deadlines include upcoming effective_on / scheduled_on dates
+        self.assertTrue(any(d["guid"] == "fr:2026-30001" and d["kind"] == "effective" and d["days_until"] == 14 for d in ov["deadlines"]))
+        # Top highlight has deterministic impact_tier and reasons
+        top = ov["highlights"][0]
+        self.assertIn(top["impact_tier"], ("critical", "high"))
+        self.assertTrue(len(top["impact_reasons"]) >= 1)
+
+    def test_overview_quiet_24h_falls_back_to_latest_publishing_day(self):
+        r = self.client.get("/api/news/overview?days=1&as_of=2026-12-25")
+        self.assertEqual(r.status_code, 200)
+        ov = r.json()
+        self.assertTrue(ov["is_quiet_window"])
+        self.assertEqual(ov["totals"]["strict_window_count"], 0)
+        self.assertGreaterEqual(ov["totals"]["window_count"], 1)
+        self.assertEqual(ov["effective_start"], ov["latest_published_at"])
+
+    def test_overview_invalid_as_of_calendar_date_returns_422(self):
+        for bad in ("2026-02-30", "2026-04-31", "2026-13-01", "not-a-date"):
+            with self.subTest(as_of=bad):
+                self.assertEqual(self.client.get(f"/api/news/overview?as_of={bad}").status_code, 422)
+
+
+class EmptyOverviewTests(ApiTestCase):
+    seed_data = False
+
+    def test_empty_store_returns_well_formed_zero_overview(self):
+        r = self.client.get("/api/news/overview?days=1&as_of=2026-11-16")
+        self.assertEqual(r.status_code, 200)
+        ov = r.json()
+        self.assertEqual(ov["totals"]["store_total"], 0)
+        self.assertEqual(ov["totals"]["window_count"], 0)
+        self.assertFalse(ov["is_quiet_window"])
+        self.assertEqual(ov["highlights"], [])
+
+
 if __name__ == "__main__":
     unittest.main()
