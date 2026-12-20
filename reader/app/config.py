@@ -16,9 +16,21 @@ from dotenv import load_dotenv
 APP_DIR = Path(__file__).resolve().parent
 ROOT_DIR = APP_DIR.parent
 STATIC_DIR = ROOT_DIR / "static"
-DATA_DIR = ROOT_DIR / "data"
 
 load_dotenv(ROOT_DIR / ".env")
+
+
+def _resolve_data_dir() -> Path:
+    """Where the SQLite stores, trees and the access token live. `FRAMEWORK_DATA_DIR`
+    (optionally in reader/.env) moves them off the repo folder, e.g. to a managed/roaming
+    drive; unset means `reader/data`."""
+    raw = os.getenv("FRAMEWORK_DATA_DIR", "").strip()
+    if raw:
+        return Path(raw).expanduser().resolve()
+    return ROOT_DIR / "data"
+
+
+DATA_DIR = _resolve_data_dir()
 
 DEFAULT_TITLE = 29
 ECFR_BASE = "https://www.ecfr.gov"

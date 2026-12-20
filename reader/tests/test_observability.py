@@ -1,11 +1,14 @@
 """Server observability: `/healthz` facts, the build stamp, log level, request ids and the
 unhandled-error log line, plus the OpenAPI response schemas of the core read routes."""
+import io
 import json
 import logging
+import logging.handlers
 import os
 import shutil
 import tempfile
 import unittest
+from contextlib import redirect_stdout
 from pathlib import Path
 from unittest import mock
 
@@ -50,11 +53,55 @@ class HealthzTests(HermeticTestCase):
         self.assertEqual(r.status_code, 200)
         body = r.json()
         self.assertEqual(body["status"], "ok")
+        self.assertEqual(body["version"], "1.0.0")
         self.assertEqual(body["installed_titles"], [])
         self.assertEqual(body["data_dir"], str(self.tmp / "data"))
         self.assertTrue(body["data_dir_exists"])
         self.assertEqual(body["build"], {"sha256": "a" * 64, "source_files": 1})
         self.assertEqual(body["log_level"], "INFO")
+        self.assertIsNone(body["log_file"])
+
+    def test_log_file_writes_rotating_lines_next_to_stderr(self):
+        root = logging.getLogger()
+        saved_level, saved_handlers = root.level, list(root.handlers)
+
+        def restore():
+            for handler in list(root.handlers):
+                if handler not in saved_handlers:
+                    handler.close()
+            root.setLevel(saved_level)
+            root.handlers[:] = saved_handlers
+
+        self.addCleanup(restore)
+        log_path = self.tmp / "logs" / "framework.log"
+        os.environ["FRAMEWORK_LOG_FILE"] = str(log_path)
+        observability.configure_logging()
+        observability.logger.info("hello from the log file test")
+        observability.configure_logging()                     # a second call must not add a handler twice
+        files = [h for h in root.handlers
+                 if isinstance(h, logging.handlers.RotatingFileHandler) and Path(h.baseFilename) == log_path.resolve()]
+        self.assertEqual(len(files), 1)
+        self.assertIn("hello from the log file test", log_path.read_text(encoding="utf-8"))
+        self.assertEqual(observability.log_file_path(), log_path.resolve())
+
+    def test_data_dir_can_be_moved_by_environment(self):
+        target = self.tmp / "elsewhere"
+        with mock.patch.dict(os.environ, {"FRAMEWORK_DATA_DIR": str(target)}):
+            self.assertEqual(config._resolve_data_dir(), target.resolve())
+        os.environ["FRAMEWORK_DATA_DIR"] = "   "
+        self.assertEqual(config._resolve_data_dir(), config.ROOT_DIR / "data")
+
+    def test_python_m_app_version_prints_version_and_build(self):
+        from app.__main__ import main as app_main
+        out = io.StringIO()
+        with redirect_stdout(out):
+            self.assertEqual(app_main(["--version"]), 0)
+        self.assertIn("FRAMEWORK 1.0.0 (build ", out.getvalue())
+
+    def test_app_version_matches_the_frontend_package_version(self):
+        from app import __version__
+        pkg = json.loads((config.ROOT_DIR / "frontend" / "package.json").read_text(encoding="utf-8"))
+        self.assertEqual(pkg["version"], __version__)
 
     def test_every_response_carries_a_fresh_request_id(self):
         with TestClient(app) as client:

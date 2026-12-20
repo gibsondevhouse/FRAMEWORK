@@ -1,0 +1,303 @@
+"""Backup, verify and restore the local data folder.
+
+Usage (run from reader/):
+    python -m app.backup create [--out FILE]
+    python -m app.backup list ARCHIVE
+    python -m app.backup verify ARCHIVE
+    python -m app.backup restore ARCHIVE --yes
+
+A backup is a zip holding `manifest.json` plus one consistent copy of every known store —
+made with SQLite's online backup API, so WAL content is included — and the generated tree
+JSON files (`tree*.json`, `usc-tree-*.json`). `reader/.env` (API keys) and the access token
+are never included: a backup is data, not credentials.
+
+`verify` checks the manifest, every file's size and SHA-256, and runs SQLite's
+`PRAGMA quick_check` on each database. `restore` verifies first, writes a safety backup of
+the current data folder next to the archive (`pre-restore-*.zip`), then replaces the files
+atomically (removing stale `-wal`/`-shm`/`-journal` sidecars). Stop the server before
+restoring; files that are not in the archive are left as they are.
+"""
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import os
+import re
+import shutil
+import sqlite3
+import sys
+import tempfile
+import zipfile
+from contextlib import closing
+from datetime import datetime, timezone
+from pathlib import Path
+
+from . import __version__, config, migrate, store
+
+FORMAT = "framework-backup"
+FORMAT_VERSION = 1
+MANIFEST = "manifest.json"
+MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
+_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_TREE_FILES = re.compile(r"^(?:tree|tree-.+|usc-tree-.+)\.json$")
+
+
+class BackupError(Exception):
+    """A backup cannot be made, read, verified or restored."""
+
+
+def _now() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _stamp() -> str:
+    return datetime.now(timezone.utc).strftime("%Y%m%d-%H%M%S")
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as fh:
+        for chunk in iter(lambda: fh.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _snapshot_sqlite(src: Path, dest: Path) -> None:
+    """A consistent copy of a database that may be open elsewhere (SQLite online backup)."""
+    with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)) as s:
+        s.execute("PRAGMA busy_timeout=10000")
+        with closing(sqlite3.connect(dest)) as d:
+            s.backup(d)
+
+
+def _data_files() -> list[tuple[Path, dict]]:
+    """(path, manifest metadata) for everything a backup includes."""
+    out: list[tuple[Path, dict]] = []
+    seen: set[Path] = set()
+    for s in migrate.stores():
+        if s.path.exists() and s.path not in seen:
+            seen.add(s.path)
+            out.append((s.path, {"kind": s.kind, "target": s.target, "sqlite": True}))
+    data_dir = config.DATA_DIR
+    if data_dir.exists():
+        for p in sorted(data_dir.iterdir()):
+            if not p.is_file() or p in seen or not _TREE_FILES.match(p.name):
+                continue
+            seen.add(p)
+            out.append((p, {"sqlite": False}))
+    return out
+
+
+def create(out: Path | None = None) -> dict:
+    """Write a backup archive; returns {path, files, bytes, created_at}."""
+    out = Path(out) if out is not None else Path.cwd() / f"framework-backup-{_stamp()}.zip"
+    if out.exists():
+        raise BackupError(f"{out} already exists")
+    out.parent.mkdir(parents=True, exist_ok=True)
+    files = _data_files()
+    entries: list[dict] = []
+    partial = out.with_name(out.name + ".partial")
+    try:
+        with tempfile.TemporaryDirectory(prefix="fw-backup-") as td, \
+                zipfile.ZipFile(partial, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            tmpdir = Path(td)
+            for path, meta in files:
+                snap = tmpdir / path.name
+                if meta["sqlite"]:
+                    _snapshot_sqlite(path, snap)
+                else:
+                    shutil.copyfile(path, snap)
+                entry: dict = {"name": path.name, "sha256": _sha256(snap), "bytes": snap.stat().st_size, **meta}
+                if meta["sqlite"]:
+                    try:
+                        entry["schema_version"] = migrate.read_version(snap)
+                    except sqlite3.Error:
+                        entry["schema_version"] = None
+                entries.append(entry)
+                zf.write(snap, arcname=path.name)
+            manifest = {
+                "format": FORMAT, "format_version": FORMAT_VERSION, "app_version": __version__,
+                "created_at": _now(), "data_dir": str(config.DATA_DIR), "files": entries,
+            }
+            zf.writestr(MANIFEST, json.dumps(manifest, indent=2, sort_keys=True) + "\n")
+        os.replace(partial, out)
+    except BaseException:
+        partial.unlink(missing_ok=True)
+        raise
+    return {"path": str(out), "files": len(entries), "bytes": out.stat().st_size,
+            "created_at": manifest["created_at"]}
+
+
+def _manifest(zf: zipfile.ZipFile) -> dict:
+    """Read and validate the manifest inside an open archive."""
+    try:
+        info = zf.getinfo(MANIFEST)
+    except KeyError as exc:
+        raise BackupError(f"archive has no {MANIFEST}") from exc
+    if info.file_size > MAX_MANIFEST_BYTES:
+        raise BackupError("manifest.json is unexpectedly large")
+    try:
+        manifest = json.loads(zf.read(MANIFEST).decode("utf-8"))
+    except (ValueError, UnicodeDecodeError) as exc:
+        raise BackupError(f"manifest.json is not valid JSON: {exc}") from exc
+    if not isinstance(manifest, dict) or manifest.get("format") != FORMAT:
+        raise BackupError("not a FRAMEWORK backup archive (bad format)")
+    if manifest.get("format_version") != FORMAT_VERSION:
+        raise BackupError(f"unsupported backup format version {manifest.get('format_version')!r}")
+    files = manifest.get("files")
+    if not isinstance(files, list):
+        raise BackupError("manifest.json has no files list")
+    seen: set[str] = set()
+    for entry in files:
+        if not isinstance(entry, dict):
+            raise BackupError("manifest.json has a malformed file entry")
+        name = entry.get("name")
+        if not isinstance(name, str) or not _SAFE_NAME.match(name) or name == MANIFEST or name in seen:
+            raise BackupError(f"manifest.json has an unsafe or duplicate file name: {name!r}")
+        if not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0:
+            raise BackupError(f"manifest.json has a bad byte count for {name}")
+        if not isinstance(entry.get("sha256"), str) or not _HEX64.match(entry["sha256"]):
+            raise BackupError(f"manifest.json has a bad SHA-256 for {name}")
+        seen.add(name)
+    return manifest
+
+
+def _open(archive: Path) -> zipfile.ZipFile:
+    archive = Path(archive)
+    if not archive.exists():
+        raise BackupError(f"{archive} does not exist")
+    try:
+        return zipfile.ZipFile(archive)
+    except (zipfile.BadZipFile, OSError) as exc:
+        raise BackupError(f"not a readable zip archive: {exc}") from exc
+
+
+def read_manifest(archive: Path) -> dict:
+    """The validated manifest of a backup archive (no file contents are checked)."""
+    with _open(archive) as zf:
+        return _manifest(zf)
+
+
+def verify(archive: Path) -> dict:
+    """Check the archive structure, every file's size/SHA-256 and each SQLite database."""
+    archive = Path(archive)
+    with _open(archive) as zf, tempfile.TemporaryDirectory(prefix="fw-verify-") as td:
+        manifest = _manifest(zf)
+        names = set(zf.namelist())
+        listed = {entry["name"] for entry in manifest["files"]}
+        extra = names - listed - {MANIFEST}
+        missing = listed - names
+        if extra:
+            raise BackupError(f"archive has files not in its manifest: {sorted(extra)}")
+        if missing:
+            raise BackupError(f"archive is missing files listed in its manifest: {sorted(missing)}")
+        tmpdir = Path(td)
+        checks: list[dict] = []
+        for entry in manifest["files"]:
+            name = entry["name"]
+            target = tmpdir / name if entry.get("sqlite") else None
+            digest = hashlib.sha256()
+            size = 0
+            with zf.open(entry["name"]) as src:
+                sink = target.open("wb") if target is not None else None
+                try:
+                    for chunk in iter(lambda: src.read(1 << 20), b""):
+                        digest.update(chunk)
+                        size += len(chunk)
+                        if sink is not None:
+                            sink.write(chunk)
+                finally:
+                    if sink is not None:
+                        sink.close()
+            if size != entry["bytes"]:
+                raise BackupError(f"{name}: size is {size} bytes, manifest says {entry['bytes']}")
+            if digest.hexdigest() != entry["sha256"]:
+                raise BackupError(f"{name}: SHA-256 does not match the manifest")
+            detail = "sha256 ok"
+            if target is not None:
+                with closing(sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
+                    row = con.execute("PRAGMA quick_check").fetchone()
+                result = row[0] if row else ""
+                if result != "ok":
+                    raise BackupError(f"{name}: SQLite quick_check failed: {result or 'no result'}")
+                detail = "sha256 ok, sqlite quick_check ok"
+            checks.append({"name": name, "bytes": size, "check": detail})
+        return {"ok": True, "archive": str(archive), "created_at": manifest.get("created_at"),
+                "app_version": manifest.get("app_version"), "files": len(checks), "checks": checks}
+
+
+def restore(archive: Path, confirm: bool = False) -> dict:
+    """Replace the data folder's backed-up files with the archive's, after a safety backup."""
+    archive = Path(archive)
+    if not confirm:
+        raise BackupError("restore replaces the files in the data folder; pass --yes to proceed")
+    verify(archive)
+    safety: str | None = None
+    if _data_files():
+        safety = create(archive.parent / f"pre-restore-{_stamp()}.zip")["path"]
+    config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    with _open(archive) as zf:
+        manifest = _manifest(zf)
+        for entry in manifest["files"]:
+            name = entry["name"]
+            target = config.DATA_DIR / name
+            fd, tmp_name = tempfile.mkstemp(prefix=f".{name}.", dir=config.DATA_DIR)
+            try:
+                with os.fdopen(fd, "wb") as fh, zf.open(name) as src:
+                    shutil.copyfileobj(src, fh, length=1 << 20)
+                os.replace(tmp_name, target)
+            except BaseException:
+                Path(tmp_name).unlink(missing_ok=True)
+                raise
+            for suffix in ("-wal", "-shm", "-journal"):
+                target.with_name(target.name + suffix).unlink(missing_ok=True)
+    store.reset_connections()
+    return {"archive": str(archive), "restored": len(manifest["files"]), "safety_backup": safety}
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        prog="python -m app.backup",
+        description="Back up, verify and restore the FRAMEWORK data folder (reader/data).",
+    )
+    sub = parser.add_subparsers(dest="command", required=True)
+    p_create = sub.add_parser("create", help="write a backup zip")
+    p_create.add_argument("--out", type=Path, help="archive path (default: ./framework-backup-<stamp>.zip)")
+    p_list = sub.add_parser("list", help="print an archive's manifest")
+    p_list.add_argument("archive", type=Path)
+    p_verify = sub.add_parser("verify", help="check an archive's files and databases")
+    p_verify.add_argument("archive", type=Path)
+    p_restore = sub.add_parser("restore", help="replace the data folder with an archive's files")
+    p_restore.add_argument("archive", type=Path)
+    p_restore.add_argument("--yes", action="store_true", help="confirm replacing files in the data folder")
+    args = parser.parse_args(argv)
+    try:
+        if args.command == "create":
+            res = create(args.out)
+            print(f"Wrote {res['path']} ({res['files']} files, {res['bytes']} bytes)")
+        elif args.command == "list":
+            manifest = read_manifest(args.archive)
+            print(f"FRAMEWORK backup {manifest.get('created_at')} (app {manifest.get('app_version')}, "
+                  f"{len(manifest['files'])} files)")
+            for entry in manifest["files"]:
+                version = entry.get("schema_version")
+                extra = f", schema {version}" if entry.get("sqlite") else ""
+                print(f"  {entry['name']}  {entry['bytes']} bytes{extra}")
+        elif args.command == "verify":
+            res = verify(args.archive)
+            print(f"OK: {res['files']} files verified in {res['archive']} "
+                  f"(backup from {res['created_at']}, app {res['app_version']})")
+        elif args.command == "restore":
+            res = restore(args.archive, confirm=args.yes)
+            saved = f"; previous data saved to {res['safety_backup']}" if res["safety_backup"] else ""
+            print(f"Restored {res['restored']} files to {config.DATA_DIR}{saved}")
+    except BackupError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

@@ -19,6 +19,7 @@ env/
 .ruff_cache/
 .coverage
 coverage.xml
+sbom.cdx.json
 
 # Generated URL inventories
 docs/dev/

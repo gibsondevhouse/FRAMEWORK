@@ -80,8 +80,17 @@ The **News** page works out of the box for Federal Register rulemaking. To also 
 
   Contributing to the frontend (only then do you need Node 20+): `cd reader/frontend && npm install && npm run watch` beside the uvicorn dev server, then commit the rebuilt `reader/static/dist/` (`.nvmrc` pins the Node version; `tests/test_build_stamp.py` fails if sources and the committed build drift apart).
 - **`docs/plans/`** — Historical archive of earlier 10-series design plans (`11`–`51`). **Active planning and roadmap tracking live in Linear (`FRAMEWORK`)**.
+- **`docs/operations.md`** — Install, configuration, backup/restore, upgrades, reverse-proxy/TLS, diagnostics; **`docs/security-model.md`** — threat model, inbound protections and the exact outbound data flows.
 - **`docs/notes/`** — Lightweight dev notes for ongoing cleanup and follow-ups.
 - **`docs/bugs,quirks/`** — Register of federal ingest quirks (duplicate appendix identifiers in Titles 14 and 47, reserved Title 35, loose subpart nesting, and U.S.C. notes).
-- **`CLAUDE.md`** — Detailed technical notes for anyone working on the code; **`AGENTS.md`** is the short entry point for coding agents and points back to it.
+- **`CLAUDE.md`** — Detailed technical notes for anyone working on the code; **`AGENTS.md`** is the short entry point for coding agents and points back to it; **`CONTRIBUTING.md`** covers development setup and the contribution/licensing process; **`CHANGELOG.md`** records releases.
 
 *(Generated GovInfo/eCFR URL inventories like `docs/dev/`, `docs/title-29/`, and `docs/title-29-api/` are gitignored and not part of the repository; FRAMEWORK doesn't use them at runtime.)*
+
+## License
+
+FRAMEWORK is free software under the **GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`). Copyright © 2026 Chris Gibson. The full terms are in [`LICENSE`](LICENSE).
+
+You can run, read, modify and share it at no cost. If you distribute a modified version, or offer this program (or a modified version) to others over a network, the AGPL requires you to offer those users the corresponding source code under the same license.
+
+Bundled third-party components — the Geist and Inter fonts (SIL OFL 1.1), and the `marked` and `DOMPurify` libraries inside the frontend bundle — are listed with their licenses in [`THIRD_PARTY_NOTICES.md`](THIRD_PARTY_NOTICES.md).

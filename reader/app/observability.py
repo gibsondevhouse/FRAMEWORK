@@ -1,9 +1,11 @@
 """Server-side observability: logging setup, request error logging and `/healthz` facts.
 
 `configure_logging()` installs one readable handler on the root logger for the app's own
-loggers (the process starts with none, so `logger.info` calls went nowhere). `build.log`
-keeps printing for CLI builds when no handler exists. Secret redaction is already installed
-by `config.py` on the log-record factory, so every line here is cleaned the same way.
+loggers (the process starts with none, so `logger.info` calls went nowhere). With
+`FRAMEWORK_LOG_FILE` set it also writes the same lines to a rotating file (5 MB × 3), which
+is what an operator attaches to a support request. `build.log` keeps printing for CLI
+builds when no handler exists. Secret redaction is already installed by `config.py` on the
+log-record factory, so every line here is cleaned the same way.
 
 `RequestLogMiddleware` gives each HTTP request a short id, logs unhandled exceptions with
 the method, path and id, and returns the id in `X-Request-ID` so a reported failure can be
@@ -15,13 +17,20 @@ import json
 import logging
 import os
 import secrets
+from logging.handlers import RotatingFileHandler
+from pathlib import Path
 
-from . import config
+from . import __version__, config
 
 logger = logging.getLogger("framework.server")
 
 LOG_LEVEL_ENV = "FRAMEWORK_LOG_LEVEL"
+LOG_FILE_ENV = "FRAMEWORK_LOG_FILE"
 _DEFAULT_LEVEL = "INFO"
+LOG_FORMAT = "%(asctime)s %(levelname)s %(name)s: %(message)s"
+LOG_DATEFMT = "%Y-%m-%dT%H:%M:%S%z"
+LOG_FILE_MAX_BYTES = 5_000_000
+LOG_FILE_BACKUPS = 3
 
 
 def log_level_name() -> str:
@@ -30,17 +39,34 @@ def log_level_name() -> str:
     return name if name in ("DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL") else _DEFAULT_LEVEL
 
 
+def log_file_path() -> Path | None:
+    """The rotating log file (`FRAMEWORK_LOG_FILE`), or None when logging to stderr only."""
+    raw = os.getenv(LOG_FILE_ENV, "").strip()
+    return Path(raw).expanduser().resolve() if raw else None
+
+
 def configure_logging() -> None:
-    """Send the app's INFO-and-up logs to stderr in one format, at `FRAMEWORK_LOG_LEVEL`.
-    Safe to call more than once; uvicorn's own access/error loggers keep their handlers."""
+    """Send the app's INFO-and-up logs to stderr in one format, at `FRAMEWORK_LOG_LEVEL`,
+    and to `FRAMEWORK_LOG_FILE` (rotating) when set. Safe to call more than once; uvicorn's
+    own access/error loggers keep their handlers."""
     level = log_level_name()
     root = logging.getLogger()
     if not root.handlers:
-        logging.basicConfig(
-            level=level,
-            format="%(asctime)s %(levelname)s %(name)s: %(message)s",
-            datefmt="%Y-%m-%dT%H:%M:%S%z",
+        logging.basicConfig(level=level, format=LOG_FORMAT, datefmt=LOG_DATEFMT)
+    target = log_file_path()
+    if target is not None:
+        already = any(
+            isinstance(h, RotatingFileHandler) and Path(h.baseFilename) == target
+            for h in root.handlers
         )
+        if not already:
+            target.parent.mkdir(parents=True, exist_ok=True)
+            handler = RotatingFileHandler(
+                target, maxBytes=LOG_FILE_MAX_BYTES, backupCount=LOG_FILE_BACKUPS, encoding="utf-8"
+            )
+            handler.setFormatter(logging.Formatter(LOG_FORMAT, datefmt=LOG_DATEFMT))
+            handler.setLevel(level)
+            root.addHandler(handler)
     root.setLevel(level)
 
 
@@ -58,15 +84,18 @@ def build_info() -> dict | None:
 
 
 def health() -> dict:
-    """What `/healthz` reports: liveness, installed titles, the data folder and running build."""
+    """What `/healthz` reports: liveness, version, installed titles, data folder and build."""
     data_dir = config.DATA_DIR
+    log_file = log_file_path()
     return {
         "status": "ok",
+        "version": __version__,
         "installed_titles": config.installed_titles(),
         "data_dir": str(data_dir),
         "data_dir_exists": data_dir.is_dir(),
         "build": build_info(),
         "log_level": log_level_name(),
+        "log_file": str(log_file) if log_file else None,
     }
 
 

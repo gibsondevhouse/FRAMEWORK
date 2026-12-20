@@ -163,7 +163,13 @@ cd reader
 ../.venv/bin/python -m app.migrate --status         # Show each local database's schema version (omit --status to migrate)
 ../.venv/bin/python -m app.reindex --offline        # Rebuild derived data (the CFR citation graph) from local data, no download
 ../.venv/bin/python -m app.schema_doc               # Regenerate DATA_DICTIONARY.md after a schema change
+../.venv/bin/python -m app --version                # Print the app version and frontend build stamp
+../.venv/bin/python -m app.backup create            # Back up reader/data to framework-backup-<stamp>.zip
+../.venv/bin/python -m app.backup verify FILE       # Check an archive's hashes and SQLite quick_check
+../.venv/bin/python -m app.backup restore FILE --yes  # Replace reader/data with an archive (safety copy first)
 ```
+
+Backups never include `reader/.env` or the access token. Stop the server before restoring. The [operations guide](../docs/operations.md) covers the data folder, `FRAMEWORK_DATA_DIR`, upgrades, reverse-proxy setup and diagnostics; the [security model](../docs/security-model.md) lists exactly what data leaves the machine.
 
 Note that a CLI build isn't picked up by an already-running server until you restart it or call `POST /api/library/reload`. Downloads started inside the app's **Library** take effect right away.
 
@@ -241,3 +247,9 @@ FRAMEWORK/
     ├── DATA_DICTIONARY.md     # Generated: every store, table, column and meta key
     └── README.md
 ```
+
+---
+
+## License
+
+FRAMEWORK is licensed under the **GNU Affero General Public License, version 3 only** (`AGPL-3.0-only`) — see [`LICENSE`](../LICENSE) for the full text and [`THIRD_PARTY_NOTICES.md`](../THIRD_PARTY_NOTICES.md) for the bundled third-party components (Geist and Inter fonts under SIL OFL 1.1; `marked` and `DOMPurify` in the frontend bundle).
