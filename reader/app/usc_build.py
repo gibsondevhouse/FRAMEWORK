@@ -207,9 +207,9 @@ def build(
 
         tree_tmp.write_text(json.dumps(tree, separators=(",", ":")), encoding="utf-8")
         report("Installing")
-        from .build import _replace_with_retry
-        _replace_with_retry(db_tmp, target_db)
-        _replace_with_retry(tree_tmp, usc_store.tree_path(title))
+        from .build import _swap_paired, verify_staged_store
+        verify_staged_store(db_tmp, tree, corpus="usc")   # abort + clean up before touching live files
+        _swap_paired(db_tmp, target_db, tree_tmp, usc_store.tree_path(title))
     except BaseException:
         for p in tmp_files(title):
             p.unlink(missing_ok=True)

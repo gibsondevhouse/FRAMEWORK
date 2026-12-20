@@ -11,6 +11,8 @@ from __future__ import annotations
 import argparse
 import json
 import logging
+import os
+import shutil
 import sqlite3
 import sys
 import threading
@@ -231,6 +233,98 @@ def _replace_with_retry(src: Path, dest: Path, before=None, attempts: int = 40) 
                 dest.with_name(dest.name + s).unlink()
             except OSError:
                 pass
+
+
+class StagedBuildError(RuntimeError):
+    """The staged DB/tree failed pre-swap verification; the live files were not touched."""
+
+
+def verify_staged_store(db_path: Path, tree: dict, *, corpus: str) -> None:
+    """Verify a staged `.tmp` DB and tree before they replace the live files. Raises
+    `StagedBuildError` so the caller aborts and cleans up the `.tmp`."""
+    try:
+        con = sqlite3.connect(db_path)
+    except sqlite3.Error as exc:
+        raise StagedBuildError(f"{corpus}: cannot open staged DB: {exc}") from exc
+    try:
+        con.row_factory = sqlite3.Row
+        qc = con.execute("PRAGMA quick_check").fetchone()[0]
+        if qc != "ok":
+            raise StagedBuildError(f"{corpus}: quick_check reported {qc!r}")
+        n = con.execute("SELECT count(*) FROM sections").fetchone()[0]
+        if n <= 0:
+            raise StagedBuildError(f"{corpus}: staged DB has no sections")
+        row = con.execute("SELECT value FROM meta WHERE key = 'section_count'").fetchone()
+        if row and int(row[0]) != n:
+            raise StagedBuildError(f"{corpus}: section count {n} != meta {row[0]}")
+        if con.execute("SELECT count(*) FROM sections_fts").fetchone()[0] <= 0:
+            raise StagedBuildError(f"{corpus}: FTS index is empty")
+        text_row = con.execute("SELECT text FROM sections WHERE text != '' LIMIT 1").fetchone()
+        token = None
+        if text_row:
+            for w in (text_row[0] or "").split():
+                w = w.strip(".,;:()\"'[]")
+                if len(w) > 3 and w.isalnum():
+                    token = w
+                    break
+        if token is not None and con.execute(
+            "SELECT count(*) FROM sections_fts WHERE sections_fts MATCH ?", (f'"{token}"',),
+        ).fetchone()[0] <= 0:
+            raise StagedBuildError(f"{corpus}: FTS token {token!r} matched nothing")
+        if corpus == "cfr":
+            if not con.execute(
+                "SELECT name FROM sqlite_master WHERE type='table' AND name='title_graph'",
+            ).fetchone():
+                raise StagedBuildError("cfr: title_graph table missing")
+            if con.execute("SELECT count(*) FROM title_graph").fetchone()[0] <= 0:
+                raise StagedBuildError("cfr: title_graph is empty")
+    except sqlite3.Error as exc:
+        raise StagedBuildError(f"{corpus}: staged DB check failed: {exc}") from exc
+    finally:
+        con.close()
+    # The tree must hold at least the DB's sections. Missing/reserved CFR leaves and
+    # duplicate-numbered USC sections are legitimately absent/suffixed, so this is a
+    # superset check that still catches a DB/tree pair from two different builds. The leaf
+    # type differs per corpus: CFR's tree has `section` and `appendix` leaves, while the USC
+    # tree uses `section` for every leaf (its `appendix` is a whole-title *root*).
+    leaf_types = {"cfr": {"section", "appendix"}, "usc": {"section"}}[corpus]
+    leaves = _count_tree_leaves(tree, leaf_types)
+    if leaves <= 0:
+        raise StagedBuildError(f"{corpus}: tree has no leaves")
+    if leaves < n:
+        raise StagedBuildError(f"{corpus}: tree has {leaves} leaves but the DB has {n} sections")
+
+
+def _count_tree_leaves(node: dict, leaf_types: set[str]) -> int:
+    if node.get("t") in leaf_types:
+        return 1
+    return sum(_count_tree_leaves(c, leaf_types) for c in node.get("c", []))
+
+
+def _swap_paired(tmp_db: Path, target_db: Path, tmp_tree: Path, target_tree: Path,
+                 release=None) -> None:
+    """Replace the live DB + tree pair atomically enough to survive a crash. The DB is swapped
+    first (as before) with a cheap hardlink snapshot of the old DB kept as a rollback, so a
+    failure replacing the tree restores the previous DB instead of leaving a mixed pair."""
+    prev_db = target_db.with_name(target_db.name + ".prev")
+    _settle_interrupted_write(prev_db)
+    prev_db.unlink(missing_ok=True)
+    if target_db.exists():
+        try:
+            os.link(target_db, prev_db)      # same filesystem: no data copy
+        except OSError:
+            shutil.copy2(target_db, prev_db)  # fallback where hardlinks aren't available
+    try:
+        _replace_with_retry(tmp_db, target_db, release)
+    except Exception:
+        prev_db.unlink(missing_ok=True)
+        raise
+    try:
+        _replace_with_retry(tmp_tree, target_tree, release)
+    except Exception:
+        _replace_with_retry(prev_db, target_db, release)   # roll the old DB back
+        raise
+    prev_db.unlink(missing_ok=True)
 
 
 def renest(title: int) -> int:
@@ -494,8 +588,13 @@ def build(
 
         def release() -> None:
             store.release_title(title)
-    _replace_with_retry(tmp_db, target_db, release)
-    _replace_with_retry(tmp_tree, target_tree, release)
+    try:
+        verify_staged_store(tmp_db, tree, corpus="cfr")   # abort + clean up before touching live files
+        _swap_paired(tmp_db, target_db, tmp_tree, target_tree, release)
+    except Exception:
+        tmp_db.unlink(missing_ok=True)
+        tmp_tree.unlink(missing_ok=True)
+        raise
     if before_install is None:
         store.release_title(title)
 
