@@ -8,6 +8,7 @@ High-signal rules only, so the check stays quiet on docs and test fixtures:
   - tracked files that should never be committed (.env, access-token, data stores)
   - any configured secret env var's current value appearing in a tracked file
 
+Test fixtures use values outside the production token patterns.
 Findings print the file, line and rule, never the matched value. Exit 1 on findings.
 
 Usage:
@@ -47,8 +48,6 @@ def scan_text(text: str, path: str = "") -> list[tuple[str, str, int, str]]:
     """(path, rule, line number, file line) findings for one file's text."""
     out: list[tuple[str, str, int, str]] = []
     for lineno, line in enumerate(text.splitlines(), 1):
-        if "SENTINEL" in line:          # tests/test_secrets.py's fake key convention
-            continue
         for rule, pattern in RULES:
             m = pattern.search(line)
             if not m:

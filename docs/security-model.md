@@ -55,7 +55,9 @@ Enterprise-wide hosted deployment is explicitly **out of scope for this trust mo
 - **Log redaction.** `reader/app/config.py` installs a log-record factory that removes key
   values (plain and URL-encoded) and `X-API-KEY=`/`api_key=` query values from every log record
   before any handler sees it. Tests cover the redaction across logging handlers.
-- `.env` and the access token are excluded from backups (`python -m app.backup`) and the secret
+- `.env` and the access token are excluded from backups (`python -m app.backup`), and `verify` /
+  `restore` accept only the known store and tree file names (each with the database kind its name
+  implies), so a crafted archive cannot write them or any other file. The secret
   scan in CI fails the build on provider-shaped tokens, secret assignments, private-key blocks
   or tracked secret files.
 - Local files are plain text/SQLite at rest. Use full-disk encryption (FileVault, BitLocker, LUKS)

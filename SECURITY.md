@@ -10,12 +10,13 @@ the conventions at the top of `reader/API.md`. In short:
 - Cross-origin browser requests are refused on `/api/` and on every state-changing method;
   no CORS headers are sent.
 - A request that is not made on the server's own computer must carry the access token kept in
-  `reader/data/access-token` (`python -m app.security`).
+  `<FRAMEWORK_DATA_DIR>/access-token` (`reader/data/access-token` by default; run
+  `python -m app.security` from `reader/` to display it).
 - Responses carry a strict Content Security Policy; no third-party scripts, styles or fonts are
   loaded.
 - API keys are redacted from every log record before any handler sees it.
-- `reader/.env`, `reader/data/access-token` and the local SQLite files are private: never commit
-  them, paste them into an issue, or include real keys in a report.
+- `reader/.env`, `<FRAMEWORK_DATA_DIR>/access-token` and the local SQLite files are private:
+  never commit them, paste them into an issue, or include real keys in a report.
 
 ## Reporting a vulnerability
 

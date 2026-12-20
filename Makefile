@@ -1,6 +1,7 @@
 # Convenience targets for the FRAMEWORK repo. Each wraps the commands documented in AGENTS.md
-# and CLAUDE.md; run `make` (or `make help`) for the list. Python defaults to the repo-root
-# .venv (override with `make PY=../.venv/bin/python check`); the frontend targets use npm.
+# and CLAUDE.md; run `make` (or `make help`) for the list. Python targets run from reader/, so
+# PY is relative to it and defaults to the repo-root .venv (override with `make PY=… check`);
+# the frontend targets use npm.
 # Windows users without make can run the same commands directly (see AGENTS.md).
 
 PY ?= ../.venv/bin/python
@@ -51,4 +52,4 @@ build:
 	cd $(FRONTEND) && npm run build
 
 sbom:
-	$(PY) ../.github/scripts/generate_sbom.py --output sbom.cdx.json
+	cd $(READER) && $(PY) ../.github/scripts/generate_sbom.py --output ../sbom.cdx.json

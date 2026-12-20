@@ -35,9 +35,9 @@ def sdk_http():
             return importlib.import_module(root)
     raise AssertionError("the Anthropic client is built on an HTTP library this test does not know")
 
-ANT = "sk-ant-api03-SENTINELanthropic000000000000"
-DOL = "dolSENTINEL-1111-2222-3333"
-GOV = "govSENTINEL+4444/5555=="                 # needs URL-encoding inside a query string
+ANT = "test-anthropic-0000"
+DOL = "test-dol-1111-2222-3333"
+GOV = "test-govinfo+4444/5555=="               # needs URL-encoding inside a query string
 KEYS = (ANT, DOL, GOV, quote(GOV, safe=""))
 ENV = {"ANTHROPIC_API_KEY": ANT, "DOL_API_KEY": DOL, "GOVINFO_API_KEY": GOV}
 

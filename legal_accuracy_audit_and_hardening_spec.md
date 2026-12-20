@@ -7,7 +7,7 @@
 
 ## Executive Summary
 
-FRAMEWORK already has substantial engineering foundations in place—most notably canonical URRIs ([ids.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/ids.py)), part-qualified duplicate appendix IDs ([tree.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/ingest/tree.py#L31-L62)), provenance hashing ([build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/build.py#L159-L180), [integrity.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/integrity.py)), prompt-injection fencing ([chat.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/chat.py#L428-L443)), and SQLite online backups ([backup.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/backup.py)).
+FRAMEWORK already has substantial engineering foundations in place—most notably canonical URRIs ([ids.py](reader/app/ids.py)), part-qualified duplicate appendix IDs ([tree.py](reader/app/ingest/tree.py#L31-L62)), provenance hashing ([build.py](reader/app/build.py#L159-L180), [integrity.py](reader/app/integrity.py)), prompt-injection fencing ([chat.py](reader/app/chat.py#L428-L443)), and SQLite online backups ([backup.py](reader/app/backup.py)).
 
 However, auditing the actual implementation confirms **real, load-bearing gaps in all six risk areas** where the UI can present legal text, effective status, citations, relationships, clips, or AI answers with more certainty than the underlying data guarantees:
 
@@ -27,15 +27,15 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 1. Treating "Downloaded Today" as "In Effect Today"
 
 #### What exists today
-- [build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/build.py#L284-L292) and [build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/build.py#L449-L460) store eCFR's `up_to_date_as_of` as `edition`, local build timestamp as `built_at`, and fetch timestamp as `fetched_at` in `meta`.
-- [fr_store.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/fr_store.py#L66-L89) and [news_store.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/news_store.py#L44-L58) store `publication_date` (`published_at`), `effective_on`, `comments_close_on`, and `fetched_at` separately, and [news.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/news.py) merges PI filings (`fr:{document_number}`) without downgrading published rows.
-- [html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/html.py#L21) renders eCFR `<EFFDNOT>` blocks as `"Effective date note"` callouts.
+- [build.py](reader/app/build.py#L284-L292) and [build.py](reader/app/build.py#L449-L460) store eCFR's `up_to_date_as_of` as `edition`, local build timestamp as `built_at`, and fetch timestamp as `fetched_at` in `meta`.
+- [fr_store.py](reader/app/fr_store.py#L66-L89) and [news_store.py](reader/app/news_store.py#L44-L58) store `publication_date` (`published_at`), `effective_on`, `comments_close_on`, and `fetched_at` separately, and [news.py](reader/app/news.py) merges PI filings (`fr:{document_number}`) without downgrading published rows.
+- [html.py](reader/app/render/html.py#L21) renders eCFR `<EFFDNOT>` blocks as `"Effective date note"` callouts.
 
 #### Confirmed gaps to fix
-1. **Reader payload and view hide version provenance:** [store.get_section](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/store.py#L354-L407) and [schemas.SectionResponse](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/schemas.py#L84-L103) do not return `edition` or `fetched_at`. [views/reader.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/reader.ts#L194-L220) renders only `{title} CFR Part {part}` in `.doc-kicker`—no as-of edition date, no local download date, and no unofficial-eCFR indicator next to the legal text.
+1. **Reader payload and view hide version provenance:** [store.get_section](reader/app/store.py#L354-L407) and [schemas.SectionResponse](reader/app/schemas.py#L84-L103) do not return `edition` or `fetched_at`. [views/reader.ts](reader/frontend/src/views/reader.ts#L194-L220) renders only `{title} CFR Part {part}` in `.doc-kicker`—no as-of edition date, no local download date, and no unofficial-eCFR indicator next to the legal text.
 2. **Future effective dates and delays are mislabeled:**
-   - [news.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/news.py#L1205-L1206) formats any Final Rule with `effective_on` as `"Effective {_fmt_date(item['effective_on'])}"` regardless of whether `effective_on` is in the future.
-   - [views/home.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/home.ts#L307-L308) and [views/news_fr.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/news_fr.ts#L48) similarly render `"Effective {date}"` without comparing against current date or detecting subsequent delay/stay/withdrawal FR rules referencing the same RIN, docket, or CFR section.
+   - [news.py](reader/app/news.py#L1205-L1206) formats any Final Rule with `effective_on` as `"Effective {_fmt_date(item['effective_on'])}"` regardless of whether `effective_on` is in the future.
+   - [views/home.ts](reader/frontend/src/views/home.ts#L307-L308) and [views/news_fr.ts](reader/frontend/src/views/news_fr.ts#L48) similarly render `"Effective {date}"` without comparing against current date or detecting subsequent delay/stay/withdrawal FR rules referencing the same RIN, docket, or CFR section.
 3. **No cross-check between installed CFR edition and pending/delayed FR rules:** When viewing a CFR section, the reader does not alert the user if the local FR/News store contains a published Final Rule (or delay notice) whose `effective_on` is later than the installed CFR `edition` or still in the future.
 
 #### Agreed hardening design
@@ -48,18 +48,18 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 2. Making a Citation Clickable Before Making It Trustworthy
 
 #### What exists today
-- [ids.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/ids.py) defines canonical URRIs (`reg://federal/{corpus}/{collection}/{unit}[#paragraph]`) and pure parsers/formatters (`resolve`, `from_store_key`, `to_route`, `to_citation`), pinned by `tests/shared/id_cases.json`.
-- [resolve.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/resolve.py) implements `lookup` / `report` / `resolve_text` as a **CLI tool only** (`python -m app.resolve`)—its own docstring and [CLAUDE.md](file:///Users/gibdevlite/Projects/FRAMEWORK/CLAUDE.md#L100) note *"No HTTP route yet."*
-- [tree.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/ingest/tree.py#L31-L62) (`disambiguate_leaf_ids`) resolves QUIRK-001/002 duplicate appendix IDs by part-qualifying them as `{part}:{raw_id}`.
+- [ids.py](reader/app/ids.py) defines canonical URRIs (`reg://federal/{corpus}/{collection}/{unit}[#paragraph]`) and pure parsers/formatters (`resolve`, `from_store_key`, `to_route`, `to_citation`), pinned by `tests/shared/id_cases.json`.
+- [resolve.py](reader/app/resolve.py) implements `lookup` / `report` / `resolve_text` as a **CLI tool only** (`python -m app.resolve`)—its own docstring and [CLAUDE.md](CLAUDE.md#L100) note *"No HTTP route yet."*
+- [tree.py](reader/app/ingest/tree.py#L31-L62) (`disambiguate_leaf_ids`) resolves QUIRK-001/002 duplicate appendix IDs by part-qualifying them as `{part}:{raw_id}`.
 
 #### Confirmed gaps to fix
 1. **Fragmented resolvers with silent fallbacks:**
-   - [store.normalize_id](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/store.py#L256-L263) strips `(a)(1)` suffixes blindly and returns a raw string with no `resolved | ambiguous | not_installed | not_found` status.
-   - [cfr_resolver.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/components/cfr_resolver.ts) only handles CFR targets via client-side section/part probes.
-   - [search.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/search.ts#L24), [refs_popovers.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/components/refs_popovers.ts#L51), [doc_utils.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/doc_utils.ts#L373-L434) (`parseCfrHref`), and [search_frameworks.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/core/search_frameworks.ts#L58-L120) each build routes directly instead of going through one shared resolver.
+   - [store.normalize_id](reader/app/store.py#L256-L263) strips `(a)(1)` suffixes blindly and returns a raw string with no `resolved | ambiguous | not_installed | not_found` status.
+   - [cfr_resolver.ts](reader/frontend/src/components/cfr_resolver.ts) only handles CFR targets via client-side section/part probes.
+   - [search.ts](reader/frontend/src/views/search.ts#L24), [refs_popovers.ts](reader/frontend/src/components/refs_popovers.ts#L51), [doc_utils.ts](reader/frontend/src/views/doc_utils.ts#L373-L434) (`parseCfrHref`), and [search_frameworks.ts](reader/frontend/src/core/search_frameworks.ts#L58-L120) each build routes directly instead of going through one shared resolver.
    - Bare or ambiguous strings (e.g., an unqualified `"Appendix A"` or `"SFAR 97"` in a title with multiple part-qualified matches `{part}:{raw_id}`) cannot surface an explicit `"ambiguous"` outcome with candidate choices.
-2. **IBR edition mismatch silent fallback:** In [graph.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/citations/graph.py#L442-L514), `get_section_graph` resolves `exact` (`ibr_by_full`) and then falls back to `loose` (`ibr_by_base` — ignoring edition year/revision), while `_pick_ibr_match` silently returns `candidates[0]` if multiple parts match. While `exact: bool` is returned in JSON, [doc_utils.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/doc_utils.ts#L337-L340) (`wrapIbrMentions`) sets the tooltip to `"IBR approved in ..."` without warning when `exact === false` (edition mismatch).
-3. **Clips lack source version & exact frozen structure:** In [projects_store.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/core/projects_store.ts#L193-L222), `clipToWorkspace` has no `edition`, `fetched_at`, `source_url`, `urri`, or `footnotes`—it simply appends `[${clippedCite}] "${cleanQuote}"` into the section's mutable `note` string. Reopening a clip after a title update gives no proof of which edition was clipped.
+2. **IBR edition mismatch silent fallback:** In [graph.py](reader/app/citations/graph.py#L442-L514), `get_section_graph` resolves `exact` (`ibr_by_full`) and then falls back to `loose` (`ibr_by_base` — ignoring edition year/revision), while `_pick_ibr_match` silently returns `candidates[0]` if multiple parts match. While `exact: bool` is returned in JSON, [doc_utils.ts](reader/frontend/src/views/doc_utils.ts#L337-L340) (`wrapIbrMentions`) sets the tooltip to `"IBR approved in ..."` without warning when `exact === false` (edition mismatch).
+3. **Clips lack source version & exact frozen structure:** In [projects_store.ts](reader/frontend/src/core/projects_store.ts#L193-L222), `clipToWorkspace` has no `edition`, `fetched_at`, `source_url`, `urri`, or `footnotes`—it simply appends `[${clippedCite}] "${cleanQuote}"` into the section's mutable `note` string. Reopening a clip after a title update gives no proof of which edition was clipped.
 
 #### Agreed hardening design
 - Expose **`GET /api/resolve`** backed by `app/ids.py` + `app/resolve.py` (with `?q=` and optional `?default_title=`) returning a strict union contract:
@@ -74,14 +74,14 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 3. Turning Relationships into Claims the Source Doesn't Support
 
 #### What exists today
-- [plaw.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/plaw.py#L41-L68) and [plaw.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/plaw.py#L125-L148) ingest GovInfo USLM Public Laws starting at `FIRST_CONGRESS = 113` (2013) and store `law_usc(law_id, title, section, kind)` where `kind` is:
+- [plaw.py](reader/app/plaw.py#L41-L68) and [plaw.py](reader/app/plaw.py#L125-L148) ingest GovInfo USLM Public Laws starting at `FIRST_CONGRESS = 113` (2013) and store `law_usc(law_id, title, section, kind)` where `kind` is:
   - `"codified"` (margin `<sidenote>` naming e.g. `10 USC 7013.`)
   - `"note"` (margin `<sidenote>` with `note`)
   - `"reference"` (any inline `<ref href="/us/usc/...">`)
 
 #### Confirmed gaps to fix
-1. **Misleading `"Enacted by N"` UI label:** [reader_usc.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/reader_usc.ts#L311) and [reader_usc.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/reader_usc.ts#L380) set the button text to `Enacted by {rows.length}` even when every row in `law_usc` is only `reference` ("amends or cites it") or `note` ("added a note here")—conflating enactment, amendment, note placement, and mere cross-reference.
-2. **QUIRK-007 (Open) breaks matching on dashed U.S.C. sections:** Per [docs/bugs,quirks/README.md](file:///Users/gibdevlite/Projects/FRAMEWORK/docs/bugs,quirks/README.md#L17) and [plaw.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/plaw.py#L132), OLRC U.S.C. section IDs retain en dashes (`2000e–2`—1,711 of 8,017 IDs on the development install), whereas `law_usc.section` normalizes to hyphens (`2000e-2`). As a result, `GET /api/plaw/usc/{t}/{s}` misses every dashed U.S.C. section, and `uslm_html.usc_href` falls back to Cornell LII.
+1. **Misleading `"Enacted by N"` UI label:** [reader_usc.ts](reader/frontend/src/views/reader_usc.ts#L311) and [reader_usc.ts](reader/frontend/src/views/reader_usc.ts#L380) set the button text to `Enacted by {rows.length}` even when every row in `law_usc` is only `reference` ("amends or cites it") or `note` ("added a note here")—conflating enactment, amendment, note placement, and mere cross-reference.
+2. **QUIRK-007 (Open) breaks matching on dashed U.S.C. sections:** Per [docs/bugs,quirks/README.md](docs/bugs,quirks/README.md#L17) and [plaw.py](reader/app/plaw.py#L132), OLRC U.S.C. section IDs retain en dashes (`2000e–2`—1,711 of 8,017 IDs on the development install), whereas `law_usc.section` normalizes to hyphens (`2000e-2`). As a result, `GET /api/plaw/usc/{t}/{s}` misses every dashed U.S.C. section, and `uslm_html.usc_href` falls back to Cornell LII.
 3. **No OLRC House Classification Tables & risk of false negatives:** House classification tables (`uscode.house.gov/classification/tables.html`) explicitly distinguish `added`, `amended`, `transferred`, `repealed`, etc. Because `plaw.py` currently starts at the 113th Congress (2013), sections enacted before 2013 show no button at all (`if (!rows.length) return;`), risking the impression that no law enacted or amended them.
 
 #### Agreed hardening design
@@ -95,21 +95,21 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 4. Testing That Import Succeeds, Not That It Preserves Meaning
 
 #### What exists today
-- [hierarchy.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/hierarchy.py) infers indentation `(a)→(1)→(i)→(A)` and resolves `(i)`/`(v)`/`(x)` lookahead; [uslm.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/ingest/uslm.py) strips namespaces, ignores `quotedContent` as structure, and splits `editorial` / `statutory` / `executive` notes via `crossHeading`.
+- [hierarchy.py](reader/app/render/hierarchy.py) infers indentation `(a)→(1)→(i)→(A)` and resolves `(i)`/`(v)`/`(x)` lookahead; [uslm.py](reader/app/ingest/uslm.py) strips namespaces, ignores `quotedContent` as structure, and splits `editorial` / `statutory` / `executive` notes via `crossHeading`.
 - Existing tests (`test_nesting.py`, `test_usc_corpus.py`, `test_iterparse.py`, `fake_titles.py`) use compact synthetic/inline fixtures.
 
 #### Confirmed gaps to fix
 1. **Silent flattening of unfamiliar XML tags:**
-   - In [render/html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/html.py#L273), any unmapped eCFR XML element falls through to `return f"<span>{self.children(el)}</span>"` with zero logging, counting, or flagging.
-   - In [render/uslm_html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/uslm_html.py#L80), unmapped USLM tags similarly fall through to `<span class="usc-{tag}">` silently.
-2. **Table header semantics stripped:** In [render/html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/html.py#L292-L302), `table_part` preserves only `colspan`, `rowspan`, and `left`/`right`/`center` alignment—dropping `scope` (`col`/`row`/`colgroup`/`rowgroup`) and `headers` attributes if present, and [uslm_html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/uslm_html.py#L74-L79) does the same (`_SPAN_ATTRS = ("colspan", "rowspan")`).
-3. **Clip drops footnotes and silently truncates:** In [doc_utils.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/views/doc_utils.ts#L522-L525):
+   - In [render/html.py](reader/app/render/html.py#L273), any unmapped eCFR XML element falls through to `return f"<span>{self.children(el)}</span>"` with zero logging, counting, or flagging.
+   - In [render/uslm_html.py](reader/app/render/uslm_html.py#L80), unmapped USLM tags similarly fall through to `<span class="usc-{tag}">` silently.
+2. **Table header semantics stripped:** In [render/html.py](reader/app/render/html.py#L292-L302), `table_part` preserves only `colspan`, `rowspan`, and `left`/`right`/`center` alignment—dropping `scope` (`col`/`row`/`colgroup`/`rowgroup`) and `headers` attributes if present, and [uslm_html.py](reader/app/render/uslm_html.py#L74-L79) does the same (`_SPAN_ATTRS = ("colspan", "rowspan")`).
+3. **Clip drops footnotes and silently truncates:** In [doc_utils.ts](reader/frontend/src/views/doc_utils.ts#L522-L525):
    ```ts
    const clone = target.cloneNode(true) as Element;
    clone.querySelectorAll('.para-tools').forEach(x => x.remove());
    clipToWorkspace(ref, { para, quote: (clone.textContent || '').trim().slice(0, 320), cite });
    ```
-   - Because [render/html.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/render/html.py#L140-L143) places footnotes in `<section class="reg-footnotes">` *outside* `.reg-body` / `.reg-p`, `clone.textContent` captures the inline footnote marker number (e.g. `"1"`) glued into prose while **omitting the footnote's qualifying text**!
+   - Because [render/html.py](reader/app/render/html.py#L140-L143) places footnotes in `<section class="reg-footnotes">` *outside* `.reg-body` / `.reg-p`, `clone.textContent` captures the inline footnote marker number (e.g. `"1"`) glued into prose while **omitting the footnote's qualifying text**!
    - Long clauses/exceptions are silently truncated at `.slice(0, 320)`.
 4. **No hand-verified real-XML regression suite:** None of the test suites pin real XML excerpts from `docs/bugs,quirks/` (e.g., Title 14 SFAR, Title 47 Alphabetical Index, loose-subpart nesting, complex multi-header tables, embedded appendices, U.S.C. statutory vs editorial notes) against expected hierarchy, table header bindings, note types, and clipped output.
 
@@ -124,15 +124,15 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 5. Finishing the Download UI Before Proving Recovery
 
 #### What exists today
-- [build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/build.py#L467-L505) stages into `title-{N}.sqlite3.tmp`, runs `graph.persist_title_index`, calls `before_install` (`store.begin_swap(title)`), and replaces `target_db` and `target_tree` via `_replace_with_retry`.
-- [fr_build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/fr_build.py), [plaw.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/plaw.py), and [agenda.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/agenda.py) support resumable `build_chunks` inside `*.sqlite3.tmp`.
-- [backup.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/backup.py) creates verified zip backups of all SQLite DBs + `tree*.json` files in `DATA_DIR` (`manifest.json` + SHA-256 + `PRAGMA quick_check`).
+- [build.py](reader/app/build.py#L467-L505) stages into `title-{N}.sqlite3.tmp`, runs `graph.persist_title_index`, calls `before_install` (`store.begin_swap(title)`), and replaces `target_db` and `target_tree` via `_replace_with_retry`.
+- [fr_build.py](reader/app/fr_build.py), [plaw.py](reader/app/plaw.py), and [agenda.py](reader/app/agenda.py) support resumable `build_chunks` inside `*.sqlite3.tmp`.
+- [backup.py](reader/app/backup.py) creates verified zip backups of all SQLite DBs + `tree*.json` files in `DATA_DIR` (`manifest.json` + SHA-256 + `PRAGMA quick_check`).
 
 #### Confirmed gaps to fix
 1. **No pre-swap verification gate:** `build.py` and `usc_build.py` swap `.tmp` DBs into live paths immediately after `commit()` without running a pre-swap verification pass on the staged DB (checking `PRAGMA quick_check`, section count > 0, FTS5 query round-trip, and `title_graph` integrity) before replacing the last known-good version.
-2. **Two-step non-transactional swap (`DB` then `tree.json`):** In [build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/build.py#L485-L486) and [usc_build.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/usc_build.py#L199-L200), `_replace_with_retry(tmp_db, target_db)` runs before `_replace_with_retry(tmp_tree, target_tree)`. A crash or kill between those two lines leaves the new DB paired with the old `tree.json` (and vice versa). Title 29's legacy `title29.sqlite3` / `tree.json` copy runs as a third/fourth step afterwards.
+2. **Two-step non-transactional swap (`DB` then `tree.json`):** In [build.py](reader/app/build.py#L485-L486) and [usc_build.py](reader/app/usc_build.py#L199-L200), `_replace_with_retry(tmp_db, target_db)` runs before `_replace_with_retry(tmp_tree, target_tree)`. A crash or kill between those two lines leaves the new DB paired with the old `tree.json` (and vice versa). Title 29's legacy `title29.sqlite3` / `tree.json` copy runs as a third/fourth step afterwards.
 3. **No interrupted-update crash-recovery tests:** Existing tests verify `JobCancelled` via progress callbacks, not killing/aborting an in-progress update mid-write or mid-swap and proving the previous live edition still opens, renders, and searches cleanly.
-4. **Irreplaceable user data trapped in origin-scoped `localStorage`:** [projects_store.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/core/projects_store.ts#L7-L71) stores Workspaces, pinned sections, notes, clips, case clips, and tab groups exclusively in `localStorage['framework_projects_v1']`.
+4. **Irreplaceable user data trapped in origin-scoped `localStorage`:** [projects_store.ts](reader/frontend/src/core/projects_store.ts#L7-L71) stores Workspaces, pinned sections, notes, clips, case clips, and tab groups exclusively in `localStorage['framework_projects_v1']`.
    - Changing server ports (e.g., `:8000` → `:8001` or `127.0.0.1` → `localhost`) changes the browser origin, making all notes and clips appear gone.
    - `python -m app.backup create` **does not back up Workspaces/Clips**, because `backup.py` only reads `DATA_DIR` on the server.
 
@@ -146,15 +146,15 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ### 6. Calling Claude "Grounded" Without Making the Answer Auditable
 
 #### What exists today
-- [chat.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/chat.py#L428-L516) already keeps workspace notes completely out of prompts, wraps every tool output in `<retrieved tool="...">...</retrieved>` with `defuse()`, and passes the active unit in `<open_section>` / `<open_document>`.
-- [retrieval.py](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/retrieval.py) searches and reads across all 6 frameworks read-only without network access.
+- [chat.py](reader/app/chat.py#L428-L516) already keeps workspace notes completely out of prompts, wraps every tool output in `<retrieved tool="...">...</retrieved>` with `defuse()`, and passes the active unit in `<open_section>` / `<open_document>`.
+- [retrieval.py](reader/app/retrieval.py) searches and reads across all 6 frameworks read-only without network access.
 
 #### Confirmed gaps to fix
-1. **Edition/fetch provenance omitted from retrieved CFR text:** [retrieval._read_cfr](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/app/retrieval.py#L261-L267) passes only `facts=[("Part", str(sec["part"]))]`—omitting CFR `edition` (`up_to_date_as_of`) and `fetched_at`. Similarly, `build_system` passes `edition` for CFR in the prose header, but `_read_constitution`, `_read_plaw`, and `_read_fr` omit `fetched_at` / snapshot timestamps from `facts`.
-2. **Claude's citations aren't linkified or pinned to the supplied version:** [chat.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/components/chat.ts#L233) renders Claude's markdown via `renderMarkdown(replyText)` directly—citations in chat (`29 CFR § 1910.120`, `42 U.S.C. § 2000e-2`, `91 FR 60123`) are plain text, not resolved links opening the exact version/edition supplied to Claude in that turn, nor checked against what tools actually retrieved.
+1. **Edition/fetch provenance omitted from retrieved CFR text:** [retrieval._read_cfr](reader/app/retrieval.py#L261-L267) passes only `facts=[("Part", str(sec["part"]))]`—omitting CFR `edition` (`up_to_date_as_of`) and `fetched_at`. Similarly, `build_system` passes `edition` for CFR in the prose header, but `_read_constitution`, `_read_plaw`, and `_read_fr` omit `fetched_at` / snapshot timestamps from `facts`.
+2. **Claude's citations aren't linkified or pinned to the supplied version:** [chat.ts](reader/frontend/src/components/chat.ts#L233) renders Claude's markdown via `renderMarkdown(replyText)` directly—citations in chat (`29 CFR § 1910.120`, `42 U.S.C. § 2000e-2`, `91 FR 60123`) are plain text, not resolved links opening the exact version/edition supplied to Claude in that turn, nor checked against what tools actually retrieved.
 3. **UI drift & CFR gating on chat:**
-   - [chat.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/components/chat.ts#L21) disables `toggleChat()` whenever `state.noTitles` is true (`No CFR title installed`), blocking users who have U.S.C., Constitution, Public Laws, FR, or Agenda installed.
-   - [chat.ts](file:///Users/gibdevlite/Projects/FRAMEWORK/reader/frontend/src/components/chat.ts#L173-L177) `TOOL_LABELS` only covers `search_regulations`, `read_section`, and `list_part`—missing `search_federal`, `read_provision`, and `search_enforcement`.
+   - [chat.ts](reader/frontend/src/components/chat.ts#L21) disables `toggleChat()` whenever `state.noTitles` is true (`No CFR title installed`), blocking users who have U.S.C., Constitution, Public Laws, FR, or Agenda installed.
+   - [chat.ts](reader/frontend/src/components/chat.ts#L173-L177) `TOOL_LABELS` only covers `search_regulations`, `read_section`, and `list_part`—missing `search_federal`, `read_provision`, and `search_enforcement`.
 4. **No outbound-context transparency or abstention check:** Users have no per-message inspection view showing the exact `<open_*>` and `<retrieved>` blocks (and confirming workspace notes were excluded) sent to Anthropic, and there is no structured test/check verifying that Claude abstains rather than guessing when installed corpora lack support.
 
 #### Agreed hardening design
@@ -168,7 +168,7 @@ However, auditing the actual implementation confirms **real, load-bearing gaps i
 ## Phased Hardening Roadmap
 
 > [!IMPORTANT]
-> **Contract reminders from [AGENTS.md](file:///Users/gibdevlite/Projects/FRAMEWORK/AGENTS.md):**
+> **Contract reminders from [AGENTS.md](AGENTS.md):**
 > - Every DB schema change must be a numbered migration in `app/migrate.py` + `SCHEMA` edit + `python -m app.schema_doc`.
 > - API payload changes require intentional golden updates (`UPDATE_SNAPSHOTS=1`) and `route_inventory.json` updates for new endpoints like `GET /api/resolve` and `/api/workspaces`.
 > - Frontend changes require `npx tsc --noEmit`, `npm run lint`, `npm test`, and `npm run build` (committing `reader/static/dist/`).

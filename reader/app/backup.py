@@ -9,7 +9,9 @@ Usage (run from reader/):
 A backup is a zip holding `manifest.json` plus one consistent copy of every known store —
 made with SQLite's online backup API, so WAL content is included — and the generated tree
 JSON files (`tree*.json`, `usc-tree-*.json`). `reader/.env` (API keys) and the access token
-are never included: a backup is data, not credentials.
+are never included: a backup is data, not credentials. `verify` and `restore` accept only
+those exact store and tree file names, each with the database kind its name implies, so a
+hand-made manifest cannot write any other file into the data folder.
 
 `verify` checks the manifest, every file's size and SHA-256, and runs SQLite's
 `PRAGMA quick_check` on each database. `restore` verifies first, writes a safety backup of
@@ -39,9 +41,14 @@ FORMAT = "framework-backup"
 FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
-_SAFE_NAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*$")
-_HEX64 = re.compile(r"^[0-9a-f]{64}$")
-_TREE_FILES = re.compile(r"^(?:tree|tree-.+|usc-tree-.+)\.json$")
+# Matched with fullmatch and [0-9]: `$` accepts a trailing newline and `\d` any Unicode digit.
+_HEX64 = re.compile(r"[0-9a-f]{64}")
+_TREE_FILES = re.compile(r"(?:tree|tree-[0-9]+|usc-tree-[0-9]+)\.json")
+_NUMBERED_STORES = (
+    (re.compile(r"title-[0-9]+\.sqlite3"), "cfr"),
+    (re.compile(r"title29\.sqlite3"), "cfr"),            # legacy Title 29 name (config.db_path)
+    (re.compile(r"usc-[0-9]+\.sqlite3"), "usc"),
+)
 
 
 class BackupError(Exception):
@@ -64,6 +71,20 @@ def _sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
+def store_kind(name: str) -> str | None:
+    """The store kind a data-folder file name belongs to, "tree" for a tree JSON file, or None
+    for anything a backup never holds (keys, the access token, scratch files…)."""
+    for pattern, kind in _NUMBERED_STORES:
+        if pattern.fullmatch(name):
+            return kind
+    for kind, spec in migrate.KINDS.items():
+        if "{N}" not in spec.file and name == spec.file:
+            return kind
+    if _TREE_FILES.fullmatch(name):
+        return "tree"
+    return None
+
+
 def _snapshot_sqlite(src: Path, dest: Path) -> None:
     """A consistent copy of a database that may be open elsewhere (SQLite online backup)."""
     with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)) as s:
@@ -77,13 +98,13 @@ def _data_files() -> list[tuple[Path, dict]]:
     out: list[tuple[Path, dict]] = []
     seen: set[Path] = set()
     for s in migrate.stores():
-        if s.path.exists() and s.path not in seen:
+        if s.path.exists() and s.path not in seen and store_kind(s.path.name) == s.kind:
             seen.add(s.path)
             out.append((s.path, {"kind": s.kind, "target": s.target, "sqlite": True}))
     data_dir = config.DATA_DIR
     if data_dir.exists():
         for p in sorted(data_dir.iterdir()):
-            if not p.is_file() or p in seen or not _TREE_FILES.match(p.name):
+            if not p.is_file() or p in seen or not _TREE_FILES.fullmatch(p.name):
                 continue
             seen.add(p)
             out.append((p, {"sqlite": False}))
@@ -154,11 +175,18 @@ def _manifest(zf: zipfile.ZipFile) -> dict:
         if not isinstance(entry, dict):
             raise BackupError("manifest.json has a malformed file entry")
         name = entry.get("name")
-        if not isinstance(name, str) or not _SAFE_NAME.match(name) or name == MANIFEST or name in seen:
+        kind = store_kind(name) if isinstance(name, str) else None
+        if not isinstance(name, str) or kind is None or name in seen:
             raise BackupError(f"manifest.json has an unsafe or duplicate file name: {name!r}")
+        is_sqlite = entry.get("sqlite")
+        if kind == "tree":
+            if is_sqlite is not False or entry.get("kind") is not None:
+                raise BackupError(f"manifest.json describes {name} as a database; it is a tree file")
+        elif is_sqlite is not True or entry.get("kind") != kind:
+            raise BackupError(f"manifest.json has the wrong kind for {name}: expected a {kind} database")
         if not isinstance(entry.get("bytes"), int) or entry["bytes"] < 0:
             raise BackupError(f"manifest.json has a bad byte count for {name}")
-        if not isinstance(entry.get("sha256"), str) or not _HEX64.match(entry["sha256"]):
+        if not isinstance(entry.get("sha256"), str) or not _HEX64.fullmatch(entry["sha256"]):
             raise BackupError(f"manifest.json has a bad SHA-256 for {name}")
         seen.add(name)
     return manifest
@@ -217,8 +245,11 @@ def verify(archive: Path) -> dict:
                 raise BackupError(f"{name}: SHA-256 does not match the manifest")
             detail = "sha256 ok"
             if target is not None:
-                with closing(sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
-                    row = con.execute("PRAGMA quick_check").fetchone()
+                try:
+                    with closing(sqlite3.connect(f"{target.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
+                        row = con.execute("PRAGMA quick_check").fetchone()
+                except sqlite3.Error as exc:
+                    raise BackupError(f"{name}: not a readable SQLite database ({type(exc).__name__}: {exc})") from None
                 result = row[0] if row else ""
                 if result != "ok":
                     raise BackupError(f"{name}: SQLite quick_check failed: {result or 'no result'}")

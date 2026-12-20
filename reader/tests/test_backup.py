@@ -1,5 +1,6 @@
 """Backup, verify and restore: consistent snapshots of the data folder, tamper detection,
 a safety copy before restoring, and the CLI exit codes. Secrets are never in an archive."""
+import hashlib
 import io
 import json
 import shutil
@@ -92,15 +93,60 @@ class BackupTests(HermeticTestCase):
         self.assertEqual((self.data / "tree-29.json").read_text(encoding="utf-8"), '{"t": "title"}')
         self.assertTrue((self.data / ".env").exists())          # untouched, not in the archive
 
-    def test_verify_rejects_a_manifest_with_an_unsafe_name(self):
-        bad = self.tmp / "bad.zip"
+    def write_archive(self, entries: list[dict], name: str = "bad.zip", payload: bytes = b"") -> Path:
+        bad = self.tmp / name
         manifest = {"format": backup.FORMAT, "format_version": backup.FORMAT_VERSION, "app_version": "x",
-                    "created_at": "2026-01-01T00:00:00Z", "files": [
-                        {"name": "../escape.txt", "sha256": "0" * 64, "bytes": 0, "sqlite": False}]}
+                    "created_at": "2026-01-01T00:00:00Z", "files": entries}
         with zipfile.ZipFile(bad, "w") as zf:
             zf.writestr("manifest.json", json.dumps(manifest))
+            for entry in entries:
+                zf.writestr(entry["name"], payload)
+        return bad
+
+    def test_verify_rejects_a_manifest_with_an_unsafe_name(self):
+        bad = self.write_archive([{"name": "../escape.txt", "sha256": "0" * 64, "bytes": 0, "sqlite": False}])
         with self.assertRaises(backup.BackupError):
             backup.read_manifest(bad)
+
+    def test_a_crafted_manifest_cannot_restore_credentials_or_unknown_files(self):
+        empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"   # sha256 of b""
+        for name in ("access-token", ".env", "title-29.xml.tmp", "notes.txt", "tree-x.json", "title-29.sqlite3-wal",
+                     "tree-\u0661.json", "tree-1.json\n", "title-\u0662\u0669.sqlite3", "usc-5.sqlite3\n"):
+            bad = self.write_archive([{"name": name, "sha256": empty, "bytes": 0, "sqlite": False}])
+            with self.assertRaises(backup.BackupError, msg=name):
+                backup.restore(bad, confirm=True)
+        self.assertEqual((self.data / "access-token").read_text(encoding="utf-8"), "not-in-a-backup")
+        for name in ("tree-\u0661.json", "tree-1.json\n", "title-\u0662\u0669.sqlite3", "usc-5.sqlite3\n", "title29.sqlite3\n"):
+            self.assertIsNone(backup.store_kind(name), repr(name))
+
+    def test_a_manifest_entry_must_carry_the_kind_its_name_implies(self):
+        empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        wrong = (
+            {"name": "title-29.sqlite3", "sqlite": False},                     # a store passed off as plain bytes
+            {"name": "title-29.sqlite3", "sqlite": True, "kind": "usc"},       # the wrong store kind
+            {"name": "fr.sqlite3", "sqlite": True},                            # no kind at all
+            {"name": "tree-29.json", "sqlite": True, "kind": "cfr"},           # a tree passed off as a store
+        )
+        for entry in wrong:
+            bad = self.write_archive([{**entry, "sha256": empty, "bytes": 0}])
+            with self.assertRaises(backup.BackupError, msg=entry):
+                backup.read_manifest(bad)
+        for name, kind in (("title29.sqlite3", "cfr"), ("usc-105.sqlite3", "usc"), ("workspaces.sqlite3", "workspaces")):
+            ok = self.write_archive([{"name": name, "sha256": empty, "bytes": 0, "sqlite": True, "kind": kind}])
+            backup.read_manifest(ok)
+
+    def test_a_corrupt_database_is_a_backup_error_not_a_traceback(self):
+        payload = b"this is not a SQLite database" * 200
+        entry = {"name": "title-29.sqlite3", "sha256": hashlib.sha256(payload).hexdigest(),
+                 "bytes": len(payload), "sqlite": True, "kind": "cfr"}
+        bad = self.write_archive([entry], payload=payload)
+        with self.assertRaisesRegex(backup.BackupError, "title-29.sqlite3"):
+            backup.verify(bad)
+        err = io.StringIO()
+        with redirect_stderr(err):
+            self.assertEqual(backup.main(["verify", str(bad)]), 1)
+            self.assertEqual(backup.main(["restore", str(bad), "--yes"]), 1)
+        self.assertIn("title-29.sqlite3", err.getvalue())
 
     def test_cli_exit_codes(self):
         out = self.tmp / "cli.zip"
