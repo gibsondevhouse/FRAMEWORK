@@ -55,6 +55,7 @@ interface HomeNewsItem {
   citation?: string | null;
   action?: string | null;
   effective_on?: string | null;
+  effective_status?: string | null;
   comments_close_on?: string | null;
   scheduled_on?: string | null;
   docket_ids?: string[];
@@ -305,7 +306,11 @@ function articleDateNoteHtml(a: HomeNewsItem): string {
     return `<span class="hm-fr-date-badge is-deadline">Comments close ${escapeHtml(shortDate(a.comments_close_on))}</span>`;
   }
   if (a.effective_on) {
-    return `<span class="hm-fr-date-badge is-effective">Effective ${escapeHtml(shortDate(a.effective_on))}</span>`;
+    if (a.effective_status === 'Delayed') {
+      return '<span class="hm-fr-date-badge is-delayed">Effective date delayed</span>';
+    }
+    const label = a.effective_status === 'Scheduled' ? 'Scheduled' : 'Effective';
+    return `<span class="hm-fr-date-badge is-effective">${label} ${escapeHtml(shortDate(a.effective_on))}</span>`;
   }
   if (a.scheduled_on) {
     return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
@@ -1674,10 +1679,15 @@ function frLeadSpotlightHtml(
               ${datedFilings.map(a => {
                 const isDeadline = Boolean(a.comments_close_on);
                 const dateVal = a.comments_close_on || a.effective_on || a.scheduled_on || a.published_at;
-                const kindLbl = a.comments_close_on ? 'Comments close' : a.effective_on ? 'Effective' : 'Publishes';
+                const kindLbl = a.comments_close_on
+                  ? 'Comments close'
+                  : a.effective_status === 'Delayed'
+                    ? 'Effective date delayed'
+                    : a.effective_status === 'Scheduled' ? 'Scheduled' : a.effective_on ? 'Effective' : 'Publishes';
+                const isDelayed = a.effective_status === 'Delayed';
                 return `
                   <a class="hm-fr-date-row" href="${articlePrimaryHref(a)}">
-                    <span class="hm-fr-date-pill${isDeadline ? ' is-deadline' : ' is-effective'}">${escapeHtml(kindLbl)} ${escapeHtml(shortDate(dateVal))}</span>
+                    <span class="hm-fr-date-pill${isDelayed ? ' is-delayed' : isDeadline ? ' is-deadline' : ' is-effective'}">${escapeHtml(kindLbl)}${isDelayed ? '' : ` ${escapeHtml(shortDate(dateVal))}`}</span>
                     <span class="hm-fr-date-title">${escapeHtml(a.title)}</span>
                   </a>`;
               }).join('')}

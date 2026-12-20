@@ -35,6 +35,24 @@ def _iso(dt: datetime | None) -> str | None:
     return dt.isoformat() if dt else None
 
 
+def _stamp_effective_status(articles: list[dict], con) -> list[dict]:
+    """Add `effective_status` (`Scheduled` / `In Effect` / `Delayed`) to each article, computed
+    across the whole store so a delay rule fetched in a later sync marks the earlier rule it
+    postpones. Returns `articles` unchanged when there is nothing to mark."""
+    rules = news_store.rule_rows(con)
+    if not rules:
+        return articles
+    news.mark_delayed(rules)
+    status = {r["guid"]: r.get("effective_status") for r in rules if r.get("effective_status")}
+    if not status:
+        return articles
+    for a in articles:
+        st = status.get(a.get("guid"))
+        if st:
+            a["effective_status"] = st
+    return articles
+
+
 @news_router.get("")
 def get_news(
     category: str = Query("all", pattern=_CATEGORY),
@@ -60,11 +78,13 @@ def get_news(
         if con is None:
             return {"articles": [], "total": 0, "offset": offset}
         try:
-            return news_store.query_articles(
+            res = news_store.query_articles(
                 con, category=category, q=q, section=section, part=part, cfr_title=cfr_title,
                 state=state, min_penalty=min_penalty, gravity=gravity, naics=naics, gdc=gdc,
                 fatality=fatality, jurisdiction=jurisdiction, emphasis=emphasis,
                 limit=limit, offset=offset)
+            res["articles"] = _stamp_effective_status(res["articles"], con)
+            return res
         except sqlite3.Error:
             return {"articles": [], "total": 0, "offset": offset}
 
@@ -189,6 +209,7 @@ def _related(section: str | None, part: str | None, title: int) -> dict:
             return {"count": 0, "articles": [], "stats": empty_stats}
         try:
             res = news_store.query_articles(con, section=section, part=part, title=title, limit=15)
+            res["articles"] = _stamp_effective_status(res["articles"], con)
             if title == 29:
                 stats = (
                     news_store.section_enforcement_stats(con, section)

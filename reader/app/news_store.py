@@ -652,6 +652,26 @@ def _article(row: sqlite3.Row) -> dict:
     return d
 
 
+def rule_rows(con: sqlite3.Connection) -> list[dict]:
+    """Every rule with an effective date, in the in-memory item shape (JSON columns parsed),
+    for the read-time effective-status reconciliation: a delay rule fetched in a later sync can
+    mark an earlier rule already in the store as `Delayed`."""
+    rows = con.execute(
+        "SELECT guid, doc_type, action, title, effective_on, published_at, docket_ids, cfr_parts "
+        "FROM articles WHERE doc_type = 'Rule' AND effective_on IS NOT NULL AND effective_on != ''"
+    ).fetchall()
+    out: list[dict] = []
+    for r in rows:
+        d = dict(r)
+        for c in ("docket_ids", "cfr_parts"):
+            try:
+                d[c] = json.loads(d.get(c) or "[]")
+            except (TypeError, ValueError):
+                d[c] = []
+        out.append(d)
+    return out
+
+
 def _citation_filter(section: str | None, part: str | None, title: int) -> tuple[str, list]:
     if section:
         return ("EXISTS (SELECT 1 FROM article_citations c WHERE c.article_guid = a.guid "

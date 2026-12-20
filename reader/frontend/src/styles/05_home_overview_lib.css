@@ -428,6 +428,11 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   background: color-mix(in oklab, var(--ref-fr) 8%, transparent);
   color: var(--ref-fr);
 }
+.hm-fr-date-badge.is-delayed {
+  border-color: color-mix(in oklab, var(--warn) 38%, var(--line));
+  background: color-mix(in oklab, var(--warn) 8%, transparent);
+  color: var(--warn);
+}
 .hm-fr-lead-dek { margin: 0; font-size: 13.5px; line-height: 1.55; color: var(--fg-2); }
 .hm-fr-takeaways {
   margin: 2px 0 0; padding: 14px 16px; border-radius: var(--r-10);
@@ -462,6 +467,7 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   color: var(--ref-fr); font-variant-numeric: tabular-nums;
 }
 .hm-fr-date-pill.is-deadline { color: var(--warn); }
+.hm-fr-date-pill.is-delayed { color: var(--warn); }
 .hm-fr-date-title {
   font: var(--w-regular) 12.5px/1.38 var(--sans); color: var(--fg);
   display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden;

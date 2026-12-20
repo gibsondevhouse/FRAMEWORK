@@ -1202,8 +1202,15 @@ def _cfr_text(item: dict) -> str:
 
 def _fr_dates_text(item: dict) -> str:
     text = ""
+    status = item.get("effective_status") or effective_status(item)
     if item.get("doc_type") == "Rule" and item.get("effective_on"):
-        text = f"Effective {_fmt_date(item['effective_on'])}"
+        eff = _fmt_date(item["effective_on"])
+        if status == "Scheduled":
+            text = f"Scheduled to take effect {eff}"
+        elif status == "Delayed":
+            text = "Effective date delayed"
+        else:
+            text = f"Effective {eff}"
     elif item.get("doc_type") == "Proposed Rule" and item.get("comments_close_on"):
         text = f"Comments close {_fmt_date(item['comments_close_on'])}"
     if not text:
@@ -1214,6 +1221,78 @@ def _fr_dates_text(item: dict) -> str:
         # FR docket ids sometimes already carry the word ("Docket No. ETA-2025-0003").
         text += f" · {first}" if first.lower().startswith("docket") else f" · Docket {first}"
     return text
+
+
+# --- Effective-date status (Scheduled / In Effect / Delayed) ------------------
+# A Final Rule's `effective_on` is not the same as "in effect today": a future date means the
+# rule is still scheduled, and a later delay/stay rule on the same docket or CFR part pushes it
+# out. These helpers never mutate the installed codified text; they only label the rule.
+
+_DELAY_ACTION_RE = re.compile(
+    r"\b(delay|stay|stays|stayed|postpone|extend|extension|suspend|defer|withdraw)\b", re.IGNORECASE)
+
+
+def _parse_iso_date(value) -> date | None:
+    if not value:
+        return None
+    try:
+        return date.fromisoformat(str(value)[:10])
+    except ValueError:
+        return None
+
+
+def _is_delay_action(item: dict) -> bool:
+    action = (item.get("action") or "").lower()
+    title = (item.get("title") or "").lower()
+    return bool(_DELAY_ACTION_RE.search(f"{action} {title}"))
+
+
+def _target_keys(item: dict) -> set[str]:
+    """Docket ids and CFR parts that link a delay rule to the rule it delays."""
+    keys: set[str] = set()
+    for d in item.get("docket_ids") or []:
+        keys.add(f"docket:{str(d).strip().lower()}")
+    for r in item.get("cfr_parts") or []:
+        if isinstance(r, dict) and r.get("title") and r.get("part") is not None:
+            keys.add(f"cfr:{int(r['title'])}:{str(r['part']).strip().lower()}")
+    return keys
+
+
+def effective_status(item: dict, today: date | None = None) -> str:
+    """'Scheduled' (effective in the future), 'In Effect' (effective today or earlier), or ''
+    for an item with no effective date or that is not a rule. 'Delayed' needs the surrounding
+    items and is assigned by `mark_delayed`."""
+    if item.get("doc_type") != "Rule" or not item.get("effective_on"):
+        return ""
+    eff = _parse_iso_date(item.get("effective_on"))
+    if eff is None:
+        return ""
+    return "Scheduled" if eff > (today or date.today()) else "In Effect"
+
+
+def mark_delayed(items, today: date | None = None) -> list:
+    """Set `effective_status` on every rule: `Scheduled` / `In Effect` from `effective_status`,
+    then `Delayed` for a rule a newer delay/stay rule on the same docket or CFR part has pushed
+    out. Mutates and returns `items`."""
+    today = today or date.today()
+    rules = [i for i in items if i.get("doc_type") == "Rule" and i.get("effective_on")]
+    for r in rules:
+        r["effective_status"] = effective_status(r, today)
+    for d in (r for r in rules if _is_delay_action(r)):
+        dkeys = _target_keys(d)
+        if not dkeys:
+            continue
+        d_eff = _parse_iso_date(d.get("effective_on"))
+        d_pub = d.get("published_at") or ""
+        for r in rules:
+            if r is d or not (dkeys & _target_keys(r)):
+                continue
+            r_eff = _parse_iso_date(r.get("effective_on"))
+            if r_eff is None or d_eff is None or d_eff < r_eff:
+                continue
+            if (r.get("published_at") or "") <= d_pub:
+                r["effective_status"] = "Delayed"
+    return items
 
 
 def _enforcement_takeaways(item: dict) -> list[dict]:

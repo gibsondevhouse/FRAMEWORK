@@ -45,7 +45,10 @@ export function renderFrDocument(data: FrBodyResponse): void {
   const pdf = safeHttpUrl(art?.pdf_url || '');
   const metaBits: string[] = [];
   if (art?.published_at) metaBits.push(`Published ${fmtDate(art.published_at)}`);
-  if (art?.effective_on) metaBits.push(`Effective ${fmtDate(art.effective_on)}`);
+  if (art?.effective_on) {
+    if (art.effective_status === 'Delayed') metaBits.push('Effective date delayed');
+    else metaBits.push(`${art.effective_status === 'Scheduled' ? 'Scheduled' : 'Effective'} ${fmtDate(art.effective_on)}`);
+  }
   if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate(art.comments_close_on)}`);
   if (art?.docket_ids?.length) metaBits.push(`Docket ${art.docket_ids[0]}`);
   if (art?.agency) metaBits.push(art.agency.replace(/-/g, ' '));

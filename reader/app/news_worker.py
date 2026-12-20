@@ -292,6 +292,9 @@ def _run(source: str, fetch, now: datetime | None = None) -> int | str:
     """Fetch one source, enrich and upsert its items, and record the outcome."""
     try:
         items = fetch()
+        # A delay/stay rule in this batch can push out an earlier rule's effective date; mark
+        # it before the takeaways bake the "Dates" bullet, so the text is status-aware.
+        news.mark_delayed(items, now.date() if now else None)
         for item in items:
             news.enrich_item(item)
     except news.SourceUnavailable as e:

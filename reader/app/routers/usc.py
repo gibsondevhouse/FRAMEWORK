@@ -101,6 +101,7 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
     d = usc_store.get_section(title, sid)
     if d is None:
         raise HTTPException(404, f"{title} U.S.C. § {sid} is not in the installed copy.")
+    meta = usc_store.meta(title) or {}
     notes = []
     for n in d.pop("notes"):
         notes.append({"category": n["category"], "topic": n["topic"], "heading": n["heading"],
@@ -111,7 +112,9 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
     total = sum(u["chars"] for u in units)
     mode = "units" if len(units) >= 2 and total > UNIT_MODE_MIN_CHARS else "page"
     out = {**d, "title": title, "notes": notes, "citation": f"{title} U.S.C. {sid}",
-           "mode": mode, "outline": outline}
+           "mode": mode, "outline": outline,
+           "edition": meta.get("release_point", ""), "fetched_at": meta.get("built_at", ""),
+           "source_status": "olrc_release"}
     if unit is not None and mode == "units":
         keys = [u["key"] for u in units]
         i = keys.index(unit) if unit in keys else (0 if unit == "" else -1)

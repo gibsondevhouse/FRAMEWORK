@@ -14173,7 +14173,10 @@ function articlePrimaryHref(a) {
 }
 function articleDateNoteHtml(a) {
 	if (a.comments_close_on) return `<span class="hm-fr-date-badge is-deadline">Comments close ${escapeHtml(shortDate(a.comments_close_on))}</span>`;
-	if (a.effective_on) return `<span class="hm-fr-date-badge is-effective">Effective ${escapeHtml(shortDate(a.effective_on))}</span>`;
+	if (a.effective_on) {
+		if (a.effective_status === "Delayed") return "<span class=\"hm-fr-date-badge is-delayed\">Effective date delayed</span>";
+		return `<span class="hm-fr-date-badge is-effective">${a.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${escapeHtml(shortDate(a.effective_on))}</span>`;
+	}
 	if (a.scheduled_on) return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
 	return "";
 }
@@ -15283,10 +15286,11 @@ function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
               ${datedFilings.map((a) => {
 		const isDeadline = Boolean(a.comments_close_on);
 		const dateVal = a.comments_close_on || a.effective_on || a.scheduled_on || a.published_at;
-		const kindLbl = a.comments_close_on ? "Comments close" : a.effective_on ? "Effective" : "Publishes";
+		const kindLbl = a.comments_close_on ? "Comments close" : a.effective_status === "Delayed" ? "Effective date delayed" : a.effective_status === "Scheduled" ? "Scheduled" : a.effective_on ? "Effective" : "Publishes";
+		const isDelayed = a.effective_status === "Delayed";
 		return `
                   <a class="hm-fr-date-row" href="${articlePrimaryHref(a)}">
-                    <span class="hm-fr-date-pill${isDeadline ? " is-deadline" : " is-effective"}">${escapeHtml(kindLbl)} ${escapeHtml(shortDate(dateVal))}</span>
+                    <span class="hm-fr-date-pill${isDelayed ? " is-delayed" : isDeadline ? " is-deadline" : " is-effective"}">${escapeHtml(kindLbl)}${isDelayed ? "" : ` ${escapeHtml(shortDate(dateVal))}`}</span>
                     <span class="hm-fr-date-title">${escapeHtml(a.title)}</span>
                   </a>`;
 	}).join("")}
@@ -18696,7 +18700,10 @@ function renderFrDocument(data) {
 	const pdf = safeHttpUrl(art?.pdf_url || "");
 	const metaBits = [];
 	if (art?.published_at) metaBits.push(`Published ${fmtDate(art.published_at)}`);
-	if (art?.effective_on) metaBits.push(`Effective ${fmtDate(art.effective_on)}`);
+	if (art?.effective_on) {
+		if (art.effective_status === "Delayed") metaBits.push("Effective date delayed");
+		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate(art.effective_on)}`);
+	}
 	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate(art.comments_close_on)}`);
 	if (art?.docket_ids?.length) metaBits.push(`Docket ${art.docket_ids[0]}`);
 	if (art?.agency) metaBits.push(art.agency.replace(/-/g, " "));

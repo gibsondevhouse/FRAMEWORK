@@ -253,6 +253,7 @@ export interface NewsArticle {
   citation?: string | null;
   action?: string | null;
   effective_on?: string | null;
+  effective_status?: string | null;
   comments_close_on?: string | null;
   scheduled_on?: string | null;
   docket_ids?: string[];
