@@ -5,7 +5,7 @@ import {
   PROJECTS_KEY, PROJECT_HUES, validProject, loadProjects, saveProjects, nowIso,
   createProject, addTabGroupToWorkspace, updateProject, projectHue, projDot, secKey,
   projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
-  WorkspaceRecord,
+  WorkspaceRecord, WorkspaceSectionRef,
   USC_TIER, CONST_TIER,
 } from '../core/projects_store';
 import { updateChatContext } from '../components/chat';
@@ -213,6 +213,21 @@ export function titlesOf(p: WorkspaceRecord): string {
   return p.sections.some(s => s.tier === CONST_TIER) ? [titles, 'Constitution'].filter(Boolean).join(', ') : titles;
 }
 
+/** The versioned clips on a pinned section, each with its citation, full quote, footnotes and
+ *  edition provenance badge. */
+export function renderSectionClips(s: WorkspaceSectionRef): string {
+  const clips = Array.isArray(s.clips) ? s.clips : [];
+  if (!clips.length) return '';
+  const rows = clips.map(c => `
+    <figure class="proj-clip">
+      <figcaption class="proj-clip-cite">${escapeHtml(c.cite)}</figcaption>
+      ${c.excerpt ? `<blockquote class="proj-clip-quote">${escapeHtml(c.excerpt)}</blockquote>` : ''}
+      ${c.footnotes && c.footnotes.length ? `<div class="proj-clip-footnotes">${c.footnotes.map(f => `<p>${escapeHtml(f)}</p>`).join('')}</div>` : ''}
+      ${c.edition ? `<div class="proj-clip-prov">Clipped from edition ${escapeHtml(c.edition)}${c.fetched_at ? ` (downloaded ${escapeHtml(c.fetched_at.slice(0, 10))})` : ''}</div>` : ''}
+    </figure>`).join('');
+  return `<div class="proj-clips">${rows}</div>`;
+}
+
 export function renderProjects(id: string | null): void {
   state.currentSection = null;
   state.currentPart = null;
@@ -288,6 +303,7 @@ export function renderProjects(id: string | null): void {
           : `${escapeHtml(s.label || '§ ' + s.id)} ${escapeHtml(s.heading || '')}`}</h3>
         ${have ? '' : `<p class="proj-missing">${isConst ? 'The Constitution' : isUsc ? uscCite(s.title) : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
         <textarea class="proj-note" rows="1" data-sec="${escapeHtml(secKey(s.title, s.id))}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || '')}</textarea>
+        ${renderSectionClips(s)}
         <div class="proj-item-acts"><button type="button" class="lib-act is-danger" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button></div>
       </article>`;
     }).join('');

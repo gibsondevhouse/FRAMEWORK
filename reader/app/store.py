@@ -355,6 +355,7 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
     """A section with its outline. With `unit` (possibly "" for the first) and a section long
     enough to read in parts, `html` is just that unit; otherwise it is the whole section."""
     section_id = normalize_id(raw_id, title)
+    m = meta(title)
     with read_db(title) as con:
         row = con.execute(
             "SELECT id, kind, ord, part, label, title, reserved, path, ecfr_path FROM sections WHERE id = ?",
@@ -395,6 +396,9 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
         "section_title": clean_sec_title,
         "title_label": clean_sec_title,
         "reserved": bool(row["reserved"]),
+        "edition": m.get("edition", ""),          # eCFR edition date the text is from
+        "fetched_at": m.get("fetched_at", ""),    # when the text was downloaded (UTC)
+        "source_status": "unofficial_ecfr",       # the text is eCFR's copy, not the CFR
         "path": _clean_path(row["path"]),
         "ecfr_url": config.ECFR_BASE + (row["ecfr_path"] or f"/current/title-{title}/part-{row['part']}"),
         "html": html,

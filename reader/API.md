@@ -22,7 +22,7 @@ Welcome to the HTTP and streaming API behind **FRAMEWORK**, a local-first, feder
 ## Titles and metadata
 
 ### `GET /healthz`
-Lightweight server liveness and diagnostics check returning `{"status": "ok", "installed_titles": [29, ...], "data_dir": "/…/reader/data", "data_dir_exists": true, "build": {"sha256": "…", "source_files": 123}, "log_level": "INFO"}`. `build` is read from the committed bundle's `build-stamp.json` (`null` if it is missing).
+Lightweight server liveness and diagnostics check returning `{"status": "ok", "version": "1.0.0", "installed_titles": [29, ...], "data_dir": "/…/reader/data", "data_dir_exists": true, "build": {"sha256": "…", "source_files": 123}, "log_level": "INFO", "log_file": null}`. `build` is read from the committed bundle's `build-stamp.json` (`null` if it is missing); `log_file` is set when `FRAMEWORK_LOG_FILE` is configured.
 
 ### `GET /api/titles`
 Every installed title.
@@ -303,6 +303,40 @@ section route (`1910.134`, `§ 1910.134`, `1910.134(c)`). `404` for an unknown s
   when only the base code matched (the catalog lists another edition); `approved_in` is the matching
   catalog row (preferring one in the same part) or `null` when the standard is mentioned but not
   incorporated by reference anywhere in the title.
+
+## Citation resolver
+
+### `GET /api/resolve?q=&default_title=`
+
+One canonical address for a citation or a `reg://federal/…` id (backed by `app/ids` + `app.resolve`).
+`q` accepts any supported citation form (`29 CFR 1910.134(a)(1)`, `42 U.S.C. § 2000e-2`, `91 FR 60123`,
+`Pub. L. 91-596`, `RIN 1218-AD39`, …) or a canonical id; `default_title` (1–50) lets a bare `§ 1910.134`
+resolve. Read-only and local: a corpus that is not installed is reported, never built. The response is a
+strict union over `outcome`:
+
+```json
+{
+  "query": "29 CFR 1910.134",
+  "outcome": "resolved",
+  "urri": "reg://federal/cfr/29/1910.134",
+  "address": "reg://federal/cfr/29/1910.134",
+  "corpus": "cfr",
+  "citation": "29 CFR 1910.134",
+  "route": "#/title/29/section/1910.134",
+  "url": "https://www.ecfr.gov/current/title-29/section-1910.134",
+  "installed": true,
+  "edition": "2026-01-02",
+  "fetched_at": "2026-01-03T00:00:00Z",
+  "candidates": []
+}
+```
+
+- `outcome` is `resolved` (one provision, installed), `ambiguous` (an unqualified appendix name that
+  several parts carry as `{part}:{raw_id}` — `candidates[]` lists each, `urri`/`citation`/`route` are
+  `null`), `not_installed` (a provision in a corpus that is not installed), or `not_found` (not a
+  citation this resolver knows, or no such row).
+- `route` and `url` come only from `app.ids` (`#/…` app routes and the allow-listed federal hosts);
+  `edition` / `fetched_at` are the local store's provenance (empty when not installed or not recorded).
 
 ---
 
@@ -734,6 +768,30 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 | `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
 | `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
+
+## Workspaces
+
+The reader's Workspaces (pinned sections, notes and versioned clips) live in `data/workspaces.sqlite3`
+and are included in `python -m app.backup`; the frontend mirrors the same list into
+`localStorage['framework_projects_v1']` for offline use and syncs it here. Reads never create the store.
+
+### `GET /api/workspaces`
+
+`{workspaces: [...], count: N}` — the full list, each record the frontend's shape:
+`{id, name, description, tags[], created_at, updated_at, sections[], cases[], projects[], tab_groups[]}`.
+A pinned section carries `{title, id, label, heading, part, tier, jurisdiction, pinned_at, note, clips[]}`,
+and each clip is a structured, versioned object — `{id, urri, cite, excerpt, footnotes[], edition,
+fetched_at, source_url, clipped_at}` — so a clip reopens showing the exact edition it was cut from.
+
+### `PUT /api/workspaces`
+
+Body: a JSON array of workspace records (the same shape as `GET`). Replaces the whole store atomically
+and returns `{saved: N, count: N}`. The store validates and sanitizes: records without a string `id` and
+`name` are dropped, and every string field is length-capped. `422` for a non-array body.
+
+### `DELETE /api/workspaces`
+
+Removes every workspace and clip; returns `{count: 0}`.
 
 ---
 

@@ -151,6 +151,11 @@ def _sources_schema() -> str:
     return db.SCHEMA
 
 
+def _workspaces_schema() -> str:
+    from . import workspaces_store
+    return workspaces_store.SCHEMA
+
+
 KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("cfr", "CFR title", "title-{N}.sqlite3", "swap", _cfr_schema),
     StoreKind("usc", "U.S. Code title", "usc-{N}.sqlite3", "swap", _usc_schema),
@@ -163,6 +168,7 @@ KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("plaw", "Public Laws", "plaw.sqlite3", "inplace", _plaw_schema),
     StoreKind("agenda", "Unified Agenda", "agenda.sqlite3", "inplace", _agenda_schema),
     StoreKind("sources", "Source selection", "sources.sqlite3", "inplace", _sources_schema),
+    StoreKind("workspaces", "Workspaces & clips", "workspaces.sqlite3", "inplace", _workspaces_schema),
 )}
 
 
@@ -194,6 +200,8 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "agenda": [Migration(1, "Adopt schema versions", _adopt_with_schema("agenda"))],
     "sources": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
                           _adopt_with_schema("sources"))],
+    "workspaces": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
+                             _adopt_with_schema("workspaces"))],
 }
 
 

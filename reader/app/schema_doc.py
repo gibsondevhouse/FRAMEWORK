@@ -74,6 +74,11 @@ STORES: dict[str, dict[str, str]] = {
                  "the reader's own settings rather than public data.",
         "built": "Created the first time a selection or template is saved.",
     },
+    "workspaces": {
+        "about": "The reader's Workspaces: pinned sections, notes and versioned clips, kept in SQLite so they "
+                 "survive a port change, a browser-profile reset and a corpus re-download.",
+        "built": "Created on the first save; `/api/workspaces` reads and replaces the whole list.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -139,6 +144,12 @@ TABLES: dict[str, dict[str, str]] = {
     "sources": {
         "settings": "Key and JSON value. The one key in use is `selection`: the saved source selection.",
         "templates": "The reader's saved selection templates.",
+    },
+    "workspaces": {
+        "workspaces": "One row per workspace, with its tags, case clips, action projects and tab groups as JSON.",
+        "sections": "One pinned section per (workspace, title, id), with its free-form note.",
+        "clips": "One versioned clip per row: the exact citation, excerpt, footnotes, edition and fetch time it "
+                 "was cut from, so a clip reopens showing the edition it was clipped from.",
     },
 }
 

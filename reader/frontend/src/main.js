@@ -5,7 +5,7 @@ import './data/home_content';
 import './dom';
 import './api/client';
 import './core/library_meta';
-import './core/projects_store';
+import { hydrateWorkspaces } from './core/projects_store';
 import './core/news_format';
 import './api/jobs';
 import './components/corpora';
@@ -75,6 +75,8 @@ if (chatKbd) chatKbd.textContent = isMac ? '⌘J' : 'Ctrl J';
 // --- Init ---
 export async function init() {
   try {
+    // Adopt the server's workspaces (or push the browser's up on first run) without blocking.
+    void hydrateWorkspaces();
     const [cfrTitles, uscTitles, frameworks] = await Promise.all([
       fetchInstalledTitles(),
       fetchInstalledUscTitles().catch(() => []),

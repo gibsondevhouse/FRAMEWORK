@@ -335,7 +335,7 @@ export function wrapIbrMentions(root: Element | null | undefined, ibrList: IbrMa
         btn.className = 'xref xref-ibr';
         btn.dataset.ibrCode = item.code;
         btn.title = item.approved_in
-          ? `${item.code} — IBR approved in ${item.approved_in.label}${item.approved_in.para || ''}`
+          ? `${item.code} — ${item.exact ? 'IBR approved' : 'Closest approved edition (edition mismatch)'} in ${item.approved_in.label}${item.approved_in.para || ''}`
           : `${item.code} (${item.org_name || item.org})`;
         btn.textContent = match[0];
         frag.appendChild(btn);
@@ -522,7 +522,32 @@ export function createParaToolsController({
     } else if (btn.dataset.paraAct === 'clip') {
       const clone = target.cloneNode(true) as Element;
       clone.querySelectorAll('.para-tools').forEach(x => x.remove());
-      clipToWorkspace(ref, { para, quote: (clone.textContent || '').trim().slice(0, 320), cite });
+      // Footnotes referenced inside the clause: capture their text, drop the marker buttons.
+      const footnotes: string[] = [];
+      clone.querySelectorAll<HTMLElement>('.ftref[data-anchor]').forEach((ft) => {
+        const anchor = ft.getAttribute('data-anchor');
+        if (anchor) {
+          const note = root?.querySelector<HTMLElement>(`.reg-footnote[id="${CSS.escape(anchor)}"]`);
+          if (note) {
+            const nc = note.cloneNode(true) as Element;
+            nc.querySelectorAll('.fn-back').forEach(x => x.remove());
+            const text = (nc.textContent || '').replace(/\s+/g, ' ').trim();
+            if (text) footnotes.push(text);
+          }
+        }
+        ft.remove();
+      });
+      // The full, untruncated clause text (no silent 320-char slice).
+      const excerpt = (clone.textContent || '').replace(/\s+/g, ' ').trim();
+      clipToWorkspace(ref, {
+        para,
+        quote: excerpt,
+        cite,
+        footnotes,
+        edition: ref.edition || '',
+        fetchedAt: ref.fetched_at || '',
+        sourceUrl: ref.ecfr_url || '',
+      });
     }
     return true;
   };

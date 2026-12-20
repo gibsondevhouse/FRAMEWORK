@@ -1,5 +1,7 @@
 {
   "ecfr_url": "https://www.ecfr.gov/current/title-29/part-1910",
+  "edition": "2026-01-02",
+  "fetched_at": "«normalized»",
   "html": {
     "chars": 4731,
     "«sha256»": "a00ab54b19a1ef740f129db5032819dea0498fb28c792d96171b9f665c20915d"
@@ -185,6 +187,7 @@
   },
   "reserved": false,
   "section_title": "Hazard communication.",
+  "source_status": "unofficial_ecfr",
   "title": 29,
   "title_label": "Hazard communication.",
   "unit": "appendix-a-a-1",

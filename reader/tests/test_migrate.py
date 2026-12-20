@@ -28,7 +28,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 from app import (agenda, build, config, constitution, fr_store, migrate, news_store, plaw, store, usc_build,
-                 usc_client, usc_store)
+                 usc_client, usc_store, workspaces_store)
 from app.main import app
 from app.sources import db as sources_db
 from fake_titles import FakeTitles
@@ -37,7 +37,8 @@ from tests.base import HermeticTestCase
 READER_DIR = Path(__file__).resolve().parent.parent
 BASELINES = json.loads((Path(__file__).resolve().parent / "store_baselines.json").read_text(encoding="utf-8"))
 ONE_FILE = {"fr": "fr.sqlite3", "news": "osha_news.sqlite3", "constitution": "constitution.sqlite3",
-            "plaw": "plaw.sqlite3", "agenda": "agenda.sqlite3", "sources": "sources.sqlite3"}
+            "plaw": "plaw.sqlite3", "agenda": "agenda.sqlite3", "sources": "sources.sqlite3",
+            "workspaces": "workspaces.sqlite3"}
 _SHADOW = ("_data", "_idx", "_content", "_docsize", "_config")
 
 
@@ -165,7 +166,8 @@ class RegistryTests(MigrateTestCase):
 
     def test_file_names_match_the_store_modules(self):
         for kind, mod in (("fr", fr_store), ("news", news_store), ("constitution", constitution),
-                          ("plaw", plaw), ("agenda", agenda), ("sources", sources_db)):
+                          ("plaw", plaw), ("agenda", agenda), ("sources", sources_db),
+                          ("workspaces", workspaces_store)):
             self.assertEqual(config.DATA_DIR / migrate.KINDS[kind].file, mod.db_path(), kind)
         self.assertEqual(config.DATA_DIR / migrate.KINDS["usc"].file.replace("{N}", "4"), usc_store.db_path(4))
         self.assertEqual(config.DATA_DIR / migrate.KINDS["cfr"].file.replace("{N}", "40"), config.db_path(40))
@@ -217,12 +219,12 @@ class AdoptionTests(MigrateTestCase):
         self.install_everything()
         before = migrate.status()
         self.assertEqual({r["corpus"] for r in before}, set(migrate.KINDS))
-        self.assertEqual(len(before), 9)
+        self.assertEqual(len(before), 10)
         by_state = {r["file"]: r["state"] for r in before}
         for name in ("title-40.sqlite3", "usc-4.sqlite3", "usc-105.sqlite3", "constitution.sqlite3",
                      "plaw.sqlite3", "agenda.sqlite3"):
             self.assertEqual(by_state[name], "behind", name)       # version 0: never versioned
-        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3"):
+        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3", "workspaces.sqlite3"):
             self.assertEqual(by_state[name], "current", name)      # they already carried a number
         self.assertTrue(all(r["version"] is not None for r in before))
 
@@ -252,7 +254,7 @@ class AdoptionTests(MigrateTestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             migrate.main(["--status", "--json"])
-        self.assertEqual(len(json.loads(out.getvalue())), 9)
+        self.assertEqual(len(json.loads(out.getvalue())), 10)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             migrate.main(["--corpus", "plaw", "--keep-backup"])
@@ -312,6 +314,7 @@ class PipelineStampTests(MigrateTestCase):
         fr_store.connect().close()
         news_store.init_db()
         sources_db.set_setting("selection", {"version": 1})
+        workspaces_store.replace([])
         rows = migrate.status()
         self.assertEqual({r["corpus"] for r in rows}, set(migrate.KINDS) - {"cfr"})
         for r in rows:

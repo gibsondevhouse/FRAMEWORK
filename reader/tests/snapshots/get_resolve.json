@@ -1,0 +1,14 @@
+{
+  "address": "reg://federal/cfr/29/1910.134",
+  "candidates": [],
+  "citation": "29 CFR 1910.134",
+  "corpus": "cfr",
+  "edition": "2026-01-02",
+  "fetched_at": "«normalized»",
+  "installed": true,
+  "outcome": "resolved",
+  "query": "29 CFR 1910.134",
+  "route": "#/title/29/section/1910.134",
+  "url": "https://www.ecfr.gov/current/title-29/section-1910.134",
+  "urri": "reg://federal/cfr/29/1910.134"
+}

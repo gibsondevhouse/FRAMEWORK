@@ -192,7 +192,7 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
       : `<a class="btn" href="${sectionHref(data.id, 'full')}" data-mode-pref="full">${icon('expand')} See full section</a>`;
     const ecfrHref = safeHttpUrl(data.ecfr_url);
     dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}</div>
+      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ''} · unofficial eCFR text</span>` : ''}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
 
       <div class="doc-actions">

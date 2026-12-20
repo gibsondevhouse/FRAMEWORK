@@ -405,7 +405,7 @@ function renderIbrPeek(trigger: HTMLElement, root: HTMLElement): string | null {
     </div>
     ${item.org_name ? `<div class="peek-title">${escapeHtml(item.org_name)}</div>` : ''}
     ${app
-      ? `<p class="peek-text"><strong>${item.exact ? 'IBR approved' : 'Closest approved edition'} in ${escapeHtml(app.label)}${escapeHtml(app.para || '')}:</strong> ${escapeHtml(app.excerpt)}</p>`
+      ? `<p class="peek-text"><strong>${item.ambiguous ? 'Approved in multiple parts — check edition' : item.exact ? 'IBR approved' : 'Closest approved edition'} in ${escapeHtml(app.label)}${escapeHtml(app.para || '')}:</strong> ${escapeHtml(app.excerpt)}</p>`
       : `<p class="peek-text">Consensus technical standard published by ${escapeHtml(item.org_name || item.org)}.</p>`}
     <div class="peek-foot">
       ${app ? `<button type="button" class="btn btn-small" data-peek-split="1">Open side-by-side</button>` : ''}

@@ -439,13 +439,16 @@ def _compute_title_index(rows, title: int) -> dict:
     }
 
 
-def _pick_ibr_match(candidates: list[dict], part: str) -> dict | None:
+def _pick_ibr_match(candidates: list[dict], part: str) -> tuple[dict | None, bool]:
+    """(best match, ambiguous): the catalog row for this standard, preferring the section's own
+    part. `ambiguous` is True when several parts approve different editions and none of them is
+    this section's part, so the reader can say so instead of silently crediting `candidates[0]`."""
     if not candidates:
-        return None
+        return None, False
     for c in candidates:
         if c["part"] == part:
-            return c
-    return candidates[0]
+            return c, False
+    return candidates[0], len({c["part"] for c in candidates}) > 1
 
 
 def _get_title_index(title: int) -> dict:
@@ -499,8 +502,8 @@ def get_section_graph(title: int, raw_section_id: str) -> dict | None:
             continue
         seen_codes.add(full_code.upper())
 
-        exact = _pick_ibr_match(idx["ibr_by_full"].get(full_code.upper(), []), part)
-        loose = None if exact else _pick_ibr_match(idx["ibr_by_base"].get(base_code, []), part)
+        exact, exact_amb = _pick_ibr_match(idx["ibr_by_full"].get(full_code.upper(), []), part)
+        loose, loose_amb = (None, False) if exact else _pick_ibr_match(idx["ibr_by_base"].get(base_code, []), part)
         catalog_hit = exact or loose
         org_name, org_url = SDO_ORGS.get(org, (org, ""))
         ibr_matches.append({
@@ -510,6 +513,7 @@ def get_section_graph(title: int, raw_section_id: str) -> dict | None:
             "org_name": org_name,
             "org_url": org_url,
             "exact": bool(exact),
+            "ambiguous": bool(exact_amb or (not exact and loose_amb)),
             "approved_in": catalog_hit,
         })
 

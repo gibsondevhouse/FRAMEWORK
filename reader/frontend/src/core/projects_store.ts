@@ -18,6 +18,24 @@ export interface WorkspaceSectionRef {
   jurisdiction?: string;
   pinned_at?: string;
   note?: string;
+  edition?: string | null;
+  fetched_at?: string | null;
+  source_status?: string | null;
+  ecfr_url?: string | null;
+  clips?: ClipRecord[];
+}
+
+/** A versioned clip: the exact clause, its footnotes and the edition it was cut from. */
+export interface ClipRecord {
+  id: string;
+  urri: string;
+  cite: string;
+  excerpt: string;
+  footnotes: string[];
+  edition: string;
+  fetched_at: string;
+  source_url: string;
+  clipped_at: string;
 }
 
 export interface WorkspaceCaseClip {
@@ -50,7 +68,7 @@ export const validProject = (p: unknown): p is WorkspaceRecord =>
 const normalizeWorkspace = (p: WorkspaceRecord): WorkspaceRecord => ({
   ...p,
   tags: Array.isArray(p.tags) ? p.tags : [],
-  sections: p.sections.map(s => ({ tier: 'federal-reg', jurisdiction: 'US', ...s })),
+  sections: p.sections.map(s => ({ tier: 'federal-reg', jurisdiction: 'US', ...s, clips: Array.isArray(s.clips) ? s.clips : [] })),
   cases: Array.isArray(p.cases) ? p.cases : [],
   projects: Array.isArray(p.projects) ? p.projects : [],
   tab_groups: Array.isArray(p.tab_groups) ? p.tab_groups : [],
@@ -68,6 +86,7 @@ export function loadProjects(): WorkspaceRecord[] {
 export function saveProjects(list: WorkspaceRecord[], { quiet = false } = {}): void {
   lsSet(PROJECTS_KEY, JSON.stringify(list));
   emit('projects:changed', { quiet });
+  scheduleWorkspaceSync();
 }
 
 export const nowIso = (): string => new Date().toISOString();
@@ -187,12 +206,22 @@ export function currentSectionRef(): WorkspaceSectionRef | null {
     part: state.currentSection.part || '',
     tier: 'federal-reg',
     jurisdiction: 'US',
+    edition: state.currentSection.edition ?? null,
+    fetched_at: state.currentSection.fetched_at ?? null,
+    source_status: state.currentSection.source_status ?? null,
+    ecfr_url: state.currentSection.ecfr_url ?? null,
   };
 }
 
 export function clipToWorkspace(
   sec: WorkspaceSectionRef,
-  { para = '', quote = '', cite = '', projectId = null }: { para?: string; quote?: string; cite?: string; projectId?: string | null } = {},
+  {
+    para = '', quote = '', cite = '', projectId = null,
+    footnotes = [], edition = '', fetchedAt = '', urri = '', sourceUrl = '',
+  }: {
+    para?: string; quote?: string; cite?: string; projectId?: string | null;
+    footnotes?: string[]; edition?: string; fetchedAt?: string; urri?: string; sourceUrl?: string;
+  } = {},
 ): WorkspaceRecord | null {
   if (!sec || !sec.id) return null;
   let list = loadProjects();
@@ -206,15 +235,28 @@ export function clipToWorkspace(
 
   const cleanQuote = String(quote || '').replace(/\s+/g, ' ').trim();
   const clippedCite = cite || `${sec.title} C.F.R. ${sec.label || '§ ' + sec.id}${para || ''}`;
-  const entryLine = cleanQuote ? `[${clippedCite}] "${cleanQuote}"` : `[${clippedCite}]`;
+  // A clip is a structured, versioned object — never a `[cite] "quote"` line inside the note —
+  // so it reopens showing the exact edition it was cut from even after the corpus updates.
+  const clip: ClipRecord = {
+    id: `clip_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+    urri: urri || `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`,
+    cite: clippedCite,
+    excerpt: cleanQuote,
+    footnotes: Array.isArray(footnotes) ? footnotes : [],
+    edition: edition || sec.edition || '',
+    fetched_at: fetchedAt || sec.fetched_at || '',
+    source_url: sourceUrl || '',
+    clipped_at: nowIso(),
+  };
 
   updateProject(targetProj.id, (p) => {
     let item = p.sections.find(s => s.title === sec.title && s.id === sec.id);
     if (!item) {
-      item = { ...sec, pinned_at: nowIso(), note: entryLine };
+      item = { ...sec, pinned_at: nowIso(), note: '', clips: [clip] };
       p.sections.push(item);
-    } else if (!item.note || !item.note.includes(entryLine)) {
-      item.note = item.note ? `${item.note}\n\n${entryLine}` : entryLine;
+    } else {
+      if (!Array.isArray(item.clips)) item.clips = [];
+      item.clips.push(clip);
     }
   });
   showToast(`Clipped ${clippedCite} to ${targetProj.name}`);
@@ -258,3 +300,46 @@ export function downloadJson(name: string, data: unknown): void {
 
 export const exportProjects = (list: WorkspaceRecord[], name = 'framework-projects.json'): void =>
   downloadJson(name, { format: 'framework-projects', version: 1, exported_at: nowIso(), projects: list });
+
+// --- Server persistence (`GET`/`PUT` /api/workspaces) ---------------------------
+// localStorage remains the offline copy the UI reads synchronously; the server store is the
+// durable copy that survives a port change, a browser reset and a corpus re-download.
+
+let wsSyncTimer: number | null = null;
+
+export async function pushWorkspaces(): Promise<void> {
+  try {
+    const list = loadProjects();
+    await fetch('/api/workspaces', {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(list),
+    });
+  } catch {
+    /* offline or no server: localStorage remains the local copy */
+  }
+}
+
+export function scheduleWorkspaceSync(delayMs = 400): void {
+  if (wsSyncTimer !== null) window.clearTimeout(wsSyncTimer);
+  wsSyncTimer = window.setTimeout(() => { void pushWorkspaces(); }, delayMs);
+}
+
+/** On load: adopt the server's workspaces when present, otherwise push the browser's up
+ *  (the one-time migration from `localStorage['framework_projects_v1']`). */
+export async function hydrateWorkspaces(): Promise<void> {
+  try {
+    const res = await fetch('/api/workspaces');
+    if (!res.ok) return;
+    const body = await res.json() as { workspaces?: WorkspaceRecord[]; count?: number };
+    const remote = Array.isArray(body.workspaces) ? body.workspaces : [];
+    if (remote.length) {
+      lsSet(PROJECTS_KEY, JSON.stringify(remote));
+      emit('projects:changed', { quiet: true });
+    } else if (loadProjects().length) {
+      await pushWorkspaces();
+    }
+  } catch {
+    /* a failed hydration leaves localStorage untouched */
+  }
+}

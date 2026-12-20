@@ -158,6 +158,9 @@ export interface SectionDocData {
   section_title?: string;
   title_label?: string;
   reserved?: boolean;
+  edition?: string | null;
+  fetched_at?: string | null;
+  source_status?: string | null;
   path?: Array<Record<string, unknown>>;
   ecfr_url?: string;
   html: string;
@@ -414,6 +417,7 @@ export interface IbrMatch {
   org_name: string;
   org_url: string;
   exact: boolean;
+  ambiguous?: boolean;
   approved_in: IbrCatalogEntry | null;
 }
 

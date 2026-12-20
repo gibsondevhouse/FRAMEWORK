@@ -16,16 +16,18 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import config, library, news_store, news_worker, observability, security, store
+from . import __version__, config, library, news_store, news_worker, observability, security, store
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
 from .routers import integrity as integrity_routes
 from .routers import library as library_routes
 from .routers import reader as reader_routes
+from .routers import resolve as resolve_routes
 from .routers import settings as settings_routes
 from .routers import sources as sources_routes
 from .routers import usc as usc_routes
+from .routers import workspaces as workspaces_routes
 from .routers.deps import NO_STORE
 from .routers.news import news_router
 
@@ -49,8 +51,8 @@ async def lifespan(_: FastAPI):
         news_store.init_db()
         news_worker.start()
     build = observability.build_info() or {}
-    logger.info("FRAMEWORK started: data_dir=%s build=%s titles=%s news_sync=%s",
-                config.DATA_DIR, build.get("sha256") or "unknown",
+    logger.info("FRAMEWORK %s started: data_dir=%s build=%s titles=%s news_sync=%s",
+                __version__, config.DATA_DIR, build.get("sha256") or "unknown",
                 config.installed_titles(), news_enabled)
     yield
     news_worker.stop()
@@ -114,6 +116,10 @@ app.include_router(usc_routes.usc_page_router)
 app.include_router(integrity_routes.integrity_router)
 app.include_router(sources_routes.sources_router)
 app.include_router(corpora_routes.corpora_router)
+# /api/resolve is a fixed prefix: before /api/{title}, or its path would be captured as a title.
+app.include_router(resolve_routes.router)
+# Same reason: /api/workspaces before /api/{title}.
+app.include_router(workspaces_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)

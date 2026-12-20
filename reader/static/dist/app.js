@@ -5748,7 +5748,8 @@ var normalizeWorkspace = (p) => ({
 	sections: p.sections.map((s) => ({
 		tier: "federal-reg",
 		jurisdiction: "US",
-		...s
+		...s,
+		clips: Array.isArray(s.clips) ? s.clips : []
 	})),
 	cases: Array.isArray(p.cases) ? p.cases : [],
 	projects: Array.isArray(p.projects) ? p.projects : [],
@@ -5765,6 +5766,7 @@ function loadProjects() {
 function saveProjects(list, { quiet = false } = {}) {
 	lsSet(PROJECTS_KEY, JSON.stringify(list));
 	emit("projects:changed", { quiet });
+	scheduleWorkspaceSync();
 }
 var nowIso = () => (/* @__PURE__ */ new Date()).toISOString();
 function createProject(name, extra = {}) {
@@ -5867,10 +5869,14 @@ function currentSectionRef() {
 		heading: state.currentSection.section_title || state.currentSection.title_label || "",
 		part: state.currentSection.part || "",
 		tier: "federal-reg",
-		jurisdiction: "US"
+		jurisdiction: "US",
+		edition: state.currentSection.edition ?? null,
+		fetched_at: state.currentSection.fetched_at ?? null,
+		source_status: state.currentSection.source_status ?? null,
+		ecfr_url: state.currentSection.ecfr_url ?? null
 	};
 }
-function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = null } = {}) {
+function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = null, footnotes = [], edition = "", fetchedAt = "", urri = "", sourceUrl = "" } = {}) {
 	if (!sec || !sec.id) return null;
 	let list = loadProjects();
 	let targetProj = projectId ? list.find((x) => x.id === projectId) : list[0];
@@ -5882,17 +5888,31 @@ function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = nu
 	if (!targetProj) return null;
 	const cleanQuote = String(quote || "").replace(/\s+/g, " ").trim();
 	const clippedCite = cite || `${sec.title} C.F.R. ${sec.label || "§ " + sec.id}${para || ""}`;
-	const entryLine = cleanQuote ? `[${clippedCite}] "${cleanQuote}"` : `[${clippedCite}]`;
+	const clip = {
+		id: `clip_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
+		urri: urri || `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`,
+		cite: clippedCite,
+		excerpt: cleanQuote,
+		footnotes: Array.isArray(footnotes) ? footnotes : [],
+		edition: edition || sec.edition || "",
+		fetched_at: fetchedAt || sec.fetched_at || "",
+		source_url: sourceUrl || "",
+		clipped_at: nowIso()
+	};
 	updateProject(targetProj.id, (p) => {
 		let item = p.sections.find((s) => s.title === sec.title && s.id === sec.id);
 		if (!item) {
 			item = {
 				...sec,
 				pinned_at: nowIso(),
-				note: entryLine
+				note: "",
+				clips: [clip]
 			};
 			p.sections.push(item);
-		} else if (!item.note || !item.note.includes(entryLine)) item.note = item.note ? `${item.note}\n\n${entryLine}` : entryLine;
+		} else {
+			if (!Array.isArray(item.clips)) item.clips = [];
+			item.clips.push(clip);
+		}
 	});
 	showToast(`Clipped ${clippedCite} to ${targetProj.name}`);
 	return targetProj;
@@ -5936,6 +5956,37 @@ var exportProjects = (list, name = "framework-projects.json") => downloadJson(na
 	exported_at: nowIso(),
 	projects: list
 });
+var wsSyncTimer = null;
+async function pushWorkspaces() {
+	try {
+		const list = loadProjects();
+		await fetch("/api/workspaces", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(list)
+		});
+	} catch {}
+}
+function scheduleWorkspaceSync(delayMs = 400) {
+	if (wsSyncTimer !== null) window.clearTimeout(wsSyncTimer);
+	wsSyncTimer = window.setTimeout(() => {
+		pushWorkspaces();
+	}, delayMs);
+}
+/** On load: adopt the server's workspaces when present, otherwise push the browser's up
+*  (the one-time migration from `localStorage['framework_projects_v1']`). */
+async function hydrateWorkspaces() {
+	try {
+		const res = await fetch("/api/workspaces");
+		if (!res.ok) return;
+		const body = await res.json();
+		const remote = Array.isArray(body.workspaces) ? body.workspaces : [];
+		if (remote.length) {
+			lsSet(PROJECTS_KEY, JSON.stringify(remote));
+			emit("projects:changed", { quiet: true });
+		} else if (loadProjects().length) await pushWorkspaces();
+	} catch {}
+}
 // src/citations.ts
 var NEWS_CITE_RE = /\b29\s*C\.?F\.?R\.?\s*(?:§§?\s*)?(\d{1,4}\.\d+)(?:\([a-z0-9]{1,4}\))*|§§?\s*(19\d{2}\.\d+)(?:\([a-z0-9]{1,4}\))*/gi;
 var PARA_TOKEN_RE = /\([a-zA-Z0-9]{1,4}\)/g;
@@ -10954,7 +11005,7 @@ function wrapIbrMentions(root, ibrList) {
 				btn.type = "button";
 				btn.className = "xref xref-ibr";
 				btn.dataset.ibrCode = item.code;
-				btn.title = item.approved_in ? `${item.code} — IBR approved in ${item.approved_in.label}${item.approved_in.para || ""}` : `${item.code} (${item.org_name || item.org})`;
+				btn.title = item.approved_in ? `${item.code} — ${item.exact ? "IBR approved" : "Closest approved edition (edition mismatch)"} in ${item.approved_in.label}${item.approved_in.para || ""}` : `${item.code} (${item.org_name || item.org})`;
 				btn.textContent = match[0];
 				frag.appendChild(btn);
 			} else frag.appendChild(document.createTextNode(match[0]));
@@ -11087,10 +11138,28 @@ function createParaToolsController({ root, bodySelector = ".reg-body", paraSelec
 		else if (btn.dataset.paraAct === "clip") {
 			const clone = target.cloneNode(true);
 			clone.querySelectorAll(".para-tools").forEach((x) => x.remove());
+			const footnotes = [];
+			clone.querySelectorAll(".ftref[data-anchor]").forEach((ft) => {
+				const anchor = ft.getAttribute("data-anchor");
+				if (anchor) {
+					const note = root?.querySelector(`.reg-footnote[id="${CSS.escape(anchor)}"]`);
+					if (note) {
+						const nc = note.cloneNode(true);
+						nc.querySelectorAll(".fn-back").forEach((x) => x.remove());
+						const text = (nc.textContent || "").replace(/\s+/g, " ").trim();
+						if (text) footnotes.push(text);
+					}
+				}
+				ft.remove();
+			});
 			clipToWorkspace(ref, {
 				para,
-				quote: (clone.textContent || "").trim().slice(0, 320),
-				cite
+				quote: (clone.textContent || "").replace(/\s+/g, " ").trim(),
+				cite,
+				footnotes,
+				edition: ref.edition || "",
+				fetchedAt: ref.fetched_at || "",
+				sourceUrl: ref.ecfr_url || ""
 			});
 		}
 		return true;
@@ -13572,6 +13641,19 @@ function titlesOf(p) {
 	const titles = ts.length ? `${ts.length === 1 ? "Title" : "Titles"} ${ts.join(", ")}` : "";
 	return p.sections.some((s) => s.tier === "federal-constitution") ? [titles, "Constitution"].filter(Boolean).join(", ") : titles;
 }
+/** The versioned clips on a pinned section, each with its citation, full quote, footnotes and
+*  edition provenance badge. */
+function renderSectionClips(s) {
+	const clips = Array.isArray(s.clips) ? s.clips : [];
+	if (!clips.length) return "";
+	return `<div class="proj-clips">${clips.map((c) => `
+    <figure class="proj-clip">
+      <figcaption class="proj-clip-cite">${escapeHtml(c.cite)}</figcaption>
+      ${c.excerpt ? `<blockquote class="proj-clip-quote">${escapeHtml(c.excerpt)}</blockquote>` : ""}
+      ${c.footnotes && c.footnotes.length ? `<div class="proj-clip-footnotes">${c.footnotes.map((f) => `<p>${escapeHtml(f)}</p>`).join("")}</div>` : ""}
+      ${c.edition ? `<div class="proj-clip-prov">Clipped from edition ${escapeHtml(c.edition)}${c.fetched_at ? ` (downloaded ${escapeHtml(c.fetched_at.slice(0, 10))})` : ""}</div>` : ""}
+    </figure>`).join("")}</div>`;
+}
 function renderProjects(id) {
 	state.currentSection = null;
 	state.currentPart = null;
@@ -13653,6 +13735,7 @@ function renderProjects(id) {
         <h3 class="story-name">${have ? `<a href="${href}">${escapeHtml(s.label || "§ " + s.id)} ${escapeHtml(s.heading || "")}</a>` : `${escapeHtml(s.label || "§ " + s.id)} ${escapeHtml(s.heading || "")}`}</h3>
         ${have ? "" : `<p class="proj-missing">${isConst ? "The Constitution" : isUsc ? uscCite(s.title) : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
         <textarea class="proj-note" rows="1" data-sec="${escapeHtml(secKey(s.title, s.id))}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || "")}</textarea>
+        ${renderSectionClips(s)}
         <div class="proj-item-acts"><button type="button" class="lib-act is-danger" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button></div>
       </article>`;
 		}).join("");
@@ -19804,7 +19887,7 @@ async function loadSection(sectionId, params, view) {
 		const toggle = data.mode !== "units" ? "" : full ? `<a class="btn" href="${sectionHref(data.id)}" data-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${sectionHref(data.id, "full")}" data-mode-pref="full">${icon("expand")} See full section</a>`;
 		const ecfrHref = safeHttpUrl(data.ecfr_url);
 		dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}</div>
+      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} · unofficial eCFR text</span>` : ""}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
 
       <div class="doc-actions">
@@ -22968,7 +23051,11 @@ function activeSplitSectionRef() {
 		heading: cleanInlineLabel(activeSplitDoc.section_title || activeSplitDoc.title_label || ""),
 		part: activeSplitDoc.part || "",
 		tier: "federal-reg",
-		jurisdiction: "US"
+		jurisdiction: "US",
+		edition: activeSplitDoc.edition ?? null,
+		fetched_at: activeSplitDoc.fetched_at ?? null,
+		source_status: activeSplitDoc.source_status ?? null,
+		ecfr_url: activeSplitDoc.ecfr_url ?? null
 	};
 }
 function swapSplitWithMain() {
@@ -24010,7 +24097,7 @@ function renderIbrPeek(trigger, root) {
       <span class="peek-badge">IBR · ${escapeHtml(item.org)}</span>
     </div>
     ${item.org_name ? `<div class="peek-title">${escapeHtml(item.org_name)}</div>` : ""}
-    ${app ? `<p class="peek-text"><strong>${item.exact ? "IBR approved" : "Closest approved edition"} in ${escapeHtml(app.label)}${escapeHtml(app.para || "")}:</strong> ${escapeHtml(app.excerpt)}</p>` : `<p class="peek-text">Consensus technical standard published by ${escapeHtml(item.org_name || item.org)}.</p>`}
+    ${app ? `<p class="peek-text"><strong>${item.ambiguous ? "Approved in multiple parts — check edition" : item.exact ? "IBR approved" : "Closest approved edition"} in ${escapeHtml(app.label)}${escapeHtml(app.para || "")}:</strong> ${escapeHtml(app.excerpt)}</p>` : `<p class="peek-text">Consensus technical standard published by ${escapeHtml(item.org_name || item.org)}.</p>`}
     <div class="peek-foot">
       ${app ? `<button type="button" class="btn btn-small" data-peek-split="1">Open side-by-side</button>` : ""}
       ${app ? `<button type="button" class="btn btn-small" data-peek-tab="1">Open in reader tab</button>` : ""}
@@ -24293,6 +24380,7 @@ var chatKbd = document.getElementById("chat-kbd");
 if (chatKbd) chatKbd.textContent = isMac ? "⌘J" : "Ctrl J";
 async function init() {
 	try {
+		hydrateWorkspaces();
 		const [cfrTitles, uscTitles, frameworks] = await Promise.all([
 			fetchInstalledTitles(),
 			fetchInstalledUscTitles().catch(() => []),

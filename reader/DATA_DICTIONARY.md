@@ -16,6 +16,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Public Laws](#public-laws-plawsqlite3) | `plaw.sqlite3` | 1 | `meta`, `laws`, `law_usc`, `build_chunks`, `laws_fts` |
 | [Unified Agenda](#unified-agenda-agendasqlite3) | `agenda.sqlite3` | 1 | `meta`, `entries`, `editions`, `build_chunks`, `entries_fts` |
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
+| [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 1 | `workspaces`, `sections`, `clips` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -780,3 +781,67 @@ The reader's saved selection templates.
 | `selection` | TEXT | required |  |
 | `created_at` | TEXT | required |  |
 | `updated_at` | TEXT | required |  |
+
+## Workspaces & clips: `workspaces.sqlite3`
+
+The reader's Workspaces: pinned sections, notes and versioned clips, kept in SQLite so they survive a port change, a browser-profile reset and a corpus re-download.
+
+- **Built by:** Created on the first save; `/api/workspaces` reads and replaces the whole list.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("workspaces")`)
+- **Migrations:**
+  - Version 1: Baseline (the store has carried version 1 since it was introduced)
+
+### `workspaces`
+
+One row per workspace, with its tags, case clips, action projects and tab groups as JSON.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key |  |
+| `name` | TEXT | required |  |
+| `description` | TEXT | required, default `''` |  |
+| `tags` | TEXT | required, default `'[]'` |  |
+| `cases` | TEXT | required, default `'[]'` |  |
+| `projects` | TEXT | required, default `'[]'` |  |
+| `tab_groups` | TEXT | required, default `'[]'` |  |
+| `created_at` | TEXT | required, default `''` |  |
+| `updated_at` | TEXT | required, default `''` |  |
+
+### `sections`
+
+One pinned section per (workspace, title, id), with its free-form note.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `workspace_id` | TEXT | primary key, part 1 of 3, required, references `workspaces.id` (on delete cascade) |  |
+| `title` | INTEGER | primary key, part 2 of 3, required |  |
+| `id` | TEXT | primary key, part 3 of 3, required |  |
+| `label` | TEXT | required, default `''` |  |
+| `heading` | TEXT | required, default `''` |  |
+| `part` | TEXT | required, default `''` |  |
+| `tier` | TEXT | required, default `''` |  |
+| `jurisdiction` | TEXT | required, default `''` |  |
+| `pinned_at` | TEXT | required, default `''` |  |
+| `note` | TEXT | required, default `''` |  |
+
+### `clips`
+
+One versioned clip per row: the exact citation, excerpt, footnotes, edition and fetch time it was cut from, so a clip reopens showing the edition it was clipped from.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key |  |
+| `workspace_id` | TEXT | required, references `workspaces.id` (on delete cascade) |  |
+| `title` | INTEGER | required |  |
+| `section_id` | TEXT | required |  |
+| `urri` | TEXT | required, default `''` |  |
+| `cite` | TEXT | required, default `''` |  |
+| `excerpt` | TEXT | required, default `''` |  |
+| `footnotes` | TEXT | required, default `'[]'` |  |
+| `edition` | TEXT | required, default `''` |  |
+| `fetched_at` | TEXT | required, default `''` |  |
+| `source_url` | TEXT | required, default `''` |  |
+| `clipped_at` | TEXT | required, default `''` |  |
+
+- **Index** `idx_clips_ws`: workspace_id, title, section_id

@@ -211,6 +211,10 @@ function activeSplitSectionRef(): WorkspaceSectionRef | null {
     part: activeSplitDoc.part || '',
     tier: 'federal-reg',
     jurisdiction: 'US',
+    edition: activeSplitDoc.edition ?? null,
+    fetched_at: activeSplitDoc.fetched_at ?? null,
+    source_status: activeSplitDoc.source_status ?? null,
+    ecfr_url: activeSplitDoc.ecfr_url ?? null,
   };
 }
 

@@ -2534,6 +2534,13 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .proj-item-date { flex: 0 0 auto; font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .proj-item .story-name { font-size: 15px; }
 .proj-note { display: block; margin: 6px 0 0 -6px; width: calc(100% + 12px); min-height: 30px; padding: 5px 6px; resize: none; overflow: hidden; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
+.proj-clips { margin-top: 10px; display: grid; gap: 8px; }
+.proj-clip { margin: 0; padding: 10px 12px; border: 1px solid var(--line); border-left: 3px solid var(--ref-local); border-radius: var(--r-8); background: var(--panel); }
+.proj-clip-cite { margin: 0; font: var(--w-medium) 12px/1.4 var(--sans); color: var(--fg-2); }
+.proj-clip-quote { margin: 6px 0 0; padding: 0; border: 0; font-size: 13px; line-height: 1.55; color: var(--fg-2); }
+.proj-clip-footnotes { margin-top: 8px; padding-top: 8px; border-top: 1px dashed var(--line); display: grid; gap: 4px; }
+.proj-clip-footnotes p { margin: 0; font-size: 12px; line-height: 1.5; color: var(--fg-3); }
+.proj-clip-prov { margin-top: 8px; font-size: 11px; color: var(--fg-4); font-variant-numeric: tabular-nums; }
 .proj-missing { margin: 4px 0 0; font-size: 12px; color: var(--warn); }
 .proj-item-acts { position: absolute; top: 10px; right: 12px; display: flex; gap: 4px; opacity: 0; transition: opacity var(--t-quick) var(--ease); }
 .proj-item:hover .proj-item-acts, .proj-item:focus-within .proj-item-acts, .proj-item-acts:has(.is-armed) { opacity: 1; }
@@ -2691,6 +2698,7 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .doc-kicker { font: var(--w-medium) 12px/1.4 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .doc-kicker a { color: inherit; border-radius: var(--r-4); transition: color var(--t-quick) var(--ease); }
 .doc-kicker a:hover { color: var(--fg); text-decoration: none; }
+.doc-kicker .doc-prov { margin-left: 8px; font-weight: var(--w-regular); color: var(--fg-4); }
 .doc-title { font: var(--w-semibold) 28px/1.22 var(--sans); letter-spacing: -.025em; margin: 6px 0 20px; text-wrap: balance; text-rendering: optimizeLegibility; }
 .doc-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
 .doc-actions .spacer { flex: 1 1 8px; }

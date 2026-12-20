@@ -1,5 +1,7 @@
 {
   "ecfr_url": "https://www.ecfr.gov/current/title-29/part-1910",
+  "edition": "2026-01-02",
+  "fetched_at": "«normalized»",
   "html": "<div class=\"reg-body\"><p class=\"reg-p lvl-1\" id=\"p1\"><span class=\"pmark\">(a)</span> <strong class=\"runin\">Purpose.</strong> a0 a1 a2 a3 a4 a5 a6 a7 a8 a9 a10 a11 a12 a13 a14 a15 a16 a17 a18 a19 a20 a21 a22 a23 a24 a25 a26 a27 a28 a29 a30 a31 a32 a33 a34 a35 a36 a37 a38 a39.</p><p class=\"reg-p lvl-2\" id=\"p2\"><span class=\"pmark\">(1)</span> ax0 ax1 ax2 ax3 ax4 ax5 ax6 ax7 ax8 ax9 ax10 ax11 ax12 ax13 ax14 ax15 ax16 ax17 ax18 ax19 ax20 ax21 ax22 ax23 ax24 ax25 ax26 ax27 ax28 ax29.</p><p class=\"reg-p lvl-2\" id=\"p3\"><span class=\"pmark\">(2)</span> ay0 ay1 ay2 ay3 ay4 ay5 ay6 ay7 ay8 ay9 ay10 ay11 ay12 ay13 ay14 ay15 ay16 ay17 ay18 ay19 ay20 ay21 ay22 ay23 ay24 ay25 ay26 ay27 ay28 ay29.</p></div>",
   "id": "1910.1200",
   "kind": "section",
@@ -182,6 +184,7 @@
   },
   "reserved": false,
   "section_title": "Hazard communication.",
+  "source_status": "unofficial_ecfr",
   "title": 29,
   "title_label": "Hazard communication.",
   "unit": "a",
