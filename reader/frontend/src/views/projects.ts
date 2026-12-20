@@ -31,7 +31,7 @@ const armedTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
 
 const projectRouteId = (): string | null => {
   const m = /\/projects\/([^/?]+)/.exec(state.activeRoute || '');
-  return m ? decodeURIComponent(m[1]) : null;
+  return m ? decodeURIComponent(m[1]!) : null;
 };
 
 export const importInput = document.getElementById('projects-import') as HTMLInputElement;
@@ -49,7 +49,7 @@ importInput.addEventListener('change', async () => {
     for (const p of incoming) {
       const i = list.findIndex(x => x.id === p.id);
       if (i < 0) list.push(p);
-      else if ((p.updated_at || '') >= (list[i].updated_at || '')) list[i] = p;
+      else if ((p.updated_at || '') >= (list[i]!.updated_at || '')) list[i] = p;
     }
     saveProjects(list);
     showToast(`Imported ${plural(incoming.length, 'workspace')}`);
@@ -115,7 +115,7 @@ export function onProjectAction(btn: HTMLElement): void {
     const order: ActionProjectItem['status'][] = ['open', 'in_progress', 'done'];
     updateProject(projectRouteId(), (p) => {
       const item = (p.projects || []).find(x => x.id === taskId);
-      if (item) item.status = order[(order.indexOf(item.status) + 1) % order.length];
+      if (item) item.status = order[(order.indexOf(item.status) + 1) % order.length]!;
     });
   } else if (act === 'task-remove') {
     const taskId = btn.dataset.taskId;
@@ -271,7 +271,7 @@ export function renderProjects(id: string | null): void {
   const groupedHtml = TIER_ORDER.map(tier => {
     const tierSecs = p.sections.filter(s => (s.tier || 'federal-reg') === tier);
     if (!tierSecs.length) return '';
-    const tMeta = TIER_META[tier] || TIER_META['federal-reg'];
+    const tMeta = TIER_META[tier] || TIER_META['federal-reg']!;
     const rTier = tMeta.refTier;
     const rows = tierSecs.map(s => {
       const isUsc = s.tier === USC_TIER;

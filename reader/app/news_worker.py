@@ -15,6 +15,7 @@ import sqlite3
 import threading
 from contextlib import closing
 from datetime import datetime, timezone
+from typing import Any, Callable
 
 from . import build, config, news, news_schedule as sched, news_store
 
@@ -162,6 +163,7 @@ def sync_sources(sources: list[str], now: datetime | None = None) -> dict[str, i
     rows = news_store.sync_rows()
     results: dict[str, int | str] = {}
     agencies, follow = _feed_scope()
+    fetch: Callable[[], Any]
     with news.client() as c:
         for s in sources:
             last_ok = rows.get(s, {}).get("last_ok_at")
@@ -207,11 +209,13 @@ def sync_sources(sources: list[str], now: datetime | None = None) -> dict[str, i
                     results[s] = "DOL_API_KEY is not configured"
                     continue
                 days, limit, cap = sched.dol_window(last_ok, now)
-                fetch = lambda k=key, d=days, l=limit, cp=cap: news.fetch_enforcement(
-                    c, k, days=d, limit=l, max_inspections=cp, today=today_et
-                )
-            results[s] = _run(s, fetch, now)
-            if s == "dol_osha" and isinstance(results[s], int) and results[s] > 0:
+                def fetch(k=key, days=days, limit=limit, cap=cap):
+                    return news.fetch_enforcement(
+                        c, k, days=days, limit=limit, max_inspections=cap, today=today_et
+                    )
+            res = _run(s, fetch, now)
+            results[s] = res
+            if s == "dol_osha" and isinstance(res, int) and res > 0:
                 key = config.dol_api_key()
                 if key and news.dol_cooldown_remaining() == 0:
                     enrich_priority_cases(c, key, max_cases=5, now=now)

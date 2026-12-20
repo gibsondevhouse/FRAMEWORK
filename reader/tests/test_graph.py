@@ -8,7 +8,7 @@ from unittest import mock
 from fastapi.testclient import TestClient
 
 import fake_titles
-from app import config, store
+from app import store
 from app.citations import graph
 from app.main import app
 from tests.base import HermeticTestCase

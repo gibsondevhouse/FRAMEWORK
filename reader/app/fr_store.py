@@ -37,10 +37,10 @@ import json
 import re
 import sqlite3
 import threading
-from contextlib import closing, contextmanager
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Literal, overload
 
 from . import config, fr_client, migrate, store
 from .citations.parser import FR_RE as _FR_CITATION
@@ -155,6 +155,12 @@ def init_schema(con: sqlite3.Connection) -> None:
     migrate.init(con, "fr")
 
 
+@overload
+def connect(readonly: Literal[False] = False, path: Path | None = None) -> sqlite3.Connection: ...
+@overload
+def connect(readonly: Literal[True], path: Path | None = None) -> sqlite3.Connection | None: ...
+@overload
+def connect(readonly: bool, path: Path | None = None) -> sqlite3.Connection | None: ...
 def connect(readonly: bool = False, path: Path | None = None) -> sqlite3.Connection | None:
     """Writers get a connection with the schema ensured. `readonly=True` returns None when
     the corpus is absent or on another schema version (GETs stay empty, never 500)."""
@@ -256,7 +262,7 @@ def document_row(doc: dict) -> dict:
         "action": (doc.get("action") or "").strip() or None,
         "dates": (doc.get("dates") or "").strip() or None,
         "agencies_json": json.dumps(agencies),
-        "agency_slugs": (" " + " ".join(slugs) + " ") if slugs else "",
+        "agency_slugs": (" " + " ".join(str(s) for s in slugs if s) + " ") if slugs else "",
         "publication_date": (doc.get("publication_date") or "")[:10] or None,
         "effective_on": doc.get("effective_on"),
         "comments_close_on": doc.get("comments_close_on"),

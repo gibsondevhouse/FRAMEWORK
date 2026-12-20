@@ -7,7 +7,7 @@ import json
 import re
 import sqlite3
 import time
-from typing import AsyncIterator
+from typing import Any, AsyncIterator, cast
 
 import anthropic
 
@@ -311,8 +311,8 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
         return "\n".join(lines), f"Listed Title {t_num} part {part}"
 
     if name == "search_enforcement":
-        query = str(args.get("query") or "").strip() or None
-        sec = store.normalize_id(str(args.get("section_id") or "").strip()) if args.get("section_id") else None
+        query_text = str(args.get("query") or "").strip() or None
+        sec_id = store.normalize_id(str(args.get("section_id") or "").strip()) if args.get("section_id") else None
         naics = re.sub(r"\D", "", str(args.get("naics") or "").strip()) or None
         limit = max(1, min(int(args.get("limit") or 8), 15))
         with news_store.read_con() as con:
@@ -325,31 +325,33 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
                 "[Local cached OSHA inspection sample — reflects synced/enriched rows in osha_news.sqlite3 only, "
                 "not comprehensive nationwide OSHA statistics.]"
             ]
-            if sec:
-                st = news_store.section_enforcement_stats(con, sec)
+            if sec_id:
+                st = news_store.section_enforcement_stats(con, sec_id)
                 lines.append(
-                    f"Section § {sec}: {st['case_count']} cached cases, {st['citation_count']} citations, "
+                    f"Section § {sec_id}: {st['case_count']} cached cases, {st['citation_count']} citations, "
                     f"avg penalty ${st['avg_penalty']:,.0f}, {st['fta_count']} FTA."
                 )
                 if st["top_paragraphs"]:
                     paras = ", ".join(f"{p['para']} ({p['count']})" for p in st["top_paragraphs"])
-                    lines.append(f"Top cited paragraphs in § {sec}: {paras}")
+                    lines.append(f"Top cited paragraphs in § {sec_id}: {paras}")
             if naics:
-                ns = news_store.naics_summary(con, naics, limit=6)
+                naics_stats = news_store.naics_summary(con, naics, limit=6)
                 lines.append(
-                    f"NAICS {ns['naics']}: {ns['case_count']} cached cases, "
-                    f"${ns['total_penalty_usd']:,.0f} total penalties, {ns['gdc_count']} GDC, {ns['fatality_count']} fatalities."
+                    f"NAICS {naics_stats['naics']}: {naics_stats['case_count']} cached cases, "
+                    f"${naics_stats['total_penalty_usd']:,.0f} total penalties, {naics_stats['gdc_count']} GDC, "
+                    f"{naics_stats['fatality_count']} fatalities."
                 )
-                if ns["top_sections"]:
-                    lines.append("Top sections: " + ", ".join(f"§ {s['section_id']} ({s['count']})" for s in ns["top_sections"]))
-            res = news_store.query_articles(
-                con, category="enforcement", q=query, section=sec, naics=naics, limit=limit
+                if naics_stats["top_sections"]:
+                    lines.append("Top sections: " + ", ".join(
+                        f"§ {s['section_id']} ({s['count']})" for s in naics_stats["top_sections"]))
+            found = news_store.query_articles(
+                con, category="enforcement", q=query_text, section=sec_id, naics=naics, limit=limit
             )
-            if not res["articles"]:
+            if not found["articles"]:
                 lines.append("No matching local enforcement cases found.")
             else:
-                lines.append(f"Matching cached inspections ({res['total']} total, showing {len(res['articles'])}):")
-                for a in res["articles"]:
+                lines.append(f"Matching cached inspections ({found['total']} total, showing {len(found['articles'])}):")
+                for a in found["articles"]:
                     pen = f"${a['penalty_usd']:,.0f}" if a.get("penalty_usd") else "$0"
                     loc = ", ".join(x for x in (a.get("city"), a.get("state")) if x)
                     secs = ", ".join(f"§ {s}" for s in (a.get("sections") or [])[:4])
@@ -357,7 +359,7 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
                         f"- {a.get('company') or a['title']} ({loc or 'US'}) · {a.get('published_at')} · {pen}"
                         + (f" · {secs}" if secs else "")
                     )
-            return "\n".join(lines), f"Searched local OSHA enforcement cache · {res['total']} cases"
+            return "\n".join(lines), f"Searched local OSHA enforcement cache · {found['total']} cases"
 
     if name == "search_federal":
         return _search_federal(args)
@@ -469,12 +471,12 @@ def build_system(section_id: str | None, title: int | None = config.DEFAULT_TITL
                  open_item: ids.Ref | None = None) -> list[dict]:
     have_cfr = title is not None and title in config.installed_titles()
     active = ""
-    if have_cfr:
+    if have_cfr and title is not None:
         ed = store.edition(title)
         active = f" The CFR title open in the reader is Title {title} (current as of {ed or 'the installed edition'})."
     prompt = SYSTEM_PROMPT.format(installed=retrieval.installed_summary(), active=active)
-    blocks = [{"type": "text", "text": prompt}]
-    if section_id and have_cfr:
+    blocks: list[dict] = [{"type": "text", "text": prompt}]
+    if section_id and have_cfr and title is not None:
         sec = store.section_text(section_id, title=title)
         if sec:
             text = sec["text"][:MAX_CONTEXT_CHARS]
@@ -528,7 +530,8 @@ async def stream_chat(
         api = client()
         for _ in range(MAX_TOOL_ROUNDS):
             async with api.messages.stream(
-                model=model, max_tokens=8000, system=system, messages=convo, tools=TOOLS,
+                model=model, max_tokens=8000, system=cast(Any, system), messages=cast(Any, convo),
+                tools=cast(Any, TOOLS),
             ) as stream:
                 async for event in stream:
                     if event.type == "content_block_delta" and event.delta.type == "text_delta":

@@ -1,5 +1,4 @@
 import { mkdtempSync, rmSync } from 'node:fs';
-import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
@@ -7,8 +6,10 @@ import { rolldown } from 'rolldown';
 
 const testDir = dirname(fileURLToPath(import.meta.url));
 const testEntry = resolve(testDir, 'unit.test.ts');
-const workDir = mkdtempSync(join(tmpdir(), 'framework-fe-test-'));
-const outFile = join(workDir, 'unit.test.mjs');
+// Built inside the frontend folder (not the system temp dir) so the coverage report shows a
+// short path, and removed in `finally` below.
+const workDir = mkdtempSync(join(resolve(testDir, '..'), '.test-build-'));
+const outFile = join(workDir, 'unit.bundle.mjs');
 
 try {
   const bundle = await rolldown({
@@ -22,7 +23,9 @@ try {
   });
   await bundle.close();
 
-  const res = spawnSync(process.execPath, ['--test', outFile], {
+  const coverage = process.argv.includes('--coverage');
+  const testArgs = coverage ? ['--test', '--experimental-test-coverage', outFile] : ['--test', outFile];
+  const res = spawnSync(process.execPath, testArgs, {
     stdio: 'inherit',
   });
   process.exitCode = res.status ?? 1;

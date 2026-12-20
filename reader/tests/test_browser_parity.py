@@ -16,7 +16,6 @@ from __future__ import annotations
 
 import io
 import os
-import socket
 import sys
 import threading
 import time
@@ -42,7 +41,7 @@ except ImportError:
 
 import uvicorn
 
-from app import config, news_store, news_worker
+from app import news_store, news_worker
 from app.routers import news as news_api
 from app.main import app
 from fake_titles import FakeTitles

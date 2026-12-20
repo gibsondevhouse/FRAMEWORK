@@ -78,7 +78,7 @@ def _corpus_plans(T: dict) -> list[tuple]:
     """(source id, module, name, wanted target, estimate, scope differs from what's installed)."""
     from .. import agenda, constitution, plaw
     sel = {"sources": T}
-    out = [("constitution", constitution, "the Constitution", None, registry.constitution_estimate(), False)]
+    out: list[tuple] = [("constitution", constitution, "the Constitution", None, registry.constitution_estimate(), False)]
     pw = selection.plaw_target(sel)
     stored = json.loads(plaw.status()["meta"].get("scope") or "{}") if plaw.exists() else {}
     differs = bool(stored) and (

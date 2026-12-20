@@ -39,7 +39,7 @@ def _long_section_1910_1200() -> str:
     clauses = []
     for letter, title in zip("abcdefgh", ["Purpose", "Scope and application", "Definitions", "Written hazard communication program",
                                           "Labels and other forms of warning", "Safety data sheets", "Employee information and training",
-                                          "Training"]):
+                                          "Training"], strict=False):
         clauses.append(f"<P>({letter}) <I>{title}.</I> {_filler(40, letter)}</P>")
         clauses.append(f"<P>(1) {_filler(30, letter + 'x')}</P><P>(2) {_filler(30, letter + 'y')}</P>")
     # (i) after (h), resolved as a letter by the (1) that follows it and the (j) after.

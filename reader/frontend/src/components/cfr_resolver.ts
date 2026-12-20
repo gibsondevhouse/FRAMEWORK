@@ -59,7 +59,7 @@ export function normalizeCfrTarget(raw: RawCfrTarget = {}): NormalizedCfrTarget 
   const section = raw.section ? String(raw.section).trim() : null;
   const part = raw.part
     ? String(raw.part).trim()
-    : (section && section.includes('.') ? section.split('.', 1)[0] : null);
+    : (section && section.includes('.') ? (section.split('.', 1)[0] ?? null) : null);
   const para = raw.para ? String(raw.para).trim() : null;
   const kind: NormalizedCfrTarget['kind'] = raw.kind === 'appendix' ? 'appendix' : (section ? 'section' : 'part');
   const ecfrUrl = raw.ecfrUrl || (
@@ -172,7 +172,7 @@ function resolverBodyHtml(
     `;
   }
 
-  let actionsHtml = '';
+  let actionsHtml: string;
   if (!reserved && !job) {
     const primaryCls = isPage ? 'btn btn-accent' : 'btn btn-small btn-accent';
     const secCls = isPage ? 'btn' : 'btn btn-small';

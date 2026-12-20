@@ -63,7 +63,7 @@ export function moveSdActive(delta: number): void {
       dom.search.setAttribute('aria-activedescendant', el.id);
     }
   });
-  items[state.sdActive].scrollIntoView({ block: 'nearest' });
+  items[state.sdActive]?.scrollIntoView({ block: 'nearest' });
 }
 
 dom.search.addEventListener('input', () => {

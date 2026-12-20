@@ -191,7 +191,7 @@ function pickOptions(f: SourceFilter, value: ScopeValue | undefined): FilterOpti
   return [...opts, ...extra];
 }
 
-function multiHtml(s: SourceDecl, f: SourceFilter, value: ScopeValue): string {
+function multiHtml(s: SourceDecl, f: SourceFilter, value: ScopeValue | undefined): string {
   const key = `${s.id}.${f.id}`;
   const mode = value === 'all' ? 'all' : value === 'installed' ? 'installed' : 'some';
   const picked = new Set((Array.isArray(value) ? value : []).map(String));

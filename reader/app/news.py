@@ -16,14 +16,11 @@ import re
 import threading
 import time
 from datetime import date, datetime, timedelta
-from html import escape
-from html.parser import HTMLParser
-from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 
 import httpx
 
-from . import config, news_store
+from . import news_store
 
 # Reuse the canonical CFR citation grammar instead of duplicating regexes.
 from .citations.parser import (
@@ -445,7 +442,9 @@ def build_enforcement_article(insp: dict, violations: list[dict]) -> dict:
     insp_type_code = (insp.get("insp_type") or "").strip().upper()
     label = INSP_TYPE_LABELS.get(insp_type_code, "OSHA inspection")
 
-    total, initial_total, sections, counts, gdc, unmapped = 0.0, 0.0, set(), {}, 0, 0
+    total, initial_total, gdc, unmapped = 0.0, 0.0, 0, 0
+    sections: set[str] = set()
+    counts: dict[str, int] = {}
     total_instances, max_exposed = 0, 0
     contested_count, fta_count, fta_total = 0, 0, 0.0
     open_abate_count, overdue_abate_count = 0, 0

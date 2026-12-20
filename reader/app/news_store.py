@@ -16,7 +16,7 @@ import sqlite3
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
-from typing import Iterator
+from typing import Iterator, Literal, overload
 
 from . import config, migrate, store
 from .citations.parser import FR_RE as _FR_CITATION, SEC_NUM
@@ -242,6 +242,12 @@ def _writer(path: Path) -> sqlite3.Connection:
     return con
 
 
+@overload
+def connect(readonly: Literal[False] = False) -> sqlite3.Connection: ...
+@overload
+def connect(readonly: Literal[True]) -> sqlite3.Connection | None: ...
+@overload
+def connect(readonly: bool) -> sqlite3.Connection | None: ...
 def connect(readonly: bool = False) -> sqlite3.Connection | None:
     path = db_path()
     if readonly:
@@ -1128,6 +1134,22 @@ def emphasis_facets(con: sqlite3.Connection) -> list[dict]:
     return [{"code": r["code"], "count": int(r["n"])} for r in rows]
 
 
+@overload
+def naics_summary(
+    con: sqlite3.Connection,
+    naics: str,
+    *,
+    federal_only: bool = False,
+    limit: int = 12,
+) -> dict: ...
+@overload
+def naics_summary(
+    con: sqlite3.Connection,
+    naics: None = None,
+    *,
+    federal_only: bool = False,
+    limit: int = 12,
+) -> list[dict]: ...
 def naics_summary(
     con: sqlite3.Connection,
     naics: str | None = None,

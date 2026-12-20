@@ -440,8 +440,11 @@ def _new_kind_spans(text: str) -> list[CitationSpan]:
         for m in PUBLIC_LAW_RE.finditer(text):
             private = (m.group(1) or "").lower().startswith("priv")
             kind, label = ("private_law", "Priv. L.") if private else ("public_law", "Pub. L.")
-            item, end = m, m.end()
+            item: re.Match[str] | None = m
+            end = m.end()
             for _ in range(12):                    # the first law, then any that share its prefix
+                if item is None:
+                    break
                 congress, number = int(item.group(2 if item is m else 1)), int(item.group(3 if item is m else 2))
                 if congress and number:
                     spans.append(CitationSpan(kind=kind, raw=f"{label} {congress}-{number}",
@@ -486,14 +489,14 @@ def _new_kind_spans(text: str) -> list[CitationSpan]:
 
     if "e.o" in low or "e. o" in low or "eo " in low or "executive order" in low:
         for m in EXEC_ORDER_RE.finditer(text):
-            number, end = m.group(1), m.end()
+            num, end = m.group(1), m.end()
             for _ in range(12):
-                spans.append(CitationSpan(kind="executive_order", raw=f"E.O. {int(number)}", target=str(int(number)),
+                spans.append(CitationSpan(kind="executive_order", raw=f"E.O. {int(num)}", target=str(int(num)),
                                           start=m.start(), end=end))
                 more = EXEC_ORDER_MORE_RE.match(text, end)
                 if more is None:
                     break
-                number, end = more.group(1), more.end()
+                num, end = more.group(1), more.end()
 
     seen: set[int] = set()
     for pattern in (RIN_LABELED_RE, RIN_RE):

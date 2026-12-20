@@ -152,7 +152,7 @@ export function fillTitleSelect(): void {
     }
   } else if (kind === 'corpus' && state.activeCorpus) {
     const shortCode = state.activeCorpus.tier === 'federal-statute'
-      ? state.activeCorpus.code.split('§§')[0].trim()
+      ? (state.activeCorpus.code.split('§§')[0] ?? '').trim()
       : state.activeCorpus.code;
     if (numEl) numEl.textContent = shortCode;
     if (nameEl) nameEl.textContent = state.activeCorpus.name;
@@ -313,7 +313,7 @@ dom.titlePop.addEventListener('click', async (e) => {
 });
 
 export function renderCorpusStaging(corpus: CorpusSummary): void {
-  const meta = TIER_META[corpus.tier] || TIER_META['federal-statute'];
+  const meta = TIER_META[corpus.tier] || TIER_META['federal-statute']!;
   const refTier = refTierForCorpus(corpus);
   const linked = (corpus.linked_titles || [])
     .map(n => state.installedTitles.find(t => t.title === n))

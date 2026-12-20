@@ -92,8 +92,8 @@ def make_zip(xml: str, name: str = "usc04.xml", extra: dict[str, bytes] | None =
 class FakeOLRC:
     def __init__(self, rp: str = "119-142", zips: dict[str, bytes] | None = None, page_status: int = 200):
         self.rp = rp
-        c, l = rp.split("-")
-        self.page = DOWNLOAD_HTML.format(rp=rp, c=c, l=l)
+        c, law_num = rp.split("-")
+        self.page = DOWNLOAD_HTML.format(rp=rp, c=c, l=law_num)
         self.zips = zips if zips is not None else {"04": make_zip(USLM_T4.replace("{rp}", rp))}
         self.page_status = page_status
         self.requests: list[httpx.Request] = []

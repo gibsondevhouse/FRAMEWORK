@@ -97,7 +97,7 @@ def marker_tokens(el: ET.Element) -> tuple[list[str], bool] | None:
     if (text.strip() == "(" and len(el) and el[0].tag in ("I", "E")
             and (el[0].text or "").strip() and len((el[0].text or "").strip()) <= 4
             and (el[0].tail or "").startswith(")")):
-        return [el[0].text.strip()], True
+        return [(el[0].text or "").strip()], True
     return None
 
 

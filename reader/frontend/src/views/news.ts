@@ -1,4 +1,3 @@
-import { NEWS_CITE_RE } from '../citations';
 import { state } from '../state';
 import type { NewsArticle } from '../state';
 import { getJSON } from '../api/client';
@@ -17,8 +16,8 @@ import { enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, safeHttpUrl, showToa
 import { routeTarget } from '../nav';
 import { timeUntil } from '../panels/settings_panel';
 import { dom } from '../state_init';
-import { fmt, timeAgo, titleHref } from '../usage';
-import { SEP, emptyStateHtml, fmtDate, joinSep, metricCardHtml, statPill } from '../components/ui';
+import { fmt } from '../usage';
+import { fmtDate, joinSep, metricCardHtml, statPill } from '../components/ui';
 
 export {
   enrichInspection, extLink, fmtMoney, inspectionActivityNr, linkifyNewsText, loadInspection,
@@ -54,7 +53,7 @@ export const NEWS_SCOPES: Record<number, NewsScopeMeta> = {
 
 export function newsScope(titleNum?: number | null): NewsScopeMeta {
   const n = titleNum && NEWS_SCOPES[titleNum] ? titleNum : 29;
-  return NEWS_SCOPES[n];
+  return NEWS_SCOPES[n]!;
 }
 
 export function articleNewsTitle(a: NewsArticle): number {
@@ -597,7 +596,7 @@ export function newsFacetsHtml(view: NewsViewQuery, status: NewsStatusResponse |
     </select>
     <select data-news-facet="gravity" aria-label="Violation gravity">
       <option value="">Any gravity</option>
-      ${[['W', 'Willful'], ['R', 'Repeat'], ['S', 'Serious']].map(([v, l]) => `<option value="${v}"${sel(v, view.gravity)}>${l}</option>`).join('')}
+      ${([['W', 'Willful'], ['R', 'Repeat'], ['S', 'Serious']] as Array<[string, string]>).map(([v, l]) => `<option value="${v}"${sel(v, view.gravity)}>${l}</option>`).join('')}
     </select>
     <select data-news-facet="jurisdiction" aria-label="Jurisdiction">
       <option value="">Federal &amp; State Plan</option>
@@ -635,7 +634,7 @@ export function newsEmptyHtml(view: NewsViewQuery, status: NewsStatusResponse | 
       </div></div>`;
   }
   if (view.q) {
-    const tab = NEWS_CATEGORIES.find(c => c.key === view.cat) || NEWS_CATEGORIES[0];
+    const tab = NEWS_CATEGORIES.find(c => c.key === view.cat) || NEWS_CATEGORIES[0]!;
     const widen = view.cat !== 'all'
       ? `<button type="button" class="btn" data-news-act="search-all">Search all news</button>` : '';
     return `<div class="empty-state"><h2>No news matches “${escapeHtml(view.q)}” in ${escapeHtml(tab.label)}</h2>${widen}</div>`;
@@ -840,7 +839,7 @@ export function renderNews(
   let hero: NewsArticle | null = null;
   if (articles.length) {
     const fresh = (a: NewsArticle) => (Date.now() - Date.parse(a.published_at + 'T00:00:00')) / 86400000 <= 30;
-    hero = (view.cat === 'all' ? articles.find(a => a.category === 'rules' && fresh(a)) : null) || articles[0];
+    hero = (view.cat === 'all' ? articles.find(a => a.category === 'rules' && fresh(a)) : null) || articles[0]!;
   }
   const feed = articles.filter(a => !hero || a.guid !== hero.guid);
   const more = data.total > articles.length
@@ -1004,7 +1003,7 @@ onView('keydown', (e) => {
   const i = tabs.indexOf(tab);
   const next = ke.key === 'Home' ? 0 : ke.key === 'End' ? tabs.length - 1
     : (i + (ke.key === 'ArrowRight' ? 1 : -1) + tabs.length) % tabs.length;
-  tabs[next].focus();
+  tabs[next]!.focus();
 });
 
 onView('change', (e) => {

@@ -100,9 +100,9 @@ export const stageKey = (label: string | null | undefined): string =>
 export function editionLabel(ed: string | null | undefined): string {
   const m = /^(\d{4})(\d{2})$/.exec(ed || '');
   if (!m) return ed || '';
-  const month = parseInt(m[2], 10);
-  if (!month) return m[1];
-  return `${month >= 7 ? 'Fall' : 'Spring'} ${m[1]}`;
+  const month = parseInt(m[2]!, 10);
+  if (!month) return m[1]!;
+  return `${month >= 7 ? 'Fall' : 'Spring'} ${m[1]!}`;
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -111,23 +111,23 @@ const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', '
 export function agendaDate(d: string | null | undefined): string {
   const m = /^(\d{2})\/(\d{2})\/(\d{4})$/.exec((d || '').trim());
   if (!m) return (d || '').trim();
-  const mon = MONTHS[parseInt(m[1], 10) - 1];
+  const mon = MONTHS[parseInt(m[1]!, 10) - 1];
   if (!mon) return d || '';
-  const day = parseInt(m[2], 10);
-  return day ? `${mon} ${day}, ${m[3]}` : `${mon} ${m[3]}`;
+  const day = parseInt(m[2]!, 10);
+  return day ? `${mon} ${day}, ${m[3]!}` : `${mon} ${m[3]!}`;
 }
 
 /** "29 CFR 1910" / "40 CFR 261.3" → {title, part, section?}; anything else null. */
 export function parseAgendaCfr(s: string): { title: number; part: string; section: string | null } | null {
   const m = /^\s*(\d{1,2})\s+CFR\s+(\d+[A-Z]?)(?:\.(\d+[a-z]?))?\b/i.exec(s);
   if (!m) return null;
-  return { title: parseInt(m[1], 10), part: m[2], section: m[3] ? `${m[2]}.${m[3]}` : null };
+  return { title: parseInt(m[1]!, 10), part: m[2]!, section: m[3] ? `${m[2]!}.${m[3]}` : null };
 }
 
 /** "29 U.S.C. 655" / "42 USC 7401 et seq" → {title, section}; anything else null. */
 export function parseAgendaUsc(s: string): { title: number; section: string } | null {
   const m = /^\s*(\d{1,2})\s+U\.?\s?S\.?\s?C\.?\s+(?:§+\s*)?(\d+[a-z]?(?:-\d+)?)/i.exec(s);
-  return m ? { title: parseInt(m[1], 10), section: m[2] } : null;
+  return m ? { title: parseInt(m[1]!, 10), section: m[2]! } : null;
 }
 
 export const reginfoHref = (rin: string, edition: string): string =>

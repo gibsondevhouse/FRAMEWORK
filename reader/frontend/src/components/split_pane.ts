@@ -45,7 +45,7 @@ function unitQueryFor(view: string | null | undefined, para: string | null | und
   if (view === 'full') return '';
   if (view) return '?unit=' + encodeURIComponent(view);
   const pClause = para && /^\(([a-z])\)/i.exec(para.trim());
-  return '?unit=' + encodeURIComponent(pClause ? pClause[1].toLowerCase() : '');
+  return '?unit=' + encodeURIComponent(pClause ? pClause[1]!.toLowerCase() : '');
 }
 
 export function buildSplitHash(entry: SplitState | null = state.splitState): string {
@@ -158,10 +158,10 @@ export function closeSplitTab(tabId: string): void {
     closeSplitPane();
     return;
   }
-  const wasActive = state.splitTabs[idx].id === state.activeSplitTabId;
+  const wasActive = state.splitTabs[idx]!.id === state.activeSplitTabId;
   state.splitTabs.splice(idx, 1);
   if (wasActive) {
-    const next = state.splitTabs[Math.min(idx, state.splitTabs.length - 1)] || state.splitTabs[0];
+    const next = state.splitTabs[Math.min(idx, state.splitTabs.length - 1)] || state.splitTabs[0]!;
     state.activeSplitTabId = next.id || null;
     persistSessionTabs();
     openSplitPane({ ...next, tabId: next.id, newTab: false, pushHistory: false });
@@ -323,7 +323,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
     }
     const sections = data.sections || [];
     const sectionsHtml = sections.map(s => `
-      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.\-]/g, '_'))}">
+      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.-]/g, '_'))}">
         <header class="full-section-head has-tier-bar" data-ref-tier="${splitTier}">
           <a class="full-section-anchor" href="#/title/${tNum}/section/${encodeURIComponent(s.id)}">
             <span class="full-section-num">${escapeHtml(s.label)}</span>
@@ -601,7 +601,7 @@ export function restoreSplitTabs(entries: SplitState[], activeIdx = 0, wide = fa
   }
   state.splitWide = Boolean(wide);
   state.splitTabs = entries.map(e => makeSplitTab(e));
-  const active = state.splitTabs[Math.min(activeIdx, state.splitTabs.length - 1)] || state.splitTabs[0];
+  const active = state.splitTabs[Math.min(activeIdx, state.splitTabs.length - 1)] || state.splitTabs[0]!;
   state.activeSplitTabId = active.id || null;
   persistSessionTabs();
   openSplitPane({ ...active, tabId: active.id, newTab: false, pushHistory: false });

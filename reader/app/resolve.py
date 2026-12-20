@@ -31,6 +31,8 @@ _ROW_LABELS = {
 
 def database_path(key: ids.StoreKey) -> Path:
     if key.corpus == "cfr":
+        if key.title is None:
+            raise ValueError("a CFR store key needs a title")
         return config.db_path(key.title)          # honours the legacy Title 29 file name
     return config.DATA_DIR / key.database
 

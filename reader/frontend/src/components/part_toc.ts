@@ -14,10 +14,10 @@ export function getTocViewMode(): 'cards' | 'compact' {
 }
 
 function shortSubpartCode(label = '', idx = 0): string {
-  const m = /Subpart\s+([A-Z0-9\-]+)/i.exec(label);
-  if (m) return m[1];
-  const m2 = /Subject Group\s+([A-Z0-9\-]+)/i.exec(label);
-  if (m2) return m2[1];
+  const m = /Subpart\s+([A-Z0-9-]+)/i.exec(label);
+  if (m) return m[1]!;
+  const m2 = /Subject Group\s+([A-Z0-9-]+)/i.exec(label);
+  if (m2) return m2[1]!;
   return String(idx + 1);
 }
 
@@ -137,7 +137,7 @@ export function buildPartTocView({
     const initialInfo = isRes
       ? '<span class="toc-fact is-muted">No active text</span>'
       : (uEntry?.n || 0) > 1
-        ? `<span class="toc-fact">${uEntry.n} reads</span>`
+        ? `<span class="toc-fact">${uEntry!.n} reads</span>`
         : '<span class="toc-fact is-loading" data-sec-info-loading>Loading preview…</span>';
     return `
       <li class="toc-item toc-slide${isRes ? ' reserved' : ''}${isApp ? ' is-appendix' : ''}${uEntry ? ' is-read' : ''}${isPinned ? ' is-pinned' : ''}" data-slide-idx="${idx}" data-sec-id="${escapeHtml(s.id)}" data-hay="${escapeHtml(hay)}">

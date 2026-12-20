@@ -265,7 +265,7 @@ export function closeMainTab(tabId: string): void {
   if (state.mainTabs.length <= 1) return;
   const idx = state.mainTabs.findIndex(t => t.id === tabId);
   if (idx < 0) return;
-  const wasActive = state.mainTabs[idx].id === state.activeMainTabId;
+  const wasActive = state.mainTabs[idx]!.id === state.activeMainTabId;
   state.mainTabs.splice(idx, 1);
   if (wasActive) {
     const next = state.mainTabs[Math.min(idx, state.mainTabs.length - 1)] || state.mainTabs[0];

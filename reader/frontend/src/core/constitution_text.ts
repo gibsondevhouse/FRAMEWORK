@@ -81,7 +81,8 @@ export const amendmentName = (n: number): string => AMENDMENT_NAMES[n] || '';
 /** A plain-English heading for a unit: "Powers of Congress", "Citizenship, due process…". */
 export function constUnitName(u: Pick<ConstitutionOutlineItem, 'id' | 'kind' | 'article' | 'amendment'>): string {
   if (u.kind === 'preamble') return 'Purposes of the Constitution';
-  if (SECTION_NAMES[u.id]) return SECTION_NAMES[u.id];
+  const section = SECTION_NAMES[u.id];
+  if (section) return section;
   if (u.amendment) return amendmentName(u.amendment);
   if (u.article) return articleName(u.article);
   return '';

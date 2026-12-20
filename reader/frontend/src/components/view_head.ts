@@ -33,7 +33,7 @@ export function firstSectionOf(partId: string | number): SectionRefStep | null {
     }
     return null;
   };
-  const leaf = find(treeIdx.nodes[k]);
+  const leaf = find(treeIdx.nodes[k]!);
   return leaf ? { id: String(leaf.id), label: (leaf.l || '').trim(), title: tocTitle(leaf) } : null;
 }
 
@@ -59,7 +59,7 @@ export function partNeighbors(partId: string | number): [TreeNode | null, TreeNo
   const k = treeIdx.parts.get(String(partId));
   const i = k === undefined ? -1 : list.indexOf(k);
   if (i < 0) return [null, null];
-  return [treeIdx.nodes[list[i - 1]] || null, treeIdx.nodes[list[i + 1]] || null];
+  return [treeIdx.nodes[list[i - 1]!] || null, treeIdx.nodes[list[i + 1]!] || null];
 }
 
 export function docStepHtml(

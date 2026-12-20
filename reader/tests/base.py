@@ -44,6 +44,7 @@ TRACKED_KEYS = (
     "GOV_MIN_INTERVAL",
     "SERVER_ALLOWED_HOSTS",
     "SERVER_REQUIRE_TOKEN",
+    "FRAMEWORK_LOG_LEVEL",
 )
 
 # Starlette's TestClient sends `Host: testserver`. The local trust guard (app/security.py)

@@ -185,7 +185,7 @@ def parse_title(
                 info["publication"] = (el.text or "").strip()
             elif tag == "property" and ptag == "meta" and el.get("role") == "is-positive-law":
                 info["positive_law"] = (el.text or "").strip().lower() == "yes"
-            elif tag in ("num", "heading") and ptag in LEVELS and nodes and is_uslm(parent.tag):
+            elif tag in ("num", "heading") and ptag in LEVELS and nodes and parent is not None and is_uslm(parent.tag):
                 nodes[-1]["l" if tag == "num" else "d"] = text_of(el).rstrip("—–- ").strip()
             elif tag == "toc" and ptag in LEVELS and parent is not None:
                 parent.remove(el)
@@ -199,17 +199,17 @@ def parse_title(
                 if parent is not None:
                     parent.remove(el)
             elif tag in LEVELS and is_uslm(el.tag):
-                node = nodes.pop() if nodes else None
+                closed = nodes.pop() if nodes else None
                 notes = _collect_notes(el)
                 if notes and on_notes:
                     on_notes(el.get("identifier") or tag, tag, split_notes(notes))
-                is_root = node is not None and node is root_node
+                is_root = closed is not None and closed is root_node
                 if is_root:
-                    info["name"] = node["d"] if node else ""
-                    if not info["number"] and node:
-                        info["number"] = node["id"].lstrip("t")
-                elif node is not None and nodes:
-                    nodes[-1]["c"].append(node)
+                    info["name"] = closed["d"] if closed else ""
+                    if not info["number"] and closed:
+                        info["number"] = closed["id"].lstrip("t")
+                elif closed is not None and nodes:
+                    nodes[-1]["c"].append(closed)
                 el.clear()
                 if parent is not None and not is_root:
                     parent.remove(el)

@@ -9,5 +9,9 @@
 # Keep every runtime package at the version the runtime lock has.
 -c requirements.txt
 pytest
+pytest-cov
 playwright==1.65.2
 Pillow==13.0.0
+# Static analysis (CI lint job): style/lint and type checking.
+ruff
+mypy

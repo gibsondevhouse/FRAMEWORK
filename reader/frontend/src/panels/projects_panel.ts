@@ -2,7 +2,7 @@ import { state } from '../state';
 import { on } from '../core/events';
 import { createProject, loadProjects, projDot } from '../core/projects_store';
 import { escapeHtml, isMac, plural } from '../dom';
-import { drawerShown, navState, openPanel, registerDrawerPanel } from '../nav';
+import { registerDrawerPanel } from '../nav';
 import { drEmpty, drLabel, setPanel } from '../panels/shared';
 import { dom } from '../state_init';
 import { timeAgo } from '../usage';
@@ -18,7 +18,7 @@ export function showNewProjectForm(): void {
 
 export const projectRouteId = (): string | null => {
   const m = /\/projects\/([^/?]+)/.exec(state.activeRoute || '');
-  return m ? decodeURIComponent(m[1]) : null;
+  return m ? decodeURIComponent(m[1]!) : null;
 };
 
 export function renderProjectsPanel(): void {

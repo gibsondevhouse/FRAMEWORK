@@ -115,7 +115,7 @@ function filtersHtml(view: AgendaView, f: AgendaFacets | null, st: AgendaStatus)
   const stages = f?.stages || [];
   return `<div class="news-facets agenda-facets">
       <select data-agenda-filter="edition" aria-label="Edition">
-        ${st.editions.map((e, i) => `<option value="${i === 0 ? '' : escapeHtml(e.edition)}"${sel(view.edition || st.editions[0].edition, e.edition)}>${escapeHtml(editionLabel(e.edition))} edition (${fmt(e.entries)})</option>`).join('')}
+        ${st.editions.map((e, i) => `<option value="${i === 0 ? '' : escapeHtml(e.edition)}"${sel(view.edition || st.editions[0]!.edition, e.edition)}>${escapeHtml(editionLabel(e.edition))} edition (${fmt(e.entries)})</option>`).join('')}
       </select>
       <select data-agenda-filter="agency" aria-label="Agency">
         <option value="">All agencies</option>

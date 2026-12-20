@@ -158,7 +158,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
     if (seq !== state.routeSeq) return;
 
     const from = params && params.get('from');
-    const anchorId = (id: string) => 'sec-' + String(id).replace(/[^a-zA-Z0-9.\-]/g, '_');
+    const anchorId = (id: string) => 'sec-' + String(id).replace(/[^a-zA-Z0-9.-]/g, '_');
     const sections = data.sections || [];
     const sectionsHtml = sections.map(s => {
       const num = escapeHtml(s.label);

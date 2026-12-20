@@ -321,10 +321,10 @@ class Renderer:
             marker_html = f'<span class="pmark">{html.escape(markers.strip())}</span> '
             body_el_text = body_el_text[m.end():]
         elif tag in ("P", "FP") and italic_marker:
-            token = el[0].text.strip()
+            token = (el[0].text or "").strip()
             level = self.levels_map.get(id(el), 0)
             marker_html = f'<span class="pmark"><em>({html.escape(token)})</em></span> '
-            body_el_text = el[0].tail[1:]
+            body_el_text = (el[0].tail or "")[1:]
             start_index = 1
         elif tag in FLUSH_INDENT:
             level = FLUSH_INDENT[tag] + 1

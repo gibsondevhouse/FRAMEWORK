@@ -278,7 +278,7 @@ export function authorityForCorpus(corpus: CorpusSummary | null | undefined): Kn
   }
   const code = String(corpus.code || '').toLowerCase();
   for (const auth of Object.values(KNOWN_TITLE_AUTHORITIES)) {
-    if (auth.statuteCode.toLowerCase() === code || auth.statuteCode.toLowerCase().startsWith(code.split('§§')[0].trim())) {
+    if (auth.statuteCode.toLowerCase() === code || auth.statuteCode.toLowerCase().startsWith((code.split('§§')[0] ?? '').trim())) {
       return auth;
     }
   }
@@ -321,7 +321,7 @@ export function deskLabel(deskId: string): string {
 }
 
 export function tierMetaFor(tier: string): TierMeta {
-  return TIER_META[tier] || TIER_META['federal-reg'];
+  return TIER_META[tier] || TIER_META['federal-reg']!;
 }
 
 export function refTierForCorpus(corpusOrTier: CorpusSummary | string | null | undefined): RefTier {
@@ -352,9 +352,9 @@ export function parseCorpusPath(path: string): { tier: string; jurisdiction: str
   if (!m) return null;
   const decode = (s: string) => { try { return decodeURIComponent(s); } catch { return s; } };
   return {
-    tier: decode(m[1]),
-    jurisdiction: decode(m[2]),
-    code: decode(m[3]),
+    tier: decode(m[1]!),
+    jurisdiction: decode(m[2]!),
+    code: decode(m[3]!),
     subPath: m[4] || '/',
   };
 }
@@ -485,7 +485,7 @@ export function allSystemFrameworks(
     for (const tNum of uscSourceTitles) {
       const auth = KNOWN_TITLE_AUTHORITIES[tNum];
       if (!auth) continue;
-      const shortCode = auth.statuteCode.split('§§')[0].trim();
+      const shortCode = (auth.statuteCode.split('§§')[0] ?? '').trim();
       const id = `us:usc:${shortCode.replace(/\s+/g, '-').toLowerCase()}`;
       if (byId.has(id)) continue;
       byId.set(id, {
@@ -543,7 +543,7 @@ export function jurisdictionStackForTitle(titleNum?: number): { corpus_id: strin
       code: known.statuteCode,
       label: known.statuteLabel,
       href: corpusHashFor({
-        corpus_id: `us:usc:${known.statuteCode.split('§§')[0].trim().replace(/\s+/g, '-').toLowerCase()}`,
+        corpus_id: `us:usc:${(known.statuteCode.split('§§')[0] ?? '').trim().replace(/\s+/g, '-').toLowerCase()}`,
         tier: 'federal-statute',
         jurisdiction: 'US',
         code: known.statuteCode,

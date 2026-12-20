@@ -283,10 +283,10 @@ def _compute_title_index(rows, title: int) -> dict:
                 if tm:
                     cur_top = f"({tm.group(1)})"
                     cur_num = f"({tm.group(2)})" if tm.group(2) else ""
-                im = _ITEM_MARKER_RE.match(stripped)
+                item_m = _ITEM_MARKER_RE.match(stripped)
                 para = ""
-                if im:
-                    item_tok = im.group(1).replace(" ", "")
+                if item_m:
+                    item_tok = item_m.group(1).replace(" ", "")
                     if item_tok.strip("()").isdigit():
                         cur_num = item_tok
                         para = f"{cur_top}{cur_num}" if cur_top else cur_num

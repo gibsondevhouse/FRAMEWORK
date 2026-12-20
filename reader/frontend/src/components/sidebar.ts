@@ -144,7 +144,7 @@ export function ensureTreeLoaded(): Promise<void> {
 }
 
 export function normalizeForMatch(s: unknown): string {
-  return ' ' + String(s ?? '').toLowerCase().replace(/[§,;:()[\]"'\/–—]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
+  return ' ' + String(s ?? '').toLowerCase().replace(/[§,;:()[\]"'/–—]/g, ' ').replace(/\s+/g, ' ').trim() + ' ';
 }
 
 export function formatRange(range?: string | null): string {
@@ -172,15 +172,15 @@ export function agencyInfo(node: TreeNode | null | undefined): { code: string; n
 }
 
 export function agencyOf(k: number): number | null {
-  for (let p = k; p >= 0; p = treeIdx.parent[p]) {
+  for (let p = k; p >= 0; p = treeIdx.parent[p]!) {
     if (isAgencyNode(treeIdx.nodes[p])) return p;
   }
   return null;
 }
 
 export function partForSection(sectionId: string): string | null {
-  for (let p = treeIdx.sections.get(String(sectionId)); p != null && p >= 0; p = treeIdx.parent[p]) {
-    if (treeIdx.nodes[p]?.t === 'part') return treeIdx.nodes[p].id || null;
+  for (let p = treeIdx.sections.get(String(sectionId)); p != null && p >= 0; p = treeIdx.parent[p]!) {
+    if (treeIdx.nodes[p]?.t === 'part') return treeIdx.nodes[p]!.id || null;
   }
   return null;
 }
@@ -227,12 +227,12 @@ export function indexTree(root: TreeNode): void {
 }
 
 export function isWithin(k: number, ancestorK: number): boolean {
-  for (let p = k; p >= 0; p = treeIdx.parent[p]) if (p === ancestorK) return true;
+  for (let p = k; p >= 0; p = treeIdx.parent[p]!) if (p === ancestorK) return true;
   return false;
 }
 
 export function partOf(k: number): number | null {
-  for (let p = k; p >= 0; p = treeIdx.parent[p]) {
+  for (let p = k; p >= 0; p = treeIdx.parent[p]!) {
     if (treeIdx.nodes[p]?.t === 'part') return p;
   }
   return null;
@@ -263,9 +263,9 @@ export function hl(str: unknown): string {
   let last = 0;
   for (const m of text.matchAll(re)) {
     const idx = m.index ?? 0;
-    const start = idx + m[1].length;
-    out += escapeHtml(text.slice(last, start)) + '<mark>' + escapeHtml(m[2]) + '</mark>';
-    last = start + m[2].length;
+    const start = idx + m[1]!.length;
+    out += escapeHtml(text.slice(last, start)) + '<mark>' + escapeHtml(m[2]!) + '</mark>';
+    last = start + m[2]!.length;
   }
   return out + escapeHtml(text.slice(last));
 }
@@ -305,6 +305,7 @@ export function groupedHtml(keys: number[]): string {
   let lastAgency: number | null = -2;
   for (const k of keys) {
     const node = treeIdx.nodes[k];
+    if (!node) continue;
     if (isAgencyNode(node)) {
       html += agencyRowHtml(node);
       lastAgency = k;
@@ -312,7 +313,7 @@ export function groupedHtml(keys: number[]): string {
     }
     const agency = agencyOf(k);
     if (agency !== lastAgency) {
-      if (agency != null) html += agencyLabelHtml(treeIdx.nodes[agency]);
+      if (agency != null) html += agencyLabelHtml(treeIdx.nodes[agency]!);
       lastAgency = agency;
     }
     html += itemHtml(node);
@@ -330,7 +331,7 @@ export function crumbsHtml(crumbs: Array<{ label: string; action?: string; k?: n
 }
 
 export function agenciesListHtml(): string {
-  return `<div class="side-list side-agencies-list">${treeIdx.agencyList.map(k => agencyRowHtml(treeIdx.nodes[k])).join('')}</div>`;
+  return `<div class="side-list side-agencies-list">${treeIdx.agencyList.map(k => agencyRowHtml(treeIdx.nodes[k]!)).join('')}</div>`;
 }
 
 export function agencyViewHtml(agency: TreeNode): string {
@@ -451,6 +452,7 @@ export function renderSidebar(): void {
   else if (state.sideView === 'all-parts') dom.tree.innerHTML = partsListHtml();
   else if (typeof state.sideView === 'number') {
     const node = treeIdx.nodes[state.sideView];
+    if (!node) return;
     dom.tree.innerHTML = isAgencyNode(node) ? agencyViewHtml(node) : partViewHtml(node);
   }
   dom.tree.scrollTop = 0;
@@ -491,12 +493,13 @@ export function selectTreeNode(elementId: string): void {
   if (!state.treeData) return;
   const m = /^([sp])-(.+)$/.exec(elementId);
   if (!m) return;
-  const k = (m[1] === 's' ? treeIdx.sections : treeIdx.parts).get(m[2]);
+  const id = m[2]!;
+  const k = (m[1] === 's' ? treeIdx.sections : treeIdx.parts).get(id);
   if (k === undefined) return;
   state.currentTreeKey = k;
   state.currentPartKey = partOf(k);
   state.currentAgencyKey = agencyOf(k);
-  if (m[1] === 's') markVisited(m[2]);
+  if (m[1] === 's') markVisited(id);
 
   const switchPart = state.currentPartKey != null && state.sideView !== state.currentPartKey;
   if (switchPart && state.currentPartKey != null) state.sideView = state.currentPartKey;
@@ -585,17 +588,17 @@ export function computeFilter(q: string): TreeFilterState | null {
   const results: number[] = [];
   for (const node of treeIdx.nodes) {
     const k = node.k ?? 0;
-    const p = treeIdx.parent[k];
+    const p = treeIdx.parent[k] ?? -1;
     let m = 0;
     const hay = node.hay || '';
     for (let i = 0; i < tokens.length; i++) if (hay.includes(' ' + tokens[i])) m |= 1 << i;
     own[k] = m;
     if (p >= 0) {
-      anc[k] = anc[p] | own[p];
-      ancFull[k] = ancFull[p] || own[p] === ALL ? 1 : 0;
+      anc[k] = anc[p]! | own[p]!;
+      ancFull[k] = ancFull[p]! || own[p]! === ALL ? 1 : 0;
     }
     if (node.r || !(node.t === 'part' || (node.t && LEAF_TYPES.has(node.t)) || isAgencyNode(node))) continue;
-    if (m === ALL || (m !== 0 && (m | anc[k]) === ALL && !ancFull[k])) {
+    if (m === ALL || (m !== 0 && (m | anc[k]!) === ALL && !ancFull[k])) {
       results.push(k);
       if (results.length >= MAX_FILTER_RESULTS) break;
     }

@@ -184,7 +184,10 @@ pinPop.addEventListener('keydown', (e) => {
 });
 
 onView('click', (e) => {
-  if ((e.target as Element | null)?.closest('#btn-pin')) pinPop.hidden ? openPinMenu() : closePinMenu();
+  if ((e.target as Element | null)?.closest('#btn-pin')) {
+    if (pinPop.hidden) openPinMenu();
+    else closePinMenu();
+  }
 });
 
 on('pin:open', () => openPinMenu());

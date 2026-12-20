@@ -5184,7 +5184,7 @@ function icon(name, extraClass = "") {
 }
 function skeletonHtml(kind = "doc", label = "Loading…") {
 	const line = (w, cls = "") => `<span class="skel skel-line${cls ? " " + cls : ""}" style="width:${w}"></span>`;
-	let body = "";
+	let body;
 	if (kind === "tree") body = `<div class="skel-stack">${line("82%")}${line("64%")}${line("72%")}${line("58%")}</div>`;
 	else if (kind === "list") body = `<div class="skel-stack" style="gap:16px">${[
 		78,
@@ -5947,12 +5947,14 @@ var PARA_TOKEN_RE = /\([a-zA-Z0-9]{1,4}\)/g;
 */
 function paragraphPathFrom(paras, idx) {
 	const tokens = (m) => m.match(PARA_TOKEN_RE) || [];
-	const own = paras[idx] ? tokens(paras[idx].marks) : [];
+	const ownPara = paras[idx];
+	const own = ownPara ? tokens(ownPara.marks) : [];
 	if (!own.length) return "";
-	let target = paras[idx].lvl;
+	let target = ownPara.lvl;
 	const chain = [...own];
 	for (let i = idx - 1; i >= 0 && target > 1; i--) {
 		const p = paras[i];
+		if (!p) continue;
 		if (p.lvl <= 0 || p.lvl >= target) continue;
 		const t = tokens(p.marks);
 		if (!t.length) continue;
@@ -6527,7 +6529,7 @@ function authorityForCorpus(corpus) {
 	if (!corpus || corpus.tier !== "federal-statute") return null;
 	for (const tNum of corpus.linked_titles || []) if (KNOWN_TITLE_AUTHORITIES[tNum]) return KNOWN_TITLE_AUTHORITIES[tNum];
 	const code = String(corpus.code || "").toLowerCase();
-	for (const auth of Object.values(KNOWN_TITLE_AUTHORITIES)) if (auth.statuteCode.toLowerCase() === code || auth.statuteCode.toLowerCase().startsWith(code.split("§§")[0].trim())) return auth;
+	for (const auth of Object.values(KNOWN_TITLE_AUTHORITIES)) if (auth.statuteCode.toLowerCase() === code || auth.statuteCode.toLowerCase().startsWith((code.split("§§")[0] ?? "").trim())) return auth;
 	return null;
 }
 var VALID_DESKS = new Set(DESK_DEFS.map((d) => d.id));
@@ -6702,7 +6704,7 @@ function allSystemFrameworks(titles = state.installedTitles, snapshotRows = stat
 		for (const tNum of uscSourceTitles) {
 			const auth = KNOWN_TITLE_AUTHORITIES[tNum];
 			if (!auth) continue;
-			const id = `us:usc:${auth.statuteCode.split("§§")[0].trim().replace(/\s+/g, "-").toLowerCase()}`;
+			const id = `us:usc:${(auth.statuteCode.split("§§")[0] ?? "").trim().replace(/\s+/g, "-").toLowerCase()}`;
 			if (byId.has(id)) continue;
 			byId.set(id, {
 				corpus_id: id,
@@ -6740,7 +6742,7 @@ function jurisdictionStackForTitle(titleNum) {
 		code: known.statuteCode,
 		label: known.statuteLabel,
 		href: corpusHashFor({
-			corpus_id: `us:usc:${known.statuteCode.split("§§")[0].trim().replace(/\s+/g, "-").toLowerCase()}`,
+			corpus_id: `us:usc:${(known.statuteCode.split("§§")[0] ?? "").trim().replace(/\s+/g, "-").toLowerCase()}`,
 			tier: "federal-statute",
 			jurisdiction: "US",
 			code: known.statuteCode
@@ -7210,7 +7212,7 @@ var NAV_TARGETS = [
 	"reader"
 ];
 var navState = (() => {
-	let st = {};
+	let st;
 	try {
 		st = JSON.parse(lsGet("railState") || "{}") || {};
 	} catch {
@@ -7327,7 +7329,7 @@ function applyNav() {
 	const route = routeTarget();
 	for (const b of railEl.querySelectorAll(".ar-btn")) {
 		const t = b.dataset.target;
-		let isActive = false;
+		let isActive;
 		if (t === "reader") {
 			isActive = inFw && (route === "reader" || route === "corpus" || shown && route !== "home");
 			b.setAttribute("aria-expanded", String(shown));
@@ -7579,7 +7581,7 @@ function renderSidebarFrameworks() {
 	const rowHtml = (c, opts = {}) => {
 		const refTier = refTierForCorpus(c);
 		const href = corpusHashFor(c);
-		const code = c.tier === "federal-reg" ? `${c.code} CFR` : c.tier === "federal-statute" ? c.code.split("§§")[0].trim() : c.code;
+		const code = c.tier === "federal-reg" ? `${c.code} CFR` : c.tier === "federal-statute" ? (c.code.split("§§")[0] ?? "").trim() : c.code;
 		const displayName = shortFrameworkName(c);
 		return `<a class="ar-fw-row${c.installed !== false ? "" : " is-ref"}" href="${escapeHtml(href)}" data-ref-tier="${refTier}" data-fw-id="${escapeHtml(c.corpus_id)}"${c.title_num ? ` data-fw-title="${c.title_num}"` : ""} title="${escapeHtml(c.code + " — " + c.name)}">
       <span class="ar-fw-bar" aria-hidden="true"></span>
@@ -7964,7 +7966,7 @@ function ensureTreeLoaded() {
 	return state.treePromise;
 }
 function normalizeForMatch(s) {
-	return " " + String(s ?? "").toLowerCase().replace(/[§,;:()[\]"'\/–—]/g, " ").replace(/\s+/g, " ").trim() + " ";
+	return " " + String(s ?? "").toLowerCase().replace(/[§,;:()[\]"'/–—]/g, " ").replace(/\s+/g, " ").trim() + " ";
 }
 function formatRange(range) {
 	return String(range || "").trim().replace(/\s*[–-]\s*/g, "–");
@@ -8101,6 +8103,7 @@ function groupedHtml(keys) {
 	let lastAgency = -2;
 	for (const k of keys) {
 		const node = treeIdx.nodes[k];
+		if (!node) continue;
 		if (isAgencyNode(node)) {
 			html += agencyRowHtml(node);
 			lastAgency = k;
@@ -8236,6 +8239,7 @@ function renderSidebar() {
 	else if (state.sideView === "all-parts") dom.tree.innerHTML = partsListHtml();
 	else if (typeof state.sideView === "number") {
 		const node = treeIdx.nodes[state.sideView];
+		if (!node) return;
 		dom.tree.innerHTML = isAgencyNode(node) ? agencyViewHtml(node) : partViewHtml(node);
 	}
 	dom.tree.scrollTop = 0;
@@ -8271,12 +8275,13 @@ function selectTreeNode(elementId) {
 	if (!state.treeData) return;
 	const m = /^([sp])-(.+)$/.exec(elementId);
 	if (!m) return;
-	const k = (m[1] === "s" ? treeIdx.sections : treeIdx.parts).get(m[2]);
+	const id = m[2];
+	const k = (m[1] === "s" ? treeIdx.sections : treeIdx.parts).get(id);
 	if (k === void 0) return;
 	state.currentTreeKey = k;
 	state.currentPartKey = partOf(k);
 	state.currentAgencyKey = agencyOf(k);
-	if (m[1] === "s") markVisited(m[2]);
+	if (m[1] === "s") markVisited(id);
 	const switchPart = state.currentPartKey != null && state.sideView !== state.currentPartKey;
 	if (switchPart && state.currentPartKey != null) state.sideView = state.currentPartKey;
 	if (state.treeFilterState) {
@@ -8360,7 +8365,7 @@ function computeFilter(q) {
 	const results = [];
 	for (const node of treeIdx.nodes) {
 		const k = node.k ?? 0;
-		const p = treeIdx.parent[k];
+		const p = treeIdx.parent[k] ?? -1;
 		let m = 0;
 		const hay = node.hay || "";
 		for (let i = 0; i < tokens.length; i++) if (hay.includes(" " + tokens[i])) m |= 1 << i;
@@ -8722,7 +8727,7 @@ var citePop = createPopover({
 function normalizeCfrTarget(raw = {}) {
 	const title = Number(raw.title || raw.cfrTitle) || 0;
 	const section = raw.section ? String(raw.section).trim() : null;
-	const part = raw.part ? String(raw.part).trim() : section && section.includes(".") ? section.split(".", 1)[0] : null;
+	const part = raw.part ? String(raw.part).trim() : section && section.includes(".") ? section.split(".", 1)[0] ?? null : null;
 	return {
 		title,
 		part,
@@ -8830,7 +8835,7 @@ function resolverBodyHtml(target, { info = null, error = null, loading = false, 
       </div>
     `;
 	}
-	let actionsHtml = "";
+	let actionsHtml;
 	if (!reserved && !job) {
 		const primaryCls = isPage ? "btn btn-accent" : "btn btn-small btn-accent";
 		const secCls = isPage ? "btn" : "btn btn-small";
@@ -9279,7 +9284,7 @@ function fillTitleSelect() {
 			dom.edition.title = `${uscCite(state.currentUscTitle)} release point`;
 		}
 	} else if (kind === "corpus" && state.activeCorpus) {
-		const shortCode = state.activeCorpus.tier === "federal-statute" ? state.activeCorpus.code.split("§§")[0].trim() : state.activeCorpus.code;
+		const shortCode = state.activeCorpus.tier === "federal-statute" ? (state.activeCorpus.code.split("§§")[0] ?? "").trim() : state.activeCorpus.code;
 		if (numEl) numEl.textContent = shortCode;
 		if (nameEl) nameEl.textContent = state.activeCorpus.name;
 		dom.titleSelect.dataset.refTier = refTierForCorpus(state.activeCorpus);
@@ -9912,10 +9917,11 @@ function openItemFromHash(hash) {
 	m = /^\/news\/agenda\/([0-9A-Za-z-]{4,20})\/?$/.exec(path);
 	if (m) {
 		const edition = params.get("edition");
+		const rin = m[1].toUpperCase();
 		const item = {
 			corpus: "agenda",
-			key: m[1].toUpperCase(),
-			label: `RIN ${m[1].toUpperCase()}`
+			key: rin,
+			label: `RIN ${rin}`
 		};
 		if (edition && /^\d{6}$/.test(edition)) item.collection = edition;
 		return item;
@@ -10579,7 +10585,8 @@ var amendmentName = (n) => AMENDMENT_NAMES[n] || "";
 /** A plain-English heading for a unit: "Powers of Congress", "Citizenship, due process…". */
 function constUnitName(u) {
 	if (u.kind === "preamble") return "Purposes of the Constitution";
-	if (SECTION_NAMES[u.id]) return SECTION_NAMES[u.id];
+	const section = SECTION_NAMES[u.id];
+	if (section) return section;
 	if (u.amendment) return amendmentName(u.amendment);
 	if (u.article) return articleName(u.article);
 	return "";
@@ -10791,7 +10798,7 @@ function resolveAnchorTargets(root, target) {
 	const clean = String(target).trim();
 	if (!clean) return [];
 	const bareId = clean.startsWith("#") ? clean.slice(1) : clean;
-	if (/^(table|fig|figure|appendix|fn|ftref|sec|p)-?[a-zA-Z0-9_.\-]+$/i.test(bareId)) try {
+	if (/^(table|fig|figure|appendix|fn|ftref|sec|p)-?[a-zA-Z0-9_.-]+$/i.test(bareId)) try {
 		const el = root.querySelector(`#${CSS.escape(bareId)}`);
 		if (el) return [el];
 	} catch {}
@@ -10820,7 +10827,7 @@ function enhanceDomAnchors(root = dom.view) {
 	let figSeq = 0;
 	for (const fig of root.querySelectorAll(".reg-figure")) {
 		const cap = fig.previousElementSibling?.classList.contains("reg-label") ? (fig.previousElementSibling.textContent || "").trim() : "";
-		const m = /^\s*(Figure\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(cap);
+		const m = /^\s*(Figure\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(cap);
 		if (!fig.id) {
 			figSeq++;
 			const base = m ? `fig-${slugifyAnchor(m[1].replace(/^figure\s+/i, ""))}` : `fig-${figSeq}`;
@@ -10836,7 +10843,7 @@ function enhanceDomAnchors(root = dom.view) {
 	}
 	for (const w of root.querySelectorAll(".table-wrap[id^=\"table-\"]")) {
 		const cap = w.querySelector("caption")?.textContent || "";
-		const m = /^\s*(Table\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(cap);
+		const m = /^\s*(Table\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(cap);
 		if (m) targets.set(m[1].toLowerCase(), {
 			label: m[1],
 			id: w.id
@@ -10844,7 +10851,7 @@ function enhanceDomAnchors(root = dom.view) {
 	}
 	for (const appEl of root.querySelectorAll(".reg-appendix[id^=\"appendix-\"]")) {
 		const head = appEl.querySelector(".reg-subhead, .reg-label, .reg-p")?.textContent || "";
-		const m = /^\s*(Appendix\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(head);
+		const m = /^\s*(Appendix\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(head);
 		if (m) targets.set(m[1].toLowerCase(), {
 			label: m[1],
 			id: appEl.id
@@ -10969,7 +10976,7 @@ function renderViewError(container, title, message, { retryLabel = "Try again", 
 function parseCfrHref(href, fallbackTitle = 29) {
 	if (!href) return null;
 	if (href.startsWith("#")) {
-		const [pathPart, qs] = href.slice(1).split("?");
+		const [pathPart = "", qs] = href.slice(1).split("?");
 		const params = new URLSearchParams(qs || "");
 		const mCorpusSec = /^\/corpus\/(?:federal-reg|cfr)\/[^/]+\/(\d+)\/section\/([^/]+)(?:\/([^/]+))?$/.exec(pathPart);
 		if (mCorpusSec) return {
@@ -11260,7 +11267,7 @@ function scrollToAnchor(id, rootOrOpts = {}) {
 	const isNode = rootOrOpts && "querySelector" in rootOrOpts && typeof rootOrOpts.querySelector === "function";
 	const root = isNode ? rootOrOpts : rootOrOpts.root || dom.view;
 	const flash = isNode ? true : rootOrOpts.flash !== false;
-	let target = null;
+	let target;
 	try {
 		target = root && root.querySelector(`#${CSS.escape(id)}`) || document.getElementById(id);
 	} catch {
@@ -11972,7 +11979,7 @@ function provenanceRows(p) {
 	].filter(([k]) => p[k]).map(([key, label]) => ({
 		key,
 		label,
-		value: p[key],
+		value: p[key] ?? "",
 		hash: key.endsWith("sha256")
 	}));
 }
@@ -14122,14 +14129,14 @@ function systemsStripHtml(allFrameworks, titles, status, attention, articles) {
 				detail = `${latestUsc.code} · ${latestUsc.name}`;
 				footer = "Local U.S.C. edition verified";
 			} else if (latestLinked && linkedUsc) {
-				const shortUsc = linkedUsc.code.split("§§")[0].trim();
+				const shortUsc = (linkedUsc.code.split("§§")[0] ?? "").trim();
 				const touchedParts = [...new Set(linkedRules.flatMap((a) => (a.cfr_parts || []).map((p) => `${p.title} CFR Part ${p.part}`)))].slice(0, 2);
 				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
 				headline = `${shortUsc} · ${plural(linkedRules.length, "related rule")}`;
 				detail = touchedParts.length ? `Implementing rulemaking active in ${touchedParts.join(" & ")}` : latestLinked.title;
 				footer = "USLM public-law diffing next";
 			} else {
-				const codes = list.slice(0, 3).map((c) => c.code.split("§§")[0].trim()).join(" · ");
+				const codes = list.slice(0, 3).map((c) => (c.code.split("§§")[0] ?? "").trim()).join(" · ");
 				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
 				headline = "No statutory changes";
 				detail = codes ? `Tracking statutory authority for ${codes}` : "Federal enabling statutes ready for public-law tracking";
@@ -14521,14 +14528,14 @@ function cfrCardHtml(t, staleSet, recent, projects, usage) {
       </div>
     </article>`;
 }
-function extraFrameworkCardHtml(c, projects, status) {
+function extraFrameworkCardHtml(c, status) {
 	const refTier = refTierForCorpus(c);
 	const meta = TIER_META[c.tier] || TIER_META["federal-statute"];
 	const href = corpusHashFor(c);
 	const isInstalled = c.installed !== false;
-	let statusPill = "";
-	let chipsHtml = "";
-	let footLeft = "";
+	let statusPill;
+	let chipsHtml;
+	let footLeft;
 	let footRight = `<a class="hm-inline-link" href="${escapeHtml(href)}">Open framework ${icon("chevronRight")}</a>`;
 	if (c.tier === "federal-register") {
 		const frReason = frAttentionReason(status);
@@ -14614,7 +14621,7 @@ function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, 
 			const snap = snapByTitle.get(c.title_num);
 			if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
 		}
-		return extraFrameworkCardHtml(c, projects, status);
+		return extraFrameworkCardHtml(c, status);
 	}).join("");
 	return `
     <section class="hm-titles" id="hm-titles" aria-label="Federal frameworks">
@@ -14783,7 +14790,7 @@ function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	const statusPill = linkedInstalled ? statPill("synced", `Linked · ${linkedTitleNum} CFR`, { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
 	const chainHtml = `
     <div class="hm-chain-bar" aria-label="Federal authority delegation chain">
-      <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml(c.code.split("§§")[0].trim())}</span>
+      <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml((c.code.split("§§")[0] ?? "").trim())}</span>
       <span class="hm-chain-arrow" aria-hidden="true">→</span>
       ${linkedTitleNum ? `<a class="hm-chain-node is-cfr" data-ref-tier="cfr" href="${linkedInstalled ? titleHref(linkedTitleNum) : `#/library/${linkedTitleNum}`}"><span class="tier-pip" aria-hidden="true"></span>${linkedTitleNum} CFR ${escapeHtml(linkedTitle?.name || "")}</a>` : "<span class=\"hm-chain-node is-cfr\" data-ref-tier=\"cfr\">Implementing CFR</span>"}
       <span class="hm-chain-arrow" aria-hidden="true">→</span>
@@ -16945,7 +16952,7 @@ function renderLibrary(fresh) {
 		return;
 	}
 	const scrollTop = dom.main.scrollTop;
-	let crumbs, heading, sub, head = "", body = "", placeholder;
+	let crumbs, heading, sub, head, body, placeholder;
 	if (!part) {
 		const d = lib.data;
 		document.title = `Title ${title} · Library · FRAMEWORK`;
@@ -19360,7 +19367,10 @@ pinPop.addEventListener("keydown", (e) => {
 	items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
 });
 onView("click", (e) => {
-	if (e.target?.closest("#btn-pin")) pinPop.hidden ? openPinMenu() : closePinMenu();
+	if (e.target?.closest("#btn-pin")) {
+		if (pinPop.hidden) openPinMenu();
+		else closePinMenu();
+	}
 });
 on$1("pin:open", () => openPinMenu());
 on$1("tabs:save-group", ({ anchor }) => openSaveTabGroupMenu(anchor));
@@ -19483,13 +19493,13 @@ function collectSectionReferences(root = dom.view, fallbackTitle = state.current
 			const localPara = el.dataset.localPara || "";
 			const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
 			if (seen.has(dedupKey)) continue;
-			let sub = "";
+			let sub;
 			if (tier === "usc") sub = el.getAttribute("title")?.replace(/^View\s+|\s+at Cornell LII$/g, "") || "United States Code";
 			else if (tier === "fr") sub = "Federal Register";
 			else if (tier === "ibr") sub = el.getAttribute("title") || "Incorporated consensus standard";
 			else if (tier === "uninstalled") sub = `Title ${el.dataset.cfrTitle || ""} CFR (click to download)`;
 			else if (tier === "local") sub = el.classList.contains("ftref") ? "Footnote in section" : localPara ? "Clause in section" : "Table / Figure / Appendix";
-			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0];
+			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
 			else {
 				const parsed = parseCfrHref(href, fallbackTitle);
 				sub = parsed?.kind === "section" ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ""}` : parsed?.kind === "part" ? `${parsed.title} CFR Part ${parsed.part}` : "CFR Reference";
@@ -19868,9 +19878,9 @@ function getTocViewMode() {
 	return lsGet("tocViewMode") === "compact" ? "compact" : "cards";
 }
 function shortSubpartCode(label = "", idx = 0) {
-	const m = /Subpart\s+([A-Z0-9\-]+)/i.exec(label);
+	const m = /Subpart\s+([A-Z0-9-]+)/i.exec(label);
 	if (m) return m[1];
-	const m2 = /Subject Group\s+([A-Z0-9\-]+)/i.exec(label);
+	const m2 = /Subject Group\s+([A-Z0-9-]+)/i.exec(label);
 	if (m2) return m2[1];
 	return String(idx + 1);
 }
@@ -20442,7 +20452,7 @@ async function loadPartFull(partId, params) {
 		const data = await res.json();
 		if (seq !== state.routeSeq) return;
 		const from = params && params.get("from");
-		const anchorId = (id) => "sec-" + String(id).replace(/[^a-zA-Z0-9.\-]/g, "_");
+		const anchorId = (id) => "sec-" + String(id).replace(/[^a-zA-Z0-9.-]/g, "_");
 		const sections = data.sections || [];
 		const sectionsHtml = sections.map((s) => {
 			const num = escapeHtml(s.label);
@@ -20635,6 +20645,7 @@ function findNodeAndParent(root, targetId, ancestors = []) {
 	const kids = root.c || [];
 	for (let i = 0; i < kids.length; i++) {
 		const child = kids[i];
+		if (!child) continue;
 		if (child.id === targetId) return {
 			node: child,
 			ancestors,
@@ -20783,7 +20794,7 @@ function renderUscTitleStart(titleNum, meta, tree) {
   </div>`;
 	enterView();
 }
-function renderUscNode(titleNum, meta, tree, nodeId) {
+function renderUscNode(titleNum, _meta, tree, nodeId) {
 	const hit = findNodeAndParent(tree, nodeId);
 	if (!hit) {
 		renderViewError(dom.view, "Chapter not found", `${uscCite(titleNum)} does not contain “${nodeId}”.`);
@@ -22170,7 +22181,7 @@ async function handleRoute() {
 	if (constMatch) {
 		hideMainTabs();
 		clearTreeSelection();
-		let unitId = null;
+		let unitId;
 		try {
 			unitId = constMatch[1] ? decodeURIComponent(constMatch[1]) : null;
 		} catch {
@@ -22526,7 +22537,7 @@ function moveSdActive(delta) {
 			dom.search.setAttribute("aria-activedescendant", el.id);
 		}
 	});
-	items[state.sdActive].scrollIntoView({ block: "nearest" });
+	items[state.sdActive]?.scrollIntoView({ block: "nearest" });
 }
 dom.search.addEventListener("input", () => {
 	if (state.searchTimer) clearTimeout(state.searchTimer);
@@ -23077,7 +23088,7 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
 			persistSessionTabs();
 		}
 		const sectionsHtml = (data.sections || []).map((s) => `
-      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.\-]/g, "_"))}">
+      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.-]/g, "_"))}">
         <header class="full-section-head has-tier-bar" data-ref-tier="${splitTier}">
           <a class="full-section-anchor" href="#/title/${tNum}/section/${encodeURIComponent(s.id)}">
             <span class="full-section-num">${escapeHtml(s.label)}</span>
@@ -23643,6 +23654,7 @@ function extractBranchSnippet(root, paraEl) {
 	const parts = [paraEl.textContent || ""];
 	if (idx >= 0 && baseLvl > 0 && (paraEl.textContent || "").trim().length < 220) for (let i = idx + 1; i < Math.min(all.length, idx + 3); i++) {
 		const next = all[i];
+		if (!next) break;
 		const m = /\blvl-(\d+)\b/.exec(next.className);
 		if ((m ? Number(m[1]) : 0) <= baseLvl) break;
 		parts.push(next.textContent || "");
@@ -24291,7 +24303,8 @@ async function init() {
 		state.installedFrameworks = mergeFrameworks(frameworks, cfrTitles.length, uscTitles.length);
 		state.noTitles = state.installedTitles.length === 0;
 		syncCorporaState();
-		if (state.installedTitles.length && !state.installedTitles.some((t) => t.title === state.currentTitle)) await switchTitle(state.installedTitles[0].title);
+		const firstTitle = state.installedTitles[0];
+		if (firstTitle && !state.installedTitles.some((t) => t.title === state.currentTitle)) await switchTitle(firstTitle.title);
 		fillTitleSelect();
 		updateRailHome();
 		updateRailBadge();

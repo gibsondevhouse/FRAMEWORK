@@ -22,7 +22,6 @@ import argparse
 import re
 import sqlite3
 import sys
-from pathlib import Path
 
 from . import config, migrate
 

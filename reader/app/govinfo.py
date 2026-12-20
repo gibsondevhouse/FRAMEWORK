@@ -71,7 +71,7 @@ def fr_package_documents(day: str, c: httpx.Client | None = None, key: str | Non
     own = c is None
     c = c or client()
     try:
-        url: str | None = f"{BASE}/packages/FR-{day}/granules"
+        url = f"{BASE}/packages/FR-{day}/granules"
         params: dict | None = {"offsetMark": "*", "pageSize": str(PAGE_SIZE)}
         out: set[str] = set()
         for _ in range(MAX_PAGES):
@@ -85,9 +85,10 @@ def fr_package_documents(day: str, c: httpx.Client | None = None, key: str | Non
                 num = granule_document_number(g)
                 if num:
                     out.add(num)
-            url, params = page.get("nextPage"), None
-            if not url:
+            next_url = page.get("nextPage")
+            if not next_url:
                 break
+            url, params = next_url, None
         return out
     finally:
         if own:

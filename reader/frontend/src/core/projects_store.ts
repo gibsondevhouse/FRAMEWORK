@@ -125,7 +125,7 @@ export function addTabGroupToWorkspace(
 export function projectHue(p: { id: string }): string {
   let h = 0;
   for (const ch of p.id) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
-  return PROJECT_HUES[h % PROJECT_HUES.length];
+  return PROJECT_HUES[h % PROJECT_HUES.length]!;
 }
 
 export const projDot = (p: { id: string }): string =>

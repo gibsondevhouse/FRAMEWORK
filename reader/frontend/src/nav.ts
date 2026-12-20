@@ -33,7 +33,7 @@ export interface NavState {
 }
 
 export const navState: NavState = (() => {
-  let st: Partial<NavState> = {};
+  let st: Partial<NavState>;
   try { st = JSON.parse(lsGet('railState') || '{}') || {}; } catch { st = {}; }
   const w = Number(st.width) || parseInt(lsGet('sidebarW') || '', 10) || 0;
   return {
@@ -169,7 +169,7 @@ export function applyNav(): void {
   const route = routeTarget();
   for (const b of railEl.querySelectorAll<HTMLElement>('.ar-btn')) {
     const t = b.dataset.target;
-    let isActive = false;
+    let isActive: boolean;
     if (t === 'reader') {
       isActive = inFw && (route === 'reader' || route === 'corpus' || (shown && route !== 'home'));
       b.setAttribute('aria-expanded', String(shown));
@@ -422,7 +422,7 @@ function shortFrameworkName(c: CorpusSummary): string {
       48: 'Federal Acquisition',
       49: 'Transportation',
     };
-    if (c.title_num && map[c.title_num]) return map[c.title_num];
+    if (c.title_num && map[c.title_num]) return map[c.title_num]!;
   }
   if (c.tier === 'federal-register') return 'Federal Register';
   if (c.tier === 'federal-statute') {
@@ -453,7 +453,7 @@ export function renderSidebarFrameworks(): void {
     const code = c.tier === 'federal-reg'
       ? `${c.code} CFR`
       : c.tier === 'federal-statute'
-        ? c.code.split('§§')[0].trim()
+        ? (c.code.split('§§')[0] ?? '').trim()
         : c.code;
     const displayName = shortFrameworkName(c);
     const isInstalled = c.installed !== false;
@@ -495,7 +495,7 @@ export function renderCorpusDrawer(corpus: CorpusSummary | null = state.activeCo
     el.innerHTML = '<div class="dr-scroll"><p class="dr-note">Select a federal framework to view its outline.</p></div>';
     return;
   }
-  const meta = TIER_META[corpus.tier] || TIER_META['federal-statute'];
+  const meta = TIER_META[corpus.tier] || TIER_META['federal-statute']!;
   const refTier = refTierForCorpus(corpus);
   const startHref = corpusHashFor(corpus);
   const linked = (corpus.linked_titles || [])
@@ -584,7 +584,7 @@ if (railEl) {
     if (at < 0) return;
     e.preventDefault();
     const next = e.key === 'Home' ? 0 : e.key === 'End' ? items.length - 1 : (at + (i ? 1 : -1) + items.length) % items.length;
-    items[next].focus();
+    items[next]!.focus();
   });
 }
 
@@ -618,7 +618,7 @@ if (HAS_DOC) document.addEventListener('keydown', (e) => {
   }
   if (e.altKey && !mod && /^Digit[1-7]$/.test(e.code)) {
     e.preventDefault();
-    goTarget(NAV_TARGETS[Number(e.code.slice(5)) - 1]);
+    goTarget(NAV_TARGETS[Number(e.code.slice(5)) - 1]!);
     return;
   }
   if (e.key === 'Escape' && isFly() && flyOpen() && !e.defaultPrevented) {

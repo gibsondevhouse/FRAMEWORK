@@ -144,11 +144,11 @@ export function renderConstDrawerHtml(c: ConstitutionStatus | null): string {
     </a>`;
   const arts = g.articles.map(a => {
     const active = Boolean(cur && a.units.some(u => u.id === cur));
-    return row(constHref(a.units[0].id), a.label, a.name, active);
+    return row(constHref(a.units[0]!.id), a.label, a.name, active);
   }).join('');
   const amds = g.amendments.map(a => {
     const active = Boolean(cur && a.units.some(u => u.id === cur));
-    return row(constHref(a.units[0].id), a.label.replace('Amendment', 'Amdt.'), a.name, active);
+    return row(constHref(a.units[0]!.id), a.label.replace('Amendment', 'Amdt.'), a.name, active);
   }).join('');
   return `<div class="dr-scroll">
     <section class="dr-sec">

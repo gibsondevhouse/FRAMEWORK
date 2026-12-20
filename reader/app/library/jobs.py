@@ -238,6 +238,8 @@ def reset_cfr_schedule() -> None:
 def requested_scope(kind: str, target: dict | None) -> dict | None:
     if kind == "title":
         return None
+    if target is None:
+        raise ValueError(f"job kind {kind!r} needs a target")
     if kind == "part":
         return build.normalize_scope({"parts": [target["part"]], "sections": []})
     if kind == "section":

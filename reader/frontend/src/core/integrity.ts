@@ -103,7 +103,7 @@ export function provenanceRows(p: Record<string, string> | null): Array<{ key: s
     ['source_url', 'Source'], ['fetched_at', 'Fetched'], ['built_at', 'Built'],
     ['xml_sha256', 'Source SHA-256'], ['zip_sha256', 'Download SHA-256'], ['structure_sha256', 'Structure SHA-256'],
   ];
-  return labels.filter(([k]) => p[k]).map(([key, label]) => ({ key, label, value: p[key], hash: key.endsWith('sha256') }));
+  return labels.filter(([k]) => p[k]).map(([key, label]) => ({ key, label, value: p[key] ?? '', hash: key.endsWith('sha256') }));
 }
 
 /** FT-08: the sentence a CFR title shows when its download had sections with no text. */

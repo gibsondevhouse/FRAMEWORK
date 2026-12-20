@@ -58,12 +58,12 @@ export async function handleRoute(): Promise<void> {
   if (uscMatch) {
     hideMainTabs();
     clearTreeSelection();
-    const uscTitle = parseInt(uscMatch[1], 10);
+    const uscTitle = parseInt(uscMatch[1]!, 10);
     const rest = (uscMatch[2] || '').replace(/^\/+/, '');
     const decodeUsc = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
     if (rest.startsWith('section/')) {
       const [rawId, rawView] = rest.slice('section/'.length).split('/');
-      await loadUscRoute(uscTitle, { sectionId: decodeUsc(rawId), view: rawView ? decodeUsc(rawView) : null, para: params.get('p') });
+      await loadUscRoute(uscTitle, { sectionId: decodeUsc(rawId!), view: rawView ? decodeUsc(rawView) : null, para: params.get('p') });
     } else if (rest.startsWith('node/')) {
       const nodeId = decodeUsc(rest.slice('node/'.length));
       await loadUscRoute(uscTitle, { nodeId });
@@ -82,7 +82,7 @@ export async function handleRoute(): Promise<void> {
   if (constMatch) {
     hideMainTabs();
     clearTreeSelection();
-    let unitId: string | null = null;
+    let unitId: string | null;
     try { unitId = constMatch[1] ? decodeURIComponent(constMatch[1]) : null; } catch { unitId = constMatch[1] || null; }
     await loadConstitutionRoute(unitId);
     applyNav();
@@ -96,7 +96,7 @@ export async function handleRoute(): Promise<void> {
     hideMainTabs();
     clearTreeSelection();
     const dec = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
-    await loadLawRoute(dec(lawMatch[1]), lawMatch[2] ? dec(lawMatch[2]) : null);
+    await loadLawRoute(dec(lawMatch[1]!), lawMatch[2] ? dec(lawMatch[2]) : null);
     applyNav();
     emit('route:changed', { path });
     return;
@@ -192,7 +192,7 @@ export async function handleRoute(): Promise<void> {
   } else if (checkPath.startsWith('/part/')) {
     const rest = checkPath.replace('/part/', '');
     const fullMatch = rest.match(/^(.+?)\/full$/);
-    if (fullMatch) await loadPartFull(fullMatch[1], params);
+    if (fullMatch) await loadPartFull(fullMatch[1]!, params);
     else await loadPart(rest);
   } else if (checkPath === '/library' || checkPath.startsWith('/library/')) {
     hideMainTabs();
@@ -205,8 +205,8 @@ export async function handleRoute(): Promise<void> {
     const cfr = /^\/library\/cfr(?:\/(\d+)(?:\/part\/(.+))?)?\/?$/.exec(checkPath);
     if (legacy) {
       history.replaceState(null, '', `#/library/cfr/${legacy[1]}${legacy[2]}`);
-      const m = /^\/part\/(.+)$/.exec(legacy[2]);
-      await loadLibrary('cfr', parseInt(legacy[1], 10), m ? decode(m[1]) : null);
+      const m = /^\/part\/(.+)$/.exec(legacy[2]!);
+      await loadLibrary('cfr', parseInt(legacy[1]!, 10), m ? decode(m[1]!) : null);
     } else if (constTab) await loadLibrary('constitution', null, null);
     else if (plawTab) await loadPlawTab(plawTab[1] ? parseInt(plawTab[1], 10) : null);
     else if (usc) await loadLibrary('usc', usc[1] ? parseInt(usc[1], 10) : null, null);
@@ -223,10 +223,10 @@ export async function handleRoute(): Promise<void> {
     else await loadNews(params);
   } else if (!titleMatch && /^\/news\/agenda\/[0-9A-Za-z-]{4,20}\/?$/.test(checkPath)) {
     hideMainTabs();
-    await loadAgendaRule(decodeURIComponent(checkPath.split('/')[3]).toUpperCase(), params);
+    await loadAgendaRule(decodeURIComponent(checkPath.split('/')[3]!).toUpperCase(), params);
   } else if (!titleMatch && /^\/news\/inspection\/\d+\/?$/.test(checkPath)) {
     hideMainTabs();
-    const actNr = parseInt(checkPath.split('/')[3], 10);
+    const actNr = parseInt(checkPath.split('/')[3]!, 10);
     await loadInspection(actNr);
   } else if (!titleMatch && /^\/news\/fr\/([A-Za-z0-9._-]+)\/?$/.test(checkPath)) {
     hideMainTabs();

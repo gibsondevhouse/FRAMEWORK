@@ -15,7 +15,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from fastapi.responses import FileResponse
 
-from .. import agenda, config, constitution, fr_store, library, news_store, plaw, profiles, store, usc_store
+from .. import agenda, config, constitution, fr_store, library, news_store, plaw, profiles, schemas, store, usc_store
 from ..citations import graph
 from . import deps
 
@@ -65,7 +65,7 @@ def _missing_sections(m: dict) -> dict:
     return {"missing_sections": _safe_int(raw, 0) if raw is not None else None, "missing_sample": sample}
 
 
-@titles_router.get("/api/titles")
+@titles_router.get("/api/titles", response_model=list[schemas.TitleSummary])
 def list_titles() -> list[dict]:
     """List all installed CFR titles and their metadata."""
     installed = config.installed_titles()
@@ -140,7 +140,7 @@ def list_profiles() -> dict:
 _INCLUDE = "fr|usc|constitution|plaw|agenda"
 
 
-@search_router.get("/api/search")
+@search_router.get("/api/search", response_model=schemas.SearchResponse)
 async def search_global(
     q: str = Query(..., max_length=200),
     title: str | None = None,
@@ -203,7 +203,7 @@ def get_title_tree(title: int = Depends(deps.valid_installed_title)) -> FileResp
     return FileResponse(path, media_type="application/json")
 
 
-@title_router.get("/section/{section_id:path}")
+@title_router.get("/section/{section_id:path}", response_model=schemas.SectionResponse)
 def get_title_section(
     section_id: str,
     title: int = Depends(deps.valid_installed_title),
@@ -244,7 +244,7 @@ def get_title_part_full(part: str, title: int = Depends(deps.valid_installed_tit
     return {"title": title, "part": part, "sections": sections}
 
 
-@title_router.get("/search")
+@title_router.get("/search", response_model=schemas.SearchResponse)
 async def search_title(
     q: str = Query(..., max_length=200),
     part: str | None = Query(None, max_length=40),
@@ -287,7 +287,7 @@ def get_tree() -> FileResponse:
     return get_title_tree(title=_default_title())
 
 
-@legacy_router.get("/api/section/{section_id:path}")
+@legacy_router.get("/api/section/{section_id:path}", response_model=schemas.SectionResponse)
 def get_section(section_id: str, unit: str | None = None) -> dict:
     return get_title_section(section_id, title=_default_title(), unit=unit)
 

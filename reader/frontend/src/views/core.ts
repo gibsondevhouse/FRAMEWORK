@@ -17,7 +17,7 @@ import { cleanInlineLabel, enterView, escapeHtml, findPartInTree, icon, skeleton
 import { openPanel } from '../nav';
 import { dom } from '../state_init';
 import { fmt, loadUsage, timeAgo, titleHref, visitedCountFor } from '../usage';
-import { SEP, joinSep, shortDate, statPill } from '../components/ui';
+import { joinSep, shortDate, statPill } from '../components/ui';
 import { AlmanacReferencesResponse, refUi, updateRefHubDom } from './ref_almanac';
 
 export { HOME_CONTENT };
@@ -148,7 +148,7 @@ function collectDynamicCards(limit = 6): BeatCard[] {
   }
   if (!scored.length) return [];
   const bySize = [...scored].sort((a, b) => b.secCount - a.secCount);
-  const lead = bySize[0];
+  const lead = bySize[0]!;
   const topIds = new Set(bySize.slice(0, limit).map(c => c.part));
   const rest = scored.filter(c => topIds.has(c.part) && c.part !== lead.part);
   return [lead, ...rest].slice(0, limit);
@@ -270,7 +270,7 @@ function mainBroadsheetHtml(titleNum: number, beat: string): string {
       </div>`;
   }
 
-  const lead = cards[0];
+  const lead = cards[0]!;
   const leadNode = state.treeData ? findPartInTree(state.treeData, lead.part) : null;
   const leadSecCount = leadNode ? countLeafSections(leadNode) : (lead.secCount || 0);
   const subCount = leadNode ? listSubparts(leadNode).length : 0;
@@ -334,7 +334,7 @@ function titleDeskRailHtml(titleNum: number): string {
 
   let resumeHtml: string;
   if (entries.length) {
-    const last = entries[0];
+    const last = entries[0]!;
     const href = titleHref(titleNum, 'section/' + encodeURIComponent(last.id) + (last.u ? '/' + encodeURIComponent(last.u) : ''));
     const trail = entries.slice(1, 3);
     resumeHtml = `
@@ -477,7 +477,7 @@ function renderMostCitedHtml(data: TitleRefsExtended, titleNum: number): string 
 function beatsRibbonHtml(): string {
   const beats = agencyBeatsList();
   if (beats.length < 2) return '';
-  const top = [...beats].sort((a, b) => (b.node.n || 0) - (a.node.n || 0)).slice(0, 6);
+  const top = [...beats].sort((a, b) => (b.node!.n || 0) - (a.node!.n || 0)).slice(0, 6);
   const pill = (key: string, label: string) => {
     const on = refUi.beat === key;
     return `<button type="button" aria-pressed="${on}" data-ts-beat="${escapeHtml(key)}">${escapeHtml(label)}</button>`;
@@ -515,7 +515,7 @@ function departmentsDirectoryHtml(): string {
                   ${b.info.range ? `<span class="ts-dept-range">Parts ${escapeHtml(b.info.range)}</span>` : ''}
                 </span>
                 <span class="ts-dept-name">${escapeHtml(b.info.name)}</span>
-                <span class="ts-dept-meta">${plural(b.node.partCount || 0, 'part')} · ${fmt(b.node.n)} sections</span>
+                <span class="ts-dept-meta">${plural(b.node!.partCount || 0, 'part')} · ${fmt(b.node!.n)} sections</span>
               </button>
               <button type="button" class="ts-dept-drawer" data-ts-open-agency="${b.k}" title="Browse ${escapeHtml(b.info.code)} in Contents" aria-label="Browse ${escapeHtml(b.info.code)} in Contents">Contents ${icon('chevronRight')}</button>
             </div>`;

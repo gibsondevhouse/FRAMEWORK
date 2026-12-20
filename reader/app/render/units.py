@@ -148,7 +148,7 @@ def _chapter_units(kids: list[ET.Element], title_idx: int, key_prefix: str, meta
     else:
         return False
     bounds = [0] + splits[1:] + [len(kids)]
-    for (start, end), head_idx in zip(zip(bounds, bounds[1:]), splits):
+    for (start, end), head_idx in zip(zip(bounds, bounds[1:], strict=False), splits, strict=False):
         text = _plain(kids[head_idx])
         cm = _CHAPTER.match(text)
         code, title = (cm.group(1), cm.group(2)) if cm else ("", text)

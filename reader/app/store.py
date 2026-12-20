@@ -9,7 +9,7 @@ import threading
 import time
 from collections import OrderedDict
 from contextlib import contextmanager
-from typing import Iterator
+from typing import Any, Iterator
 
 from . import config
 from .render import SectionDoc, clean_label, render_fragment_html, section_doc
@@ -132,12 +132,12 @@ def clear_caches(title: int | None = None) -> None:
             _meta_cache.pop(title, None)
             _known_ids_cache.pop(title, None)
             _known_parts_cache.pop(title, None)
-            for k in [k for k in _section_doc_cache if k[1] == title]:
-                _section_doc_cache.pop(k, None)
-            for k in [k for k in _section_html_cache if k[1] == title]:
-                _section_html_cache.pop(k, None)
-            for k in [k for k in _unit_html_cache if k[2] == title]:
-                _unit_html_cache.pop(k, None)
+            for dk in [k for k in _section_doc_cache if k[1] == title]:
+                _section_doc_cache.pop(dk, None)
+            for hk in [k for k in _section_html_cache if k[1] == title]:
+                _section_html_cache.pop(hk, None)
+            for uk in [k for k in _unit_html_cache if k[2] == title]:
+                _unit_html_cache.pop(uk, None)
     graph.clear_caches(title)
 
 
@@ -374,7 +374,7 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
     outline = doc.outline() if doc else []
     mode = doc.mode if doc else "page"
     current = None
-    if unit is not None and mode == "units":
+    if unit is not None and mode == "units" and doc is not None:
         found = doc.find(unit)
         if found is not None:
             current = found["key"]
@@ -458,7 +458,7 @@ def get_part_front_matter(part: str, title: int = config.DEFAULT_TITLE) -> dict:
         rows = con.execute(
             "SELECT key, xml FROM front_matter WHERE key = ? OR key LIKE ?", (f"part/{part}", f"part/{part}/subpart/%")
         ).fetchall()
-    out = {"part": "", "subparts": {}}
+    out: dict[str, Any] = {"part": "", "subparts": {}}
     for r in rows:
         rendered = render_fragment_html(
             r["xml"],

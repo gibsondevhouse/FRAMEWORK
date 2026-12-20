@@ -56,7 +56,7 @@ import threading
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Callable, Iterator
+from typing import Any, Callable, Iterator
 
 from . import config
 
@@ -624,9 +624,9 @@ def _state(kind: str, have: int) -> tuple[str, str]:
 
 def status(corpus: str | None = None, title: int | None = None) -> list[dict]:
     """Each store's schema version against what this code expects. Never writes."""
-    rows = []
+    rows: list[dict[str, Any]] = []
     for s in stores(corpus, title):
-        row = {"corpus": s.kind, "target": s.target, "file": s.path.name, "version": None,
+        row: dict[str, Any] = {"corpus": s.kind, "target": s.target, "file": s.path.name, "version": None,
                "latest": latest(s.kind), "state": "unreadable", "detail": ""}
         try:
             row["version"] = read_version(s.path)
@@ -642,9 +642,9 @@ def status(corpus: str | None = None, title: int | None = None) -> list[dict]:
 
 def migrate_all(corpus: str | None = None, title: int | None = None, keep_backup: bool = False) -> list[dict]:
     """`ensure` every store on disk. One store's failure never stops the others."""
-    rows = []
+    rows: list[dict[str, Any]] = []
     for s in stores(corpus, title):
-        row = {"corpus": s.kind, "target": s.target, "file": s.path.name, "from": None, "to": None,
+        row: dict[str, Any] = {"corpus": s.kind, "target": s.target, "file": s.path.name, "from": None, "to": None,
                "applied": [], "backup": None, "state": "current", "detail": "up to date"}
         try:
             row["from"] = row["to"] = _version_on_disk(s.path)

@@ -1,6 +1,5 @@
 """news_store against a temporary DATA_DIR (the fake_titles pattern): schema, upserts,
 the PI-vs-published guard, pruning, cascade and sync status."""
-import sqlite3
 import tempfile
 import unittest
 from contextlib import closing

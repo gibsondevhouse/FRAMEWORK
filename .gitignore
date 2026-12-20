@@ -17,6 +17,8 @@ env/
 .pytest_cache/
 .mypy_cache/
 .ruff_cache/
+.coverage
+coverage.xml
 
 # Generated URL inventories
 docs/dev/
@@ -33,6 +35,7 @@ reader/data/access-token
 
 # Frontend toolchain (reader/static/dist/ is committed on purpose)
 reader/frontend/node_modules/
+reader/frontend/.test-build-*/
 
 # Windows
 Thumbs.db

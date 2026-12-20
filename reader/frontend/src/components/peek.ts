@@ -64,6 +64,7 @@ function extractBranchSnippet(root: Element, paraEl: Element | null | undefined)
   if (idx >= 0 && baseLvl > 0 && (paraEl.textContent || '').trim().length < 220) {
     for (let i = idx + 1; i < Math.min(all.length, idx + 3); i++) {
       const next = all[i];
+      if (!next) break;
       const m = /\blvl-(\d+)\b/.exec(next.className);
       const lvl = m ? Number(m[1]) : 0;
       if (lvl <= baseLvl) break;
@@ -272,7 +273,7 @@ async function openSectionHrefPeek(
   { interactive = false }: { interactive?: boolean } = {},
 ): Promise<void> {
   const pClause = parsed.para && /^\(([a-z])\)/i.exec(parsed.para.trim());
-  const unitKey = parsed.unit === 'full' ? null : (parsed.unit || (pClause ? pClause[1].toLowerCase() : ''));
+  const unitKey = parsed.unit === 'full' ? null : (parsed.unit || (pClause ? pClause[1]!.toLowerCase() : ''));
   const cacheKey = `${parsed.title}|${parsed.section}|${unitKey || 'full'}`;
 
   if (hoverAbort) {

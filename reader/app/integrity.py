@@ -101,7 +101,7 @@ def check_cfr(titles: list[int] | None = None, online: bool = True) -> list[dict
     todo = [t for t in (titles or installed)]
     if not todo:
         return [_item("cfr", "-", "installed", INFO, "no CFR titles installed")]
-    upstream: dict[int, str] = {}
+    upstream: dict[int, str | None] = {}
     upstream_error = None
     if online:
         try:
@@ -296,6 +296,8 @@ def check_fr(online: bool = True, now: datetime | None = None, govinfo_date: str
         except Exception as exc:
             items.append(_item("fr", target, "govinfo", WARN, f"couldn't reach GovInfo: {exc}"))
         else:
+            if res is None:
+                return items
             if res["missing_from_govinfo"]:
                 items.append(_item("fr", target, "govinfo", WARN,
                                    f"{day}: {len(res['missing_from_govinfo'])} corpus documents not in GovInfo's "
@@ -364,8 +366,9 @@ def check_usc(titles: list[int] | None = None, online: bool = True) -> list[dict
         items.append(_rehash("usc", target, "source_xml", xml_cache, meta.get("xml_sha256")))
         if online:
             rp = meta.get("release_point")
-            if release_error:
-                items.append(_item("usc", target, "upstream", WARN, f"couldn't reach the OLRC: {release_error}"))
+            if release is None:
+                reason = release_error or "no release point reported"
+                items.append(_item("usc", target, "upstream", WARN, f"couldn't reach the OLRC: {reason}"))
             elif rp == release["release_point"]:
                 items.append(_item("usc", target, "upstream", OK, f"release point {rp} is current"))
             else:

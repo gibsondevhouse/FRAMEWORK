@@ -194,7 +194,7 @@ def paginate(
     Returns (results, reported count, the URL of every page fetched). `next_page_url`
     carries the whole query, so params are only sent with the first request."""
     params: list[tuple[str, str]] | None = list(base_params) + [("fields[]", f) for f in fields]
-    url: str | None = documents_url()
+    url = documents_url()
     results: list[dict] = []
     count = 0
     urls: list[str] = []
@@ -207,9 +207,10 @@ def paginate(
                 count = 0
         urls.append(str(httpx.URL(url, params=params)) if params else url)
         results += page.get("results") or []
-        url, params = page.get("next_page_url"), None
-        if not url:
+        next_url = page.get("next_page_url")
+        if not next_url:
             break
+        url, params = next_url, None
     return results, count, urls
 
 

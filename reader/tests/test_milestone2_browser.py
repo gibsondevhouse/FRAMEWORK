@@ -22,7 +22,7 @@ try:
 except ImportError:
     HAVE_PLAYWRIGHT = False
 
-from app import build, config, library, news_store, news_worker, store
+from app import build, library, news_store, news_worker, store
 from app.library import client as lib_client
 from app.main import app
 import fake_titles

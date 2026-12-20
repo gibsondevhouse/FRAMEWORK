@@ -34,7 +34,7 @@ export function profileSummary(p: ProfileWithDownloads, names: Record<string, st
     if (!parts.length) return '';
     if (parts.length === 1) return `Part ${parts[0]}`;
     const nums = parts.map(Number);
-    const contiguous = nums.every(n => !Number.isNaN(n)) && nums.every((n, i) => i === 0 || n === nums[i - 1] + 1);
+    const contiguous = nums.every(n => !Number.isNaN(n)) && nums.every((n, i) => i === 0 || n === nums[i - 1]! + 1);
     return contiguous ? `Parts ${parts[0]}–${parts[parts.length - 1]}` : `Parts ${parts.join(', ')}`;
   };
   return groups.map(g => {

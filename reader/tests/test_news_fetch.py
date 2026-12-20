@@ -12,8 +12,8 @@ from unittest import mock
 import httpx
 
 from app import config, news, news_store, news_worker
-from tests.news_fixtures import (DOL_VIOLATIONS, FR_DOCS_JSON, FakeAPI,
-                                 NetworkGuardTestCase, PI_JSON)
+from tests.news_fixtures import (FR_DOCS_JSON, FakeAPI,
+                                 NetworkGuardTestCase)
 
 # The DOL fixture rows (DOL_VIOLATIONS) are dated Oct-Nov 2026 and FakeAPI applies the
 # request's issuance_date "gt" filter, so tests that expect rows back pin "today".
@@ -338,7 +338,7 @@ class WorkerSyncTests(FetchTestCase):
         fake = FakeAPI(violations=viols, inspections=insps)
         with fake.patch_client(), news.client() as c:
             with closing(news_store.connect()) as con:
-                for insp, v in zip(insps, viols):
+                for insp, v in zip(insps, viols, strict=False):
                     news_store.upsert_article(con, news.enrich_item(news.build_enforcement_article(insp, [v])))
                 con.commit()
             done = news_worker.enrich_priority_cases(c, "k", max_cases=5)

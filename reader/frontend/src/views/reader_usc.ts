@@ -29,6 +29,7 @@ function findNodeAndParent(
   const kids = root.c || [];
   for (let i = 0; i < kids.length; i++) {
     const child = kids[i];
+    if (!child) continue;
     if (child.id === targetId) {
       return { node: child, ancestors, siblings: kids, index: i };
     }
@@ -181,7 +182,7 @@ function renderUscTitleStart(titleNum: number, meta: UscTitleSummary | null, tre
 
 function renderUscNode(
   titleNum: number,
-  meta: UscTitleSummary | null,
+  _meta: UscTitleSummary | null,
   tree: UscTreeNodeData | null,
   nodeId: string,
 ): void {
@@ -499,7 +500,7 @@ export async function loadUscRoute(
       // unit, and `?p=(b)(1)` the unit holding (b) (falling back to the whole section).
       const full = opts.view === 'full';
       const pTok = /^\(([0-9A-Za-z]{1,8})\)/.exec(opts.para || '');
-      const unit = full ? null : (opts.view || (pTok ? pTok[1].toLowerCase() : ''));
+      const unit = full ? null : (opts.view || (pTok ? pTok[1]!.toLowerCase() : ''));
       let sec: UscSectionData;
       try {
         sec = await fetchUscSection(titleNum, opts.sectionId, { signal }, unit);

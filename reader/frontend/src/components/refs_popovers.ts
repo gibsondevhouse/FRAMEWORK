@@ -120,13 +120,13 @@ export function collectSectionReferences(root: Element | null = dom.view, fallba
       const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
       if (seen.has(dedupKey)) continue;
 
-      let sub = '';
+      let sub: string;
       if (tier === 'usc') sub = el.getAttribute('title')?.replace(/^View\s+|\s+at Cornell LII$/g, '') || 'United States Code';
       else if (tier === 'fr') sub = 'Federal Register';
       else if (tier === 'ibr') sub = el.getAttribute('title') || 'Incorporated consensus standard';
       else if (tier === 'uninstalled') sub = `Title ${el.dataset.cfrTitle || ''} CFR (click to download)`;
       else if (tier === 'local') sub = el.classList.contains('ftref') ? 'Footnote in section' : (localPara ? 'Clause in section' : 'Table / Figure / Appendix');
-      else if (tier === 'web') sub = href.replace(/^https?:\/\//i, '').split('/')[0];
+      else if (tier === 'web') sub = href.replace(/^https?:\/\//i, '').split('/')[0] ?? '';
       else {
         const parsed = parseCfrHref(href, fallbackTitle);
         sub = parsed?.kind === 'section' ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ''}`

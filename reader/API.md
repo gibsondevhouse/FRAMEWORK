@@ -14,13 +14,15 @@ Welcome to the HTTP and streaming API behind **FRAMEWORK**, a local-first, feder
 - **Section IDs** are flexible: `541.100`, `§ 541.100`, `29 CFR 541.100`, and `541.100(a)(1)` all normalize cleanly to `541.100`.
 - **Field naming.** In section and search payloads, `title` is the CFR **title number** and `title_label` (or `section_title`) is the section's **heading**.
 - **Search highlights** in snippets are wrapped with the ASCII control characters `\x02` (start) and `\x03` (end) so you can style them however you like.
+- **Response schemas.** The core read routes — `GET /api/titles`, `GET /api/search`, `GET /api/{title}/search`, `GET /api/{title}/section/{id}` and the legacy `GET /api/section/{id}` — declare response models, so [`/openapi.json`](http://127.0.0.1:8000/openapi.json) carries their field types. Other routes are documented here and pinned by snapshots.
+- **Request ids.** Every response carries `X-Request-ID` (12 hex characters). An unhandled server error is logged with the same id, the method and the path, so a failure captured in the server's console can be matched to its log line.
 
 ---
 
 ## Titles and metadata
 
 ### `GET /healthz`
-Lightweight server liveness check returning `{"status": "ok", "installed_titles": [29, ...]}`.
+Lightweight server liveness and diagnostics check returning `{"status": "ok", "installed_titles": [29, ...], "data_dir": "/…/reader/data", "data_dir_exists": true, "build": {"sha256": "…", "source_files": 123}, "log_level": "INFO"}`. `build` is read from the committed bundle's `build-stamp.json` (`null` if it is missing).
 
 ### `GET /api/titles`
 Every installed title.

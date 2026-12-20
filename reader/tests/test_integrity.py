@@ -5,12 +5,9 @@ from __future__ import annotations
 import hashlib
 import io
 import json
-import shutil
 import sqlite3
-import tempfile
 from contextlib import closing, redirect_stdout
 from datetime import datetime, timezone
-from pathlib import Path
 from unittest import mock
 
 import httpx
@@ -200,7 +197,7 @@ class FrIntegrityTests(IntegrityCase):
         self.assertEqual(integrity.business_days_between(date(2026, 11, 19), date(2026, 11, 19)), 0)
 
     def test_staged_build_is_reported(self):
-        with FakeFR([HAZCOM], fail_months=("2026-09",)).patch(), self.assertRaises(Exception):
+        with FakeFR([HAZCOM], fail_months=("2026-09",)).patch(), self.assertRaises(Exception):  # noqa: B017 - any build failure
             fr_build.build(titles=[29], since="2026-06-01", until="2026-11-18")
         r = self.run_report(corpus="fr", online=False)
         self.assertEqual(by_check(r, "fr", "staged_build")["status"], "INFO")

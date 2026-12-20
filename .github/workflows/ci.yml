@@ -17,6 +17,31 @@ permissions:
   contents: read
 
 jobs:
+  lint:
+    name: ruff + mypy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: reader/requirements-dev.txt
+
+      - name: Install Python dependencies (hash-checked lock)
+        run: python -m pip install --require-hashes -r reader/requirements-dev.txt
+
+      - name: Lint (ruff)
+        working-directory: reader
+        run: ruff check app tests
+
+      - name: Type-check (mypy)
+        working-directory: reader
+        run: mypy app
+
   test:
     name: pytest (${{ matrix.os }})
     strategy:
@@ -43,12 +68,13 @@ jobs:
           cache: npm
           cache-dependency-path: reader/frontend/package-lock.json
 
-      - name: Install frontend dependencies & check TypeScript + JS unit tests
+      - name: Install frontend dependencies & check TypeScript, lint and JS unit tests
         working-directory: reader/frontend
         run: |
           npm ci
           npx tsc --noEmit
-          npm test
+          npm run lint
+          npm run test:coverage
 
       # requirements-dev.txt is a hashed lock (compiled from requirements-dev.in): pip installs
       # exactly those versions and refuses any file whose SHA-256 is not in it.
@@ -58,12 +84,22 @@ jobs:
       - name: Install Chromium
         run: python -m playwright install chromium
 
-      - name: Run tests (strict browser gate)
+      - name: Run tests (strict browser gate, coverage reported)
         if: ${{ !inputs.record_baselines }}
         working-directory: reader
         env:
           REQUIRE_BROWSER: "1"
-        run: python -m pytest tests -q
+        run: >-
+          python -m pytest tests -q --cov=app --cov-report=term
+          --cov-report=xml:coverage.xml
+
+      - name: Upload Python coverage report
+        if: ${{ !cancelled() && !inputs.record_baselines }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.os }}
+          path: reader/coverage.xml
+          if-no-files-found: warn
 
       - name: Record visual baselines
         if: ${{ inputs.record_baselines }}

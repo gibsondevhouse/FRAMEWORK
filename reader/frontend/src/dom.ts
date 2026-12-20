@@ -151,8 +151,8 @@ export function trapFocusKeydown(container: Element | null | undefined, e: Keybo
     'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), summary, [tabindex]:not([tabindex="-1"])',
   )].filter(el => el.offsetParent !== null || el === document.activeElement);
   if (!focusable.length) return;
-  const first = focusable[0];
-  const last = focusable[focusable.length - 1];
+  const first = focusable[0]!;
+  const last = focusable[focusable.length - 1]!;
   if (e.shiftKey && (document.activeElement === first || !container.contains(document.activeElement))) {
     e.preventDefault();
     last.focus();
@@ -211,7 +211,7 @@ export type SkeletonKind = 'doc' | 'tree' | 'list' | 'cards' | 'lines' | 'summar
 
 export function skeletonHtml(kind: SkeletonKind = 'doc', label = 'Loading…'): string {
   const line = (w: string, cls = '') => `<span class="skel skel-line${cls ? ' ' + cls : ''}" style="width:${w}"></span>`;
-  let body = '';
+  let body: string;
   if (kind === 'tree') {
     body = `<div class="skel-stack">${line('82%')}${line('64%')}${line('72%')}${line('58%')}</div>`;
   } else if (kind === 'list') {

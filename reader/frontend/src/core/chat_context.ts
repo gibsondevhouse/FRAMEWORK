@@ -40,34 +40,35 @@ export function openItemFromHash(hash: string): OpenItem | null {
 
   let m = /^\/usc\/(\d{1,3})\/section\/([^/?]+)/.exec(path);
   if (m) {
-    const key = clean(dec(m[2]));
-    const title = parseInt(m[1], 10);
+    const key = clean(dec(m[2]!));
+    const title = parseInt(m[1]!, 10);
     if (!key) return null;
     return { corpus: 'usc', key, collection: String(title), label: `${uscCite(title)} § ${key}` };
   }
   m = /^\/constitution\/([^/]+)\/?$/.exec(path);
   if (m) {
-    const key = clean(dec(m[1]));
+    const key = clean(dec(m[1]!));
     if (!key) return null;
     return { corpus: 'constitution', key, label: `U.S. Constitution · ${key}` };
   }
   m = /^\/law\/([^/]+)/.exec(path);
   if (m) {
-    const key = clean(dec(m[1]));
+    const key = clean(dec(m[1]!));
     if (!key) return null;
     const pvt = /^(\d+)-pvt-(\d+)$/.exec(key);
     return { corpus: 'plaw', key, label: pvt ? `Private Law ${pvt[1]}-${pvt[2]}` : `Pub. L. ${key}` };
   }
   m = /^\/news\/fr\/([^/]+)\/?$/.exec(path);
   if (m) {
-    const key = clean(dec(m[1]));
+    const key = clean(dec(m[1]!));
     if (!key) return null;
     return { corpus: 'fr', key, label: `FR Doc. ${key}` };
   }
   m = /^\/news\/agenda\/([0-9A-Za-z-]{4,20})\/?$/.exec(path);
   if (m) {
     const edition = params.get('edition');
-    const item: OpenItem = { corpus: 'agenda', key: m[1].toUpperCase(), label: `RIN ${m[1].toUpperCase()}` };
+    const rin = m[1]!.toUpperCase();
+    const item: OpenItem = { corpus: 'agenda', key: rin, label: `RIN ${rin}` };
     if (edition && /^\d{6}$/.test(edition)) item.collection = edition;
     return item;
   }

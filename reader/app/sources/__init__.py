@@ -7,7 +7,7 @@ every selection is normalized against the registry before it is stored or export
 """
 from __future__ import annotations
 
-from . import db, plan, presets, registry, selection, status
+from . import db, plan as plan, presets, registry, selection, status  # `plan` is re-exported for `sources.plan`
 
 EXPORT_FORMAT = "framework-source-templates"
 EXPORT_VERSION = 1

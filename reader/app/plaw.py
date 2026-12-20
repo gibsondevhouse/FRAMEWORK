@@ -419,7 +419,8 @@ def list_laws(congress: int | None = None, law_type: str | None = None, limit: i
     with read_con() as con:
         if con is None:
             return {"installed": False, "total": 0, "results": []}
-        where, args = [], []
+        where: list[str] = []
+        args: list[str | int] = []
         if congress:
             where.append("congress = ?")
             args.append(congress)

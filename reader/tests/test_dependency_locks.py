@@ -48,7 +48,7 @@ def pins(name: str, here_only: bool = False) -> list[Requirement]:
 def ranges(name: str) -> list[Requirement]:
     """The requirements a `.in` file asks for (not its `-r` / `-c` lines)."""
     lines = (READER / f"{name}.in").read_text(encoding="utf-8").splitlines()
-    return [Requirement(l) for l in (x.split("#")[0].strip() for x in lines) if l and not l.startswith("-")]
+    return [Requirement(ln) for ln in (x.split("#")[0].strip() for x in lines) if ln and not ln.startswith("-")]
 
 
 class LockFileTests(HermeticTestCase):
@@ -59,7 +59,7 @@ class LockFileTests(HermeticTestCase):
             for block in blocks:
                 req = Requirement(block[0].rstrip("\\").strip())
                 self.assertEqual([s.operator for s in req.specifier], ["=="], block[0])
-                hashes = [l for l in block[1:] if "--hash=sha256:" in l]
+                hashes = [ln for ln in block[1:] if "--hash=sha256:" in ln]
                 self.assertTrue(hashes, f"{name}: {req.name} has no hash")
                 for line in hashes:
                     self.assertRegex(line.strip().rstrip("\\").strip(), r"^--hash=sha256:[0-9a-f]{64}$")
@@ -124,7 +124,7 @@ class AuditCoverageTests(HermeticTestCase):
                     m = audit.PIN.match(block[0])
                     names.append(audit.normalize(m.group("name")))
                     seen.append((names[-1], m.group("version")))
-                    self.assertTrue(any("--hash=sha256:" in l for l in block[1:]), block[0])
+                    self.assertTrue(any("--hash=sha256:" in ln for ln in block[1:]), block[0])
                 self.assertEqual(len(names), len(set(names)), f"{name}: a package twice in one pass")
             want = sorted((audit.normalize(audit.PIN.match(b[0]).group("name")), audit.PIN.match(b[0]).group("version"))
                           for b in original)
@@ -171,7 +171,7 @@ class FrontendBundleTests(HermeticTestCase):
             bumped = json.loads(json.dumps(self.lock))
             bumped[f"node_modules/{name}"]["version"] = "999.0.1"          # the lock moved; the bundle did not
             problems = bundle_problems(self.runtime, bumped, self.bundle)
-            self.assertTrue(problems and all(f"lock pins 999.0.1" in p for p in problems), (name, problems))
+            self.assertTrue(problems and all("lock pins 999.0.1" in p for p in problems), (name, problems))
         # Other ways the check must not pass quietly.
         self.assertTrue(bundle_problems(self.runtime, self.lock, "console.log('no libraries here')"))
         self.assertTrue(bundle_problems({**self.runtime, "left-pad": "1.0.0"}, self.lock, self.bundle))
@@ -202,7 +202,7 @@ class WorkflowTests(HermeticTestCase):
 
     def test_python_installs_in_ci_are_hash_checked(self):
         for name, text in self.workflows().items():
-            installs = [l.strip() for l in text.splitlines() if "pip install" in l and not l.strip().startswith("#")]
+            installs = [ln.strip() for ln in text.splitlines() if "pip install" in ln and not ln.strip().startswith("#")]
             self.assertTrue(installs, name)
             for line in installs:
                 self.assertIn("--require-hashes -r reader/requirements", line, f"{name}: {line}")

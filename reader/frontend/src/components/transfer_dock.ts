@@ -67,7 +67,7 @@ export interface DockModel {
 export function dockModel(j: TransferJob | null | undefined): DockModel {
   if (!j) return { step: -1, label: 'Starting…', pct: null, left: '', right: '' };
   const step = DOCK_STEPS.findIndex(([phase]) => phase === j.phase);
-  const label = step >= 0 ? DOCK_STEPS[step][1] : j.phase === 'Waiting' ? 'Starting…' : (j.phase || '');
+  const label = step >= 0 ? DOCK_STEPS[step]![1] : j.phase === 'Waiting' ? 'Starting…' : (j.phase || '');
   const has = j.total != null && j.total > 0 && j.done != null;
   const pct = has ? Math.min(99, Math.floor(((j.done || 0) / (j.total || 1)) * 100)) : null;
   let left = '';
@@ -219,17 +219,17 @@ export async function refreshTitles(changed: number[] = []): Promise<void> {
   state.noTitles = list.length === 0;
   emit('titles:refreshed', { hadNone, changed, list });
   if (hadNone && list.length) {
-    await switchTitle(list[0].title);
+    await switchTitle(list[0]!.title);
     const welcomeOpen = Boolean(document.getElementById('welcome-list'));
     if (welcomeOpen) {
-      const target = titleHref(list[0].title);
+      const target = titleHref(list[0]!.title);
       if (window.location.hash === target) emit('route:refresh');
       else window.location.hash = target;
     }
     return;
   }
   if (!list.some(t => t.title === state.currentTitle) && list.length) {
-    await switchTitle(list[0].title);
+    await switchTitle(list[0]!.title);
   } else if (changed.includes(state.currentTitle)) {
     state.treeData = null;
     const meta = list.find(t => t.title === state.currentTitle);

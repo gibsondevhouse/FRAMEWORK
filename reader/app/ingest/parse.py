@@ -76,9 +76,9 @@ def stream_parse_xml(
                         parent.remove(elem)
                 elif elem.tag == "DIV6":
                     subpart = elem.get("N")
-                    part = next((e.get("N") for e in reversed(stack) if e.tag == "DIV5"), None)
-                    if part:
-                        front[f"part/{part}/subpart/{subpart}"] = front_matter_xml(elem)
+                    part_id = next((e.get("N") for e in reversed(stack) if e.tag == "DIV5"), None)
+                    if part_id:
+                        front[f"part/{part_id}/subpart/{subpart}"] = front_matter_xml(elem)
                     elem.clear()
                     if parent is not None:
                         parent.remove(elem)

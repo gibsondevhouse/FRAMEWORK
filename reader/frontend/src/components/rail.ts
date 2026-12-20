@@ -1,6 +1,6 @@
 import { SectionDocData, SectionNeighbor, SectionOutlineItem, state } from '../state';
 import { docStepBtn } from '../components/view_head';
-import { escapeHtml, icon, lsGet, lsSet, smoothScrollToTarget } from '../dom';
+import { escapeHtml, lsGet, lsSet, smoothScrollToTarget } from '../dom';
 import { dom } from '../state_init';
 import { bindBrokenImageFallback } from '../views/doc_utils';
 
@@ -148,7 +148,7 @@ export function watchRail(): void {
   const update = () => {
     frame = 0;
     const line = dom.main.getBoundingClientRect().top + 96;
-    let key = sections[0].dataset.unit;
+    let key = sections[0]!.dataset.unit;
     for (const s of sections) {
       if (s.getBoundingClientRect().top <= line) key = s.dataset.unit;
       else break;
@@ -179,7 +179,7 @@ export function scrollToAnchor(
   const isNode = rootOrOpts && 'querySelector' in rootOrOpts && typeof rootOrOpts.querySelector === 'function';
   const root = isNode ? (rootOrOpts as Element) : ((rootOrOpts as { root?: Element | null }).root || dom.view);
   const flash = isNode ? true : ((rootOrOpts as { flash?: boolean }).flash !== false);
-  let target: HTMLElement | null = null;
+  let target: HTMLElement | null;
   try {
     target = (root && root.querySelector<HTMLElement>(`#${CSS.escape(id)}`)) || (document.getElementById(id) as HTMLElement | null);
   } catch {

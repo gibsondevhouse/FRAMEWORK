@@ -113,7 +113,7 @@ export function findParagraphElement(root: Element | null | undefined, pText: st
     let matchedHere = 0;
     let tempIdx = ti;
     for (const pt of pTokens) {
-      if (tempIdx < tokens.length && pt.toLowerCase() === tokens[tempIdx].toLowerCase()) {
+      if (tempIdx < tokens.length && pt.toLowerCase() === tokens[tempIdx]!.toLowerCase()) {
         tempIdx++;
         matchedHere++;
       } else {
@@ -155,7 +155,7 @@ export function resolveAnchorTargets(root: Element | null | undefined, target: s
   const clean = String(target).trim();
   if (!clean) return [];
   const bareId = clean.startsWith('#') ? clean.slice(1) : clean;
-  if (/^(table|fig|figure|appendix|fn|ftref|sec|p)-?[a-zA-Z0-9_.\-]+$/i.test(bareId)) {
+  if (/^(table|fig|figure|appendix|fn|ftref|sec|p)-?[a-zA-Z0-9_.-]+$/i.test(bareId)) {
     try {
       const el = root.querySelector<HTMLElement>(`#${CSS.escape(bareId)}`);
       if (el) return [el];
@@ -196,10 +196,10 @@ export function enhanceDomAnchors(root: Element | null = dom.view): void {
     const cap = fig.previousElementSibling?.classList.contains('reg-label')
       ? (fig.previousElementSibling.textContent || '').trim()
       : '';
-    const m = /^\s*(Figure\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(cap);
+    const m = /^\s*(Figure\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(cap);
     if (!fig.id) {
       figSeq++;
-      const base = m ? `fig-${slugifyAnchor(m[1].replace(/^figure\s+/i, ''))}` : `fig-${figSeq}`;
+      const base = m ? `fig-${slugifyAnchor(m[1]!.replace(/^figure\s+/i, ''))}` : `fig-${figSeq}`;
       let id = base;
       let n = 2;
       while (root.querySelector(`#${CSS.escape(id)}`)) {
@@ -207,19 +207,19 @@ export function enhanceDomAnchors(root: Element | null = dom.view): void {
       }
       fig.id = id;
     }
-    if (m) targets.set(m[1].toLowerCase(), { label: m[1], id: fig.id });
+    if (m) targets.set(m[1]!.toLowerCase(), { label: m[1]!, id: fig.id });
   }
 
   for (const w of root.querySelectorAll('.table-wrap[id^="table-"]')) {
     const cap = w.querySelector('caption')?.textContent || '';
-    const m = /^\s*(Table\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(cap);
-    if (m) targets.set(m[1].toLowerCase(), { label: m[1], id: w.id });
+    const m = /^\s*(Table\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(cap);
+    if (m) targets.set(m[1]!.toLowerCase(), { label: m[1]!, id: w.id });
   }
 
   for (const appEl of root.querySelectorAll('.reg-appendix[id^="appendix-"]')) {
     const head = appEl.querySelector('.reg-subhead, .reg-label, .reg-p')?.textContent || '';
-    const m = /^\s*(Appendix\s+[A-Z0-9]+(?:[.\-][A-Z0-9]+)*)\b/i.exec(head);
-    if (m) targets.set(m[1].toLowerCase(), { label: m[1], id: appEl.id });
+    const m = /^\s*(Appendix\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(head);
+    if (m) targets.set(m[1]!.toLowerCase(), { label: m[1]!, id: appEl.id });
   }
 
   if (!targets.size) return;
@@ -250,7 +250,7 @@ export function enhanceDomAnchors(root: Element | null = dom.view): void {
     let match: RegExpExecArray | null;
     while ((match = re.exec(val)) !== null) {
       if (match.index > last) frag.appendChild(document.createTextNode(val.slice(last, match.index)));
-      const hit = targets.get(match[1].toLowerCase());
+      const hit = targets.get(match[1]!.toLowerCase());
       if (hit) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -328,7 +328,7 @@ export function wrapIbrMentions(root: Element | null | undefined, ibrList: IbrMa
     let match: RegExpExecArray | null;
     while ((match = re.exec(val)) !== null) {
       if (match.index > last) frag.appendChild(document.createTextNode(val.slice(last, match.index)));
-      const item = byMatch.get(match[1].toLowerCase());
+      const item = byMatch.get(match[1]!.toLowerCase());
       if (item) {
         const btn = document.createElement('button');
         btn.type = 'button';
@@ -373,14 +373,14 @@ export type ParsedCfrHref =
 export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29): ParsedCfrHref | null {
   if (!href) return null;
   if (href.startsWith('#')) {
-    const [pathPart, qs] = href.slice(1).split('?');
+    const [pathPart = '', qs] = href.slice(1).split('?');
     const params = new URLSearchParams(qs || '');
     const mCorpusSec = /^\/corpus\/(?:federal-reg|cfr)\/[^/]+\/(\d+)\/section\/([^/]+)(?:\/([^/]+))?$/.exec(pathPart);
     if (mCorpusSec) {
       return {
         kind: 'section',
-        title: parseInt(mCorpusSec[1], 10),
-        section: decodeURIComponent(mCorpusSec[2]),
+        title: parseInt(mCorpusSec[1]!, 10),
+        section: decodeURIComponent(mCorpusSec[2]!),
         unit: mCorpusSec[3] ? decodeURIComponent(mCorpusSec[3]) : null,
         para: params.get('p') || null,
       };
@@ -389,8 +389,8 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
     if (mTitleSec) {
       return {
         kind: 'section',
-        title: parseInt(mTitleSec[1], 10),
-        section: decodeURIComponent(mTitleSec[2]),
+        title: parseInt(mTitleSec[1]!, 10),
+        section: decodeURIComponent(mTitleSec[2]!),
         unit: mTitleSec[3] ? decodeURIComponent(mTitleSec[3]) : null,
         para: params.get('p') || null,
       };
@@ -400,7 +400,7 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
       return {
         kind: 'section',
         title: fallbackTitle,
-        section: decodeURIComponent(mSec[1]),
+        section: decodeURIComponent(mSec[1]!),
         unit: mSec[2] ? decodeURIComponent(mSec[2]) : null,
         para: params.get('p') || null,
       };
@@ -409,16 +409,16 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
     if (mCorpusPart) {
       return {
         kind: 'part',
-        title: parseInt(mCorpusPart[1], 10),
-        part: decodeURIComponent(mCorpusPart[2]),
+        title: parseInt(mCorpusPart[1]!, 10),
+        part: decodeURIComponent(mCorpusPart[2]!),
       };
     }
     const mTitlePart = /^\/title\/(\d+)\/part\/([^/]+)$/.exec(pathPart);
     if (mTitlePart) {
       return {
         kind: 'part',
-        title: parseInt(mTitlePart[1], 10),
-        part: decodeURIComponent(mTitlePart[2]),
+        title: parseInt(mTitlePart[1]!, 10),
+        part: decodeURIComponent(mTitlePart[2]!),
       };
     }
     const mPart = /^\/part\/([^/]+)$/.exec(pathPart);
@@ -426,7 +426,7 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
       return {
         kind: 'part',
         title: fallbackTitle,
-        part: decodeURIComponent(mPart[1]),
+        part: decodeURIComponent(mPart[1]!),
       };
     }
   }

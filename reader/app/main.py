@@ -8,6 +8,7 @@ and the precedence tests): fixed-prefix routers (/api/titles, /api/settings,
 """
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -15,13 +16,12 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import config, library, news_store, news_worker, security, store
+from . import config, library, news_store, news_worker, observability, security, store
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
 from .routers import integrity as integrity_routes
 from .routers import library as library_routes
-from .routers import news as news_routes
 from .routers import reader as reader_routes
 from .routers import settings as settings_routes
 from .routers import sources as sources_routes
@@ -29,9 +29,12 @@ from .routers import usc as usc_routes
 from .routers.deps import NO_STORE
 from .routers.news import news_router
 
+logger = logging.getLogger("framework.server")
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    observability.configure_logging()
     # Starts empty on a fresh install: the frontend shows the first-run profile picker when
     # `/api/titles` is empty, and downloads queue through `/api/library/download`.
     # (`python -m app.build` still builds a title from the CLI.)
@@ -41,12 +44,18 @@ async def lifespan(_: FastAPI):
     except RuntimeError:
         pass
     # The news worker only runs in a real server (tests never run lifespan).
-    if config.news_sync_enabled():
+    news_enabled = config.news_sync_enabled()
+    if news_enabled:
         news_store.init_db()
         news_worker.start()
+    build = observability.build_info() or {}
+    logger.info("FRAMEWORK started: data_dir=%s build=%s titles=%s news_sync=%s",
+                config.DATA_DIR, build.get("sha256") or "unknown",
+                config.installed_titles(), news_enabled)
     yield
     news_worker.stop()
     store.reset_connections()
+    logger.info("FRAMEWORK stopped")
 
 
 class RevalidatedStaticFiles(StaticFiles):
@@ -72,6 +81,8 @@ app.add_middleware(security.SecurityHeadersMiddleware)
 # The standalone U.S.C. page (/usc/{t}/{s}) is the one server-rendered page with a <style>
 # block of its own; the policy allows exactly that block, by hash.
 security.allow_inline_style(usc_routes._PAGE_CSS)
+# Per-request id and unhandled-error logging (see app/observability.py).
+app.add_middleware(observability.RequestLogMiddleware)
 # Added last so it runs first: a foreign Host or a cross-origin call is refused before any
 # route, the static mount or compression sees it (see app/security.py).
 app.add_middleware(security.LocalTrustMiddleware)
@@ -86,7 +97,7 @@ def index(request: Request) -> Response:
 
 @app.get("/healthz", include_in_schema=False)
 def healthz() -> dict:
-    return {"status": "ok", "installed_titles": config.installed_titles()}
+    return observability.health()
 
 
 app.include_router(reader_routes.titles_router)

@@ -132,7 +132,10 @@ def create_template(name: str, description: str, selection: dict, tid: str | Non
                     "VALUES (?,?,?,?,?,?)",
                     (tid, name, description, json.dumps(selection, sort_keys=True), created_at or ts, ts))
         con.commit()
-    return get_template(tid)
+    created = get_template(tid)
+    if created is None:
+        raise RuntimeError(f"template {tid} was not stored")
+    return created
 
 
 def update_template(tid: str, name: str | None = None, description: str | None = None,

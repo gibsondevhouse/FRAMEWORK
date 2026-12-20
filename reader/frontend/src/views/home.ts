@@ -340,7 +340,7 @@ function systemsStripHtml(
   const latestEdition = week.newest || titles.reduce((m, t) => (t.edition && t.edition > m ? t.edition : m), '') || state.metaInfo.edition || '';
 
   const cards = SYSTEM_TIERS.map((tier) => {
-    const meta = TIER_META[tier];
+    const meta = TIER_META[tier]!;
     const list = allFrameworks.filter(c => c.tier === tier);
     const isSelected = activeTier === tier;
     let headline = '';
@@ -367,7 +367,7 @@ function systemsStripHtml(
         detail = `${latestUsc.code} · ${latestUsc.name}`;
         footer = 'Local U.S.C. edition verified';
       } else if (latestLinked && linkedUsc) {
-        const shortUsc = linkedUsc.code.split('§§')[0].trim();
+        const shortUsc = (linkedUsc.code.split('§§')[0] ?? '').trim();
         const touchedParts = [...new Set(
           linkedRules.flatMap(a => (a.cfr_parts || []).map(p => `${p.title} CFR Part ${p.part}`)),
         )].slice(0, 2);
@@ -378,7 +378,7 @@ function systemsStripHtml(
           : latestLinked.title;
         footer = 'USLM public-law diffing next';
       } else {
-        const codes = list.slice(0, 3).map(c => c.code.split('§§')[0].trim()).join(' · ');
+        const codes = list.slice(0, 3).map(c => (c.code.split('§§')[0] ?? '').trim()).join(' · ');
         statusHtml = '<span class="hm-sys-note">Feed planned</span>';
         headline = 'No statutory changes';
         detail = codes ? `Tracking statutory authority for ${codes}` : 'Federal enabling statutes ready for public-law tracking';
@@ -404,7 +404,7 @@ function systemsStripHtml(
         detail = recentTitles.slice(0, 2).map(t => `${t.title} CFR ${t.name || ''}`.trim()).join(' · ');
         footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
       } else if (amendedSorted.length > 0) {
-        const top = amendedSorted[0];
+        const top = amendedSorted[0]!;
         headline = `Amended ${shortDate(top.amended)}`;
         detail = `${top.title} CFR · ${top.name || `Title ${top.title}`}`;
         footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : 'Checked against eCFR';
@@ -616,7 +616,7 @@ function resumeCardHtml(
   const footprint = workFootprintHtml(titles, usage, projects, totalRead);
 
   if (recent.length) {
-    const last = recent[0];
+    const last = recent[0]!;
     const href = sectionLinkHref(last);
     const expanded = Boolean(state.homeHistoryExpanded);
     const trail = expanded ? recent.slice(1, 13) : recent.slice(1, 4);
@@ -857,17 +857,16 @@ function cfrCardHtml(
 
 function extraFrameworkCardHtml(
   c: CorpusSummary,
-  projects: WorkspaceRecord[],
   status: NewsStatusSnapshot | null,
 ): string {
   const refTier = refTierForCorpus(c);
-  const meta = TIER_META[c.tier] || TIER_META['federal-statute'];
+  const meta = TIER_META[c.tier] || TIER_META['federal-statute']!;
   const href = corpusHashFor(c);
   const isInstalled = c.installed !== false;
 
-  let statusPill = '';
-  let chipsHtml = '';
-  let footLeft = '';
+  let statusPill: string;
+  let chipsHtml: string;
+  let footLeft: string;
   let footRight = `<a class="hm-inline-link" href="${escapeHtml(href)}">Open framework ${icon('chevronRight')}</a>`;
 
   if (c.tier === 'federal-register') {
@@ -980,7 +979,7 @@ function titlesBandHtml(
         <span>All</span><span class="hm-tier-count">${tierCounts.get('all') || 0}</span>
       </button>
       ${SYSTEM_TIERS.map(t => {
-        const m = TIER_META[t];
+        const m = TIER_META[t]!;
         const cnt = tierCounts.get(t) || 0;
         const on = tierFilter === t;
         return `<button type="button" class="hm-tier-tab${on ? ' is-active' : ''}" data-ref-tier="${m.refTier}" data-hm-tier="${escapeHtml(t)}" aria-pressed="${on}">
@@ -1005,7 +1004,7 @@ function titlesBandHtml(
       const snap = snapByTitle.get(c.title_num);
       if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
     }
-    return extraFrameworkCardHtml(c, projects, status);
+    return extraFrameworkCardHtml(c, status);
   }).join('');
 
   return `
@@ -1207,7 +1206,7 @@ function uscDossierCardHtml(
 
   const chainHtml = `
     <div class="hm-chain-bar" aria-label="Federal authority delegation chain">
-      <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml(c.code.split('§§')[0].trim())}</span>
+      <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml((c.code.split('§§')[0] ?? '').trim())}</span>
       <span class="hm-chain-arrow" aria-hidden="true">→</span>
       ${linkedTitleNum
         ? `<a class="hm-chain-node is-cfr" data-ref-tier="cfr" href="${linkedInstalled ? titleHref(linkedTitleNum) : `#/library/${linkedTitleNum}`}"><span class="tier-pip" aria-hidden="true"></span>${linkedTitleNum} CFR ${escapeHtml(linkedTitle?.name || '')}</a>`
@@ -1741,7 +1740,7 @@ function renderFrTabHtml(
     { cat: 'public_inspection', label: 'Public Inspection', desc: 'Pre-publication filings scheduled next', count: frArticles.filter(a => a.category === 'public_inspection').length },
   ];
 
-  const activeCatMeta = cats.find(c => c.cat === activeCat) || cats[0];
+  const activeCatMeta = cats.find(c => c.cat === activeCat) || cats[0]!;
   const feedHeading = activeCat === 'all'
     ? 'Recent Federal Register Dispatches'
     : `${activeCatMeta.label} Dispatches`;
@@ -2114,7 +2113,7 @@ onView('keydown', (ev) => {
 
   if (nextIdx >= 0) {
     e.preventDefault();
-    activateHomeTab(HOME_TAB_ORDER[nextIdx], true);
+    activateHomeTab(HOME_TAB_ORDER[nextIdx]!, true);
   }
 });
 

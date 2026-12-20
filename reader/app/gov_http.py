@@ -96,10 +96,11 @@ def request(c: httpx.Client, url: str, accept: str | None = None, retries: int =
     last = ""
     for attempt in range(retries + 1):
         pace(host)
+        r: httpx.Response | None = None
         try:
             r = c.get(url, headers=headers)
         except httpx.HTTPError as e:
-            last, r = type(e).__name__, None
+            last = type(e).__name__
         else:
             if r.status_code == 200:
                 return r

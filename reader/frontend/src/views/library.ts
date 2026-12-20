@@ -801,7 +801,7 @@ export function renderLibrary(fresh: boolean): void {
   }
   const scrollTop = dom.main.scrollTop;
 
-  let crumbs: string, heading: string, sub: string, head = '', body = '', placeholder: string;
+  let crumbs: string, heading: string, sub: string, head: string, body: string, placeholder: string;
 
   if (!part) {
     const d = lib.data as LibraryTitleDetailResponse;

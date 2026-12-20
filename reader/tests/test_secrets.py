@@ -283,7 +283,7 @@ class NoKeyInLogsOrErrorsTests(SecretsCase):
         with everything_logged() as lines:
             for call in calls:
                 worked: list[httpx.Request] = []
-                ok = httpx.MockTransport(lambda req: (worked.append(req), httpx.Response(
+                ok = httpx.MockTransport(lambda req, worked=worked: (worked.append(req), httpx.Response(
                     200, json={"data": [], "datasets": [], "meta": {}}, request=req))[1])
                 with httpx.Client(transport=ok) as c:
                     call(c)                                                 # a request that works

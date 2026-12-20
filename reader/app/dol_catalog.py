@@ -5,7 +5,6 @@ import argparse
 import time
 from contextlib import closing
 from datetime import datetime, timezone
-from pathlib import Path
 from typing import Callable
 
 import httpx

@@ -86,8 +86,9 @@ export async function init() {
     state.noTitles = state.installedTitles.length === 0;
     syncCorporaState();
     // Title 29 is the default, but it may have been removed in the library.
-    if (state.installedTitles.length && !state.installedTitles.some(t => t.title === state.currentTitle)) {
-      await switchTitle(state.installedTitles[0].title);
+    const firstTitle = state.installedTitles[0];
+    if (firstTitle && !state.installedTitles.some(t => t.title === state.currentTitle)) {
+      await switchTitle(firstTitle.title);
     }
     fillTitleSelect();
     updateRailHome();

@@ -148,7 +148,7 @@ def _search_cfr(q: str, limit: int) -> dict:
     hits = []
     for r in found.get("results", []):
         t, sid = r.get("title"), r.get("id")
-        h = _hit("cfr", lambda: ids.from_store_key("cfr", sid, collection=t), r.get("title_label") or "",
+        h = _hit("cfr", lambda t=t, sid=sid: ids.from_store_key("cfr", sid, collection=t), r.get("title_label") or "",
                  r.get("snippet"))
         if h:
             hits.append(h)
@@ -160,7 +160,7 @@ def _search_usc(q: str, limit: int) -> dict:
     hits = []
     for r in found.get("results", []):
         t, sid = r.get("usc_title"), r.get("id")
-        h = _hit("usc", lambda: ids.from_store_key("usc", sid, collection=t),
+        h = _hit("usc", lambda t=t, sid=sid: ids.from_store_key("usc", sid, collection=t),
                  (r.get("heading") or "") + (f" [{r['status']}]" if r.get("status") else ""), r.get("snippet"))
         if h:
             hits.append(h)
@@ -170,7 +170,7 @@ def _search_usc(q: str, limit: int) -> dict:
 def _search_constitution(q: str, limit: int) -> dict:
     found = constitution.search(q, limit)
     hits = [h for r in found.get("results", [])
-            if (h := _hit("constitution", lambda: ids.constitution_unit(r["id"]), r.get("label") or "",
+            if (h := _hit("constitution", lambda r=r: ids.constitution_unit(r["id"]), r.get("label") or "",
                           r.get("snippet")))]
     return {"installed": found.get("installed", False), "total": found.get("total", 0), "hits": hits}
 
@@ -178,7 +178,7 @@ def _search_constitution(q: str, limit: int) -> dict:
 def _search_plaw(q: str, limit: int) -> dict:
     found = plaw.search(q, limit)
     hits = [h for r in found.get("results", [])
-            if (h := _hit("plaw", lambda: ids.from_store_key("plaw", r["id"]), r.get("title") or "",
+            if (h := _hit("plaw", lambda r=r: ids.from_store_key("plaw", r["id"]), r.get("title") or "",
                           r.get("snippet")))]
     return {"installed": found.get("installed", False), "total": found.get("total", 0), "hits": hits}
 
@@ -193,7 +193,7 @@ def _search_fr(q: str, limit: int) -> dict:
         bits = [r.get("title") or ""]
         if r.get("type") or r.get("publication_date"):
             bits.append(f"({' · '.join(x for x in (r.get('type'), r.get('publication_date')) if x)})")
-        h = _hit("fr", lambda: ids.fr_document(r["document_number"]), " ".join(bits), r.get("snippet"))
+        h = _hit("fr", lambda r=r: ids.fr_document(r["document_number"]), " ".join(bits), r.get("snippet"))
         if h:
             hits.append(h)
     return {"installed": True, "total": found.get("total", 0), "hits": hits}
@@ -204,7 +204,7 @@ def _search_agenda(q: str, limit: int) -> dict:
     hits = []
     for r in found.get("results", []):
         heading = (r.get("title") or "") + (f" ({r['stage']})" if r.get("stage") else "")
-        h = _hit("agenda", lambda: ids.agenda_rule(r["rin"]), heading, r.get("snippet"))
+        h = _hit("agenda", lambda r=r: ids.agenda_rule(r["rin"]), heading, r.get("snippet"))
         if h:
             hits.append(h)
     return {"installed": found.get("installed", False), "total": found.get("total", 0), "hits": hits}
@@ -271,7 +271,7 @@ def _read_usc(ref: ids.Ref) -> Document | None:
     code = ids.usc_title_code(ref.collection)
     if code not in usc_store.installed_titles():
         raise NotInstalled(f"Title {ref.collection} of the U.S. Code is not installed")
-    key = dict(ids.to_store_key(ref).where)["id"]
+    key = str(dict(ids.to_store_key(ref).where)["id"])
     sec = usc_store.get_section(code, key)
     if not sec:
         return None

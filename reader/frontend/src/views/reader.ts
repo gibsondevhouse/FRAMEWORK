@@ -139,7 +139,7 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
   const prefMode = !view && !params?.get('p') && knownPart ? getPreferredPartMode(state.currentTitle, knownPart) : null;
   const full = view === 'full' || prefMode === 'full';
   const pClause = params && /^\(([a-z])\)/.exec(params.get('p') || '');
-  const unit = full ? null : (view || (pClause ? pClause[1] : ''));
+  const unit = full ? null : (view || (pClause ? pClause[1]! : ''));
   const sameSection = Boolean(state.currentSection && state.currentSection.id === sectionId && !dom.view.querySelector('.loading'));
   if (!sameSection) dom.view.innerHTML = skeletonHtml('doc', 'Loading section ' + sectionId + '…');
   try {

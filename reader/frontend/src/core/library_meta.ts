@@ -95,7 +95,7 @@ export function amendedWeek(d: LibraryCatalogData): { newest: string; cut: strin
   const newest = d.titles.reduce((m, t) => (t.latest && t.latest > m ? t.latest : m), '');
   if (!newest) return { newest: '', cut: '', recent: 0 };
   const [y, m, dd] = newest.split('-').map(Number);
-  const cut = new Date(Date.UTC(y, m - 1, dd - 7)).toISOString().slice(0, 10);
+  const cut = new Date(Date.UTC(y!, m! - 1, dd! - 7)).toISOString().slice(0, 10);
   return { newest, cut, recent: d.titles.filter(t => t.amended && t.amended >= cut).length };
 }
 

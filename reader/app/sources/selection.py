@@ -88,7 +88,8 @@ def normalize(raw, base: dict | None = None) -> dict:
         schedule = r.get("schedule", b["schedule"])
         if schedule not in schedules:
             schedule = b["schedule"] if b["schedule"] in schedules else d["default_schedule"]
-        r_scope = r.get("scope") if isinstance(r.get("scope"), dict) else {}
+        raw_scope = r.get("scope")
+        r_scope = raw_scope if isinstance(raw_scope, dict) else {}
         r_scope = {k: v for k, v in r_scope.items() if not _SECRETISH.search(str(k))}
         scope = {}
         for f in d["filters"]:
@@ -221,9 +222,11 @@ def fr_corpus_scope() -> dict:
     sel, is_saved = current()
     sc = sel["sources"]["fr"]["scope"]
     cfr = resolve_titles(sc.get("cfr_titles", "all"), config.installed_titles())
-    if not is_saved and config.fr_corpus_titles():
-        cfr = config.fr_corpus_titles()
-    titles = [0] if cfr == "all" else sorted(set(cfr))
+    if not is_saved:
+        configured_titles = config.fr_corpus_titles()
+        if configured_titles:
+            cfr = configured_titles
+    titles = [0] if isinstance(cfr, str) else sorted(set(cfr))
     filters = {k: sc[k] for k in ("agencies", "doc_types") if sc.get(k) not in (None, "all", [])}
     return {"titles": titles, "filters": filters, "years": sc.get("years") or config.fr_corpus_years()}
 
@@ -236,7 +239,10 @@ def news_agencies() -> list[str] | None:
 
 def news_follow_titles() -> list[int]:
     v = source("news")["scope"].get("follow_cfr_titles", [])
-    return list(resolve_titles(v, config.installed_titles())) if v != "all" else []
+    if v == "all":
+        return []
+    resolved = resolve_titles(v, config.installed_titles())
+    return list(resolved) if isinstance(resolved, list) else []
 
 
 def plaw_target(sel: dict) -> dict:

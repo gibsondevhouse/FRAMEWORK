@@ -72,8 +72,8 @@ def render_element(el: ET.Element) -> str:
             return "<br>"
         return f"<{t}>{_children(el)}</{t}>"
     if tag in _TABLE:
-        attrs = "".join(f' {a}="{escape(el.get(a), quote=True)}"' for a in _SPAN_ATTRS
-                        if el.get(a) and el.get(a).isdigit())
+        attrs = "".join(f' {a}="{escape(v, quote=True)}"' for a in _SPAN_ATTRS
+                        if (v := el.get(a)) and v.isdigit())
         if tag == "col":
             return "<col>"
         return f"<{tag}{attrs}>{_children(el)}</{tag}>"
@@ -87,7 +87,8 @@ def _local(el: ET.Element) -> str:
 def _block_html(el: ET.Element) -> str:
     """A block that interrupts the paragraph flow (table, quoted text, source credit…)."""
     if _local(el) == "table":
-        return f'<div class="table-wrap">{render_element(el).replace("<table", "<table class=\"reg-table\"", 1)}</div>'
+        table = render_element(el).replace("<table", '<table class="reg-table"', 1)
+        return f'<div class="table-wrap">{table}</div>'
     return render_element(el)
 
 

@@ -107,7 +107,7 @@ def _appendix_of(node: dict, subpart: dict) -> bool:
     if node["t"] != "appendix":
         return False
     m = re.search(r"\bto Subpart\s+([A-Z0-9-]+)\b", f'{node.get("id") or ""} {node.get("l") or ""}')
-    return bool(m) and m.group(1) == str(subpart.get("id"))
+    return m is not None and m.group(1) == str(subpart.get("id"))
 
 
 def normalize_scope(scope: dict | None) -> dict | None:

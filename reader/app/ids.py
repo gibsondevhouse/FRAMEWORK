@@ -561,6 +561,8 @@ def to_store_key(value: Ref | str) -> StoreKey:
     if ref.corpus == "constitution":
         if ref.kind == "group":
             m = _CONST_UNIT.fullmatch(ref.key)
+            if m is None:
+                raise IdError(f"unknown Constitution unit {ref.key!r}")
             column = "article" if m.group(1) == "art" else "amendment"
             return StoreKey("constitution", "constitution.sqlite3", "units", ((column, int(m.group(2))),), many=True)
         return StoreKey("constitution", "constitution.sqlite3", "units", (("id", ref.key),))
@@ -647,7 +649,7 @@ def is_safe_destination(destination) -> bool:
     if _SAFE_ROUTE.fullmatch(destination):
         return True
     m = _SAFE_URL.fullmatch(destination)
-    return bool(m) and m.group(1) in ALLOWED_HOSTS
+    return m is not None and m.group(1) in ALLOWED_HOSTS
 
 
 def edition_label(edition: str) -> str:
@@ -684,6 +686,8 @@ def to_citation(value: Ref | str) -> str:
         if ref.key == "preamble":
             return "U.S. Const. pmbl."
         m = _CONST_UNIT.fullmatch(ref.key)
+        if m is None:
+            raise IdError(f"unknown Constitution unit {ref.key!r}")
         out = f"U.S. Const. {'art.' if m.group(1) == 'art' else 'amend.'} {to_roman(int(m.group(2)))}"
         if m.group(3):
             out += f", § {m.group(3)}"

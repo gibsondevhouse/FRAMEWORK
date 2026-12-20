@@ -183,7 +183,6 @@ def make_linkifier(
 
     def link_cross_sections(m: re.Match) -> str:
         t_num = int(m.group(1))
-        sec_prefix = m.group(2)
         sec_list = m.group(3)
         bare_list = m.group(4)
         bare_hyphen_part = m.group(5)
@@ -256,7 +255,7 @@ def make_linkifier(
         # B. U.S. Code: e.g. 29 U.S.C. 653, 42 U.S.C. 2000ff(4), 29 U.S.C. §§ 655, 657
         if "u.s.c" in low or "usc" in low:
             def replace_usc(m: re.Match) -> str:
-                u_title, opt_kw, expr = m.group(1), m.group(2) or "", m.group(3)
+                u_title, expr = m.group(1), m.group(3)
                 targets = parse_usc_targets(expr)
                 if len(targets) == 1 and expr.strip() == targets[0][2]:
                     core, _, _ = targets[0]

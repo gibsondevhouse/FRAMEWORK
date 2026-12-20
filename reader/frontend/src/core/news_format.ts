@@ -54,13 +54,13 @@ export function newsPartHref(t: number, part: string | number): string {
 export function inspectionActivityNr(a: { category?: string; guid?: string } | null | undefined): string | null {
   if (!a || a.category !== 'enforcement' || !a.guid) return null;
   const m = /^dol-insp:(\d+)$/.exec(String(a.guid));
-  return m ? m[1] : null;
+  return m ? m[1]! : null;
 }
 
 export function frDocumentNumber(a: { category?: string; guid?: string } | null | undefined): string | null {
   if (!a || a.category === 'enforcement' || a.category === 'public_inspection' || !a.guid) return null;
   const m = /^fr:([A-Za-z0-9._-]+)$/.exec(String(a.guid));
-  return m ? m[1] : null;
+  return m ? m[1]! : null;
 }
 
 export function newsKicker(a: { category?: string; state?: string | null; doc_type?: string | null; citation?: string | null }): string {

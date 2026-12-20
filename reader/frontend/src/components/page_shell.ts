@@ -103,7 +103,7 @@ export function bindSwitchboardKeys(tablistSelector: string, dataAttr: string, o
     else if (e.key === 'End') next = ids.length - 1;
     if (next < 0) return;
     e.preventDefault();
-    activate(ids[next]);
+    activate(ids[next]!);
   });
 }
 

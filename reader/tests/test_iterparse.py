@@ -1,10 +1,8 @@
 """Test iterparse streaming parser on CFR XML fixture."""
-import io
 import sqlite3
 import unittest
-import xml.etree.ElementTree as ET
 
-from app.build import front_matter_xml, stream_parse_xml
+from app.build import stream_parse_xml
 from tests.base import HermeticTestCase
 
 SAMPLE_CFR_XML = """<DIV1 N="29">

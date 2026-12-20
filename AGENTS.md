@@ -19,10 +19,13 @@ python3.12 -m venv .venv && .venv/bin/pip install -r reader/requirements-dev.txt
 cd reader
 ../.venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
 ../.venv/bin/python -m pytest tests -q                                            # full suite (browser suites skip without Playwright)
+../.venv/bin/python -m pytest tests -q --cov=app --cov-report=term                # suite + coverage report (not gated)
+../.venv/bin/ruff check app tests                                                 # lint (rules: reader/pyproject.toml)
+../.venv/bin/mypy app                                                             # type-check the backend
 ../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py   # ~2 s
 ```
 
-Frontend sources changed? `cd reader/frontend && npm install && npm run build` (Node 20+), then commit `reader/static/dist/`. Windows: `..\.venv\Scripts\python`.
+Frontend sources changed? `cd reader/frontend && npm install && npm run build` (Node 20+), then commit `reader/static/dist/`. `npm run lint` and `npx tsc --noEmit` gate the frontend, and `npm run test:coverage` prints the Node coverage table. Windows: `..\.venv\Scripts\python`.
 
 Python dependencies: `reader/requirements*.txt` are hashed locks compiled from the `.in` files beside them (`uv pip compile --universal --generate-hashes`; the commands are at the top of `reader/requirements.in`). Edit the `.in`, recompile, commit both; never hand-edit a lock, never install from a `.in`, and keep every GitHub Action pinned to a commit with a `# vX.Y.Z` comment and every workflow at `permissions: contents: read` (`tests/test_dependency_locks.py` checks all of it; `.github/workflows/audit.yml` fails on a known vulnerability).
 

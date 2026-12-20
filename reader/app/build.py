@@ -11,7 +11,6 @@ from __future__ import annotations
 import argparse
 import json
 import logging
-import re
 import sqlite3
 import sys
 import threading
@@ -19,6 +18,7 @@ import time
 import tracemalloc
 from contextlib import closing
 from pathlib import Path
+from typing import Callable
 from urllib.parse import quote
 
 import httpx
@@ -347,11 +347,14 @@ def build(
         piece_parts: list[str] = []
         piece_hashes: list[tuple[str, str]] = []
         for i, (url, path, p_hint) in enumerate(pieces):
+            on_bytes: Callable[[int, int], None] | None
             if len(pieces) == 1:
                 # Without a Content-Length, measure the XML written against the structure's own
                 # size of the title's text (eCFR's `size`), so progress, speed and ETA are real.
                 expected = structure.get("size") if scope is None else None
-                on_bytes = lambda got, total: report("Downloading text", got, total or expected)
+
+                def on_bytes(got, total, expected=expected):
+                    report("Downloading text", got, total or expected)
             else:
                 on_bytes = None
                 report("Downloading text", i, len(pieces))
@@ -377,7 +380,7 @@ def build(
                     report("Reading text", min(parsed, leaf_total), leaf_total)
 
             front: dict[str, str] = {}
-            for path, p_hint in zip(xml_paths, piece_parts):
+            for path, p_hint in zip(xml_paths, piece_parts, strict=False):
                 front.update(stream_parse_xml(path, con, on_leaf=on_leaf, default_part=p_hint))
 
             report("Indexing", 0, leaf_total)
