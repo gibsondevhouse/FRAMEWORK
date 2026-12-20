@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from . import config, store
+from . import config, ids, store
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -150,16 +150,16 @@ def known_ids(title: int) -> frozenset[str]:
     with _cache_lock:
         if key in _known_ids:
             return _known_ids[key]
-    ids: frozenset[str] = frozenset()
+    ids_set: frozenset[str] = frozenset()
     with read_con(t) as con:
         if con is not None:
             try:
-                ids = frozenset(r[0] for r in con.execute("SELECT id FROM sections"))
+                ids_set = frozenset(ids.canon_section(r[0]) for r in con.execute("SELECT id FROM sections"))
             except sqlite3.Error:
                 return frozenset()          # transient: don't cache
     with _cache_lock:
-        _known_ids[key] = ids
-    return ids
+        _known_ids[key] = ids_set
+    return ids_set
 
 
 def has_section(title: int, section: str) -> bool:
@@ -170,16 +170,16 @@ def has_section(title: int, section: str) -> bool:
         return False
     if t not in installed_titles():
         return False
-    return section in known_ids(t)
+    return ids.canon_section(section) in known_ids(t)
 
 
 def normalize_section_id(raw: str) -> str:
-    """'§ 655', '29 U.S.C. 655(b)', '655' → '655'."""
+    """'§ 655', '29 U.S.C. 655(b)', '655' → '655'; dashes canonicalized to hyphens (QUIRK-007)."""
     s = (raw or "").strip()
     s = re.sub(r"^\d+\s*U\.?\s*S\.?\s*C\.?\s*", "", s, flags=re.I)
     s = s.lstrip("§ ").strip()
     s = re.sub(r"\(.*$", "", s)
-    return s.rstrip(".")
+    return ids.canon_section(s.rstrip("."))
 
 
 # ---------------------------------------------------------------------------
@@ -207,10 +207,12 @@ def title_summary(title: int) -> dict | None:
 
 
 def get_section(title: int, section_id: str) -> dict | None:
+    canon = ids.canon_section(section_id)
+    en = canon.replace("-", "\u2013")   # the OLRC en-dash spelling the store may keep (QUIRK-007)
     with read_con(title) as con:
         if con is None:
             return None
-        r = con.execute("SELECT * FROM sections WHERE id = ?", (section_id,)).fetchone()
+        r = con.execute("SELECT * FROM sections WHERE id = ? OR id = ?", (canon, en)).fetchone()
         if r is None:
             return None
         d = dict(r)
@@ -223,7 +225,7 @@ def get_section(title: int, section_id: str) -> dict | None:
         d["next"] = dict(nxt) if nxt else None
         d["notes"] = [dict(n) for n in con.execute(
             "SELECT category, topic, heading, xml, text FROM notes WHERE owner = ? AND owner_kind = 'section' ORDER BY ord",
-            (section_id,))]
+            (d["id"],))]
         return d
 
 

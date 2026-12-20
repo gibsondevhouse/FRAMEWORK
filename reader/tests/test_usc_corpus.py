@@ -20,7 +20,7 @@ from unittest import mock
 import httpx
 from fastapi.testclient import TestClient
 
-from app import config, library, store, usc_build, usc_client, usc_store
+from app import config, ids, library, store, usc_build, usc_client, usc_store
 from app.ingest import uslm
 from app.render import uslm_html
 from app import usc_citations
@@ -610,3 +610,29 @@ class AppendixTitleTests(HermeticTestCase):
         self.assertEqual([r["label"] for r in recs], ["Rule 1", "Rule 1", "§ 1"])
         self.assertEqual(recs[0]["path"][0]["d"], "FEDERAL RULES OF APPELLATE PROCEDURE")
         self.assertEqual([c["t"] for c in tree["c"]], ["courtRules", "courtRules", "compiledAct"])
+
+
+class Quirk007Tests(UscTestCase):
+    """QUIRK-007: the OLRC prints the dash inside a section number as an en dash, while lookups
+    and `law_usc` use a hyphen. Both spellings must resolve to the same store row."""
+
+    def _en_dash_title(self) -> FakeOLRC:
+        xml = USLM_T4.replace("{rp}", "119-142").replace(
+            '<section identifier="/us/usc/t4/s7">',
+            '<section identifier="/us/usc/t4/s8\u20131"><num value="8\u20131">\u00a7 8\u20131.</num>'
+            '<heading> Respect for flag</heading><content><p>No disrespect should be shown to the flag.</p></content></section>'
+            '<section identifier="/us/usc/t4/s7">')
+        return FakeOLRC(zips={"04": make_zip(xml)})
+
+    def test_canonical_keys(self):
+        self.assertEqual(ids.canon_section("2000e\u20132"), "2000e-2")
+        self.assertEqual(ids.canon_section("2000e-2"), "2000e-2")
+        self.assertEqual(usc_store.normalize_section_id("\u00a7 8\u20131"), "8-1")
+
+    def test_en_dash_section_resolves_by_hyphen(self):
+        self.install(self._en_dash_title())
+        self.assertTrue(usc_store.has_section(4, "8-1"))       # the hyphen key finds the row
+        self.assertTrue(usc_store.has_section(4, "8\u20131"))   # so does the OLRC spelling
+        d = usc_store.get_section(4, "8-1")
+        self.assertIsNotNone(d)
+        self.assertEqual(d["id"], "8\u20131")                  # the store keeps the OLRC spelling

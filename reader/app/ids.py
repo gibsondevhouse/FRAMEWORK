@@ -44,7 +44,9 @@ Rules that make an address strict
 * U.S.C. titles 1-54: the OLRC prints the dash inside a section number as an en dash
   ("2000e–2") and the store keeps it. An address writes it as a hyphen ("2000e-2"), the
   way citations do; `to_store_key` gives the store's spelling back. Appendix-title ids are
-  kept exactly as stored.
+  kept exactly as stored. `canon_section` is the one hyphen key lookups use (QUIRK-007):
+  `usc_store`, `plaw.laws_for_usc`, `uslm_html.usc_href` and `usc_citations` all canonicalize
+  to it, so a dashed section resolves by either spelling.
 * The Constitution's shape is fixed, so its addresses are checked against it: seven articles
   and 27 amendments; Articles I-IV and the amendments that have numbered sections take
   "-s{n}" within range, the rest do not.
@@ -340,6 +342,13 @@ def usc_section(title, section: str, paragraph: str | None = "") -> Ref:
     """A section as cited, dashes as hyphens: (42, "2000e-2") → reg://federal/usc/42/2000e-2.
     For a store id (which carries the OLRC's en dash) use `from_store_key`."""
     return _usc_ref(usc_collection(title), str(section).translate(_DASHES), paragraph)
+
+
+def canon_section(section: str) -> str:
+    """Any dash spelling of a section number → its one canonical hyphen key (QUIRK-007: the
+    OLRC prints the dash inside a section number as an en dash, but lookups and `law_usc`
+    use a hyphen)."""
+    return str(section).translate(_DASHES)
 
 
 def _usc_ref(collection: str, key: str, paragraph: str | None) -> Ref:

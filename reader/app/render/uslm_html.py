@@ -53,8 +53,8 @@ def unknown_tags(xml: str) -> dict[str, int]:
 
 def usc_href(title: int | str, section: str) -> tuple[str, bool]:
     """(href, is_local) for a U.S.C. section."""
-    from .. import usc_store
-    sec = section.replace("–", "-")
+    from .. import ids, usc_store
+    sec = ids.canon_section(section)
     if usc_store.has_section(int(title), sec):
         return f"/usc/{int(title)}/{quote(sec, safe='-.')}", True
     return f"https://www.law.cornell.edu/uscode/text/{int(title)}/{quote(sec, safe='-.')}", False

@@ -35,7 +35,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, migrate
+from . import config, gov_http, ids, migrate
 
 BULK_JSON = "https://www.govinfo.gov/bulkdata/json/PLAW"
 FIRST_CONGRESS = 113
@@ -494,6 +494,7 @@ def _esc(s: str) -> str:
 
 
 def laws_for_usc(title: int, section: str, limit: int = 50) -> list[dict]:
+    section = ids.canon_section(section)   # QUIRK-007: law_usc stores hyphens, the OLRC prints en dashes
     with read_con() as con:
         if con is None:
             return []

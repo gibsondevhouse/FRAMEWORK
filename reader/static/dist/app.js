@@ -20988,7 +20988,7 @@ function renderUscSection(titleNum, meta, d, full) {
       ${notes.length ? `<button type="button" class="btn" id="usc-jump-notes">${icon("stack")} Notes (${notes.length})</button>` : ""}
       <button type="button" class="btn" id="usc-btn-cited" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("link")} <span>Cited by</span></button>
       <button type="button" class="btn" id="usc-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
-      <button type="button" class="btn" id="usc-btn-laws" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("stack")} <span>Enacted by</span></button>
+      <button type="button" class="btn" id="usc-btn-laws" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("stack")} <span>Public Laws</span></button>
       <div class="spacer"></div>
       <div class="doc-actions-util">
         <a class="btn" href="/usc/${titleNum}/${encodeURIComponent(d.id)}" target="_blank" rel="noopener" title="Open a printable standalone page">${icon("external")} Standalone</a>
@@ -21053,7 +21053,7 @@ async function fillUscLaws(titleNum, sectionId, seq, signal) {
 	const btn = document.getElementById("usc-btn-laws");
 	if (!btn) return;
 	const span = btn.querySelector("span");
-	if (span) span.textContent = `Enacted by ${rows.length}`;
+	if (span) span.textContent = lawAction(rows).label;
 	btn.hidden = false;
 }
 var LAW_KIND = {
@@ -21061,7 +21061,25 @@ var LAW_KIND = {
 	note: "added a note here",
 	reference: "amends or cites it"
 };
+function lawAction(rows) {
+	let codified = 0, note = 0;
+	for (const r of rows) for (const k of (r.kinds || "").split(",")) if (k === "codified") codified += 1;
+	else if (k === "note") note += 1;
+	if (codified) return {
+		label: `Enacted by ${rows.length}`,
+		badge: "ENACTED BY"
+	};
+	if (note) return {
+		label: `Note added by ${rows.length}`,
+		badge: "NOTE ADDED BY"
+	};
+	return {
+		label: `Cited in ${rows.length}`,
+		badge: "CITED IN"
+	};
+}
 function openUscLaws(btn, rows) {
+	const action = lawAction(rows);
 	const html = rows.slice(0, 60).map((l) => {
 		const how = (l.kinds || "").split(",").map((k) => LAW_KIND[k]).filter(Boolean).join(", ");
 		return citedRow(lawHref(l.id), lawShort(l), [
@@ -21073,7 +21091,7 @@ function openUscLaws(btn, rows) {
 	citePop.open(btn, `
     <div class="pop-head-row">
       <div class="pop-kicker">${plural(rows.length, "Public Law")} touch this section</div>
-      <span class="peek-badge">ENACTED BY</span>
+      <span class="peek-badge">${action.badge}</span>
       <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close Public Laws">${icon("close")}</button>
     </div>
     <div class="refs-ledger-wrap"><div class="refs-ledger-group" data-ref-tier="usc">${html}</div></div>

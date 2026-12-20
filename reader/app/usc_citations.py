@@ -26,7 +26,9 @@ _TAG_RE = re.compile(r"<[^>]+>")
 
 
 def _usc_citers(title: int, sid: str) -> list[dict]:
+    # The stored USLM keeps the OLRC's en-dash spelling; search both it and the hyphen key.
     target = f"/us/usc/t{title}/s{sid}"
+    target_en = f"/us/usc/t{title}/s{sid.replace('-', chr(0x2013))}"
     out: list[dict] = []
     for t in usc_store.installed_titles():
         with usc_store.read_con(t) as con:
@@ -34,9 +36,11 @@ def _usc_citers(title: int, sid: str) -> list[dict]:
                 continue
             try:
                 rows = con.execute(
-                    "SELECT id, label, heading FROM sections WHERE (xml LIKE ? OR xml LIKE ?) AND NOT (? = ? AND id = ?) "
-                    "ORDER BY ord LIMIT ?",
-                    (f'%"{target}"%', f'%"{target}/%', t, title, sid, MAX_ROWS)).fetchall()
+                    "SELECT id, label, heading FROM sections "
+                    "WHERE (xml LIKE ? OR xml LIKE ? OR xml LIKE ? OR xml LIKE ?) "
+                    "AND NOT (? = ? AND id = ?) ORDER BY ord LIMIT ?",
+                    (f'%"{target}"%', f'%"{target}/%', f'%"{target_en}"%', f'%"{target_en}/%',
+                     t, title, sid, MAX_ROWS)).fetchall()
             except sqlite3.Error:
                 continue
         out += [{"title": t, "id": r["id"], "label": r["label"], "heading": r["heading"]} for r in rows]
