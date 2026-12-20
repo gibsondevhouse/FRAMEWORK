@@ -2,6 +2,7 @@ import { ChatMessage, state } from '../state';
 import { on } from '../core/events';
 import { OpenItem, openItemFromHash } from '../core/chat_context';
 import { escapeHtml, icon, renderMarkdown, showToast } from '../dom';
+import { anyFrameworkInstalled } from '../core/search_frameworks';
 import { applyNav } from '../nav';
 import { dom } from '../state_init';
 
@@ -18,7 +19,7 @@ function abortActiveChat(): void {
 }
 
 export function toggleChat(): void {
-  if (state.noTitles) return;
+  if (!anyFrameworkInstalled(state.installedFrameworks)) return;
   if (dom.chat.hidden) {
     openChat();
   } else {
@@ -90,7 +91,7 @@ export const HOME_PROMPTS: Record<number, string[]> = {
 };
 
 export function launchChatPrompt(prompt: string, { submit = true }: { submit?: boolean } = {}): void {
-  if (state.noTitles) return;
+  if (!anyFrameworkInstalled(state.installedFrameworks)) return;
   openChat();
   if (!state.chatConfig.configured || state.chatConfig.error || state.isGenerating) return;
   dom.chatText.value = prompt;
@@ -174,14 +175,19 @@ export const TOOL_LABELS: Record<string, string> = {
   search_regulations: 'Searching the regulations…',
   read_section: 'Reading a section…',
   list_part: 'Looking through a part…',
+  search_federal: 'Searching federal law…',
+  read_provision: 'Reading a provision…',
+  search_enforcement: 'Searching local enforcement records…',
 };
 
 interface ChatStreamEvent {
-  type: 'tool' | 'tool_result' | 'text' | 'error';
+  type: 'tool' | 'tool_result' | 'text' | 'error' | 'context_manifest';
   name?: string;
   summary?: string;
   text?: string;
   message?: string;
+  open?: { urri: string; citation: string; edition?: string | null; fetched_at?: string | null } | null;
+  workspace_notes_sent?: boolean;
 }
 
 export async function submitChat(): Promise<void> {
@@ -273,7 +279,16 @@ export async function submitChat(): Promise<void> {
         if (!line.startsWith('data: ')) continue;
         const ev = JSON.parse(line.slice(6)) as ChatStreamEvent;
 
-        if (ev.type === 'tool') {
+        if (ev.type === 'context_manifest') {
+          const audit = document.createElement('details');
+          audit.className = 'chat-audit';
+          const open = ev.open;
+          const body = open
+            ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
+            : 'No section or document was included as context for this turn.';
+          audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${body}</div>`;
+          assistantMsgEl.prepend(audit);
+        } else if (ev.type === 'tool') {
           if (!toolsEl) {
             toolsEl = document.createElement('div');
             toolsEl.className = 'tool-activity';

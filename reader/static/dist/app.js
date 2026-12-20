@@ -7250,6 +7250,8 @@ function mergeFrameworks(fw, cfrTitles, uscTitles) {
 /** True when some framework other than the CFR is installed: Home and search then stay open
 *  without a CFR title, and only the CFR reader routes fall back to the profile picker. */
 var otherFrameworkInstalled = (fw) => fw.usc > 0 || fw.constitution || fw.plaw || fw.agenda || fw.fr;
+/** True when anything at all is installed. */
+var anyFrameworkInstalled = (fw) => fw.cfr > 0 || otherFrameworkInstalled(fw);
 // src/nav.ts
 var NAV_PANELS = {
 	reader: "Contents",
@@ -9254,10 +9256,11 @@ function setSearchEnabled(on) {
 	dom.search.disabled = !on;
 	dom.search.placeholder = searchPlaceholderFor(on);
 }
-/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
+/** The CFR reader (contents, edition) and chat. The reader needs a CFR title; chat needs any
+installed framework (search_federal / read_provision cover every corpus). */
 function setReaderEnabled(on) {
-	setSearchEnabled(on);
-	dom.chatToggle.disabled = !on;
+	setSearchEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
+	dom.chatToggle.disabled = !anyFrameworkInstalled(state.installedFrameworks);
 	if (!on) {
 		dom.edition.textContent = "";
 		dom.tree.innerHTML = "<div class=\"side-empty\">No CFR title is installed yet. <a href=\"#/library/cfr\">Add one from the library</a>.</div>";
@@ -9998,7 +10001,7 @@ function abortActiveChat() {
 	chatGenSeq++;
 }
 function toggleChat() {
-	if (state.noTitles) return;
+	if (!anyFrameworkInstalled(state.installedFrameworks)) return;
 	if (dom.chat.hidden) openChat();
 	else closeChat();
 }
@@ -10119,7 +10122,10 @@ function renderChatWelcome() {
 var TOOL_LABELS = {
 	search_regulations: "Searching the regulations…",
 	read_section: "Reading a section…",
-	list_part: "Looking through a part…"
+	list_part: "Looking through a part…",
+	search_federal: "Searching federal law…",
+	read_provision: "Reading a provision…",
+	search_enforcement: "Searching local enforcement records…"
 };
 async function submitChat() {
 	const text = dom.chatText.value.trim();
@@ -10201,7 +10207,13 @@ async function submitChat() {
 			for (const line of lines) {
 				if (!line.startsWith("data: ")) continue;
 				const ev = JSON.parse(line.slice(6));
-				if (ev.type === "tool") {
+				if (ev.type === "context_manifest") {
+					const audit = document.createElement("details");
+					audit.className = "chat-audit";
+					const open = ev.open;
+					audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}</div>`;
+					assistantMsgEl.prepend(audit);
+				} else if (ev.type === "tool") {
 					if (!toolsEl) {
 						toolsEl = document.createElement("div");
 						toolsEl.className = "tool-activity";

@@ -264,7 +264,13 @@ def _read_cfr(ref: ids.Ref) -> Document | None:
         raise NotInstalled(f"CFR Title {title} is not readable") from None
     if not sec:
         return None
-    return _doc(ref, sec["title"], sec["text"], [("Part", str(sec["part"]))])
+    facts = [("Part", str(sec["part"]))]
+    meta = store.meta(title)
+    if meta.get("edition"):
+        facts.append(("Edition", meta["edition"]))
+    if meta.get("fetched_at"):
+        facts.append(("Fetched", meta["fetched_at"]))
+    return _doc(ref, sec["title"], sec["text"], facts)
 
 
 def _read_usc(ref: ids.Ref) -> Document | None:
@@ -285,6 +291,8 @@ def _read_usc(ref: ids.Ref) -> Document | None:
     meta = usc_store.meta(code)
     if meta.get("release_point"):
         facts.append(("Release point", meta["release_point"]))
+    if meta.get("built_at"):
+        facts.append(("Built", meta["built_at"]))
     return _doc(ref, sec["heading"], "\n\n".join(p for p in parts if p), facts)
 
 

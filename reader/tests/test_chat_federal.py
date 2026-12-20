@@ -39,6 +39,7 @@ def install_federal_fixtures(data_dir):
     # U.S. Code Title 42: § 2000e–2 (stored with the OLRC's en dash) carries the injection text.
     _write(data_dir / "usc-42.sqlite3", usc_store.SCHEMA, [
         ("INSERT INTO meta VALUES ('release_point', '119-60')", ()),
+        ("INSERT INTO meta VALUES ('built_at', '2026-11-20T00:00:00Z')", ()),
         ("INSERT INTO meta VALUES ('title_name', 'The Public Health and Welfare')", ()),
         ("INSERT INTO sections (id, kind, ord, label, heading, path, xml, text, source_credit) "
          "VALUES (?, 'section', 1, ?, ?, '[]', '<section/>', ?, ?)",
@@ -174,11 +175,17 @@ class ReadTests(FederalChatTestCase):
         self.assertIn("Source credit: (Pub. L. 88–352", out)
         self.assertIn("Note (editorial · Amendments)", out)
         self.assertIn("Release point: 119-60", out)
+        self.assertIn("Built: 2026-11-20T00:00:00Z", out)
         out, _ = self.tool("read_provision", ref="amend. XIV")
         self.assertIn("Amendment XIV, Section 1", out)
         self.assertIn("Amendment XIV, Section 5", out)
         out, _ = self.tool("read_provision", ref="29 CFR part 1910")
         self.assertIn("Part 1910 contents", out)
+
+    def test_cfr_read_carries_edition_and_fetch_provenance(self):
+        out, _ = self.tool("read_provision", ref="29 CFR 1910.134")
+        self.assertIn("Edition:", out)
+        self.assertIn("Fetched:", out)
 
     def test_federal_register_without_stored_text_says_so(self):
         out, _ = self.tool("read_provision", ref="reg://federal/fr/doc/2026-20001")
@@ -260,7 +267,8 @@ class RetrievedTextIsDataTests(FederalChatTestCase):
             _Stream("end_turn", [_Text("Section 2000e-2 bars discrimination.")], deltas=["Section 2000e-2 bars discrimination."]),
         ]
         events = _run_chat(calls, streams)
-        self.assertEqual([e["type"] for e in events], ["tool", "tool_result", "text", "text", "done"])
+        self.assertEqual([e["type"] for e in events],
+                         ["context_manifest", "tool", "tool_result", "text", "text", "done"])
         result = calls[1]["messages"][-1]["content"][0]["content"]
         self.assertTrue(result.startswith('<retrieved tool="read_provision">\n'))
         self.assertEqual(result.count("</retrieved>"), 1)

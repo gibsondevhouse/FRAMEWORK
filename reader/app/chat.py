@@ -484,10 +484,16 @@ def build_system(section_id: str | None, title: int | None = config.DEFAULT_TITL
             if len(sec["text"]) > MAX_CONTEXT_CHARS:
                 note = (f"\n[Truncated at {MAX_CONTEXT_CHARS} characters; use read_section with "
                         f"offset={MAX_CONTEXT_CHARS} for the rest.]")
+            meta = store.meta(title)
+            prov = ""
+            if meta.get("edition"):
+                prov += f' edition="{meta["edition"]}"'
+            if meta.get("fetched_at"):
+                prov += f' fetched_at="{meta["fetched_at"]}"'
             blocks.append({
                 "type": "text",
                 "text": (f"The user has this section open in Title {title} right now. Questions like \"this section\" "
-                         f"or \"this\" refer to it.\n\n<open_section id=\"{sec['id']}\" title=\"{title}\">\n"
+                         f"or \"this\" refer to it.\n\n<open_section id=\"{sec['id']}\" title=\"{title}\"{prov}>\n"
                          + defuse(f"{sec['label']} {sec['title']} (Title {title} part {sec['part']})\n\n{text}{note}")
                          + "\n</open_section>"),
                 "cache_control": {"type": "ephemeral"},
@@ -516,6 +522,29 @@ def build_system(section_id: str | None, title: int | None = config.DEFAULT_TITL
     return blocks
 
 
+def _open_provenance(section_id: str | None, title: int, open_item: ids.Ref | None) -> dict | None:
+    """The open unit's provenance for the per-turn audit inspector: urri, citation, edition and
+    fetched_at, so the user can see exactly which version was supplied to Claude."""
+    if section_id and title in config.installed_titles():
+        sec = store.section_text(section_id, title=title)
+        if sec:
+            meta = store.meta(title)
+            ref = ids.cfr_section(title, sec["id"])
+            return {"urri": str(ref), "citation": ids.to_citation(ref),
+                    "edition": meta.get("edition") or None, "fetched_at": meta.get("fetched_at") or None}
+    if open_item is not None:
+        try:
+            doc = retrieval.read_ref(open_item)
+        except (retrieval.NotInstalled, sqlite3.Error):
+            doc = None
+        if doc is not None:
+            prov = dict(doc.facts)
+            return {"urri": doc.id, "citation": doc.citation,
+                    "edition": prov.get("Edition") or prov.get("Release point"),
+                    "fetched_at": prov.get("Fetched") or prov.get("Built")}
+    return None
+
+
 async def stream_chat(
     messages: list[dict],
     section_id: str | None,
@@ -526,7 +555,13 @@ async def stream_chat(
     convo = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")]
     api = None
     try:
-        system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref(open_item))
+        open_ref_item = open_ref(open_item)
+        system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref_item)
+        yield sse({
+            "type": "context_manifest",
+            "open": _open_provenance(section_id, title, open_ref_item),
+            "workspace_notes_sent": False,
+        })
         api = client()
         for _ in range(MAX_TOOL_ROUNDS):
             async with api.messages.stream(

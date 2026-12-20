@@ -1,5 +1,15 @@
 [
   {
+    "open": {
+      "citation": "29 CFR 1910.135",
+      "edition": "2026-01-02",
+      "fetched_at": "«normalized»",
+      "urri": "reg://federal/cfr/29/1910.135"
+    },
+    "type": "context_manifest",
+    "workspace_notes_sent": false
+  },
+  {
     "message": "Couldn't reach the Anthropic API. Check your internet connection.",
     "type": "error"
   }

@@ -12,6 +12,10 @@
 .msg-assistant:empty::before { content: "Thinking…"; font-size: 13px; color: var(--fg-3); animation: pulse 1.4s ease-in-out infinite; }
 .msg-error { padding: 10px 12px; border-radius: var(--r-8); font-size: 13px; line-height: 1.5; color: var(--danger); background: color-mix(in oklab, var(--danger) 9%, transparent); border: 1px solid color-mix(in oklab, var(--danger) 22%, transparent); }
 .tool-activity { display: flex; flex-direction: column; gap: 4px; margin-bottom: 10px; }
+.chat-audit { margin-bottom: 10px; font-size: 12px; color: var(--fg-3); }
+.chat-audit summary { cursor: pointer; user-select: none; color: var(--fg-3); }
+.chat-audit summary:hover { color: var(--fg-2); }
+.chat-audit-body { margin-top: 4px; padding: 6px 8px; border: 1px solid var(--line); border-radius: var(--r-6); color: var(--fg-2); }
 .tool-chip { display: flex; align-items: center; gap: 8px; font-size: 12px; color: var(--fg-3); }
 .tool-chip::before { content: ""; flex: 0 0 auto; width: 5px; height: 5px; margin: 0 3px; border-radius: 50%; background: var(--fg-4); }
 .tool-chip.running::before { width: 11px; height: 11px; margin: 0; background: none; border: 1.5px solid var(--line-strong); border-top-color: var(--accent); animation: spin .7s linear infinite; }

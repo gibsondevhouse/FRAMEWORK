@@ -9,7 +9,7 @@ import { setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, safeHttpUrl } from '../dom';
 import { dom } from '../state_init';
 import { uscCite } from '../core/usc_label';
-import { otherFrameworkInstalled } from '../core/search_frameworks';
+import { anyFrameworkInstalled, otherFrameworkInstalled } from '../core/search_frameworks';
 
 // --- Federal Framework Switcher (top bar) ---
 let switcherDeskFilter = 'all';
@@ -46,10 +46,11 @@ export function setSearchEnabled(on: boolean): void {
   dom.search.placeholder = searchPlaceholderFor(on);
 }
 
-/** The CFR reader (contents, edition) and chat, which the server scopes to a CFR title. */
+/** The CFR reader (contents, edition) and chat. The reader needs a CFR title; chat needs any
+    installed framework (search_federal / read_provision cover every corpus). */
 export function setReaderEnabled(on: boolean): void {
-  setSearchEnabled(on);
-  dom.chatToggle.disabled = !on;
+  setSearchEnabled(on || otherFrameworkInstalled(state.installedFrameworks));
+  dom.chatToggle.disabled = !anyFrameworkInstalled(state.installedFrameworks);
   if (!on) {
     dom.edition.textContent = '';
     dom.tree.innerHTML = '<div class="side-empty">No CFR title is installed yet. <a href="#/library/cfr">Add one from the library</a>.</div>';
