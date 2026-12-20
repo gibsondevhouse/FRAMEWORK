@@ -192,5 +192,6 @@
   "title_label": "Hazard communication.",
   "unit": null,
   "unit_next": null,
-  "unit_prev": null
+  "unit_prev": null,
+  "unknown_tags": {}
 }

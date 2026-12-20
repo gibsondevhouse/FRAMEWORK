@@ -32,10 +32,12 @@ _known_parts_cache: dict[int, frozenset[str]] = {}
 _section_doc_cache: OrderedDict[tuple[str, int], SectionDoc | None] = OrderedDict()
 _section_html_cache: OrderedDict[tuple[str, int], str | None] = OrderedDict()
 _unit_html_cache: OrderedDict[tuple[str, str, int], str | None] = OrderedDict()
+_section_unknown_cache: OrderedDict[tuple[str, int], dict] = OrderedDict()
 
 _SECTION_DOC_MAX = 32
 _SECTION_HTML_MAX = 512
 _UNIT_HTML_MAX = 1024
+_SECTION_UNKNOWN_MAX = 512
 
 
 def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
@@ -128,6 +130,7 @@ def clear_caches(title: int | None = None) -> None:
             _section_doc_cache.clear()
             _section_html_cache.clear()
             _unit_html_cache.clear()
+            _section_unknown_cache.clear()
         else:
             _meta_cache.pop(title, None)
             _known_ids_cache.pop(title, None)
@@ -138,6 +141,8 @@ def clear_caches(title: int | None = None) -> None:
                 _section_html_cache.pop(hk, None)
             for uk in [k for k in _unit_html_cache if k[2] == title]:
                 _unit_html_cache.pop(uk, None)
+            for nk in [k for k in _section_unknown_cache if k[1] == title]:
+                _section_unknown_cache.pop(nk, None)
     graph.clear_caches(title)
 
 
@@ -295,6 +300,28 @@ def _section_doc(section_id: str, title: int = config.DEFAULT_TITLE) -> SectionD
 _section_doc.cache_clear = lambda: _section_doc_cache.clear()  # type: ignore[attr-defined]
 
 
+def _scan_unknown_tags(section_id: str, title: int) -> dict:
+    from .render import html as render_html
+    with read_db(title) as con:
+        row = con.execute("SELECT xml FROM sections WHERE id = ?", (section_id,)).fetchone()
+    return render_html.unknown_tags(row["xml"]) if row else {}
+
+
+def section_unknown_tags(section_id: str, title: int = config.DEFAULT_TITLE) -> dict:
+    """`{tag: count}` of XML tags this section renders via the bare `<span>` fallback. Empty when
+    every tag is mapped. Cached per section and dropped on swap."""
+    key = (section_id, title)
+    if _is_swapping(title):
+        return _scan_unknown_tags(section_id, title)
+    hit, val = _lru_get(_section_unknown_cache, key)
+    if hit:
+        return val
+    val = _scan_unknown_tags(section_id, title)
+    if not _is_swapping(title):
+        _lru_put(_section_unknown_cache, key, val, _SECTION_UNKNOWN_MAX)
+    return val
+
+
 def section_html(section_id: str, title: int = config.DEFAULT_TITLE) -> str | None:
     key = (section_id, title)
     if _is_swapping(title):
@@ -372,6 +399,7 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
             neighbors[name] = _clean_neighbor(n)
 
     doc = _section_doc(row["id"], title)
+    unknown = section_unknown_tags(row["id"], title)
     outline = doc.outline() if doc else []
     mode = doc.mode if doc else "page"
     current = None
@@ -399,6 +427,7 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
         "edition": m.get("edition", ""),          # eCFR edition date the text is from
         "fetched_at": m.get("fetched_at", ""),    # when the text was downloaded (UTC)
         "source_status": "unofficial_ecfr",       # the text is eCFR's copy, not the CFR
+        "unknown_tags": unknown,                  # tags rendered via the bare <span> fallback
         "path": _clean_path(row["path"]),
         "ecfr_url": config.ECFR_BASE + (row["ecfr_path"] or f"/current/title-{title}/part-{row['part']}"),
         "html": html,

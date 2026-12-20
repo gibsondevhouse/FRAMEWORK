@@ -177,6 +177,8 @@ META_KEYS: dict[str, dict[str, str]] = {
         "xml_sha256": "SHA-256 of the downloaded XML, or of the piece manifest for a partial install.",
         "xml_sha256_kind": "`file` or `manifest`: what `xml_sha256` covers.",
         "xml_pieces": "JSON list of `{url, sha256}` per downloaded piece; partial installs only.",
+        "unknown_tags": "JSON `{tag: count}` of XML tags the renderer has no mapping for (flattened to a `<span>`).",
+        "unknown_tag_sample": "JSON list of up to ten of those tag names; present only when some are unknown.",
     },
     "usc": {
         "title": "The title number (100 + N for an appendix title).",
@@ -194,6 +196,8 @@ META_KEYS: dict[str, dict[str, str]] = {
         "zip_sha256": "SHA-256 of the zip.",
         "xml_sha256": "SHA-256 of the XML inside it.",
         "xml_member": "The XML file's name inside the zip.",
+        "unknown_tags": "JSON `{tag: count}` of USLM tags the renderer has no mapping for (flattened to a `<span>`).",
+        "unknown_tag_sample": "JSON list of up to ten of those tag names; present only when some are unknown.",
     },
     "fr": {
         "source": "Where the documents come from (the Federal Register API).",

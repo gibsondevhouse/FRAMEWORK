@@ -143,6 +143,14 @@ def check_cfr(titles: list[int] | None = None, online: bool = True) -> list[dict
         else:
             items.append(_item("cfr", target, "missing_leaves", WARN,
                                f"{ml} structure leaves had no XML text, e.g. {meta.get('missing_sample') or '?'}"))
+        ut = meta.get("unknown_tags")
+        if ut is None:
+            items.append(_item("cfr", target, "unknown_tags", INFO, f"{UNKNOWN} (built before it was recorded)"))
+        elif ut == "{}":
+            items.append(_item("cfr", target, "unknown_tags", OK, "every XML tag rendered through a known mapping"))
+        else:
+            items.append(_item("cfr", target, "unknown_tags", WARN,
+                               f"unmapped XML tags render as a bare <span>: {ut}"))
         items.append(_provenance("cfr", target, meta, CFR_PROVENANCE))
         if meta.get("xml_sha256_kind", "file") == "file":
             items.append(_rehash("cfr", target, "source_xml", config.DATA_DIR / f"title-{t}.xml.tmp",
@@ -360,6 +368,14 @@ def check_usc(titles: list[int] | None = None, online: bool = True) -> list[dict
         if int(meta.get("duplicate_ids") or 0):
             items.append(_item("usc", target, "duplicate_ids", WARN,
                                f"{meta['duplicate_ids']} duplicate section numbers stored with a ~N suffix"))
+        ut = meta.get("unknown_tags")
+        if ut is None:
+            items.append(_item("usc", target, "unknown_tags", INFO, f"{UNKNOWN} (built before it was recorded)"))
+        elif ut == "{}":
+            items.append(_item("usc", target, "unknown_tags", OK, "every USLM tag rendered through a known mapping"))
+        else:
+            items.append(_item("usc", target, "unknown_tags", WARN,
+                               f"unmapped USLM tags render as a bare span: {ut}"))
         items.append(_provenance("usc", target, meta, USC_PROVENANCE))
         zip_cache, xml_cache = usc_build.source_cache(t)
         items.append(_rehash("usc", target, "source_zip", zip_cache, meta.get("zip_sha256")))

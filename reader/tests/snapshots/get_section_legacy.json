@@ -73,5 +73,6 @@
   "title_label": "Head protection.",
   "unit": null,
   "unit_next": null,
-  "unit_prev": null
+  "unit_prev": null,
+  "unknown_tags": {}
 }

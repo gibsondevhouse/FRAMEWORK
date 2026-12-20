@@ -2720,6 +2720,7 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .size-ctl button:hover { background: var(--hover); color: var(--fg); }
 .size-ctl button:focus-visible { outline-offset: -2px; }
 .reserved-note { padding: 20px; border: 1px dashed var(--line-strong); border-radius: var(--r-8); color: var(--fg-3); font-size: 13px; text-align: center; }
+.unknown-tags-note { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--warn-border, var(--line-strong)); border-radius: var(--r-8); color: var(--warn-fg, var(--fg-2)); background: var(--warn-bg, var(--bg-2)); font-size: 12px; }
 
 /* ---------- Regulation text ---------- */
 .reg-body { --indent-step: clamp(.85em, 2.5cqi, 1.5em); font: var(--reader-size)/1.66 var(--sans); color: var(--fg-2); letter-spacing: 0; }

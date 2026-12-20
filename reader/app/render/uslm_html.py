@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from html import escape
 from urllib.parse import quote
 
@@ -25,6 +26,29 @@ _INLINE = {"b": "b", "i": "i", "sup": "sup", "sub": "sub", "inline": "span", "da
 _TABLE = {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"}
 _SKIP = {"toc", "layout", "meta"}
 _SPAN_ATTRS = ("colspan", "rowspan")
+_SAFE_SCOPE = ("col", "row", "colgroup", "rowgroup")
+_ID_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+# Every tag this renderer maps to something other than the `<span class="usc-…">` fallback.
+# `section`/`courtRule`/`reorganizationPlan`/`compiledAct` are the roots a stored section's XML
+# keeps (ingest.uslm LEAVES), so the scan doesn't flag every section's own root.
+_KNOWN_TAGS = (frozenset(_LEVEL_TAGS) | set(_BLOCK) | set(_INLINE) | _TABLE | _SKIP
+               | {"ref", "num", "heading", "section", "courtRule", "reorganizationPlan", "compiledAct"})
+
+
+def unknown_tags(xml: str) -> dict[str, int]:
+    """`{tag: count}` of USLM elements this renderer has no mapping for (its `<span>` fallback),
+    so a structural surprise is visible for review instead of silently flattened."""
+    counts: Counter[str] = Counter()
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return {}
+    for el in root.iter():
+        tag = el.tag.rsplit("}", 1)[-1]
+        if tag not in _KNOWN_TAGS:
+            counts[tag] += 1
+    return dict(counts.most_common())
 
 
 def usc_href(title: int | str, section: str) -> tuple[str, bool]:
@@ -74,6 +98,12 @@ def render_element(el: ET.Element) -> str:
     if tag in _TABLE:
         attrs = "".join(f' {a}="{escape(v, quote=True)}"' for a in _SPAN_ATTRS
                         if (v := el.get(a)) and v.isdigit())
+        scope = el.get("scope")
+        if scope in _SAFE_SCOPE:
+            attrs += f' scope="{scope}"'
+        headers = el.get("headers")
+        if headers and all(_ID_TOKEN_RE.fullmatch(tok) for tok in headers.split()):
+            attrs += f' headers="{escape(headers, quote=True)}"'
         if tag == "col":
             return "<col>"
         return f"<{tag}{attrs}>{_children(el)}</{tag}>"

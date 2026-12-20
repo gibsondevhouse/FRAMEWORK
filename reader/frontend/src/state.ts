@@ -161,6 +161,7 @@ export interface SectionDocData {
   edition?: string | null;
   fetched_at?: string | null;
   source_status?: string | null;
+  unknown_tags?: Record<string, number> | null;
   path?: Array<Record<string, unknown>>;
   ecfr_url?: string;
   html: string;

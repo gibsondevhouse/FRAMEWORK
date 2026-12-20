@@ -4,6 +4,7 @@ from __future__ import annotations
 import html
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from typing import Callable
 
 from .hierarchy import _MARKERS, compute_levels
@@ -37,6 +38,35 @@ E_STYLES = {
 TABLE_TAGS = {"TABLE": "table", "THEAD": "thead", "TBODY": "tbody", "TFOOT": "tfoot",
               "TR": "tr", "TH": "th", "TD": "td", "CAPTION": "caption"}
 SAFE_CELL_CLASSES = {"left", "right", "center"}
+SAFE_SCOPE = {"col", "row", "colgroup", "rowgroup"}
+_ID_TOKEN_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*\Z")
+
+# Every tag `Renderer.node` maps to something other than the bare `<span>` fallback. Anything
+# outside this set is flattened silently; `unknown_tags` counts it so a build can flag it.
+KNOWN_TAGS = (
+    PARA_TAGS
+    | set(INLINE_MAP)
+    | {"E", "br", "HEAD", "HD1", "HD2", "HD3", "HED", "BCAP", "TCAP"}
+    | set(CALLOUTS)
+    | {"CITA", "FTNT", "FTREF", "DIV", "img", "MATH", "STARS", "FP-DASH", "XREF", "AC",
+       "DIV6", "DIV7", "DIV8", "DIV9"}
+    | set(TABLE_TAGS)
+)
+
+
+def unknown_tags(xml: str) -> dict[str, int]:
+    """`{tag: count}` of elements the Renderer has no mapping for (its `<span>` fallback), so a
+    structural surprise is visible for review instead of silently flattened. Empty on a parse
+    failure."""
+    counts: Counter[str] = Counter()
+    try:
+        root = ET.fromstring(xml)
+    except ET.ParseError:
+        return {}
+    for el in root.iter():
+        if el.tag not in KNOWN_TAGS:
+            counts[el.tag] += 1
+    return dict(counts.most_common())
 
 
 # ---------------------------------------------------------------------------
@@ -295,6 +325,12 @@ class Renderer:
         for name in ("colspan", "rowspan"):
             if el.get(name, "").isdigit():
                 attrs += f' {name}="{el.get(name)}"'
+        scope = el.get("scope")
+        if scope in SAFE_SCOPE:
+            attrs += f' scope="{scope}"'
+        headers = el.get("headers")
+        if headers and all(_ID_TOKEN_RE.fullmatch(tok) for tok in headers.split()):
+            attrs += f' headers="{html.escape(headers)}"'
         if el.get("class") in SAFE_CELL_CLASSES:
             attrs += f' class="{el.get("class")}"'
         if t == "table":

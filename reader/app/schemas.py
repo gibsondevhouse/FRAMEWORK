@@ -94,6 +94,7 @@ class SectionResponse(BaseModel):
     edition: str | None
     fetched_at: str | None
     source_status: str | None
+    unknown_tags: dict[str, int]
     path: list[PathNode]
     ecfr_url: str
     html: str

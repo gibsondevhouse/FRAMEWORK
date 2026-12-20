@@ -19902,6 +19902,8 @@ async function loadSection(sectionId, params, view) {
 		const fullPart = data.part ? `<a class="btn" href="#/part/${encodeURIComponent(data.part)}/full?from=${encodeURIComponent(data.id)}">${icon("list")} See full part</a>` : "";
 		const toggle = data.mode !== "units" ? "" : full ? `<a class="btn" href="${sectionHref(data.id)}" data-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${sectionHref(data.id, "full")}" data-mode-pref="full">${icon("expand")} See full section</a>`;
 		const ecfrHref = safeHttpUrl(data.ecfr_url);
+		const unknownNames = data.unknown_tags ? Object.keys(data.unknown_tags) : [];
+		const unknownNote = unknownNames.length ? `<div class="unknown-tags-note" role="note">Unrecognized markup (${unknownNames.map(escapeHtml).join(", ")}) — affected passages render as plain text.</div>` : "";
 		dom.view.innerHTML = `
       <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} · unofficial eCFR text</span>` : ""}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
@@ -19925,6 +19927,7 @@ async function loadSection(sectionId, params, view) {
       </div>
 
       ${data.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : ""}
+      ${unknownNote}
       ${unitBannerHtml}
 
       ${data.html || ""}

@@ -30,6 +30,12 @@ from pathlib import Path
 from . import config, migrate, usc_client, usc_store
 from .ingest import uslm
 
+
+def _unknown_tags(xml: str) -> dict[str, int]:
+    """Tags in a section's USLM the renderer would flatten (see render/uslm_html.py)."""
+    from .render import uslm_html
+    return uslm_html.unknown_tags(xml)
+
 USC_JOB_BASE = 1000                     # library-queue key = 1000 + title (CFR titles are 1-50)
 USC_JOB_KINDS = ("usc-title", "usc-update")
 CHECK_EVERY = timedelta(hours=24)
@@ -128,6 +134,7 @@ def build(
             counters = {"sections": 0, "notes": 0, "dupes": 0}
             seen: set[str] = set()
             note_ord = [0]
+            unknown: dict[str, int] = {}
 
             def add_notes(owner: str, kind: str, notes: list[dict]) -> None:
                 for n in notes:
@@ -150,6 +157,8 @@ def build(
                     counters["dupes"] += 1
                 seen.add(sid)
                 counters["sections"] += 1
+                for tag, n in _unknown_tags(rec.get("xml") or "").items():
+                    unknown[tag] = unknown.get(tag, 0) + n
                 con.execute(
                     "INSERT INTO sections (id, identifier, kind, ord, chapter, label, heading, path, status, xml, text, source_credit) "
                     "VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
@@ -189,6 +198,9 @@ def build(
                 "positive_law": "1" if info.get("positive_law") else "0",
                 "publication": info.get("publication") or "",
             }
+            meta["unknown_tags"] = json.dumps(unknown)
+            if unknown:
+                meta["unknown_tag_sample"] = json.dumps(list(unknown)[:10])
             con.executemany("INSERT INTO meta VALUES (?,?)", meta.items())
             migrate.stamp(con, "usc")
             con.commit()

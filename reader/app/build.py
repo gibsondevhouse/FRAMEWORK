@@ -34,6 +34,12 @@ from .ingest.tree import _crumb  # noqa: F401  (used by build()'s walk)
 # The eCFR API rejects requests that don't accept compressed responses (HTTP 406).
 HEADERS = {"Accept-Encoding": "gzip, deflate", "User-Agent": "cfr-reader/2.0"}
 
+
+def _unknown_tags(xml: str) -> dict[str, int]:
+    """Tags in a section's XML the renderer would flatten to a bare `<span>` (see render.html)."""
+    from .render import html as render_html
+    return render_html.unknown_tags(xml)
+
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
 CREATE TABLE sections (
@@ -389,6 +395,7 @@ def build(
             reserved_skipped = 0
             rows: list[tuple] = []
             total_sections = 0
+            unknown: dict[str, int] = {}
 
             def flush() -> None:
                 nonlocal total_sections
@@ -402,7 +409,7 @@ def build(
                 report("Indexing", total_sections, leaf_total)
 
             def walk(node: dict, ancestors: list[dict]) -> None:
-                nonlocal reserved_skipped
+                nonlocal reserved_skipped, unknown
                 if node["t"] in LEAF_TYPES:
                     part = next((a["id"] for a in reversed(ancestors) if a["t"] == "part"), None)
                     raw_id = raw_leaf_id(str(node["id"]), part)
@@ -422,6 +429,8 @@ def build(
                             missing.append(str(node["id"]))
                         return
                     ecfr_p, xml_s, text_s = r
+                    for tag, n in _unknown_tags(xml_s).items():
+                        unknown[tag] = unknown.get(tag, 0) + n
                     ord_num = total_sections + len(rows)
                     rows.append((
                         node["id"], node["t"], ord_num, part, node["l"], node["d"],
@@ -456,6 +465,9 @@ def build(
             ]
             if missing:
                 meta_rows.append(("missing_sample", json.dumps(missing[:10])))
+            meta_rows.append(("unknown_tags", json.dumps(unknown)))
+            if unknown:
+                meta_rows.append(("unknown_tag_sample", json.dumps(list(unknown)[:10])))
             meta_rows += provenance_rows(base, structure_url, structure, piece_hashes, fetched_at)
             if scope is not None:
                 meta_rows.append(("scope", json.dumps(scope)))
