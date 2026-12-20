@@ -5,6 +5,7 @@
 import type { InstalledFrameworks, SearchResponse } from '../state';
 import { agendaHref, editionLabel, stageShort } from './agenda';
 import { lawHref, lawShort } from './plaw';
+import { constitutionUnitHref, frDocumentHref, uscSectionHref } from './routes';
 import { uscCite } from './usc_label';
 
 export type SearchFramework = 'cfr' | 'const' | 'usc' | 'plaw' | 'fr' | 'agenda';
@@ -64,7 +65,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
   const c = data.constitution;
   if (c?.installed) {
     add('const', 'const', c.total, c.results.map(r => ({
-      href: `#/constitution/${encodeURIComponent(r.id)}`,
+      href: constitutionUnitHref(r.id),
       num: r.label || r.id,
       name: r.kind === 'annotation' ? 'Annotation' : '',
       meta: '',
@@ -75,7 +76,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
   const u = data.usc;
   if (u?.installed) {
     add('usc', 'usc', u.total, u.results.map(r => ({
-      href: `#/usc/${r.usc_title}/section/${encodeURIComponent(r.id)}`,
+      href: uscSectionHref(r.usc_title, r.id),
       num: `${uscCite(r.usc_title)} § ${r.id}`,
       name: r.heading || '',
       meta: r.status || '',
@@ -97,7 +98,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
   const f = data.fr;
   if (f?.installed) {
     add('fr', 'fr', f.total, f.results.map(r => ({
-      href: `#/news/fr/${encodeURIComponent(r.document_number)}`,
+      href: frDocumentHref(r.document_number),
       num: r.citation || r.document_number,
       name: r.title || '',
       meta: [r.type, r.publication_date].filter(Boolean).join(' · '),

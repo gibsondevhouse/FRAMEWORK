@@ -1,6 +1,7 @@
 import { InstalledTitleMeta, state, TransferJob } from '../state';
 import { fetchPartFull, fetchSectionRaw, getJSON } from '../api/client';
 import { pollJobs } from '../api/jobs';
+import { cfrPartHref, cfrSectionHref } from '../core/routes';
 import { emit, on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import { jobFor } from '../core/library_meta';
@@ -126,11 +127,8 @@ function targetDisplayTitle(target: NormalizedCfrTarget): string {
 }
 
 export function targetHashFor(target: Pick<NormalizedCfrTarget, 'title' | 'section' | 'part' | 'para'>): string {
-  if (target.section) {
-    return `#/title/${target.title}/section/${encodeURIComponent(target.section)}`
-      + (target.para ? `?p=${encodeURIComponent(target.para)}` : '');
-  }
-  if (target.part) return `#/title/${target.title}/part/${encodeURIComponent(target.part)}`;
+  if (target.section) return cfrSectionHref(target.title, target.section, target.para);
+  if (target.part) return cfrPartHref(target.title, target.part);
   return `#/title/${target.title}/`;
 }
 

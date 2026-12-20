@@ -12,6 +12,7 @@ import {
   FRAMEWORK_LABELS, FRAMEWORK_ORDER, FRAMEWORK_PREVIEW, FrameworkGroup, FrameworkRow, frameworkGroups,
   parseFrameworkFilter, SEARCH_INCLUDE, SearchFramework,
 } from '../core/search_frameworks';
+import { cfrSectionHref } from '../core/routes';
 
 state.searchState = null;
 
@@ -21,7 +22,7 @@ export function renderResultRow(r: SearchResultItem, showTitleInPart: boolean): 
   const rTitle = r.title || state.currentTitle;
   return `
     <div class="result">
-      <a class="result-title" href="#/title/${rTitle}/section/${encodeURIComponent(r.id)}">
+      <a class="result-title" href="${cfrSectionHref(rTitle, r.id)}">
         <span class="result-num">${escapeHtml(r.label)}</span>
         <span class="result-name">${escapeHtml(r.title_label || r.title)}</span>
         <span class="result-part">${showTitleInPart ? `Title ${rTitle} · ` : ''}Part ${escapeHtml(r.part || '')}</span>

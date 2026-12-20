@@ -254,3 +254,39 @@ export function fetchTitleModels(titleNum: number, opts?: RequestInit): Promise<
 export function fetchNewsPreview(limit = 3, opts?: RequestInit): Promise<{ articles?: NewsArticle[] } | null> {
   return tryGetJSON<{ articles?: NewsArticle[] }>(`/api/news?limit=${limit}`, opts);
 }
+
+// --- Citation resolver (the strict union of `GET /api/resolve`) -----------------
+
+export interface ResolveCandidate {
+  urri: string;
+  citation: string;
+  route: string | null;
+  part?: string | null;
+  label?: string | null;
+}
+
+export interface ResolveResult {
+  query: string;
+  outcome: 'resolved' | 'ambiguous' | 'not_installed' | 'not_found';
+  urri?: string | null;
+  corpus?: string | null;
+  citation?: string | null;
+  route?: string | null;
+  url?: string | null;
+  installed?: boolean;
+  edition?: string | null;
+  fetched_at?: string | null;
+  candidates?: ResolveCandidate[];
+}
+
+/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
+ *  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
+ *  caller treats that as "not resolved" rather than guessing. */
+export async function resolveCitation(
+  q: string,
+  defaultTitle?: number | null,
+  opts?: RequestInit,
+): Promise<ResolveResult | null> {
+  const qs = `q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ''}`;
+  return tryGetJSON<ResolveResult>(`/api/resolve?${qs}`, opts);
+}

@@ -25,6 +25,7 @@ import {
 } from '../src/core/news_format';
 import { dockModel, fmtEta } from '../src/components/transfer_dock';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
+import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
 import {
   allSystemFrameworks, authorityForCorpus, corpusHashFor,
@@ -110,6 +111,16 @@ test('normalizeCfrTarget & targetHashFor normalize parts, sections, appendices, 
   assert.match(appTarget.ecfrUrl, /title-29\/section-1910\.134-app-a/);
 
   assert.equal(formatCfrCitation(29, '1910.120', '(q)(1)'), '29 C.F.R. § 1910.120(q)(1)');
+});
+
+test('core/routes builders match app/ids.py to_route parity', () => {
+  assert.equal(cfrSectionHref(29, '1910.134'), '#/title/29/section/1910.134');
+  assert.equal(cfrSectionHref(29, '1910.134', '(a)(1)'), '#/title/29/section/1910.134?p=(a)(1)');
+  assert.equal(cfrPartHref(40, '261'), '#/title/40/part/261');
+  assert.equal(cfrPartFullHref(29, '1910', '1910.134'), '#/title/29/part/1910/full?from=1910.134');
+  assert.equal(uscSectionHref(42, '2000e-2'), '#/usc/42/section/2000e-2');
+  assert.equal(frDocumentHref('2026-20001'), '#/news/fr/2026-20001');
+  assert.equal(constitutionUnitHref('amdt14-s1'), '#/constitution/amdt14-s1');
 });
 
 test('reader_tabs helpers build hrefs, labels, and match tab identities', () => {

@@ -57,6 +57,8 @@ export function newsTimelineHtml(ctx: NewsActivityCtx): string {
     let second = '';
     if (a.category === 'rules') {
       meta += ` · Final rule${a.citation ? ' · ' + a.citation : ''}`;
+      if (a.effective_status === 'Delayed') meta += ' · Effective date delayed';
+      else if (a.effective_status === 'Scheduled') meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ''}`;
     } else if (a.category === 'rulemaking') {
       meta += ' · Proposed rule' + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : '');
     } else if (a.category === 'public_inspection') {

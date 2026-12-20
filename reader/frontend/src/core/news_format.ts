@@ -2,6 +2,7 @@ import { NEWS_CITE_RE } from '../citations';
 import { state } from '../state';
 import { fmtDate, statPill } from '../components/ui';
 import { escapeHtml, safeHttpUrl } from '../dom';
+import { cfrPartHref, cfrSectionHref } from './routes';
 import { timeAgo } from '../usage';
 
 // Shared News formatting, citation-link, and status-pill helpers (zero view dependencies).
@@ -44,11 +45,11 @@ export function titleInstalled(t: number): boolean {
 }
 
 export function newsSectionHref(t: number, id: string): string {
-  return titleInstalled(t) ? `#/title/${t}/section/${encodeURIComponent(id)}` : `#/library/${t}`;
+  return titleInstalled(t) ? cfrSectionHref(t, id) : `#/library/${t}`;
 }
 
 export function newsPartHref(t: number, part: string | number): string {
-  return titleInstalled(t) ? `#/title/${t}/part/${encodeURIComponent(String(part))}` : `#/library/${t}`;
+  return titleInstalled(t) ? cfrPartHref(t, part) : `#/library/${t}`;
 }
 
 export function inspectionActivityNr(a: { category?: string; guid?: string } | null | undefined): string | null {

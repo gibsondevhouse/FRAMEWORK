@@ -3,6 +3,7 @@ import { emit } from '../core/events';
 import { cleanInlineLabel, escapeHtml, icon, plural } from '../dom';
 import { dom } from '../state_init';
 import { flashElements, parseCfrHref } from '../views/doc_utils';
+import { cfrSectionHref } from '../core/routes';
 import { citePop } from './cfr_resolver';
 import { openMainReaderTab } from './reader_tabs';
 
@@ -48,7 +49,7 @@ function renderCitedByListHtml(graphData: SectionGraphData, targetTitle = state.
   });
   if (!rows.length) return '<p class="peek-text is-empty">No matching citing sections.</p>';
   return `<div class="cited-list">${rows.slice(0, 50).map(c => {
-    const href = `#/title/${targetTitle}/section/${encodeURIComponent(c.id)}`;
+    const href = cfrSectionHref(targetTitle, c.id);
     return `
       <div class="cited-row">
         <a class="cited-link" href="${href}">

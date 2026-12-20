@@ -19,6 +19,7 @@ import { SEP, emptyStateHtml, fmtDate, joinSep, shortDate } from '../components/
 import { refTierForCorpus, TIER_META, TIER_ORDER } from '../components/corpora';
 import { buildTabGroupSnapshot, formatTabLabel, restoreTabGroup } from '../components/reader_tabs';
 import { CONST_LIB_HREF, constCached, constHref } from '../core/constitution';
+import { cfrSectionHref, uscSectionHref } from '../core/routes';
 import { uscCite } from '../core/usc_label';
 
 export {
@@ -292,7 +293,7 @@ export function renderProjects(id: string | null): void {
       const isUsc = s.tier === USC_TIER;
       const isConst = s.tier === CONST_TIER;
       const href = isConst ? constHref(s.id)
-        : isUsc ? `#/usc/${s.title}/section/${encodeURIComponent(s.id)}` : `#/title/${s.title}/section/${encodeURIComponent(s.id)}`;
+        : isUsc ? uscSectionHref(s.title, s.id) : cfrSectionHref(s.title, s.id);
       const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
       const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : `#/library/${s.title}`;
       const where = isConst ? 'U.S. Constitution' : `Title ${s.title}`;

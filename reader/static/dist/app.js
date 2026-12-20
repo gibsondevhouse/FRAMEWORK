@@ -6014,6 +6014,12 @@ function paragraphPathFrom(paras, idx) {
 	}
 	return chain.join("");
 }
+// src/core/routes.ts
+var cfrSectionHref = (title, id, para) => `#/title/${title}/section/${encodeURIComponent(id)}${para ? `?p=${encodeURIComponent(para)}` : ""}`;
+var cfrPartHref = (title, part) => `#/title/${title}/part/${encodeURIComponent(String(part))}`;
+var uscSectionHref$1 = (title, id, para) => `#/usc/${title}/section/${encodeURIComponent(id)}${para ? `?p=${encodeURIComponent(para)}` : ""}`;
+var frDocumentHref = (doc) => `#/news/fr/${encodeURIComponent(doc)}`;
+var constitutionUnitHref = (id) => `#/constitution/${encodeURIComponent(id)}`;
 // src/core/news_format.ts
 var NEWS_SOURCE_LABELS = {
 	federal_register: "Federal Register",
@@ -6093,10 +6099,10 @@ function titleInstalled(t) {
 	return state.installedTitles.some((x) => x.title === t);
 }
 function newsSectionHref(t, id) {
-	return titleInstalled(t) ? `#/title/${t}/section/${encodeURIComponent(id)}` : `#/library/${t}`;
+	return titleInstalled(t) ? cfrSectionHref(t, id) : `#/library/${t}`;
 }
 function newsPartHref(t, part) {
-	return titleInstalled(t) ? `#/title/${t}/part/${encodeURIComponent(String(part))}` : `#/library/${t}`;
+	return titleInstalled(t) ? cfrPartHref(t, part) : `#/library/${t}`;
 }
 function inspectionActivityNr(a) {
 	if (!a || a.category !== "enforcement" || !a.guid) return null;
@@ -7185,7 +7191,7 @@ function frameworkGroups(data) {
 	};
 	const c = data.constitution;
 	if (c?.installed) add("const", "const", c.total, c.results.map((r) => ({
-		href: `#/constitution/${encodeURIComponent(r.id)}`,
+		href: constitutionUnitHref(r.id),
 		num: r.label || r.id,
 		name: r.kind === "annotation" ? "Annotation" : "",
 		meta: "",
@@ -7193,7 +7199,7 @@ function frameworkGroups(data) {
 	})));
 	const u = data.usc;
 	if (u?.installed) add("usc", "usc", u.total, u.results.map((r) => ({
-		href: `#/usc/${r.usc_title}/section/${encodeURIComponent(r.id)}`,
+		href: uscSectionHref$1(r.usc_title, r.id),
 		num: `${uscCite(r.usc_title)} § ${r.id}`,
 		name: r.heading || "",
 		meta: r.status || "",
@@ -7209,7 +7215,7 @@ function frameworkGroups(data) {
 	})));
 	const f = data.fr;
 	if (f?.installed) add("fr", "fr", f.total, f.results.map((r) => ({
-		href: `#/news/fr/${encodeURIComponent(r.document_number)}`,
+		href: frDocumentHref(r.document_number),
 		num: r.citation || r.document_number,
 		name: r.title || "",
 		meta: [r.type, r.publication_date].filter(Boolean).join(" · "),
@@ -8857,8 +8863,8 @@ function targetDisplayTitle(target) {
 	return `Title ${target.title}`;
 }
 function targetHashFor(target) {
-	if (target.section) return `#/title/${target.title}/section/${encodeURIComponent(target.section)}` + (target.para ? `?p=${encodeURIComponent(target.para)}` : "");
-	if (target.part) return `#/title/${target.title}/part/${encodeURIComponent(target.part)}`;
+	if (target.section) return cfrSectionHref(target.title, target.section, target.para);
+	if (target.part) return cfrPartHref(target.title, target.part);
 	return `#/title/${target.title}/`;
 }
 function resolverBodyHtml(target, { info = null, error = null, loading = false, openInSplit = false, isPage = false } = {}) {
@@ -13725,7 +13731,7 @@ function renderProjects(id) {
 		const rows = tierSecs.map((s) => {
 			const isUsc = s.tier === USC_TIER;
 			const isConst = s.tier === CONST_TIER;
-			const href = isConst ? constHref(s.id) : isUsc ? `#/usc/${s.title}/section/${encodeURIComponent(s.id)}` : `#/title/${s.title}/section/${encodeURIComponent(s.id)}`;
+			const href = isConst ? constHref(s.id) : isUsc ? uscSectionHref$1(s.title, s.id) : cfrSectionHref(s.title, s.id);
 			const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
 			const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : `#/library/${s.title}`;
 			const where = isConst ? "U.S. Constitution" : `Title ${s.title}`;
@@ -19203,8 +19209,11 @@ function newsTimelineHtml(ctx) {
 	const nodes = articles.map((a) => {
 		let meta = fmtDate(a.published_at);
 		let second = "";
-		if (a.category === "rules") meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
-		else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : "");
+		if (a.category === "rules") {
+			meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
+			if (a.effective_status === "Delayed") meta += " · Effective date delayed";
+			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ""}`;
+		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : "");
 		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate(a.scheduled_on)}` : "");
 		else if (a.category === "enforcement") {
 			meta += " · Citation" + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : "");
@@ -19519,7 +19528,7 @@ function renderCitedByListHtml(graphData, targetTitle = state.currentTitle, filt
 	return `<div class="cited-list">${rows.slice(0, 50).map((c) => {
 		return `
       <div class="cited-row">
-        <a class="cited-link" href="${`#/title/${targetTitle}/section/${encodeURIComponent(c.id)}`}">
+        <a class="cited-link" href="${cfrSectionHref(targetTitle, c.id)}">
           <span class="cited-num">${escapeHtml(c.label)}</span>
           <span class="cited-title">${escapeHtml(c.title)}</span>
         </a>
@@ -21664,7 +21673,7 @@ function renderResultRow(r, showTitleInPart) {
 	const rTitle = r.title || state.currentTitle;
 	return `
     <div class="result">
-      <a class="result-title" href="#/title/${rTitle}/section/${encodeURIComponent(r.id)}">
+      <a class="result-title" href="${cfrSectionHref(rTitle, r.id)}">
         <span class="result-num">${escapeHtml(r.label)}</span>
         <span class="result-name">${escapeHtml(r.title_label || r.title)}</span>
         <span class="result-part">${showTitleInPart ? `Title ${rTitle} · ` : ""}Part ${escapeHtml(r.part || "")}</span>
