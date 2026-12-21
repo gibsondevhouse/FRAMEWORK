@@ -1,7 +1,7 @@
 # Stage 002: Layout & Responsive Zero-Gate Cleanup + Build Verification
 
 - Campaign: [001](../001-plan.md)
-- Status: ready
+- Status: push-ready
 - Depends on: [Stage 001](../phase-001-0001/phase-001.md)
 - Line budget: 550 changed lines (300 + 250)
 
@@ -43,7 +43,9 @@ Eliminate `grid-template-columns` transitions (`FAIL 10a`) and raw/off-scale spa
 
 ## Evidence
 
-- Recorded upon stage completion.
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `03_layout.css` and `09_responsive.css` report 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`; `09_responsive.css` keeps only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink`). `.layout` and `.main-stage` no longer transition `grid-template-columns`; `.main` margin-left transition and wide-shadow hairline borders on `.search-dropdown`/`.ar-btn::after`/flyout `.sidebar` resolved.
+- `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json`).
+- Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast pytest run 711 passed, 5 skipped, 558 subtests passed, 1 pre-existing Windows-only failure in `tests/test_backup.py` (`PermissionError` on `os.replace`, reproduced on unchanged `HEAD`).
 
 ## Risks and rollback
 
@@ -53,5 +55,5 @@ Eliminate `grid-template-columns` transitions (`FAIL 10a`) and raw/off-scale spa
 
 Parts register: [001-0002-parts.md](001-0002-parts.md)
 
-- [ ] 001: Remove grid-template-columns transitions and migrate spacing in 03_layout.css
-- [ ] 002: Migrate 09_responsive.css spacing, rebuild static/dist, and verify Campaign 001
+- [x] 001: Remove grid-template-columns transitions and migrate spacing in 03_layout.css
+- [x] 002: Migrate 09_responsive.css spacing, rebuild static/dist, and verify Campaign 001

@@ -13,11 +13,11 @@
 
 ## Active campaigns
 
-None yet.
+- [001 — Design Tokens, Base Primitives & Floor Gate Zero](active/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `pr-ready`, branch: `feat/c001-tokens-primitives-floor-gates`, stages: `2`, budget: `1,100` lines) — PR review before merging and starting Campaign `002`.
 
 ## Ready to start
 
-- [001 — Design Tokens, Base Primitives & Floor Gate Zero](active/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, depends on: `none`, stages: `2`, budget: `1,100` lines)
+None yet.
 
 ## Draft campaigns
 

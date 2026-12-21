@@ -4,8 +4,8 @@
 
 - Milestone: M1 — Design System Foundation & Global Chrome
 - Domain: frontend
-- Lifecycle: implementation
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `3c3db53`
 - Target: `reader/frontend/src/styles/01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css`
@@ -64,9 +64,9 @@ Verified on `HEAD` (`3c3db53`) via `node .agents/skills/hallmark/scripts/sloplin
 
 ## Acceptance criteria
 
-- [ ] `sloplint --genre editorial --scope app reader/frontend` reports `0 FAIL` and `0 REFLEX 24b` for `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, and `09_responsive.css`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is committed.
-- [ ] Fast pytest suite (`tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py`) passes including `test_build_stamp.py`.
+- [x] `sloplint --genre editorial --scope app reader/frontend` reports `0 FAIL` and `0 REFLEX 24b` for `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, and `09_responsive.css`.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is committed.
+- [x] Fast pytest suite (`tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py`) passes including `test_build_stamp.py`.
 
 ## Risks
 
@@ -78,11 +78,18 @@ Revert the PR commit(s) and rebuild `reader/static/dist/`.
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
+
+## Evidence
+
+- `sloplint --genre editorial --scope app reader/frontend`: `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css` report 0 findings (0 `FAIL`, 0 `REFLEX`, 0 `WARN`); `09_responsive.css` reports 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`, with only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink` at `@media print`). Campaign totals moved from 136 `FAIL` / 630 `REFLEX` / 19 `WARN` to 95 `FAIL` / 549 `REFLEX` / 13 `WARN` across the whole frontend.
+- `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json` sha256 `47dec67b0b67367cdc8f00821b81448268a88df86fba5751bdc13961978c679a`).
+- Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast suite 711 passed, 5 skipped, 558 subtests passed, with 1 pre-existing Windows-only failure (`tests/test_backup.py::BackupTests::test_restore_needs_confirmation_and_replaces_files_after_a_safety_copy`, `PermissionError` on `os.replace`) that also failed on `HEAD` before the campaign changes.
+- Branch: `feat/c001-tokens-primitives-floor-gates` (four part commits plus plan-status commit).
 
 ## Stages
 
-- [ ] [Stage 001: Base Tokens, 02_base.css & 02b_primitives.css Zero-Gate Cleanup](phase-001-0001/phase-001.md)
-- [ ] [Stage 002: Layout & Responsive Zero-Gate Cleanup + Build Verification](phase-001-0002/phase-002.md)
+- [x] [Stage 001: Base Tokens, 02_base.css & 02b_primitives.css Zero-Gate Cleanup](phase-001-0001/phase-001.md)
+- [x] [Stage 002: Layout & Responsive Zero-Gate Cleanup + Build Verification](phase-001-0002/phase-002.md)
