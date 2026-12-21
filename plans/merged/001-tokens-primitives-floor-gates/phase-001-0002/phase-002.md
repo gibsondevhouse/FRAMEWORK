@@ -1,7 +1,7 @@
 # Stage 002: Layout & Responsive Zero-Gate Cleanup + Build Verification
 
 - Campaign: [001](../001-plan.md)
-- Status: push-ready
+- Status: merged
 - Depends on: [Stage 001](../phase-001-0001/phase-001.md)
 - Line budget: 550 changed lines (300 + 250)
 

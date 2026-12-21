@@ -1,7 +1,7 @@
 # Stage 001: Base Tokens, 02_base.css & 02b_primitives.css Zero-Gate Cleanup
 
 - Campaign: [001](../001-plan.md)
-- Status: push-ready
+- Status: merged
 - Depends on: none
 - Line budget: 550 changed lines (220 + 330)
 

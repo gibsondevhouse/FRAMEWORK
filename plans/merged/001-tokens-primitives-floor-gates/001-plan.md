@@ -5,11 +5,11 @@
 - Milestone: M1 — Design System Foundation & Global Chrome
 - Domain: frontend
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `3c3db53`
 - Target: `reader/frontend/src/styles/01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css`
-- Branch or PR: `feat/c001-tokens-primitives-floor-gates`
+- Branch or PR: `feat/c001-tokens-primitives-floor-gates` (merged to `main` in `298682c`)
 - Depends on: none
 - Line budget: 1,100 changed lines (550 + 550)
 
@@ -87,7 +87,7 @@ Revert the PR commit(s) and rebuild `reader/static/dist/`.
 - `sloplint --genre editorial --scope app reader/frontend`: `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css` report 0 findings (0 `FAIL`, 0 `REFLEX`, 0 `WARN`); `09_responsive.css` reports 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`, with only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink` at `@media print`). All segmented-control templates emit the canonical `.seg` class alongside the legacy `.lib-seg` / `.search-scope` / `.search-view-toggle` layout hooks, so `.seg` styling covers Settings, Reader Part, News, Home beats, Library, and Search. Campaign totals moved from 136 `FAIL` / 630 `REFLEX` / 19 `WARN` to 95 `FAIL` / 549 `REFLEX` / 13 `WARN` across the whole frontend.
 - `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json` sha256 `b89cc47f244502d21235c5514277360aac0d4a5296bad1dbd580e4527102932d`).
 - Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast suite 711 passed, 5 skipped, 558 subtests passed, with 1 pre-existing Windows-only failure (`tests/test_backup.py::BackupTests::test_restore_needs_confirmation_and_replaces_files_after_a_safety_copy`, `PermissionError` on `os.replace`) that also failed on `HEAD` before the campaign changes.
-- Branch: `feat/c001-tokens-primitives-floor-gates`. Work landed in `eddc98e` (a concurrent commit that also includes unrelated Windows startup/docs files — `Start FRAMEWORK (Windows).bat`, `README.md`, `reader/README.md`, `docs/operations.md` — split them out before opening the campaign PR), `348224c` (final `03_layout.css` hairline fix + rebuilt dist), `d4732b6` (plan status/evidence), and a follow-up commit that restores `.seg` styling, widens `#search` hint clearance, rebuilds dist, and corrects this evidence.
+- Branch: `feat/c001-tokens-primitives-floor-gates`, merged into `main` in merge commit `298682c`. Work landed in `eddc98e` (a concurrent commit that also includes unrelated Windows startup/docs files — `Start FRAMEWORK (Windows).bat`, `README.md`, `reader/README.md`, `docs/operations.md` — which are part of the merge), `348224c` (final `03_layout.css` hairline fix + rebuilt dist), `d4732b6` (plan status/evidence), `35664fd` (`.seg` restore, `#search` hint clearance, rebuilt dist), and `0a153c5` (evidence correction).
 
 ## Stages
 
