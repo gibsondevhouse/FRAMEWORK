@@ -119,7 +119,7 @@ The title's navigation tree, served verbatim from `data/tree-{title}.json`. Node
 | Parameter | Type | Description |
 |:---|:---|:---|
 | `q` | string, required | Keywords, a quoted phrase (`"confined space"`), or a section number (`1910.146`). |
-| `title` | string | Unprefixed route only: a title number, or `all` to search every installed title. Defaults to 29. |
+| `title` | string | Unprefixed route only: a title number, or `all` to search every installed title. Defaults to `all`. |
 | `part` | string | Restrict to one part, e.g. `1910`. |
 | `limit` | int | Max results (default 30). |
 

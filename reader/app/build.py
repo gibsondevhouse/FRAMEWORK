@@ -334,7 +334,7 @@ def renest(title: int) -> int:
 
 
 def build(
-    title: int = config.DEFAULT_TITLE,
+    title: int,
     force: bool = False,
     keep_xml: bool = False,
     scope: dict | None = None,
@@ -642,7 +642,7 @@ def build(
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--title", type=int, default=config.DEFAULT_TITLE, help="CFR title number (1-50, default 29)")
+    parser.add_argument("--title", type=int, required=True, help="CFR title number (1-50)")
     parser.add_argument("--force", action="store_true", help="re-download even if database exists")
     parser.add_argument("--keep-xml", action="store_true", help="keep temporary raw XML on disk")
     parser.add_argument("--renest", action="store_true",

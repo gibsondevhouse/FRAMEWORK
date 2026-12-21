@@ -1,8 +1,8 @@
 import { state } from './state';
 
 // --- State ---
-state.currentTitle = 29;
-state.activeCorpusId = 'us:cfr:29';
+state.currentTitle = 0;
+state.activeCorpusId = '';
 state.corpora = [];
 state.extraCorpora = [];
 state.installedTitles = [];

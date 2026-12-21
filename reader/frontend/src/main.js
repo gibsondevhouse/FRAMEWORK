@@ -87,7 +87,7 @@ export async function init() {
     state.installedFrameworks = mergeFrameworks(frameworks, cfrTitles.length, uscTitles.length);
     state.noTitles = state.installedTitles.length === 0;
     syncCorporaState();
-    // Title 29 is the default, but it may have been removed in the library.
+    // Select the first installed CFR title if none is active yet.
     const firstTitle = state.installedTitles[0];
     if (firstTitle && !state.installedTitles.some(t => t.title === state.currentTitle)) {
       await switchTitle(firstTitle.title);

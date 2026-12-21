@@ -152,7 +152,7 @@ async def search_global(
     `include` is a comma-separated list of `fr`, `usc`, `constitution`, `plaw` and `agenda`;
     each adds that corpus as its own block ({installed, total, results}), leaving the CFR
     result shape untouched."""
-    target_title: int | str = title if title else config.DEFAULT_TITLE
+    target_title: int | str = title if title else "all"
     if target_title != "all":
         if not str(target_title).isdigit() or int(target_title) not in config.installed_titles():
             raise HTTPException(404, f"CFR Title {target_title} is not installed on this server.")
@@ -274,7 +274,7 @@ async def get_section_citations(
 
 def _default_title() -> int:
     """Title 29, if installed; 404 like the prefixed routes otherwise."""
-    return deps.valid_installed_title(config.DEFAULT_TITLE)
+    return deps.valid_installed_title(config.LEGACY_ALIAS_TITLE)
 
 
 @legacy_router.get("/api/meta")

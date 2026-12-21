@@ -330,7 +330,8 @@ export function refTierForCorpus(corpusOrTier: CorpusSummary | string | null | u
 }
 
 export function corpusIdForTitle(titleNum: number | string): string {
-  return `us:cfr:${Number(titleNum) || 29}`;
+  const n = Number(titleNum);
+  return n > 0 ? `us:cfr:${n}` : '';
 }
 
 export function corpusHashFor(corpus: Pick<CorpusSummary, 'tier' | 'title_num' | 'jurisdiction' | 'code' | 'corpus_id' | 'installed'>, subPath = '/'): string {

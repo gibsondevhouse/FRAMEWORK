@@ -671,8 +671,8 @@ export interface AppState {
 }
 
 export const state: AppState = {
-  currentTitle: 29,
-  activeCorpusId: 'us:cfr:29',
+  currentTitle: 0,
+  activeCorpusId: '',
   activeCorpus: null,
   activeDesk: 'all',
   homeTab: 'overview',

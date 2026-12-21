@@ -370,7 +370,7 @@ export type ParsedCfrHref =
   | { kind: 'section'; title: number; section: string; unit: string | null; para: string | null }
   | { kind: 'part'; title: number; part: string };
 
-export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29): ParsedCfrHref | null {
+export function parseCfrHref(href: string | null | undefined, fallbackTitle = 0): ParsedCfrHref | null {
   if (!href) return null;
   if (href.startsWith('#')) {
     const [pathPart = '', qs] = href.slice(1).split('?');
@@ -396,7 +396,7 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
       };
     }
     const mSec = /^\/section\/([^/]+)(?:\/([^/]+))?$/.exec(pathPart);
-    if (mSec) {
+    if (mSec && fallbackTitle > 0) {
       return {
         kind: 'section',
         title: fallbackTitle,
@@ -422,7 +422,7 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 29
       };
     }
     const mPart = /^\/part\/([^/]+)$/.exec(pathPart);
-    if (mPart) {
+    if (mPart && fallbackTitle > 0) {
       return {
         kind: 'part',
         title: fallbackTitle,

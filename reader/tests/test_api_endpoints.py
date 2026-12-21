@@ -134,8 +134,12 @@ class TestApiEndpoints(HermeticTestCase):
         data = res.json()
         self.assertEqual(data["title"], "all")
         self.assertEqual({r["title"] for r in data["results"]}, {29, 40})
-        # Unprefixed search without `title` is Title 29.
-        only29 = self.client.get("/api/search", params={"q": "waste"}).json()
+        # Unprefixed search without `title` searches across all installed titles.
+        everywhere = self.client.get("/api/search", params={"q": "waste"}).json()
+        self.assertEqual(everywhere["title"], "all")
+        self.assertEqual({r["title"] for r in everywhere["results"]}, {29, 40})
+        # Passing `title` narrows to that title.
+        only29 = self.client.get("/api/search", params={"q": "waste", "title": 29}).json()
         self.assertEqual({r["title"] for r in only29["results"]}, {29})
 
     def test_uninstalled_title_404(self):

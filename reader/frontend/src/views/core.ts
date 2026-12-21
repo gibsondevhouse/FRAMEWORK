@@ -551,7 +551,7 @@ function renderMastheadStatusHtml(titleNum: number): string {
 }
 
 function hydrateTitleWire(titleNum: number, seq: number, signal?: AbortSignal): void {
-  if (titleNum !== 29) return;
+  if (!titleNum) return;
   const applyWire = (articles: WireArticle[]) => {
     const slot = document.getElementById('ts-wire-slot');
     if (!slot || seq !== state.routeSeq) return;
@@ -559,7 +559,7 @@ function hydrateTitleWire(titleNum: number, seq: number, signal?: AbortSignal): 
     slot.hidden = false;
     slot.innerHTML = renderTitleWireHtml(articles);
   };
-  const cached = titleNewsCache.get(29);
+  const cached = titleNewsCache.get(titleNum);
   if (cached && Date.now() - cached.at < 300000) {
     applyWire(cached.articles);
     return;
@@ -568,7 +568,7 @@ function hydrateTitleWire(titleNum: number, seq: number, signal?: AbortSignal): 
     .then(data => {
       if (!data || seq !== state.routeSeq) return;
       const articles = (data.articles || []) as WireArticle[];
-      titleNewsCache.set(29, { at: Date.now(), articles });
+      titleNewsCache.set(titleNum, { at: Date.now(), articles });
       applyWire(articles);
     })
     .catch(() => {});

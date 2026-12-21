@@ -39,7 +39,8 @@ export interface TabHrefTarget {
 
 export function buildReaderHref(entry: TabHrefTarget | null | undefined): string {
   if (!entry) return '#/';
-  const t = Number(entry.title) || state.currentTitle || 29;
+  const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
+  if (!t) return '#/';
   if (entry.kind === 'part' && entry.partId) {
     return `#/title/${t}/part/${encodeURIComponent(String(entry.partId))}${entry.full ? '/full' : ''}`;
   }
@@ -61,7 +62,7 @@ export function tabIdentityMatch(a: TabHrefTarget | null | undefined, b: TabHref
 
 export function formatTabLabel(entry: TabHrefTarget): string {
   if (entry.label) return entry.label;
-  const t = Number(entry.title) || state.currentTitle || 29;
+  const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   if (entry.kind === 'part' && entry.partId) {
     return `${t} CFR Part ${entry.partId}${entry.full ? ' · Full' : ''}`;
   }
@@ -105,7 +106,7 @@ export function restoreSessionTabsSnapshot(): SessionTabsSnapshot | null {
 
 function makeMainTabEntry(meta: TabHrefTarget): ReaderTabEntry {
   const kind: 'section' | 'part' = meta.kind || (meta.partId && !meta.sectionId ? 'part' : 'section');
-  const title = Number(meta.title) || state.currentTitle || 29;
+  const title = Number(meta.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   return {
     id: meta.id || `mtab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     kind,
@@ -193,7 +194,7 @@ export function renderMainTabs(): void {
 
 export function openMainReaderTab(opts: TabHrefTarget = {}): ReaderTabEntry | null {
   const kind: 'section' | 'part' = opts.kind || (opts.partId && !opts.sectionId ? 'part' : 'section');
-  const title = Number(opts.title) || state.currentTitle || 29;
+  const title = Number(opts.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   const target: TabHrefTarget = {
     kind,
     title,

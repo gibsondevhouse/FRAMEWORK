@@ -40,7 +40,7 @@ _UNIT_HTML_MAX = 1024
 _SECTION_UNKNOWN_MAX = 512
 
 
-def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
+def db(title: int) -> sqlite3.Connection:
     """Return a thread-local SQLite connection for the specified CFR title."""
     cons = getattr(_local, "cons", None)
     if cons is None:
@@ -67,7 +67,7 @@ def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
 
 
 @contextmanager
-def read_db(title: int = config.DEFAULT_TITLE) -> Iterator[sqlite3.Connection]:
+def read_db(title: int) -> Iterator[sqlite3.Connection]:
     """Acquire the title's connection and hold its per-connection lock while querying."""
     con = db(title)
     with _registry_lock:
@@ -183,7 +183,7 @@ def _lru_put(cache: OrderedDict, key, val, maxsize: int) -> None:
             cache.popitem(last=False)
 
 
-def meta(title: int = config.DEFAULT_TITLE) -> dict:
+def meta(title: int) -> dict:
     if not _is_swapping(title):
         with _cache_lock:
             if title in _meta_cache:
@@ -207,11 +207,11 @@ def safe_meta(title: int) -> tuple[dict, bool]:
         return {}, True
 
 
-def edition(title: int = config.DEFAULT_TITLE) -> str:
+def edition(title: int) -> str:
     return meta(title).get("edition", "")
 
 
-def known_ids(title: int = config.DEFAULT_TITLE) -> frozenset[str]:
+def known_ids(title: int) -> frozenset[str]:
     """Return known section IDs for `title`, never caching transient read failures."""
     try:
         if not _is_swapping(title):
@@ -231,7 +231,7 @@ def known_ids(title: int = config.DEFAULT_TITLE) -> frozenset[str]:
 known_ids.cache_clear = lambda: _known_ids_cache.clear()  # type: ignore[attr-defined]
 
 
-def known_parts(title: int = config.DEFAULT_TITLE) -> frozenset[str]:
+def known_parts(title: int) -> frozenset[str]:
     """Return known part IDs for `title`, never caching transient read failures."""
     try:
         if not _is_swapping(title):
@@ -258,10 +258,10 @@ def is_known_in_title(title: int, section_id: str) -> bool:
         return False
 
 
-def normalize_id(raw: str, title: int = config.DEFAULT_TITLE) -> str:
+def normalize_id(raw: str, title: int | None = None) -> str:
     """Accepts '§ 541.100', '29 CFR 541.100', '541.100(a)(1)' and returns '541.100'."""
     s = raw.strip()
-    if s in known_ids(title):
+    if title is not None and s in known_ids(title):
         return s
     s = re.sub(r"^(\d{1,2}\s*C\.?F\.?R\.?\s*)?(§+\s*)?", "", s, flags=re.I).strip()
     s = re.sub(r"(\([^)]*\))+$", "", s).strip()
@@ -283,7 +283,7 @@ def _build_section_doc(section_id: str, title: int) -> SectionDoc | None:
     )
 
 
-def _section_doc(section_id: str, title: int = config.DEFAULT_TITLE) -> SectionDoc | None:
+def _section_doc(section_id: str, title: int) -> SectionDoc | None:
     """A parsed section (units, levels), shared by the full and per-unit renders."""
     key = (section_id, title)
     if _is_swapping(title):
@@ -307,7 +307,7 @@ def _scan_unknown_tags(section_id: str, title: int) -> dict:
     return render_html.unknown_tags(row["xml"]) if row else {}
 
 
-def section_unknown_tags(section_id: str, title: int = config.DEFAULT_TITLE) -> dict:
+def section_unknown_tags(section_id: str, title: int) -> dict:
     """`{tag: count}` of XML tags this section renders via the bare `<span>` fallback. Empty when
     every tag is mapped. Cached per section and dropped on swap."""
     key = (section_id, title)
@@ -322,7 +322,7 @@ def section_unknown_tags(section_id: str, title: int = config.DEFAULT_TITLE) -> 
     return val
 
 
-def section_html(section_id: str, title: int = config.DEFAULT_TITLE) -> str | None:
+def section_html(section_id: str, title: int) -> str | None:
     key = (section_id, title)
     if _is_swapping(title):
         doc = _section_doc(section_id, title)
@@ -340,7 +340,7 @@ def section_html(section_id: str, title: int = config.DEFAULT_TITLE) -> str | No
 section_html.cache_clear = lambda: _section_html_cache.clear()  # type: ignore[attr-defined]
 
 
-def unit_html(section_id: str, key: str, title: int = config.DEFAULT_TITLE) -> str | None:
+def unit_html(section_id: str, key: str, title: int) -> str | None:
     ck = (section_id, key, title)
     if _is_swapping(title):
         doc = _section_doc(section_id, title)
@@ -378,7 +378,7 @@ def _clean_neighbor(row: sqlite3.Row | None) -> dict | None:
     return d
 
 
-def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None = None) -> dict | None:
+def get_section(raw_id: str, title: int, unit: str | None = None) -> dict | None:
     """A section with its outline. With `unit` (possibly "" for the first) and a section long
     enough to read in parts, `html` is just that unit; otherwise it is the whole section."""
     section_id = normalize_id(raw_id, title)
@@ -440,7 +440,7 @@ def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None
     }
 
 
-def section_text(raw_id: str, title: int = config.DEFAULT_TITLE) -> dict | None:
+def section_text(raw_id: str, title: int) -> dict | None:
     section_id = normalize_id(raw_id, title)
     with read_db(title) as con:
         row = con.execute(
@@ -454,7 +454,7 @@ def section_text(raw_id: str, title: int = config.DEFAULT_TITLE) -> dict | None:
     return d
 
 
-def part_sections(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
+def part_sections(part: str, title: int) -> list[dict]:
     with read_db(title) as con:
         rows = con.execute(
             "SELECT id, label, title, reserved, path FROM sections WHERE part = ? ORDER BY ord", (part,)
@@ -468,7 +468,7 @@ def part_sections(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
     return out
 
 
-def part_full(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
+def part_full(part: str, title: int) -> list[dict]:
     """Every section of a part in reading order, each with its rendered HTML."""
     with read_db(title) as con:
         rows = con.execute(
@@ -485,7 +485,7 @@ def part_full(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
     ]
 
 
-def get_part_front_matter(part: str, title: int = config.DEFAULT_TITLE) -> dict:
+def get_part_front_matter(part: str, title: int) -> dict:
     known = known_ids(title).__contains__
     with read_db(title) as con:
         rows = con.execute(
@@ -592,7 +592,7 @@ def search(
     q: str,
     part: str | None = None,
     limit: int = 30,
-    title: int | str = config.DEFAULT_TITLE,
+    title: int | str = "all",
 ) -> dict:
     """Execute search scoped to a specific title, or across all installed titles if title='all'."""
     started = time.perf_counter()

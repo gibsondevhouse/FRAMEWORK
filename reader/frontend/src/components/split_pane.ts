@@ -60,7 +60,7 @@ function makeSplitTab(entry: SplitState): SplitState {
   return {
     id: entry.id || `stab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     kind: entry.kind || (entry.partId && !entry.sectionId ? 'part' : 'section'),
-    title: Number(entry.title) || state.currentTitle || 29,
+    title: Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0,
     sectionId: entry.sectionId ? String(entry.sectionId) : undefined,
     partId: entry.partId ? String(entry.partId) : undefined,
     full: Boolean(entry.full),
@@ -399,7 +399,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
 }
 
 async function hydrateSplitNews(tNum: number, kind: 'section' | 'part', id: string, seq: number): Promise<void> {
-  if (tNum !== 29) return;
+  if (!tNum) return;
   const data = await fetchNewsActivity(tNum, kind, id);
   if (!data || !data.count || seq !== splitSeq) return;
   activeSplitNewsCtx = { kind, id, data };
@@ -441,7 +441,7 @@ export async function openSplitPane({
   activeSplitGraph = null;
   activeSplitNewsCtx = null;
 
-  const tNum = Number(title) || state.currentTitle || 29;
+  const tNum = Number(title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   const nextEntry: SplitState = resolvedKind === 'part'
     ? { kind: 'part', title: tNum, partId: String(partId), full: Boolean(full), label: label || `${tNum} CFR Part ${partId}${full ? ' · Full' : ''}`, heading }
     : { kind: 'section', title: tNum, sectionId: String(sectionId), para: para || null, unit: unit || null, label: label || `${tNum} CFR § ${sectionId}`, heading };

@@ -16,7 +16,7 @@ The only times FRAMEWORK reaches out to the internet are when you choose to down
 - **Read the Constitution.** Download it from the Library's **Constitution** tab and read each article section and amendment with a plain-English heading, numbered clauses that copy their citation (`U.S. Const. amend. XIV, § 1`), **Pin**, and the House Parliamentarian's annotations kept below the text.
 - **Read Public Laws.** Download them by Congress from the Library's **Public Laws** tab (the 113th Congress, 2013, on). Each law reads a section at a time, with **Cite** (`Pub. L. No. 118-5, 137 Stat. 50 (2023)`) and a list of where it went in the U.S. Code. U.S. Code sections show **Enacted by N**: the laws that placed text there or amended them.
 - **See what agencies plan next.** The Newsroom's **Unified Agenda** tab downloads reginfo.gov's spring and fall editions and lists every planned rule by agency and stage. Each rule (by its RIN, like `1218-AD39`) shows its abstract, timetable, the CFR parts and laws behind it, and the Federal Register documents it became.
-- **Read statutes the same way.** Installed U.S. Code titles open in the same reader as the CFR — same layout, numbered paragraphs indented by level, hover **Cite** (`29 U.S.C. § 655(b)(1)`) and **Clip**, and **Pin** to a workspace — with the statutory and editorial notes kept below the text.
+- **Read statutes the same way.** Installed U.S. Code titles open in the same distraction-free reader — same layout, numbered paragraphs indented by level, hover **Cite** (`29 U.S.C. § 655(b)(1)`) and **Clip**, and **Pin** to a workspace — with the statutory and editorial notes kept below the text.
 - **Follow citations without losing your place.** Hover a citation, footnote, table or figure reference to peek at it; Alt/⌥-click a section to open it side-by-side; and when a citation points to a title you haven't installed, click it to download just that section or part without leaving the page. Every section shows who cites it, consensus standards (ANSI, NFPA, ASTM, …) resolve to the title's incorporation-by-reference catalog, and each title's start page carries a References & Authorities directory of the standards bodies, portals and agencies it relies on. Hover any clause to copy a formal citation or clip it into a workspace.
 - **Search everything in an instant.** Full-text search (powered by SQLite FTS5) runs locally across one title or every title you have installed. Type a section number like `1910.1200` to jump straight there.
 - **Organize your work into Workspaces.** Pin sections you're actively working on into named workspaces, clip individual clauses with their citation, jot down notes, add tags, and export or import your workspaces as JSON whenever you need to share or back them up. Everything stays in your browser's local storage.
@@ -57,11 +57,16 @@ cd reader
 
 Once the server is running, open **http://127.0.0.1:8000** in your browser.
 
-On first start nothing is installed yet: FRAMEWORK asks what you work in (Safety / OSHA, Environmental, Transportation, Employment & benefits, Elections & government, Food & drugs, Finance) and downloads that profile's titles and parts from eCFR—or you can choose your own in the **Library**. The reader opens as soon as the first title lands. You can also install titles from the CLI:
+On first start nothing is installed yet: you can install any federal corpus from the **Library** (U.S. Constitution, U.S. Code, Public Laws, CFR, Federal Register, or Unified Agenda), or start from a domain profile (Safety / OSHA, Environmental, Transportation, Employment & benefits, Elections & government, Food & drugs, Finance). The reader opens as soon as the first corpus lands. You can also install corpora from the CLI:
 
 ```bash
 cd reader
-../.venv/bin/python -m app.build --title 40
+../.venv/bin/python -m app.constitution          # U.S. Constitution
+../.venv/bin/python -m app.usc_build --title <N> # U.S. Code title
+../.venv/bin/python -m app.plaw                  # Public Laws
+../.venv/bin/python -m app.build --title <N>     # CFR title
+../.venv/bin/python -m app.fr_build              # Federal Register archive
+../.venv/bin/python -m app.agenda                # Unified Agenda
 ```
 
 ### Setting up the Claude assistant (optional)

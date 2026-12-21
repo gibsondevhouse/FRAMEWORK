@@ -223,7 +223,7 @@ def _api_message(exc: anthropic.APIStatusError) -> str:
 # Tools
 # ---------------------------------------------------------------------------
 
-def _parse_tool_title(raw, default_title: int) -> int | None:
+def _parse_tool_title(raw, default_title: int | None) -> int | None:
     if raw is None or raw == "":
         return default_title
     try:
@@ -233,20 +233,20 @@ def _parse_tool_title(raw, default_title: int) -> int | None:
     return val if 1 <= val <= 50 else None
 
 
-def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -> tuple[str, str]:
+def run_tool(name: str, args: dict, default_title: int | None = None) -> tuple[str, str]:
     """Returns (result text for Claude, short human-readable summary for the UI)."""
     if name == "search_regulations":
         query = str(args.get("query", "")).strip()
         limit = max(1, min(int(args.get("limit") or 10), 25))
         t_arg = args.get("title")
         target_title: int | str
-        if t_arg is None:
-            target_title = default_title
+        if t_arg is None or t_arg == "":
+            target_title = default_title if default_title is not None else "all"
         elif str(t_arg).lower() == "all":
             target_title = "all"
         else:
             parsed = _parse_tool_title(t_arg, default_title)
-            target_title = parsed if parsed is not None else default_title
+            target_title = parsed if parsed is not None else (default_title if default_title is not None else "all")
 
         try:
             found = store.search(
@@ -272,7 +272,10 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
     if name == "read_section":
         t_num = _parse_tool_title(args.get("title"), default_title)
         if t_num is None:
-            return f"Invalid CFR title {args.get('title')!r}; use a number 1-50.", "Invalid title"
+            raw_t = args.get("title")
+            if raw_t is None or raw_t == "":
+                return "Specify a CFR title number (1-50) for read_section.", "Title required"
+            return f"Invalid CFR title {raw_t!r}; use a number 1-50.", "Invalid title"
         try:
             sec = store.section_text(str(args.get("section_id", "")), title=t_num)
         except (FileNotFoundError, sqlite3.Error):
@@ -292,7 +295,10 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
     if name == "list_part":
         t_num = _parse_tool_title(args.get("title"), default_title)
         if t_num is None:
-            return f"Invalid CFR title {args.get('title')!r}; use a number 1-50.", "Invalid title"
+            raw_t = args.get("title")
+            if raw_t is None or raw_t == "":
+                return "Specify a CFR title number (1-50) for list_part.", "Title required"
+            return f"Invalid CFR title {raw_t!r}; use a number 1-50.", "Invalid title"
         part = str(args.get("part", "")).strip()
         try:
             rows = store.part_sections(part, title=t_num)
@@ -312,7 +318,7 @@ def run_tool(name: str, args: dict, default_title: int = config.DEFAULT_TITLE) -
 
     if name == "search_enforcement":
         query_text = str(args.get("query") or "").strip() or None
-        sec_id = store.normalize_id(str(args.get("section_id") or "").strip()) if args.get("section_id") else None
+        sec_id = store.normalize_id(str(args.get("section_id") or "").strip(), title=29) if args.get("section_id") else None
         naics = re.sub(r"\D", "", str(args.get("naics") or "").strip()) or None
         limit = max(1, min(int(args.get("limit") or 8), 15))
         with news_store.read_con() as con:
@@ -397,7 +403,7 @@ def _search_federal(args: dict) -> tuple[str, str]:
     return "\n".join(lines), f"Searched federal frameworks for “{query}” · {total} matches"
 
 
-def _read_provision(args: dict, default_title: int) -> tuple[str, str]:
+def _read_provision(args: dict, default_title: int | None) -> tuple[str, str]:
     raw = str(args.get("ref") or "").strip()
     try:
         doc = retrieval.read(raw, default_title=default_title)
@@ -467,7 +473,7 @@ def open_ref(open_item: dict | None) -> ids.Ref | None:
     return None if ref.corpus == "cfr" else ref
 
 
-def build_system(section_id: str | None, title: int | None = config.DEFAULT_TITLE,
+def build_system(section_id: str | None, title: int | None = None,
                  open_item: ids.Ref | None = None) -> list[dict]:
     have_cfr = title is not None and title in config.installed_titles()
     active = ""
@@ -522,10 +528,10 @@ def build_system(section_id: str | None, title: int | None = config.DEFAULT_TITL
     return blocks
 
 
-def _open_provenance(section_id: str | None, title: int, open_item: ids.Ref | None) -> dict | None:
+def _open_provenance(section_id: str | None, title: int | None, open_item: ids.Ref | None) -> dict | None:
     """The open unit's provenance for the per-turn audit inspector: urri, citation, edition and
     fetched_at, so the user can see exactly which version was supplied to Claude."""
-    if section_id and title in config.installed_titles():
+    if section_id and title is not None and title in config.installed_titles():
         sec = store.section_text(section_id, title=title)
         if sec:
             meta = store.meta(title)
@@ -549,7 +555,7 @@ async def stream_chat(
     messages: list[dict],
     section_id: str | None,
     model: str,
-    title: int = config.DEFAULT_TITLE,
+    title: int | None = None,
     open_item: dict | None = None,
 ) -> AsyncIterator[str]:
     convo = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")]

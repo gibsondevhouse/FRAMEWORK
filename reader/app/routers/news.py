@@ -73,7 +73,7 @@ def get_news(
 ) -> dict:
     """The feed, search and filters in one endpoint."""
     if section:
-        section = reg_store.normalize_id(section)
+        section = reg_store.normalize_id(section, cfr_title)
     with news_store.read_con() as con:
         if con is None:
             return {"articles": [], "total": 0, "offset": offset}
@@ -226,7 +226,7 @@ def _related(section: str | None, part: str | None, title: int) -> dict:
 @news_router.get("/section/{section_id:path}")
 def news_for_section(section_id: str, title: int = Query(29, ge=1, le=50)) -> dict:
     """Articles citing the exact section, plus part-level references to its part."""
-    sid = reg_store.normalize_id(section_id)
+    sid = reg_store.normalize_id(section_id, title)
     return {"section_id": sid, **_related(sid, None, title)}
 
 

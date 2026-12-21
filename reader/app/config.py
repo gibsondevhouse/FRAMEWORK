@@ -32,12 +32,14 @@ def _resolve_data_dir() -> Path:
 
 DATA_DIR = _resolve_data_dir()
 
-DEFAULT_TITLE = 29
+# Used solely by the backward-compatible un-prefixed /api/meta, /api/tree,
+# /api/section/..., /api/part/..., /api/models, and /api/chat routes.
+LEGACY_ALIAS_TITLE = 29
 ECFR_BASE = "https://www.ecfr.gov"
 ECFR_API = f"{ECFR_BASE}/api/versioner/v1"
 
 
-def db_path(title: int = DEFAULT_TITLE) -> Path:
+def db_path(title: int) -> Path:
     """Return SQLite database path for a given CFR title."""
     std = DATA_DIR / f"title-{title}.sqlite3"
     if std.exists():
@@ -49,7 +51,7 @@ def db_path(title: int = DEFAULT_TITLE) -> Path:
     return std
 
 
-def tree_path(title: int = DEFAULT_TITLE) -> Path:
+def tree_path(title: int) -> Path:
     """Return navigation tree JSON path for a given CFR title."""
     std = DATA_DIR / f"tree-{title}.json"
     if std.exists():

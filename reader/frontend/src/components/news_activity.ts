@@ -49,7 +49,7 @@ export async function fillNewsActivity(kind: 'section' | 'part', id: string, seq
 }
 
 export function newsTimelineHtml(ctx: NewsActivityCtx): string {
-  const titleNum = ctx.title || state.currentTitle || 29;
+  const titleNum = ctx.title || state.currentTitle || 0;
   const label = ctx.kind === 'part' ? `Part ${ctx.id}` : `§ ${ctx.id}`;
   const articles = (ctx.data.articles || []) as NewsArticle[];
   const nodes = articles.map(a => {
@@ -84,7 +84,7 @@ export function newsTimelineHtml(ctx: NewsActivityCtx): string {
       ${titleHtml}
     </li>`;
   }).join('');
-  const titleQuery = titleNum !== 29 ? `&cfr_title=${titleNum}` : '';
+  const titleQuery = titleNum ? `&cfr_title=${titleNum}` : '';
   const allHref = ctx.kind === 'part'
     ? `#/news?part=${encodeURIComponent(ctx.id)}${titleQuery}`
     : `#/news?section=${encodeURIComponent(ctx.id)}${titleQuery}`;

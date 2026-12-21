@@ -48,7 +48,9 @@ class EmptyServerTests(HermeticTestCase):
                 client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}], "model": "x"}).status_code,
                 404,
             )
-            self.assertEqual(client.get("/api/search", params={"q": "safety"}).status_code, 404)
+            self.assertEqual(client.get("/api/search", params={"q": "safety", "title": 29}).status_code, 404)
+            default_search = client.get("/api/search", params={"q": "safety"}).json()
+            self.assertEqual(default_search["results"], [])
             everywhere = client.get("/api/search", params={"q": "safety", "title": "all"}).json()
             self.assertEqual(everywhere["results"], [])
             # The picker's data needs no title and no network.

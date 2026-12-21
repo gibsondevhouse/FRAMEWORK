@@ -114,6 +114,12 @@ class BuildAbortTests(HermeticTestCase):
         finally:
             titles.remove()
 
+    def test_cli_requires_title(self):
+        from app import build
+        with mock.patch("sys.argv", ["app.build"]), self.assertRaises(SystemExit) as ctx:
+            build.main()
+        self.assertNotEqual(ctx.exception.code, 0)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -150,15 +150,14 @@ You can install or refresh federal corpora from the terminal if you prefer:
 
 ```bash
 cd reader
-../.venv/bin/python -m app.build                    # Download CFR Title 29 if missing
-../.venv/bin/python -m app.build --title 40         # Install another CFR title
-../.venv/bin/python -m app.build --force            # Re-download the latest CFR edition
-../.venv/bin/python -m app.build --title 29 --renest  # Fix subpart nesting in place (no download)
-../.venv/bin/python -m app.usc_build --title 4      # Install a U.S. Code title from OLRC
-../.venv/bin/python -m app.fr_build                 # Build/update the Federal Register archive
-../.venv/bin/python -m app.constitution             # Build the U.S. Constitution (GovInfo bulk data)
-../.venv/bin/python -m app.plaw                     # Build Public Laws (GovInfo bulk data)
-../.venv/bin/python -m app.agenda                   # Build the Unified Agenda (reginfo.gov)
+../.venv/bin/python -m app.constitution               # Build the U.S. Constitution (GovInfo bulk data)
+../.venv/bin/python -m app.usc_build --title <N>        # Install a U.S. Code title from OLRC
+../.venv/bin/python -m app.plaw                       # Build Public Laws (GovInfo bulk data)
+../.venv/bin/python -m app.build --title <N>            # Install a CFR title from eCFR
+../.venv/bin/python -m app.build --title <N> --force    # Re-download the latest CFR edition
+../.venv/bin/python -m app.build --title <N> --renest   # Fix subpart nesting in place (no download)
+../.venv/bin/python -m app.fr_build                   # Build/update the Federal Register archive
+../.venv/bin/python -m app.agenda                     # Build the Unified Agenda (reginfo.gov)
 ../.venv/bin/python -m app.integrity --offline      # Check local database integrity across all corpora
 ../.venv/bin/python -m app.migrate --status         # Show each local database's schema version (omit --status to migrate)
 ../.venv/bin/python -m app.reindex --offline        # Rebuild derived data (the CFR citation graph) from local data, no download
