@@ -143,9 +143,9 @@ function settingsTabsHtml(): string {
     id: 'set-tabs', idPrefix: 'set-tab', dataAttr: 'set-tab', panelId: 'set-tab-body', label: 'Settings sections',
     active: settingsTab,
     tabs: [
-      { id: 'general', label: 'General', abbr: 'GEN', sub: 'Appearance, Claude, news, storage, keys', href: '#/settings' },
-      { id: 'sources', label: 'Data sources', abbr: 'DATA', sub: 'What to download and keep up to date', href: '#/settings/sources' },
-      { id: 'integrity', label: 'Data integrity', abbr: 'CHECK', sub: 'Where each store came from, and whether it is intact', href: '#/settings/integrity' },
+      { id: 'general', label: 'General', abbr: 'General', sub: 'Appearance, Claude, news, storage, keys', href: '#/settings' },
+      { id: 'sources', label: 'Data sources', abbr: 'Data', sub: 'What to download and keep up to date', href: '#/settings/sources' },
+      { id: 'integrity', label: 'Data integrity', abbr: 'Check', sub: 'Where each store came from, and whether it is intact', href: '#/settings/integrity' },
     ],
   });
 }

@@ -181,7 +181,7 @@ export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr:
   return `
     ${tabLeadHtml({
       refTier: 'usc',
-      kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. · STATUTES</span><span>Office of the Law Revision Counsel · USLM XML</span>`,
+      kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
       title: 'United States Code',
       subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
       actionsHtml: `<button type="button" class="btn" data-act="usc-check">${icon('refresh')} Check for updates</button>${updateAll}`,

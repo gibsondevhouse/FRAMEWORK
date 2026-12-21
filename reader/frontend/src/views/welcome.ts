@@ -118,7 +118,7 @@ export async function renderWelcome(): Promise<void> {
           </button>`).join('')}
         <a class="welcome-card welcome-own" href="#/library">
           <span class="welcome-card-name">Choose my own</span>
-          <span class="welcome-card-desc">Browse all 50 titles and download whole titles, parts or single sections.</span>
+          <span class="welcome-card-desc">Browse all 49 active titles (Title 34 is reserved) and download whole titles, parts or single sections.</span>
         </a>
       </div>
     </div>`;

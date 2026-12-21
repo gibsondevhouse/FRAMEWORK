@@ -74,7 +74,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
   if (!c) {
     return `<div class="empty-state"><h2>The Constitution’s status didn’t load</h2><p>Reload the page to try again.</p></div>`;
   }
-  const kicker = `<span class="ref-badge" data-ref-tier="const">CONST. · THE SUPREME LAW</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
+  const kicker = `<span class="ref-badge" data-ref-tier="const">Const. — The supreme law</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
   if (!c.installed) {
     return `
       ${tabLeadHtml({

@@ -306,7 +306,7 @@ function mainBroadsheetHtml(titleNum: number, beat: string): string {
       ${flagHtml}
       <article class="ts-lead has-tier-bar" data-ref-tier="cfr">
         <div class="ts-lead-top">
-          <span class="ts-lead-kicker"><span class="ref-badge">LEAD BEAT</span> · ${escapeHtml(lead.kicker)} · Part ${escapeHtml(lead.part)}</span>
+          <span class="ts-lead-kicker"><span class="ref-badge">Lead beat</span> — ${escapeHtml(lead.kicker)} — Part ${escapeHtml(lead.part)}</span>
           ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? 'section' : 'sections'}${subCount ? ` · ${plural(subCount, 'subpart')}` : ''}</span>` : ''}
         </div>
         <h2 class="ts-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h2>
@@ -614,7 +614,7 @@ export async function renderHome(): Promise<void> {
       <header class="home-hero ts-masthead">
         <div class="ts-folio">
           <div class="doc-kicker" data-ref-tier="cfr">
-            <span class="ref-badge">FEDERAL CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><span>${titleNum} CFR${snapRow?.desk ? ` · ${escapeHtml(snapRow.desk)}` : ''}</span>
+            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ''}</span>
           </div>
           <div class="ts-folio-right">
             ${folioMeta ? `<span class="ts-folio-meta">${folioMeta}</span>` : ''}

@@ -11,6 +11,7 @@ the U.S. Code's own. Margin notes (`sidenote`, e.g. "42 USC 6921 note.") render 
 """
 from __future__ import annotations
 
+import re
 import xml.etree.ElementTree as ET
 from html import escape
 
@@ -61,6 +62,9 @@ def _plain_block(el: ET.Element) -> list[str]:
                     parent.text = (parent.text or "") + tail
     out = []
     text = _plain(_children(el))
+    # GovInfo prints the enactment line without a gap before the bill marker:
+    # "Dec. 9, 2026[H.R. 5235]" — restore the space.
+    text = re.sub(r"(?<=\d)\[(?=[A-Z])", " [", text)
     if text:
         out.append(f'<p class="reg-p plaw-preamble">{escape(text, quote=False)}</p>')
     out += [f'<p class="plaw-sidenote">{escape(n, quote=False)}</p>' for n in notes if n]

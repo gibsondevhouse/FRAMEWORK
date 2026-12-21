@@ -117,7 +117,7 @@ function templateBarHtml(): string {
     `<option value="${escapeHtml(t.id)}"${t.id === ds.templateId ? ' selected' : ''}>${escapeHtml(t.name)}${t.default ? ' (default)' : ''}</option>`).join('')}</optgroup>`).join('');
   const cur = ds.templates.find(t => t.id === ds.templateId);
   const desc = cur?.description ? escapeHtml(cur.description) : '';
-  const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon('key')} Needs a free key for ${escapeHtml(cur.needs_keys.join(', ').toUpperCase())}</span>` : '';
+  const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon('key')} Needs a free key for ${escapeHtml(cur.needs_keys.join(', '))}</span>` : '';
   const saved = ds.templates.filter(t => !t.builtin);
   return tabLeadHtml({
     kickerHtml: 'Templates',

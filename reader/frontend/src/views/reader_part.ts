@@ -80,7 +80,7 @@ export async function loadPart(partId: string): Promise<void> {
       : '';
     dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">FEDERAL REG</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>
+        <span class="ref-badge">CFR</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>
         ${toc.sectionCount ? `${sep}<span>${plural(toc.sectionCount, 'section')}</span>` : ''}
         ${toc.subpartCount ? `${sep}<span>${plural(toc.subpartCount, 'subpart')}</span>` : ''}
       </div>
@@ -190,7 +190,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
     const sep = '<span class="sep" aria-hidden="true">·</span>';
     dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">FULL PART</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, 'section')}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
+        <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, 'section')}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
       </div>
       <h1 class="doc-title">${escapeHtml(partNode.d || partNode.l)}</h1>
       <div class="doc-actions">

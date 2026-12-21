@@ -394,7 +394,7 @@ export function suiteHero(s: LibrarySuite, d: LibraryCatalogData): string {
     ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon('download')}${escapeHtml(st.label)}</button>`
     : st.busy.length ? '' : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ''}/">Open in reader</a>`;
   return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">FEATURED BUNDLE</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
     <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
     <p class="suite-dek">${escapeHtml(s.summary)}</p>
     <ul class="suite-rows">${rows}</ul>
@@ -414,7 +414,7 @@ export function suiteCard(s: LibrarySuite, d: LibraryCatalogData): string {
   const action = st.label
     ? actBtn('download-suite', `${icon('download')}${escapeHtml(st.label)}`, `data-suite="${escapeHtml(s.id)}"`, 'is-primary') : '';
   return `<article class="suite-card has-tier-bar" data-ref-tier="cfr">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">CFR PACK</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">CFR pack</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="suite-parts suite-card-titles">${titles}</div>
@@ -598,7 +598,7 @@ function bundleCard(s: LibrarySuite, d: LibraryCatalogData, cat: UscCatalog | nu
     ? actBtn('download-suite', `${icon('download')}${onlyUpdates ? 'Update bundle' : 'Download bundle'}`, `data-suite="${escapeHtml(s.id)}"`, 'is-primary') : '';
   const cfrInst = installedCfrSet();
   return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">BUNDLE</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="lib-bundle-chain">
@@ -613,13 +613,24 @@ function overviewHtml(d: LibraryCatalogData, cat: UscCatalog | null): string {
   const live = cfrLive(d);
   const inst = live.filter(t => t.installed);
   const u = uscStats(cat);
+  const constOn = Boolean(lib.constitution?.installed);
+  const plawOn = Boolean(lib.plaw?.installed);
+  const plawLaws = lib.plaw?.law_count || 0;
   const cfrSections = inst.reduce((a, t) => a + (t.installed?.section_count || 0), 0);
   const cfrBytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
   const due = live.filter(isStale).length + u.stale.length;
   const updating = anyUpdating();
   const cells: KpiCell[] = [
-    { labelHtml: 'Installed', valueHtml: `${inst.length + u.inst.length} titles`, subHtml: joinSep([`${u.inst.length} U.S.C.`, `${inst.length} CFR`]) },
-    { labelHtml: 'Sections', valueHtml: escapeHtml(fmt(cfrSections + u.sections)), subHtml: joinSep([`${fmt(u.sections)} statutory`, `${fmt(cfrSections)} regulatory`]) },
+    {
+      labelHtml: 'Installed',
+      valueHtml: `${inst.length + u.inst.length} titles`,
+      subHtml: joinSep([`${u.inst.length} U.S.C.`, `${inst.length} CFR`, constOn ? 'Constitution' : '', plawOn ? `${fmt(plawLaws)} public laws` : '']),
+    },
+    {
+      labelHtml: 'Sections',
+      valueHtml: escapeHtml(fmt(cfrSections + u.sections)),
+      subHtml: joinSep([`${fmt(u.sections)} statutory`, `${fmt(cfrSections)} regulatory`, plawOn ? `${fmt(plawLaws)} laws` : '']),
+    },
     { labelHtml: 'On disk', valueHtml: escapeHtml(fmtBytes(cfrBytes + u.bytes) || '0 B'), subHtml: 'Local SQLite, readable offline' },
     due
       ? {
@@ -656,7 +667,7 @@ function cfrTabHtml(d: LibraryCatalogData): string {
   return `
     ${tabLeadHtml({
       refTier: 'cfr',
-      kickerHtml: '<span class="ref-badge" data-ref-tier="cfr">CFR · REGULATIONS</span><span>eCFR Versioner API</span>',
+      kickerHtml: '<span class="ref-badge" data-ref-tier="cfr">CFR — Regulations</span><span>eCFR Versioner API</span>',
       title: 'Code of Federal Regulations',
       subHtml: 'Download whole titles, single parts or sections. Installed editions are checked against eCFR’s daily updates.',
       actionsHtml: stale.length && !updating ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon('download')} Update ${plural(stale.length, 'title')}</button>` : '',

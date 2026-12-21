@@ -1071,7 +1071,7 @@ function renderUscTabHtml(
   return `
     <div class="pg-lead" data-ref-tier="usc">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="usc">U.S.C. · STATUTORY AUTHORITY</span><span>Acts of Congress &amp; Regulatory Delegation</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutory authority</span><span>Acts of Congress &amp; Regulatory Delegation</span></div>
         <h2 class="pg-lead-title">United States Code</h2>
         <p class="pg-lead-sub">Enabling federal statutes enacted by Congress, their major statutory mandates, and direct delegation chains into your installed CFR titles and active Federal Register rulemaking.</p>
       </div>
@@ -1312,7 +1312,7 @@ function renderCfrTabHtml(
     ${updatesBannerHtml(cfrAttention, titles)}
     <div class="pg-lead" data-ref-tier="cfr">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="cfr">CFR · CODIFIED REGULATIONS</span><span>Local SQLite FTS5 &amp; Citation Graph</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="cfr">CFR — Codified regulations</span><span>Local SQLite FTS5 &amp; Citation Graph</span></div>
         <h2 class="pg-lead-title">Code of Federal Regulations</h2>
         <p class="pg-lead-sub">Locally indexed eCFR editions with clause-by-clause unit reading, Part TOC Atlases, deterministic cross-reference graphs, and incorporation-by-reference (IBR) standards.</p>
       </div>
@@ -1410,7 +1410,7 @@ function frLeadSpotlightHtml(
       <article class="hm-fr-lead" data-ref-tier="fr">
         <div class="hm-fr-lead-top">
           <div class="hm-fr-lead-kicker-wrap">
-            <span class="ref-badge" data-ref-tier="fr">${escapeHtml(frCategoryLabel(lead.category).toUpperCase())}</span>
+            <span class="ref-badge" data-ref-tier="fr">${escapeHtml(frCategoryLabel(lead.category))}</span>
             ${lead.citation ? `<span class="hm-fr-cite">${escapeHtml(lead.citation)}</span>` : ''}
             ${docket ? `<span class="hm-fr-docket">${escapeHtml(docket)}</span>` : ''}
           </div>
@@ -1524,7 +1524,7 @@ function renderFrTabHtml(
     ${frAttention.length ? updatesBannerHtml(frAttention, []) : ''}
     <div class="pg-lead" data-ref-tier="fr">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="fr">FR · DAILY RULEMAKING</span><span>Federal Register API v1 &amp; In-App Preamble Reader</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="fr">FR — Daily rulemaking</span><span>Federal Register API v1 &amp; In-App Preamble Reader</span></div>
         <h2 class="pg-lead-title">Federal Register</h2>
         <p class="pg-lead-sub">Daily Final Rules, Proposed Rules, Notices, and Public Inspection filings across configured federal agencies and installed CFR titles, with sanitized in-app preamble reading.</p>
       </div>
@@ -2394,7 +2394,8 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
     fw.fr ? 'FR' : '',
     fw.agenda ? 'Agenda' : '',
   ].filter(Boolean);
-  const installedCount = allFrameworks.filter(c => c.installed !== false).length;
+  const installedCount = (fw.constitution ? 1 : 0) + (fw.plaw ? 1 : 0) + (fw.fr ? 1 : 0) + (fw.agenda ? 1 : 0)
+    + Number(fw.usc || 0) + Number(fw.cfr || 0);
   dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({

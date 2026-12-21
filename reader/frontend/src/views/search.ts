@@ -109,7 +109,7 @@ function renderGroupedResults(filtered: SearchResultItem[], collapsed: Set<numbe
           <span class="search-title-caret" aria-hidden="true">${icon('chevronDown')}</span>
           <span class="tier-pip" aria-hidden="true"></span>
           <span class="search-title-name">${escapeHtml(tLabel)}</span>
-          <span class="ref-badge">FEDERAL CFR</span>
+          <span class="ref-badge">CFR</span>
           <span class="search-title-count">${tItems.length} ${tItems.length === 1 ? 'result' : 'results'}</span>
         </button>
         <div class="search-title-body">${partsHtml}</div>

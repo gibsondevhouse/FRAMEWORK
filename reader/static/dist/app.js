@@ -11567,7 +11567,7 @@ function templateBarHtml() {
 	const opts = [...groups].map(([g, list]) => `<optgroup label="${escapeHtml(g)}">${list.map((t) => `<option value="${escapeHtml(t.id)}"${t.id === ds.templateId ? " selected" : ""}>${escapeHtml(t.name)}${t.default ? " (default)" : ""}</option>`).join("")}</optgroup>`).join("");
 	const cur = ds.templates.find((t) => t.id === ds.templateId);
 	const desc = cur?.description ? escapeHtml(cur.description) : "";
-	const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon("key")} Needs a free key for ${escapeHtml(cur.needs_keys.join(", ").toUpperCase())}</span>` : "";
+	const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon("key")} Needs a free key for ${escapeHtml(cur.needs_keys.join(", "))}</span>` : "";
 	return tabLeadHtml({
 		kickerHtml: "Templates",
 		title: "Start from a template, then tick your own boxes",
@@ -12315,21 +12315,21 @@ function settingsTabsHtml() {
 			{
 				id: "general",
 				label: "General",
-				abbr: "GEN",
+				abbr: "General",
 				sub: "Appearance, Claude, news, storage, keys",
 				href: "#/settings"
 			},
 			{
 				id: "sources",
 				label: "Data sources",
-				abbr: "DATA",
+				abbr: "Data",
 				sub: "What to download and keep up to date",
 				href: "#/settings/sources"
 			},
 			{
 				id: "integrity",
 				label: "Data integrity",
-				abbr: "CHECK",
+				abbr: "Check",
 				sub: "Where each store came from, and whether it is intact",
 				href: "#/settings/integrity"
 			}
@@ -12914,7 +12914,7 @@ function mainBroadsheetHtml(titleNum, beat) {
       ${flagHtml}
       <article class="ts-lead has-tier-bar" data-ref-tier="cfr">
         <div class="ts-lead-top">
-          <span class="ts-lead-kicker"><span class="ref-badge">LEAD BEAT</span> · ${escapeHtml(lead.kicker)} · Part ${escapeHtml(lead.part)}</span>
+          <span class="ts-lead-kicker"><span class="ref-badge">Lead beat</span> — ${escapeHtml(lead.kicker)} — Part ${escapeHtml(lead.part)}</span>
           ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? "section" : "sections"}${subCount ? ` · ${plural(subCount, "subpart")}` : ""}</span>` : ""}
         </div>
         <h2 class="ts-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h2>
@@ -13191,7 +13191,7 @@ async function renderHome() {
       <header class="home-hero ts-masthead">
         <div class="ts-folio">
           <div class="doc-kicker" data-ref-tier="cfr">
-            <span class="ref-badge">FEDERAL CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><span>${titleNum} CFR${snapRow?.desk ? ` · ${escapeHtml(snapRow.desk)}` : ""}</span>
+            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ""}</span>
           </div>
           <div class="ts-folio-right">
             ${folioMeta ? `<span class="ts-folio-meta">${folioMeta}</span>` : ""}
@@ -16119,7 +16119,7 @@ function previewHtml() {
 function constTabHtml(c, filter) {
 	const job = constJob();
 	if (!c) return `<div class="empty-state"><h2>The Constitution’s status didn’t load</h2><p>Reload the page to try again.</p></div>`;
-	const kicker = `<span class="ref-badge" data-ref-tier="const">CONST. · THE SUPREME LAW</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
+	const kicker = `<span class="ref-badge" data-ref-tier="const">Const. — The supreme law</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
 	if (!c.installed) return `
       ${tabLeadHtml({
 		refTier: "const",
@@ -17008,7 +17008,7 @@ function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage
 	return `
     <div class="pg-lead" data-ref-tier="usc">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="usc">U.S.C. · STATUTORY AUTHORITY</span><span>Acts of Congress &amp; Regulatory Delegation</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutory authority</span><span>Acts of Congress &amp; Regulatory Delegation</span></div>
         <h2 class="pg-lead-title">United States Code</h2>
         <p class="pg-lead-sub">Enabling federal statutes enacted by Congress, their major statutory mandates, and direct delegation chains into your installed CFR titles and active Federal Register rulemaking.</p>
       </div>
@@ -17228,7 +17228,7 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
     ${updatesBannerHtml(cfrAttention, titles)}
     <div class="pg-lead" data-ref-tier="cfr">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="cfr">CFR · CODIFIED REGULATIONS</span><span>Local SQLite FTS5 &amp; Citation Graph</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="cfr">CFR — Codified regulations</span><span>Local SQLite FTS5 &amp; Citation Graph</span></div>
         <h2 class="pg-lead-title">Code of Federal Regulations</h2>
         <p class="pg-lead-sub">Locally indexed eCFR editions with clause-by-clause unit reading, Part TOC Atlases, deterministic cross-reference graphs, and incorporation-by-reference (IBR) standards.</p>
       </div>
@@ -17317,7 +17317,7 @@ function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
       <article class="hm-fr-lead" data-ref-tier="fr">
         <div class="hm-fr-lead-top">
           <div class="hm-fr-lead-kicker-wrap">
-            <span class="ref-badge" data-ref-tier="fr">${escapeHtml(frCategoryLabel(lead.category).toUpperCase())}</span>
+            <span class="ref-badge" data-ref-tier="fr">${escapeHtml(frCategoryLabel(lead.category))}</span>
             ${lead.citation ? `<span class="hm-fr-cite">${escapeHtml(lead.citation)}</span>` : ""}
             ${docket ? `<span class="hm-fr-docket">${escapeHtml(docket)}</span>` : ""}
           </div>
@@ -17426,7 +17426,7 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
     ${frAttention.length ? updatesBannerHtml(frAttention, []) : ""}
     <div class="pg-lead" data-ref-tier="fr">
       <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="fr">FR · DAILY RULEMAKING</span><span>Federal Register API v1 &amp; In-App Preamble Reader</span></div>
+        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="fr">FR — Daily rulemaking</span><span>Federal Register API v1 &amp; In-App Preamble Reader</span></div>
         <h2 class="pg-lead-title">Federal Register</h2>
         <p class="pg-lead-sub">Daily Final Rules, Proposed Rules, Notices, and Public Inspection filings across configured federal agencies and installed CFR titles, with sanitized in-app preamble reading.</p>
       </div>
@@ -18245,7 +18245,7 @@ function renderHomeScreen({ enter = true } = {}) {
 		fw.fr ? "FR" : "",
 		fw.agenda ? "Agenda" : ""
 	].filter(Boolean);
-	const installedCount = allFrameworks.filter((c) => c.installed !== false).length;
+	const installedCount = (fw.constitution ? 1 : 0) + (fw.plaw ? 1 : 0) + (fw.fr ? 1 : 0) + (fw.agenda ? 1 : 0) + Number(fw.usc || 0) + Number(fw.cfr || 0);
 	dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({
@@ -18916,7 +18916,7 @@ function uscTabHtml(cat, filter, installedCfr) {
 	return `
     ${tabLeadHtml({
 		refTier: "usc",
-		kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. · STATUTES</span><span>Office of the Law Revision Counsel · USLM XML</span>`,
+		kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
 		title: "United States Code",
 		subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
 		actionsHtml: `<button type="button" class="btn" data-act="usc-check">${icon("refresh")} Check for updates</button>${updateAll}`
@@ -19076,7 +19076,7 @@ function lawListHtml(sel, laws) {
 }
 function plawTabHtml(st, congress, laws, filter) {
 	if (!st) return `<div class="empty-state"><h2>Public Laws didn’t load</h2><p>Reload the page to try again.</p></div>`;
-	const kicker = `<span class="ref-badge" data-ref-tier="usc">PUB. L. · SESSION LAWS</span><span>GovInfo bulk data · USLM XML · no key needed</span>`;
+	const kicker = `<span class="ref-badge" data-ref-tier="usc">Pub. L. — Session laws</span><span>GovInfo bulk data — USLM XML — no key needed</span>`;
 	const job = jobLine();
 	const span = st.current_congress - st.first_congress + 1;
 	if (!st.installed) return `
@@ -19412,7 +19412,7 @@ function suiteHero(s, d) {
 	}).join("");
 	const action = st.label ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon("download")}${escapeHtml(st.label)}</button>` : st.busy.length ? "" : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ""}/">Open in reader</a>`;
 	return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">FEATURED BUNDLE</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
     <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
     <p class="suite-dek">${escapeHtml(s.summary)}</p>
     <ul class="suite-rows">${rows}</ul>
@@ -19613,7 +19613,7 @@ function bundleCard(s, d, cat) {
 	const action = st.label || uNeeds.length ? actBtn("download-suite", `${icon("download")}${onlyUpdates ? "Update bundle" : "Download bundle"}`, `data-suite="${escapeHtml(s.id)}"`, "is-primary") : "";
 	const cfrInst = installedCfrSet();
 	return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">BUNDLE</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="lib-bundle-chain">
@@ -19631,6 +19631,9 @@ function overviewHtml(d, cat) {
 	const live = cfrLive(d);
 	const inst = live.filter((t) => t.installed);
 	const u = uscStats(cat);
+	const constOn = Boolean(lib.constitution?.installed);
+	const plawOn = Boolean(lib.plaw?.installed);
+	const plawLaws = lib.plaw?.law_count || 0;
 	const cfrSections = inst.reduce((a, t) => a + (t.installed?.section_count || 0), 0);
 	const cfrBytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
 	const due = live.filter(isStale).length + u.stale.length;
@@ -19639,12 +19642,21 @@ function overviewHtml(d, cat) {
 		{
 			labelHtml: "Installed",
 			valueHtml: `${inst.length + u.inst.length} titles`,
-			subHtml: joinSep([`${u.inst.length} U.S.C.`, `${inst.length} CFR`])
+			subHtml: joinSep([
+				`${u.inst.length} U.S.C.`,
+				`${inst.length} CFR`,
+				constOn ? "Constitution" : "",
+				plawOn ? `${fmt(plawLaws)} public laws` : ""
+			])
 		},
 		{
 			labelHtml: "Sections",
 			valueHtml: escapeHtml(fmt(cfrSections + u.sections)),
-			subHtml: joinSep([`${fmt(u.sections)} statutory`, `${fmt(cfrSections)} regulatory`])
+			subHtml: joinSep([
+				`${fmt(u.sections)} statutory`,
+				`${fmt(cfrSections)} regulatory`,
+				plawOn ? `${fmt(plawLaws)} laws` : ""
+			])
 		},
 		{
 			labelHtml: "On disk",
@@ -19688,7 +19700,7 @@ function cfrTabHtml(d) {
 	return `
     ${tabLeadHtml({
 		refTier: "cfr",
-		kickerHtml: "<span class=\"ref-badge\" data-ref-tier=\"cfr\">CFR · REGULATIONS</span><span>eCFR Versioner API</span>",
+		kickerHtml: "<span class=\"ref-badge\" data-ref-tier=\"cfr\">CFR — Regulations</span><span>eCFR Versioner API</span>",
 		title: "Code of Federal Regulations",
 		subHtml: "Download whole titles, single parts or sections. Installed editions are checked against eCFR’s daily updates.",
 		actionsHtml: stale.length && !updating ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon("download")} Update ${plural(stale.length, "title")}</button>` : ""
@@ -22233,7 +22245,7 @@ async function loadPart(partId) {
         </div>` : "";
 		dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">FEDERAL REG</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>
+        <span class="ref-badge">CFR</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>
         ${toc.sectionCount ? `${sep}<span>${plural(toc.sectionCount, "section")}</span>` : ""}
         ${toc.subpartCount ? `${sep}<span>${plural(toc.subpartCount, "subpart")}</span>` : ""}
       </div>
@@ -22337,7 +22349,7 @@ async function loadPartFull(partId, params) {
 		const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
 		dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">FULL PART</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, "section")}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
+        <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, "section")}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
       </div>
       <h1 class="doc-title">${escapeHtml(partNode.d || partNode.l)}</h1>
       <div class="doc-actions">
@@ -23544,7 +23556,7 @@ function renderGroupedResults(filtered, collapsed) {
           <span class="search-title-caret" aria-hidden="true">${icon("chevronDown")}</span>
           <span class="tier-pip" aria-hidden="true"></span>
           <span class="search-title-name">${escapeHtml(tLabel)}</span>
-          <span class="ref-badge">FEDERAL CFR</span>
+          <span class="ref-badge">CFR</span>
           <span class="search-title-count">${tItems.length} ${tItems.length === 1 ? "result" : "results"}</span>
         </button>
         <div class="search-title-body">${partsHtml}</div>
@@ -23960,7 +23972,7 @@ async function renderWelcome() {
           </button>`).join("")}
         <a class="welcome-card welcome-own" href="#/library">
           <span class="welcome-card-name">Choose my own</span>
-          <span class="welcome-card-desc">Browse all 50 titles and download whole titles, parts or single sections.</span>
+          <span class="welcome-card-desc">Browse all 49 active titles (Title 34 is reserved) and download whole titles, parts or single sections.</span>
         </a>
       </div>
     </div>`;

@@ -61,7 +61,7 @@ function lawListHtml(sel: number, laws: PlawLawRow[]): string {
 
 export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws: PlawLawRow[] | null, filter: string): string {
   if (!st) return `<div class="empty-state"><h2>Public Laws didn’t load</h2><p>Reload the page to try again.</p></div>`;
-  const kicker = `<span class="ref-badge" data-ref-tier="usc">PUB. L. · SESSION LAWS</span><span>GovInfo bulk data · USLM XML · no key needed</span>`;
+  const kicker = `<span class="ref-badge" data-ref-tier="usc">Pub. L. — Session laws</span><span>GovInfo bulk data — USLM XML — no key needed</span>`;
   const job = jobLine();
   const span = st.current_congress - st.first_congress + 1;
   if (!st.installed) {
