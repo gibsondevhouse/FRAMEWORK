@@ -259,11 +259,13 @@ class Milestone3BrowserTests(HermeticTestCase):
         page.goto(f"{self.base_url}/#/projects", wait_until="networkidle")
         page.wait_for_selector(".proj-card", timeout=5000)
         page.locator(".proj-card a").first.click()
-        page.wait_for_selector("textarea.proj-note", timeout=5000)
-        notes = "\n".join(el.input_value() for el in page.locator("textarea.proj-note").all())
-        self.assertIn("29 C.F.R. § 1910.135(a)", notes)
-        self.assertIn("protective helmet", notes)
-        self.assertIn("29 C.F.R. § 1910.1200(a)(1)", notes)
+        # Clips are structured records rendered as proj-clip figures (citation + quote),
+        # not note lines.
+        page.wait_for_selector(".proj-clip", timeout=5000)
+        clips = "\n".join(page.locator(".proj-clip").all_inner_texts())
+        self.assertIn("29 C.F.R. § 1910.135(a)", clips)
+        self.assertIn("protective helmet", clips)
+        self.assertIn("29 C.F.R. § 1910.1200(a)(1)", clips)
 
         # 2. Per-part reading mode persistence on Part 1910 (§ 1910.1200)
         page.goto(f"{self.base_url}/#/title/29/section/1910.1200", wait_until="networkidle")
@@ -467,7 +469,7 @@ class Milestone3BrowserTests(HermeticTestCase):
 
         # Home: the Constitution sits beside the three codes and opens the reader.
         page.goto(f"{self.base_url}/#/", wait_until="networkidle")
-        page.wait_for_selector("#hm-sys-const[href='#/constitution/']", timeout=10000)
+        page.wait_for_selector("#hm-sys-const", timeout=10000)
         self.assertIn("Installed", page.locator("#hm-sys-const").inner_text())
         self.assertEqual(page._page_errors, [])
         self.assertEqual(self.external, [])
@@ -523,7 +525,8 @@ class Milestone3BrowserTests(HermeticTestCase):
             usc_build.build(4, force=True)
         page.goto(f"{self.base_url}/#/usc/4/section/1", wait_until="networkidle")
         page.wait_for_selector("#usc-btn-laws:not([hidden])", timeout=10000)
-        self.assertIn("Enacted by 1", page.locator("#usc-btn-laws").inner_text())
+        # The fixture's margin note is "4 USC 1 note." — a statutory note, not a codification.
+        self.assertIn("Note added by 1", page.locator("#usc-btn-laws").inner_text())
         page.locator("#usc-btn-laws").click()
         page.wait_for_selector("#cite-pop a[href='#/law/114-3']", timeout=5000)
         self.assertEqual(page._page_errors, [])

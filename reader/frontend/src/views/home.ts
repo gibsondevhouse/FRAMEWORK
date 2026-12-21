@@ -1793,6 +1793,7 @@ function buildSystemSlides(
           href: articlePrimaryHref(a),
         }));
         actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
           <a class="btn btn-sm" href="#/news">Open Newsroom</a>
           <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
       } else {
@@ -1800,6 +1801,7 @@ function buildSystemSlides(
         footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
         rows = [{ tag: 'Feed', text: 'Final rules, proposed rules, notices, and public inspection filings appear here after sync', meta: 'Ready', href: '#/news' }];
         actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
           <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>Sync feed</button>
           <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
       }

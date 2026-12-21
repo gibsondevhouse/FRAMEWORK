@@ -17706,6 +17706,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 					href: articlePrimaryHref(a)
 				}));
 				actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
           <a class="btn btn-sm" href="#/news">Open Newsroom</a>
           <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
 			} else {
@@ -17718,6 +17719,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 					href: "#/news"
 				}];
 				actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
           <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>
           <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
 			}

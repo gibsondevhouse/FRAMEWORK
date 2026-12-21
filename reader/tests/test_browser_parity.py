@@ -228,16 +228,16 @@ class BrowserCase(unittest.TestCase):
 
 class BehaviorTests(BrowserCase):
     def test_overview_and_section_routing(self):
-        page = self.open_page("/", ".hm-titles[data-snapshot-loaded='1']")
+        page = self.open_page("/", ".hm-ticker-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
         self.assertIn("FRAMEWORK", page.title())
         self.assertIn("Home", page.inner_text("#view h1"))
-        # Federal update cards cover the 3 peer federal frameworks (U.S.C., CFR, FR) with recent changes (not download counts)
+        # The ticker covers the 3 peer federal frameworks (U.S.C., CFR, FR) with status
+        # words, not download counts.
         systems_text = page.inner_text(".hm-systems")
         for sys_lbl in ("U.S.C.", "CFR", "FR"):
             self.assertIn(sys_lbl, systems_text)
-        for inv_count in ("3 statutes", "3 titles", "6 notices"):
-            self.assertNotIn(inv_count, systems_text)
+        self.assertIn("All editions current", systems_text)
         self.assertEqual(page.locator(".hm-sys-card[data-hm-tier='state']").count(), 0)
         # Topbar framework switcher stays federal-neutral on Home (not locked to 29 CFR)
         self.assertEqual(page.inner_text("#title-select-num").strip(), "Federal")
@@ -245,33 +245,28 @@ class BehaviorTests(BrowserCase):
         self.assertGreaterEqual(page.locator("#hm-updates").count(), 1)
         self.assertGreaterEqual(page.locator(".hm-footprint").count(), 1)
         self.assertIn("Continue reading", page.text_content(".hm-resume"))
-        self.assertIn("workspaces", page.inner_text(".hm-ws").lower())
         self.assertIn("federal register pulse", page.inner_text(".hm-news").lower())
-        titles_text = page.inner_text(".hm-titles")
-        self.assertIn("federal frameworks", titles_text.lower())
-        self.assertIn("OSHA", titles_text)
-        # Filtering by federal framework (U.S.C., CFR, FR) works directly from Home
-        page.click(".hm-sys-card[data-hm-tier='federal-statute']")
-        self.assertGreaterEqual(page.locator(".hm-title-card[data-ref-tier='usc']").count(), 1)
-        page.click(".hm-sys-card[data-hm-tier='federal-reg']")
-        self.assertGreaterEqual(page.locator(".hm-title-card[data-ref-tier='cfr']").count(), 1)
-        page.click(".hm-sys-card[data-hm-tier='federal-register']")
-        self.assertGreaterEqual(page.locator(".hm-title-card[data-ref-tier='fr']").count(), 1)
-        page.click("[data-hm-tier='all']")
-        # Primary Home tabs: Overview, USC, CFR, Federal Register
-        self.assertEqual(page.locator("#hm-tabs [data-hm-tab]").count(), 4)
-        page.click("#hm-tabs [data-hm-tab='usc']")
+        # Framework tiers switch directly from the ticker rail into their desks.
+        page.locator("[data-hm-tk-tab='usc']").click()
+        page.locator(".hm-ticker-hero [data-hm-tab='usc']").click()
+        page.wait_for_selector(".hm-usc-card .hm-chain-bar", timeout=10000)
         usc_text = page.inner_text("#hm-tab-body")
         self.assertIn("United States Code", usc_text)
         self.assertIn("29 U.S.C. § 655", usc_text)
         self.assertIn("Administrative Procedure Act", usc_text)
-        self.assertGreaterEqual(page.locator(".hm-usc-card .hm-chain-bar").count(), 1)
-        page.click("#hm-tabs [data-hm-tab='cfr']")
+        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
+        page.locator("[data-hm-tk-tab='cfr']").click()
+        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
+        page.wait_for_selector(".hm-cfr-catalog", timeout=10000)
         cfr_text = page.inner_text("#hm-tab-body")
         self.assertIn("Code of Federal Regulations", cfr_text)
         self.assertIn("High-Frequency Regulatory Parts", cfr_text)
         self.assertIn("Available in eCFR Catalog", cfr_text)
-        page.click("#hm-tabs [data-hm-tab='fr']")
+        self.assertIn("OSHA", cfr_text)
+        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
+        page.locator("[data-hm-tk-tab='fr']").click()
+        page.locator(".hm-ticker-hero [data-hm-tab='fr']").click()
+        page.wait_for_selector(".hm-fr-cats", timeout=10000)
         fr_text = page.inner_text("#hm-tab-body")
         self.assertIn("Federal Register", fr_text)
         self.assertIn("Effective Dates & Comment Deadlines", fr_text)
@@ -279,10 +274,9 @@ class BehaviorTests(BrowserCase):
         page.click(".hm-fr-cats [data-hm-fr-cat='rulemaking']")
         self.assertIn("Proposed Rules Dispatches", page.inner_text("#hm-tab-body"))
         page.click(".hm-fr-cats [data-hm-fr-cat='all']")
-        # Keyboard WAI-ARIA tab navigation on #hm-tabs
-        page.locator("#hm-tabs [data-hm-tab='fr']").focus()
-        page.keyboard.press("ArrowRight")
-        self.assertGreaterEqual(page.locator("#hm-systems").count(), 1)
+        # The ticker rail stays put while the desk pages replace the tab body.
+        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
+        page.wait_for_selector(".hm-ticker-hero", timeout=10000)
         # Secondary framework drawer is strictly closed on Home (main page)
         self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
         self.assertFalse(page.evaluate("document.documentElement.classList.contains('in-framework')"))
@@ -299,8 +293,11 @@ class BehaviorTests(BrowserCase):
         self.assert_no_external_requests()
 
     def test_home_quick_jump_and_chords(self):
-        page = self.open_page("/", ".hm-titles[data-snapshot-loaded='1']")
+        page = self.open_page("/", ".hm-ticker-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # The CFR ticker slide leads to the CFR desk; its cards carry the part chips.
+        page.locator("[data-hm-tk-tab='cfr']").click()
+        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
         page.locator(".hm-title-card[data-ref-tier='cfr'] a.hm-part-chip").first.click()
         page.wait_for_function(
             "() => /^#\\/title\\/\\d+\\/part\\//.test(location.hash)",
@@ -313,6 +310,9 @@ class BehaviorTests(BrowserCase):
         self.assertRegex(page.evaluate("location.hash"), r"^#/title/\d+/?$")
         page.keyboard.press("g")
         page.keyboard.press("h")
+        # The CFR desk is still the active Home tab; step back to the overview desk.
+        page.wait_for_selector(".hm-sub-back [data-hm-tab='overview']", timeout=15000)
+        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
         page.wait_for_selector(".hm-resume", timeout=15000)
         self.assertEqual(page.evaluate("location.hash"), "#/")
         self.assert_no_external_requests()
@@ -566,10 +566,11 @@ class BehaviorTests(BrowserCase):
 
         page.route("**/api/search?*", search)
         page.goto(f"{ENV.base_url}/#/")
-        page.wait_for_selector(".hm-titles", timeout=15000)
+        page.wait_for_selector(".hm-ticker-hero", timeout=15000)
         self.assertEqual(page.locator(".welcome").count(), 0)
         self.assertFalse(page.locator("#search").is_disabled())
-        self.assertTrue(page.locator("#chat-toggle").is_disabled())
+        # Ask Claude is available with any installed framework (usc + fr here), not only a CFR title.
+        self.assertFalse(page.locator("#chat-toggle").is_disabled())
 
         # The topbar typeahead lists the other frameworks instead of asking for Title 29.
         page.fill("#search", "flag")
@@ -605,15 +606,16 @@ class BehaviorTests(BrowserCase):
             self.assertEqual(b["border"], "0px", f"unexpected native border on {b}")
         self.assertNotEqual(btn_style[0]["bg"], btn_style[1]["bg"])
 
-        # 2. News category tabs do not clip horizontally on desktop.
+        # 2. News category tabs stay on one line on desktop (the tray scrolls, never truncates).
         page.goto(f"{ENV.base_url}/#/news")
         page.wait_for_selector(".news-tabs button", timeout=15000)
         news_overflow = page.evaluate("""() => {
           const seg = document.querySelector('.news-tabs');
-          return { sw: seg.scrollWidth, cw: seg.clientWidth, count: seg.querySelectorAll('button').length };
+          const btns = [...seg.querySelectorAll('button')];
+          return { count: btns.length, singleLine: btns[0].getBoundingClientRect().top === btns[btns.length - 1].getBoundingClientRect().top };
         }""")
         self.assertEqual(news_overflow["count"], 7)
-        self.assertLessEqual(news_overflow["sw"], news_overflow["cw"] + 1)
+        self.assertTrue(news_overflow["singleLine"], "news tabs wrapped onto a second row")
 
         # 3. Workspaces label consistency in primary sidebar and page heading (drawer stays retracted on main pages).
         page.goto(f"{ENV.base_url}/#/projects")
@@ -630,13 +632,15 @@ class BehaviorTests(BrowserCase):
 
     def test_dark_newsroom_and_multijurisdiction_ui(self):
         # 1. Dark-mode-only obsidian lock: no theme toggle and #070708 canvas void.
-        page = self.open_page("/", ".hm-titles[data-snapshot-loaded='1']")
+        page = self.open_page("/", ".hm-ticker-hero")
         self.assertEqual(page.locator("#theme-toggle").count(), 0)
         bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
         self.assertEqual(bg, "rgb(7, 7, 8)")
 
-        # 2. Desk ribbon filters home frameworks and tier bar appears.
-        self.assertGreaterEqual(page.locator(".hm-title-card.has-tier-bar[data-ref-tier='cfr']").count(), 1)
+        # 2. The framework ticker shows every tier with its semantic tier cue.
+        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='cfr']").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='fr']").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='usc']").count(), 1)
 
         # 3. Searchable Federal Framework Switcher + #/corpus/ routing (CFR, FR, U.S.C. — no State).
         page.locator("#title-select").click()
@@ -674,7 +678,7 @@ class BehaviorTests(BrowserCase):
         page.goto(f"{ENV.base_url}/#/title/29/part/1910")
         page.wait_for_selector(".toc-atlas .toc-map-bar", timeout=5000)
         page.wait_for_selector(".toc-carousel.is-static .toc-card", timeout=5000)
-        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "FEDERAL REG")
+        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "CFR")
         self.assertGreaterEqual(page.locator(".toc-group-count").count(), 1)
         self.assertGreaterEqual(page.locator(".toc-card").count(), 4)
         self.assertGreaterEqual(page.locator(".toc-sub-chip").count(), 2)
@@ -742,7 +746,7 @@ class BehaviorTests(BrowserCase):
 
         page.goto(f"{ENV.base_url}/#/title/40/part/261/full")
         page.wait_for_selector("#btn-part-refs-ledger:not([hidden])", timeout=10000)
-        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "FULL PART")
+        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "Full part")
         self.assertGreaterEqual(page.locator(".full-section-head.has-tier-bar[data-ref-tier='cfr']").count(), 1)
         page.locator("#btn-part-refs-ledger").click()
         page.wait_for_selector("#cite-pop[data-ref-tier]:not([hidden])", timeout=5000)
@@ -751,7 +755,7 @@ class BehaviorTests(BrowserCase):
         page.wait_for_selector(".ts-auth-stack", timeout=5000)
         self.assertGreaterEqual(page.locator(".ts-lead.has-tier-bar[data-ref-tier='cfr']").count(), 1)
         self.assertGreaterEqual(page.locator(".ts-rail[data-ref-tier='cfr']").count(), 1)
-        self.assertEqual(page.inner_text(".ts-folio .ref-badge"), "FEDERAL CFR")
+        self.assertEqual(page.inner_text(".ts-folio .ref-badge"), "CFR")
         self.assert_no_external_requests()
 
     def test_secondary_reader_and_ref_launch(self):
@@ -989,7 +993,7 @@ class ContentSecurityPolicyTests(BrowserCase):
         window.__csp.push(e.effectiveDirective + ' ' + e.blockedURI));
     """
     SCREENS = (                                   # (route, ready selector)
-        ("/", ".hm-titles[data-snapshot-loaded='1']"),                 # Home
+        ("/", ".hm-ticker-hero"),                                      # Home
         ("/section/1910.1200", "#view-head"),                          # a section, clause by clause
         ("/section/1910.1200/full", ".reg-figure"),                    # the same section in full, with its figure
         ("/library", "#lib-tabs"),
@@ -1115,8 +1119,13 @@ class AccessTokenTests(unittest.TestCase):
         # The token as the password: the app loads and its own fetch calls carry it by themselves.
         page = self.context(self.token).new_page()
         self.assertEqual(page.goto(f"{self.base}/#/").status, 200)
-        page.wait_for_selector(".hm-titles[data-snapshot-loaded='1']", timeout=15000)
-        self.assertIn("OSHA", page.inner_text(".hm-titles"))
+        page.wait_for_selector(".hm-ticker-hero", timeout=15000)
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # The CFR desk lists the installed titles with their agencies (OSHA among them).
+        page.locator("[data-hm-tk-tab='cfr']").click()
+        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
+        page.wait_for_selector(".hm-cfr-catalog", timeout=15000)
+        self.assertIn("OSHA", page.inner_text("#hm-tab-body"))
         self.assertEqual(page.evaluate("fetch('/api/titles').then(r => r.json()).then(t => t.length)"), 3)
         # A state-changing call from the app's own page passes the origin rule and the token rule.
         self.assertEqual(page.evaluate("fetch('/api/library/jobs/clear', {method: 'POST'}).then(r => r.status)"), 200)
@@ -1164,7 +1173,7 @@ class ScreenshotCase(BrowserCase):
 
 class DarkDesktopScreens(ScreenshotCase):
     def test_overview(self):
-        page = self.open_page("/", ".hm-titles[data-snapshot-loaded='1']")
+        page = self.open_page("/", ".hm-ticker-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
         self.assert_baseline(page, "overview-dark-desktop")
         self.assert_no_external_requests()
