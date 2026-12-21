@@ -10,7 +10,7 @@
 -c requirements.txt
 pytest
 pytest-cov
-playwright==1.65.2
+playwright==1.66.0
 Pillow==13.0.0
 # Static analysis (CI lint job): style/lint and type checking.
 ruff
