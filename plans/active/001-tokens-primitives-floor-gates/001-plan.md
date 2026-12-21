@@ -4,67 +4,73 @@
 
 - Milestone: M1 — Design System Foundation & Global Chrome
 - Domain: frontend
-- Lifecycle: implementation
-- Status: draft
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
-- Source revision: `HEAD`
-- Target: `reader/frontend/src/styles/01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css`, `reader/frontend/index.html`
+- Source revision: `3c3db53`
+- Target: `reader/frontend/src/styles/01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css`
 - Branch or PR: `feat/c001-tokens-primitives-floor-gates`
 - Depends on: none
-- Line budget: 1,200–1,600 changed lines
+- Line budget: 1,100 changed lines (550 + 550)
 
 ## Description
 
-Establish the locked **Obsidian Editorial Newsroom** token, primitive, motion, and accessibility foundation from `design.md` and eliminate global Hallmark Floor `FAIL`s across the base stylesheets and `index.html`. Once merged, every route inherits a strict 4px spacing scale, `:root`-only color tokens, explicit property transitions (zero `transition: all` or `width`/`height` animations), instant `>= 3:1` `:focus-visible` outlines, `overflow-x: clip`, and hairline-first surface primitives without 3px colored side stripes or uniform card hover lifts.
+Complete the **Obsidian Editorial Newsroom** token, primitive, motion, and spacing-scale foundation in `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, and `09_responsive.css`, eliminating every remaining Hallmark `sloplint` `FAIL` and `REFLEX` in those base stylesheets. Commits `30c7fc8` and `78dc6ee` already landed `--space-1..12`, `--brand-hover`, `--ease-tactile`, `overflow-x: clip`, `:focus-visible`, print tokens, and `<meta name="description">`; this campaign clears the remaining token/spacing/animation/recipe findings so downstream campaigns (`002`–`009`) build on a zero-gate base.
 
 ## Source evidence
 
-- `frnt-nd-audit.md`:
-  - Gates `7a` / `48`: 20 color-literal `FAIL`s (`09_responsive.css:93-96`, `02_base.css:47`, `02b_primitives.css:68`, etc.).
-  - Gate `7b`: `--brand-hover: #FFFFFF` (`01_tokens.css:105`).
-  - Gate `10a`: `transition: all` and `width`/`height` animations (`02_base.css:112,124`, `02b_primitives.css:142,201,230`, `03_layout.css:13,27,164`).
-  - Gate `12`: overshoot easing `--ease-tactile` (`01_tokens.css:71`).
-  - Gate `26a`: suppressed `:focus-visible` outline on `input/textarea/select` (`02_base.css:23`).
-  - Gate `34`: missing `overflow-x: clip` on `html, body` (`02_base.css:3`) and `100vw` (`03_layout.css:230,260`, `09_responsive.css:42,59`).
-  - Gate `24b`: off-scale spacing values; Gate `3`: 3px colored side stripes (`02b_primitives.css:189-193`); Gate `11`: uniform hover lift (`02b_primitives.css:82-85`); Finish `F23`: missing `<meta name="description">` (`index.html:1-10`).
-- `design.md`: Tokens, Surfaces & grid, Controls, Motion, Accessibility & robustness.
+Verified on `HEAD` (`3c3db53`) via `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend` (**136 `FAIL`, 630 `REFLEX`, 19 `WARN`** total across 15 files):
+
+- `02_base.css`:
+  - `FAIL 48 :91` — `rgba(0, 0, 0, .2)` literal in `box-shadow` on `.btn-accent`.
+  - `FAIL 67 :128` — `.title-select-num` uses `letter-spacing: .04em` at `11.5px` in a label role.
+  - `FAIL 24a` & `REFLEX 24b` — raw pixel lengths instead of `var(--space-1..12)` / 4px scale.
+- `02b_primitives.css`:
+  - `FAIL 10a :227` — `@keyframes dock-slide` animates `left` instead of `transform` / `opacity`.
+  - `WARN F24 :207` — `.dock-card, .dock-mini` pairs a hairline border with `--shadow-pop` wide shadow.
+  - `WARN F7` — repeated container recipes across `.inline-link`, `.ui-input`, `.seg`, `.surface-card`, `.citation-chip`.
+  - `FAIL 24a` & `REFLEX 24b` — raw pixel lengths and off-scale spacing (`6px`, `10px`, `14px`, `22px`, etc.).
+- `03_layout.css`:
+  - `FAIL 10a :66, :77` — `transition: grid-template-columns` on `.layout` and `.main-stage`.
+  - `FAIL 24a` & `REFLEX 24b` — raw pixel lengths and off-scale spacing.
+- `09_responsive.css`:
+  - `FAIL 24a` & `REFLEX 24b` — raw pixel lengths and off-scale spacing.
+- `index.html` note: `sloplint` reports standalone `FAIL 26a` / `FAIL 34` when scanning `index.html` in isolation because `02_base.css` holds `:focus-visible` and `html, body { overflow-x: clip }`, and `AGENTS.md` #12 (CSP) forbids adding inline `<style>` blocks to `index.html`.
 
 ## Scope
 
-- Add `--space-1`..`--space-12` (4px scale) and warm `--brand-hover: #F5F4F0` in `01_tokens.css`; replace overshoot `--ease-tactile` with crisp exponential ease-out.
-- Lift all `#fff`/`#000`/`#444` and other color literals in `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css` into `:root` tokens.
-- Replace `transition: all` and `width`/`height` transitions in base/layout primitives with explicit property transitions and `transform: scaleX/Y()`.
-- Restore instant `>= 3:1` `:focus-visible` outline on `input`, `textarea`, `select`, and interactive controls; add `html, body { overflow-x: clip }` and replace `100vw` with `100%`.
-- Refactor `.surface-card` / primitive card recipes in `02b_primitives.css` to support hairline-separated editorial surfaces, drop 3px colored side stripes, and remove uniform `translateY(-1px)` + shadow hover lift.
-- Add `<meta name="description">` to `reader/frontend/index.html`.
+- Add missing button/shadow tokens (`--shadow-btn`, etc.) to `01_tokens.css` so `02_base.css` has zero color literals outside `:root`.
+- Clear `FAIL 48`, `FAIL 67`, `FAIL 24a`, and `REFLEX 24b` in `02_base.css`.
+- Replace `@keyframes dock-slide` `left` animation with `transform: translateX(...)`, resolve `WARN F24` and `WARN F7` in `02b_primitives.css`, and migrate all `02b_primitives.css` spacing to `--space-1..12`.
+- Remove `transition: grid-template-columns` on `.layout` and `.main-stage` in `03_layout.css` (keep crisp layout snapping or `transform`-based drawer transitions) and migrate `03_layout.css` + `09_responsive.css` spacing to `--space-1..12`.
+- Rebuild `reader/static/dist/` and verify all frontend + backend fast tests.
 
 ## Out of scope
 
-- Page-level mastheads, `.pg-tabs` switchboards, `#title-pop`, `#chat`, and sidebar IA (Campaign `002`).
-- Route-specific view recompositions (Campaigns `003`–`008`).
+- Page-level mastheads, `.pg-tabs` switchboards, `#title-pop` sizing, `#chat` input clipping, and sidebar IA (Campaign `002`).
+- Route-specific view recompositions and stylesheets `04_sidebar.css`, `05*`, `06*`, `07*`, `08*`, `10*`, `11*` (Campaigns `002`–`009`).
+- Adding inline `<style>` to `index.html` (forbidden by `AGENTS.md` #12 CSP).
 
 ## Target behavior
 
-Base tokens, layout containers, and UI primitives conform to `design.md` with zero Floor `FAIL`s in the base/layout stylesheets, while preserving existing DOM structure and route behavior for downstream campaigns.
+`01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, and `09_responsive.css` report **0 `FAIL`** and **0 `REFLEX 24b`** under `sloplint --genre editorial --scope app`, with no visual regressions and green frontend/backend test suites.
 
 ## Effects
 
 - Data and migration: None.
-- Security and authorization: Preserves `AGENTS.md` #12 CSP (no inline `<style>` or external assets; `index.html` build-stamp and SHA-256 hash updated via `npm run build`).
-- UI and interaction: Instant focus rings, calm non-overshoot transitions, no horizontal viewport overflow, and hairline-ready primitives.
-- Failure and recovery: Pure CSS + `<meta>` tag change; easily reversible via `git revert`.
+- Security and authorization: Preserves `AGENTS.md` #12 CSP (no inline `<style>`, no external assets; `reader/static/dist/` rebuilt with updated `build-stamp.json`).
+- UI and interaction: Instant focus rings, `transform`-based `dock-slide` progress animation, strict 4px spacing rhythm, and no layout-property CSS transitions on `.layout`/`.main-stage`.
+- Failure and recovery: Pure CSS token/spacing/animation refactor; easily reversible via `git revert`.
 
 ## Acceptance criteria
 
-- [ ] Zero color literals outside `:root` in `02_base.css`, `02b_primitives.css`, `03_layout.css`, `09_responsive.css`.
-- [ ] Zero `transition: all`, `width`/`height` animations, or `100vw` in those files; `html, body { overflow-x: clip }` verified.
-- [ ] `<meta name="description">` present in `reader/frontend/index.html`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is updated.
-- [ ] Fast pytest suite (`tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py`) passes including `test_build_stamp.py`.
+- [x] `sloplint --genre editorial --scope app reader/frontend` reports `0 FAIL` and `0 REFLEX 24b` for `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css`, and `09_responsive.css`.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is committed.
+- [x] Fast pytest suite (`tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py`) passes including `test_build_stamp.py`.
 
 ## Risks
 
-- Changing primitive card classes in `02b_primitives.css` could shift spacing on untouched views before M2–M4; mitigate by keeping legacy spacing aliases or scoped helpers until downstream campaigns migrate each view.
+- Snapping `02b_primitives.css` / `03_layout.css` off-scale padding/gap values (`6px`/`10px`/`14px`) to `4px`/`8px`/`12px`/`16px` may slightly shift compact control heights; inspect dock/button/topbar alignment during Stage 002 verification.
 
 ## Rollback
 
@@ -72,10 +78,18 @@ Revert the PR commit(s) and rebuild `reader/static/dist/`.
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
+
+## Evidence
+
+- `sloplint --genre editorial --scope app reader/frontend`: `01_tokens.css`, `02_base.css`, `02b_primitives.css`, `03_layout.css` report 0 findings (0 `FAIL`, 0 `REFLEX`, 0 `WARN`); `09_responsive.css` reports 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`, with only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink` at `@media print`). All segmented-control templates emit the canonical `.seg` class alongside the legacy `.lib-seg` / `.search-scope` / `.search-view-toggle` layout hooks, so `.seg` styling covers Settings, Reader Part, News, Home beats, Library, and Search. Campaign totals moved from 136 `FAIL` / 630 `REFLEX` / 19 `WARN` to 95 `FAIL` / 549 `REFLEX` / 13 `WARN` across the whole frontend.
+- `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json` sha256 `b89cc47f244502d21235c5514277360aac0d4a5296bad1dbd580e4527102932d`).
+- Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast suite 711 passed, 5 skipped, 558 subtests passed, with 1 pre-existing Windows-only failure (`tests/test_backup.py::BackupTests::test_restore_needs_confirmation_and_replaces_files_after_a_safety_copy`, `PermissionError` on `os.replace`) that also failed on `HEAD` before the campaign changes.
+- Branch: `feat/c001-tokens-primitives-floor-gates`. Work landed in `eddc98e` (a concurrent commit that also includes unrelated Windows startup/docs files — `Start FRAMEWORK (Windows).bat`, `README.md`, `reader/README.md`, `docs/operations.md` — split them out before opening the campaign PR), `348224c` (final `03_layout.css` hairline fix + rebuilt dist), `d4732b6` (plan status/evidence), and a follow-up commit that restores `.seg` styling, widens `#search` hint clearance, rebuilds dist, and corrects this evidence.
 
 ## Stages
 
-Stages and parts (`phase-001-0001/`) will be detailed when Campaign `001` is promoted from `draft` to `ready`.
+- [x] [Stage 001: Base Tokens, 02_base.css & 02b_primitives.css Zero-Gate Cleanup](phase-001-0001/phase-001.md)
+- [x] [Stage 002: Layout & Responsive Zero-Gate Cleanup + Build Verification](phase-001-0002/phase-002.md)

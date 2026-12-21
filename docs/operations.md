@@ -32,7 +32,7 @@ cd reader
 ```
 
 Runtime-only install (no dev tools or Node): `pip install -r reader/requirements.txt`, then run
-uvicorn from `reader/` as above. On macOS, `Start FRAMEWORK.command` does the runtime setup on
+uvicorn from `reader/` as above. On macOS, `Start FRAMEWORK (macOS).command` (or `Start FRAMEWORK (Windows).bat` on Windows) does the runtime setup on
 first launch and opens the browser.
 
 First run starts empty: the UI shows a profile picker and downloads the chosen profile's titles,

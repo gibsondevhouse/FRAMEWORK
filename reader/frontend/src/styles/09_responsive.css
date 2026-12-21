@@ -6,13 +6,13 @@
   .topbar { border-bottom: 1px solid var(--line); }
   /* The primary sidebar becomes a bottom bar; the secondary framework drawer slides over it. */
   .layout, html.in-framework .layout, html.rail-compact .layout, .layout.chat-open { --rail-w: 0px; --drawer-col: 0px; --chat-col: 0px; padding-bottom: var(--bar-h); }
-  .main-stage.is-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(240px, 46%); gap: 6px; }
+  .main-stage.is-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(240px, 46%); gap: var(--space-2); }
   .main, .layout.chat-open .main, html.drawer-fly .main { margin: 0; border: 0; border-radius: 0; }
   .split-pane { margin: 0; border-width: 1px 0 0 0; border-radius: 0; }
   .activity-rail, html.in-framework .activity-rail, html.rail-compact .activity-rail {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: calc(var(--z-rail) + 1); height: var(--bar-h);
     flex-direction: row; justify-content: center; align-items: center;
-    padding: 0 8px env(safe-area-inset-bottom); border-right: 0; border-top: 1px solid var(--line);
+    padding: 0 var(--space-2) env(safe-area-inset-bottom); border-right: 0; border-top: 1px solid var(--line);
     background: color-mix(in oklab, var(--bg) 86%, transparent);
     -webkit-backdrop-filter: blur(12px) saturate(140%); backdrop-filter: blur(12px) saturate(140%);
   }
@@ -25,7 +25,7 @@
   .ar-sec-label, .ar-label, .ar-pill, .ar-frameworks-sec, .ar-desktop-only { display: none !important; }
   .ar-fw-rail-group { display: none; }
   html.in-framework .ar-fw-rail-group { display: flex; }
-  html.in-framework .ar-sep { display: block; width: 1px; height: 18px; margin: 0 4px; }
+  html.in-framework .ar-sep { display: block; width: 1px; height: 18px; margin: 0 var(--space-1); }
   .ar-btn, html.in-framework .ar-btn, html.rail-compact .ar-btn { display: grid; place-items: center; width: 44px; height: 40px; padding: 0; }
   .ar-btn::before, html.in-framework .ar-btn::before, html.rail-compact .ar-btn::before { left: 50%; top: auto; bottom: -1px; width: 16px; height: 2.5px; border-radius: 2px 2px 0 0; transform: translateX(-50%) scaleX(0); }
   .ar-btn.is-active::before, html.in-framework .ar-btn.is-active::before, html.rail-compact .ar-btn.is-active::before { transform: translateX(-50%) scaleX(1); }
@@ -37,12 +37,12 @@
   .chat { bottom: var(--bar-h); }
   .transfer-dock { bottom: calc(var(--bar-h) + 12px); }
   .toast { bottom: calc(var(--bar-h) + 16px); }
-  .side-item, .side-agency { padding-top: 8px; padding-bottom: 8px; }
+  .side-item, .side-agency { padding-top: var(--space-2); padding-bottom: var(--space-2); }
   .doc-step-btn { height: 32px; }
   .chat { position: fixed; top: var(--topbar-h); bottom: 0; right: 0; width: min(100%, 480px); z-index: var(--z-drawer); margin: 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--shadow-pop); }
-  .view { padding: 24px 18px 96px; }
-  .view-head:not([hidden]) + .view { padding-top: 14px; }
-  .doc-step { padding: 0 12px; }
+  .view { padding: var(--space-6) var(--space-4) 96px; }
+  .view-head:not([hidden]) + .view { padding-top: var(--space-3); }
+  .doc-step { padding: 0 var(--space-3); }
   .topbar-sep, .btn kbd, .search-kbd { display: none; }
   .title-select { max-width: 180px; }
   .home-hero h1 { font-size: 24px; }
@@ -52,12 +52,12 @@
 }
 @media (max-width: 600px) {
   .brand-text, #chat-toggle .btn-label { display: none; } /* the wordmark shrinks to the geometric F mark */
-  .brand { padding: 0 6px; }
-  .topbar { gap: 4px; padding: 0 8px; }
+  .brand { padding: 0 var(--space-1); }
+  .topbar { gap: var(--space-1); padding: 0 var(--space-2); }
   .title-select { max-width: 132px; }
   .title-select-num { display: none; } /* name only on phones */
   .title-pop { width: min(300px, 100%); }
-  .search-wrap { margin: 0 4px; }
+  .search-wrap { margin: 0 var(--space-1); }
   #chat-toggle { width: 30px; padding: 0; }
   .doc-step .step-word, .doc-step-sep { display: none; }
 }

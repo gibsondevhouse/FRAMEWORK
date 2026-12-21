@@ -315,13 +315,13 @@ export function renderSearchView(): void {
 
   let scopeHtml = '';
   if (state.installedTitles.length > 1) {
-    scopeHtml = `<span class="search-scope" role="group" aria-label="CFR search scope">
+    scopeHtml = `<span class="seg search-scope" role="group" aria-label="CFR search scope">
       <a class="${allTitles ? '' : 'scope-on'}" href="${searchHash(query, false, framework)}"${allTitles ? '' : ' aria-current="true"'}>Title ${state.currentTitle}</a>
       <a class="${allTitles ? 'scope-on' : ''}" href="${searchHash(query, true, framework)}"${allTitles ? ' aria-current="true"' : ''}>All ${state.installedTitles.length} titles</a>
     </span>`;
   }
 
-  const viewToggleHtml = rawResults.length ? `<span class="search-view-toggle" role="group" aria-label="Results layout">
+  const viewToggleHtml = rawResults.length ? `<span class="seg search-view-toggle" role="group" aria-label="Results layout">
     <button type="button" class="${view === 'compact' ? 'is-on' : ''}" data-sview="compact" aria-pressed="${view === 'compact'}">Compact</button>
     <button type="button" class="${view === 'grouped' ? 'is-on' : ''}" data-sview="grouped" aria-pressed="${view === 'grouped'}">Grouped</button>
   </span>` : '';

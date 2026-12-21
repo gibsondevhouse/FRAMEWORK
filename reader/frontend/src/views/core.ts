@@ -484,7 +484,7 @@ function beatsRibbonHtml(): string {
   };
   return `
     <div class="ts-beats-bar">
-      <div class="lib-seg ts-beats" role="group" aria-label="Filter edition by department">
+      <div class="seg lib-seg ts-beats" role="group" aria-label="Filter edition by department">
         ${pill('front', 'Front Page')}
         ${top.map(b => pill(b.key, b.info.code)).join('')}
       </div>

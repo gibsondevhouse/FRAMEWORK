@@ -122,7 +122,7 @@ function filtersHtml(view: AgendaView, f: AgendaFacets | null, st: AgendaStatus)
         ${agencies.map(a => `<option value="${escapeHtml(a.code)}"${sel(a.code, view.agency)}>${escapeHtml(a.acronym || a.name || a.code)} (${fmt(a.entries)})</option>`).join('')}
       </select>
     </div>
-    <div class="lib-seg agenda-stages" role="group" aria-label="Stage">
+    <div class="seg lib-seg agenda-stages" role="group" aria-label="Stage">
       <button type="button" data-agenda-stage="" aria-pressed="${!view.stage}">All stages</button>
       ${stages.map(s => `<button type="button" data-agenda-stage="${escapeHtml(s.key)}" aria-pressed="${view.stage === s.key}">${escapeHtml(stageShort(s.label))} <span class="news-tab-count">${fmt(s.entries)}</span></button>`).join('')}
     </div>`;
