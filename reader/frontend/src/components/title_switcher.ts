@@ -113,8 +113,10 @@ function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {
           const tag = c.partial ? 'Partial' : (c.status_label || (c.agencies?.[0] || ''));
           return `<button type="button" class="tm-item${isCurrent ? ' is-current' : ''}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === 'federal-reg' ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
             <span class="tier-pip${c.installed === false ? ' is-hollow' : ''}" aria-hidden="true"></span>
-            <span class="tm-num">${escapeHtml(numText)}</span><span class="tm-name">${escapeHtml(c.name)}</span>
-            ${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ''}
+            <span class="tm-main">
+              <span class="tm-name">${escapeHtml(c.name)}</span>
+              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ''}</span>
+            </span>
             ${isCurrent ? icon('check', 'tm-check') : '<span class="tm-check" aria-hidden="true"></span>'}
           </button>`;
         }).join('')}
@@ -134,7 +136,7 @@ export function fillTitleSelect(): void {
     if (numEl) numEl.textContent = 'FR';
     if (nameEl) nameEl.textContent = 'Federal Register';
     dom.titleSelect.dataset.refTier = 'fr';
-    dom.titleSelect.title = 'Federal Register · Switch federal framework';
+    dom.titleSelect.title = 'Federal Register — switch federal framework';
     if (dom.edition) {
       const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || '';
       dom.edition.textContent = frDate ? `FR ${frDate}` : 'Federal Register';
@@ -146,7 +148,7 @@ export function fillTitleSelect(): void {
     if (numEl) numEl.textContent = uscCite(state.currentUscTitle);
     if (nameEl) nameEl.textContent = name;
     dom.titleSelect.dataset.refTier = 'usc';
-    dom.titleSelect.title = `${uscCite(state.currentUscTitle)}: ${name} · Switch federal framework`;
+    dom.titleSelect.title = `${uscCite(state.currentUscTitle)}: ${name} — switch federal framework`;
     if (dom.edition) {
       dom.edition.textContent = curUsc?.release_point ? `Release ${curUsc.release_point}` : 'U.S. Code';
       dom.edition.title = `${uscCite(state.currentUscTitle)} release point`;
@@ -158,7 +160,7 @@ export function fillTitleSelect(): void {
     if (numEl) numEl.textContent = shortCode;
     if (nameEl) nameEl.textContent = state.activeCorpus.name;
     dom.titleSelect.dataset.refTier = refTierForCorpus(state.activeCorpus);
-    dom.titleSelect.title = `${state.activeCorpus.code}: ${state.activeCorpus.name} · Switch federal framework`;
+    dom.titleSelect.title = `${state.activeCorpus.code}: ${state.activeCorpus.name} — switch federal framework`;
     if (dom.edition) {
       dom.edition.textContent = state.activeCorpus.edition || (state.activeCorpus.tier === 'federal-statute' ? 'U.S. Code' : '');
       dom.edition.title = `${state.activeCorpus.code} edition`;
@@ -170,7 +172,7 @@ export function fillTitleSelect(): void {
     if (numEl) numEl.textContent = `${state.currentTitle} CFR`;
     if (nameEl) nameEl.textContent = name;
     dom.titleSelect.dataset.refTier = 'cfr';
-    dom.titleSelect.title = `${state.currentTitle} CFR${name ? ': ' + name : ''} · Switch federal framework`;
+    dom.titleSelect.title = `${state.currentTitle} CFR${name ? ': ' + name : ''} — switch federal framework`;
     if (dom.edition) {
       dom.edition.textContent = ed ? `eCFR ${ed}` : '';
       dom.edition.title = 'eCFR edition loaded for this title';
@@ -331,7 +333,7 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
     </div>` : '';
   const linkedChips = linked.length ? `
     <div class="hm-title-parts">
-      ${linked.map(t => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/">${t.title} CFR · ${escapeHtml(t.name)}</a>`).join('')}
+      ${linked.map(t => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/"><span class="citation-chip-cite">${t.title} CFR</span><span class="citation-chip-name">${escapeHtml(t.name)}</span></a>`).join('')}
     </div>` : '';
 
   const auth = authorityForCorpus(corpus);
@@ -362,10 +364,10 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
     </div>` : '';
 
   const jurText = corpus.jurisdiction_label || 'Federal';
-  document.title = `${corpus.code} · ${corpus.name} · FRAMEWORK`;
+  document.title = `${corpus.code} — ${corpus.name} · FRAMEWORK`;
   dom.view.innerHTML = `
     <div class="resolver-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` <span class="sep" aria-hidden="true">·</span> ${escapeHtml(corpus.status_label)}` : ''}</div>
+      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ''}</div>
       <h1 class="doc-title">${escapeHtml(corpus.code)} — ${escapeHtml(corpus.name)}</h1>
       <p class="resolver-msg">${escapeHtml(corpus.summary || `This ${meta.label.toLowerCase()} framework is integrated into FRAMEWORK’s federal navigation and authority chain.`)}</p>
       ${frQuick}

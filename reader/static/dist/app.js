@@ -6796,7 +6796,7 @@ function allSystemFrameworks(titles = state.installedTitles, snapshotRows = stat
 				installed: false,
 				linked_titles: installedSet.has(tNum) ? [tNum] : [],
 				external_url: auth.statuteHref,
-				status_label: installedSet.has(tNum) ? `Linked · ${tNum} CFR` : "Statutory reference"
+				status_label: installedSet.has(tNum) ? `Linked — ${tNum} CFR` : "Statutory reference"
 			});
 		}
 	}
@@ -8169,11 +8169,14 @@ function itemHtml(node) {
 	if (leaf && state.visited.has(String(node.id))) cls.push("visited");
 	return `<a class="${cls.join(" ")}" href="${href}" data-k="${node.k}" title="${escapeHtml(tooltipFor(node))}"${isPage ? " aria-current=\"page\"" : ""}><span class="side-num">${hl(num)}</span><span class="side-text">${hl(text)}</span></a>`;
 }
+function agencyMetaHtml(range, partCount) {
+	return [range ? `Parts ${range}` : "", plural(partCount, "part")].filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+}
 function agencyRowHtml(node) {
 	const info = agencyInfo(node);
 	const isAncestor = node.k === state.currentAgencyKey;
-	const meta = [info.range && `Parts ${info.range}`, plural(node.partCount || 0, "part")].filter(Boolean).join(" · ");
-	return `<button type="button" class="side-agency${isAncestor ? " ancestor-current" : ""}" data-action="agency" data-k="${node.k}" title="${escapeHtml(tooltipFor(node))}"><span class="side-agency-code">${hl(info.code)}</span><span class="side-agency-body"><span class="side-agency-name">${hl(info.name)}</span><span class="side-agency-meta">${escapeHtml(meta)}</span></span></button>`;
+	const meta = agencyMetaHtml(info.range, node.partCount || 0);
+	return `<button type="button" class="side-agency${isAncestor ? " ancestor-current" : ""}" data-action="agency" data-k="${node.k}" title="${escapeHtml(tooltipFor(node))}"><span class="side-agency-code">${hl(info.code)}</span><span class="side-agency-body"><span class="side-agency-name">${hl(info.name)}</span><span class="side-agency-meta">${meta}</span></span></button>`;
 }
 function agencyLabelHtml(agencyNode) {
 	const info = agencyInfo(agencyNode);
@@ -8224,11 +8227,11 @@ function agencyViewHtml(agency) {
 			body += parts.map(itemHtml).join("");
 		}
 	}
-	const meta = [info.range && `Parts ${info.range}`, plural(agency.partCount || 0, "part")].filter(Boolean).join(" · ");
+	const meta = agencyMetaHtml(info.range, agency.partCount || 0);
 	return `<div class="side-head">` + crumbsHtml([{
 		label: "Agencies",
 		action: "agencies"
-	}, { label: info.code }]) + `<div class="side-heading" title="${escapeHtml(tooltipFor(agency))}"><div class="side-heading-title">${escapeHtml(info.name)}</div><div class="side-heading-meta">${escapeHtml(meta)}</div></div></div><div class="side-list">${body}</div>`;
+	}, { label: info.code }]) + `<div class="side-heading" title="${escapeHtml(tooltipFor(agency))}"><div class="side-heading-title">${escapeHtml(info.name)}</div><div class="side-heading-meta">${meta}</div></div></div><div class="side-list">${body}</div>`;
 }
 function partsListHtml() {
 	return groupedHtml(treeIdx.partList);
@@ -9329,8 +9332,10 @@ function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 			const tag = c.partial ? "Partial" : c.status_label || c.agencies?.[0] || "";
 			return `<button type="button" class="tm-item${isCurrent ? " is-current" : ""}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === "federal-reg" ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
             <span class="tier-pip${c.installed === false ? " is-hollow" : ""}" aria-hidden="true"></span>
-            <span class="tm-num">${escapeHtml(numText)}</span><span class="tm-name">${escapeHtml(c.name)}</span>
-            ${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ""}
+            <span class="tm-main">
+              <span class="tm-name">${escapeHtml(c.name)}</span>
+              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ""}</span>
+            </span>
             ${isCurrent ? icon("check", "tm-check") : "<span class=\"tm-check\" aria-hidden=\"true\"></span>"}
           </button>`;
 		}).join("")}
@@ -9348,7 +9353,7 @@ function fillTitleSelect() {
 		if (numEl) numEl.textContent = "FR";
 		if (nameEl) nameEl.textContent = "Federal Register";
 		dom.titleSelect.dataset.refTier = "fr";
-		dom.titleSelect.title = "Federal Register · Switch federal framework";
+		dom.titleSelect.title = "Federal Register — switch federal framework";
 		if (dom.edition) {
 			const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || "";
 			dom.edition.textContent = frDate ? `FR ${frDate}` : "Federal Register";
@@ -9360,7 +9365,7 @@ function fillTitleSelect() {
 		if (numEl) numEl.textContent = uscCite(state.currentUscTitle);
 		if (nameEl) nameEl.textContent = name;
 		dom.titleSelect.dataset.refTier = "usc";
-		dom.titleSelect.title = `${uscCite(state.currentUscTitle)}: ${name} · Switch federal framework`;
+		dom.titleSelect.title = `${uscCite(state.currentUscTitle)}: ${name} — switch federal framework`;
 		if (dom.edition) {
 			dom.edition.textContent = curUsc?.release_point ? `Release ${curUsc.release_point}` : "U.S. Code";
 			dom.edition.title = `${uscCite(state.currentUscTitle)} release point`;
@@ -9370,7 +9375,7 @@ function fillTitleSelect() {
 		if (numEl) numEl.textContent = shortCode;
 		if (nameEl) nameEl.textContent = state.activeCorpus.name;
 		dom.titleSelect.dataset.refTier = refTierForCorpus(state.activeCorpus);
-		dom.titleSelect.title = `${state.activeCorpus.code}: ${state.activeCorpus.name} · Switch federal framework`;
+		dom.titleSelect.title = `${state.activeCorpus.code}: ${state.activeCorpus.name} — switch federal framework`;
 		if (dom.edition) {
 			dom.edition.textContent = state.activeCorpus.edition || (state.activeCorpus.tier === "federal-statute" ? "U.S. Code" : "");
 			dom.edition.title = `${state.activeCorpus.code} edition`;
@@ -9382,7 +9387,7 @@ function fillTitleSelect() {
 		if (numEl) numEl.textContent = `${state.currentTitle} CFR`;
 		if (nameEl) nameEl.textContent = name;
 		dom.titleSelect.dataset.refTier = "cfr";
-		dom.titleSelect.title = `${state.currentTitle} CFR${name ? ": " + name : ""} · Switch federal framework`;
+		dom.titleSelect.title = `${state.currentTitle} CFR${name ? ": " + name : ""} — switch federal framework`;
 		if (dom.edition) {
 			dom.edition.textContent = ed ? `eCFR ${ed}` : "";
 			dom.edition.title = "eCFR edition loaded for this title";
@@ -9532,7 +9537,7 @@ function renderCorpusStaging(corpus) {
     </div>` : "";
 	const linkedChips = linked.length ? `
     <div class="hm-title-parts">
-      ${linked.map((t) => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/">${t.title} CFR · ${escapeHtml(t.name)}</a>`).join("")}
+      ${linked.map((t) => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/"><span class="citation-chip-cite">${t.title} CFR</span><span class="citation-chip-name">${escapeHtml(t.name)}</span></a>`).join("")}
     </div>` : "";
 	const auth = authorityForCorpus(corpus);
 	const authDetailHtml = auth ? `
@@ -9559,10 +9564,10 @@ function renderCorpusStaging(corpus) {
       </div>
     </div>` : "";
 	const jurText = corpus.jurisdiction_label || "Federal";
-	document.title = `${corpus.code} · ${corpus.name} · FRAMEWORK`;
+	document.title = `${corpus.code} — ${corpus.name} · FRAMEWORK`;
 	dom.view.innerHTML = `
     <div class="resolver-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` <span class="sep" aria-hidden="true">·</span> ${escapeHtml(corpus.status_label)}` : ""}</div>
+      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ""}</div>
       <h1 class="doc-title">${escapeHtml(corpus.code)} — ${escapeHtml(corpus.name)}</h1>
       <p class="resolver-msg">${escapeHtml(corpus.summary || `This ${meta.label.toLowerCase()} framework is integrated into FRAMEWORK’s federal navigation and authority chain.`)}</p>
       ${frQuick}
@@ -10244,7 +10249,7 @@ async function submitChat() {
 					const audit = document.createElement("details");
 					audit.className = "chat-audit";
 					const open = ev.open;
-					audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}</div>`;
+					audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${open ? `<span>${escapeHtml(open.citation)}</span><span>Edition ${escapeHtml(open.edition || "unknown")}</span>${open.fetched_at ? `<span>Downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}</span>` : ""}` : "No section or document was included as context for this turn."}</div>`;
 					assistantMsgEl.prepend(audit);
 				} else if (ev.type === "tool") {
 					if (!toolsEl) {
@@ -11231,7 +11236,7 @@ function unitShort(u) {
 	return t.length > 18 ? t.slice(0, 17).trim() + "…" : t;
 }
 function unitName(u) {
-	return (u.group && u.kind === "chapter" ? `${u.group_label} · ` : "") + (u.title || u.label || "");
+	return (u.group && u.kind === "chapter" ? `${u.group_label} — ` : "") + (u.title || u.label || "");
 }
 var UNIT_KIND_MAP = {
 	clause: "clause",

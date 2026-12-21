@@ -32,7 +32,7 @@
   - [ ] `npx tsc --noEmit`, `npm run lint`, `npm test`, `npm run build`, and fast pytest suite pass.
 - **Campaigns:**
   - [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`merged`)
-  - [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`draft`)
+  - [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`pr-ready`)
 
 ## M2 — Broadsheet Front Page & Editorial Newsroom
 

@@ -19,7 +19,7 @@ Next free campaign ID: **010**
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
 | 001 | M1 | [Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) | merged | none |
-| 002 | M1 | [Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) | ready | 001 |
+| 002 | M1 | [Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) | pr-ready | 001 |
 | 003 | M2 | [Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) | draft | 002 |
 | 004 | M2 | [Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) | draft | 002 |
 | 005 | M3 | [Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) | draft | 002 |

@@ -1,7 +1,7 @@
 /* ---------- Sidebar (drill-down: agencies -> parts -> sections) ---------- */
-.side-filter { padding: 8px 12px 8px; }
+.side-filter { padding: var(--space-2) var(--space-3); }
 #tree-filter {
-  width: 100%; height: 28px; padding: 0 9px; border-radius: var(--r-6); font: 13px/1 var(--sans);
+  width: 100%; height: 28px; padding: 0 var(--space-2); border-radius: var(--r-8); font: 13px/1 var(--sans);
   border: 1px solid var(--line); background: var(--field); color: var(--fg); outline: none;
   box-shadow: var(--shadow-inset-field);
   transition: border-color var(--t-quick) var(--ease), background-color var(--t-quick) var(--ease), box-shadow var(--t-quick) var(--ease);
@@ -9,23 +9,23 @@
 #tree-filter:hover { border-color: var(--line-strong); }
 #tree-filter:focus { border-color: var(--line-strong); background: var(--panel); box-shadow: var(--shadow-inset-field), var(--field-focus); }
 
-.side-nav-tabs { display: flex; gap: 2px; margin-top: 8px; padding: 2px; border-radius: var(--r-6); background: var(--hover); }
+.side-nav-tabs { display: flex; gap: 2px; margin-top: var(--space-2); padding: 2px; border-radius: var(--r-10); background: var(--hover); }
 .side-nav-tab {
-  flex: 1; height: 24px; padding: 0 8px; border: 0; border-radius: var(--r-4); background: transparent;
-  color: var(--fg-3); font: 600 11px/1 var(--sans); text-transform: uppercase; letter-spacing: .06em; cursor: pointer; text-align: center;
+  flex: 1; height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--r-8); background: transparent;
+  color: var(--fg-3); font: var(--w-medium) 12px/1 var(--sans); cursor: pointer; text-align: center;
   transition: background-color var(--t-snap) var(--ease), color var(--t-quick) var(--ease-out);
 }
 .side-nav-tab:hover { color: var(--fg-strong); }
 .side-nav-tab.active { background: var(--active); color: var(--fg-strong); }
 
-.tree { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 8px 40px; font-size: 13px; }
+.tree { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 0 var(--space-2) var(--space-8); font-size: 13px; }
 .side-list { display: flex; flex-direction: column; gap: 1px; animation: rise-in var(--t-quick) var(--ease); }
-.side-agencies-list { padding-top: 4px; }
+.side-agencies-list { padding-top: var(--space-1); }
 
 /* Agency rows: short code flush left, 12px */
 .side-agency {
-  display: flex; gap: 8px; align-items: baseline; width: 100%; text-align: left;
-  padding: 6px 8px; border: 0; border-radius: var(--r-6); background: none; cursor: pointer;
+  display: flex; gap: var(--space-2); align-items: baseline; width: 100%; text-align: left;
+  padding: var(--space-1) var(--space-2); border: 0; border-radius: var(--r-6); background: none; cursor: pointer;
   font: inherit; color: var(--fg-2); line-height: 1.4;
   transition: background-color var(--t-snap) var(--ease), color var(--t-quick) var(--ease-out), transform var(--t-snap) var(--ease);
 }
@@ -34,11 +34,11 @@
 .side-agency-code { flex: 0 0 46px; font-size: 12px; font-weight: 500; letter-spacing: .02em; color: var(--fg-3); text-align: left; }
 .side-agency-body { flex: 1; min-width: 0; display: flex; flex-direction: column; }
 .side-agency-name { font-weight: var(--w-medium); display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
-.side-agency-meta { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.side-agency-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 /* Part & section rows */
 .side-item {
-  display: flex; gap: 10px; align-items: baseline; padding: 5px 8px; border-radius: var(--r-6);
+  display: flex; gap: var(--space-2); align-items: baseline; padding: var(--space-1) var(--space-2); border-radius: var(--r-6);
   color: var(--fg-2); line-height: 1.4;
   transition: background-color var(--t-snap) var(--ease), color var(--t-quick) var(--ease-out), transform var(--t-snap) var(--ease);
 }
@@ -64,30 +64,31 @@
 .side-item.visited:not(.current):not(:hover) .side-text { color: var(--fg-3); }
 
 /* Sticky header: one breadcrumb line, one title */
-.side-head { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: 4px 0 8px; margin-bottom: 4px; border-bottom: 1px solid var(--line-soft); }
-.side-breadcrumbs { display: flex; align-items: center; gap: 5px; padding: 0 8px 4px; font-size: 12px; color: var(--fg-3); overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
+.side-head { position: sticky; top: 0; z-index: 1; background: var(--panel); padding: var(--space-1) 0 var(--space-2); margin-bottom: var(--space-1); border-bottom: 1px solid var(--line-soft); }
+.side-breadcrumbs { display: flex; align-items: center; gap: var(--space-1); padding: 0 var(--space-2) var(--space-1); font-size: 12px; color: var(--fg-3); overflow-x: auto; white-space: nowrap; scrollbar-width: none; }
 .side-breadcrumbs::-webkit-scrollbar { display: none; }
 .side-crumb { border: 0; background: none; padding: 1px 2px; margin: 0 -2px; font: inherit; color: var(--fg-3); cursor: pointer; border-radius: var(--r-4); transition: color var(--t-quick) var(--ease-out); }
 .side-crumb:hover { color: var(--fg-strong); }
 .side-sep { color: var(--fg-4); }
 .side-crumb-current { color: var(--fg-2); }
 
-.side-heading { padding: 0 8px; }
+.side-heading { padding: 0 var(--space-2); }
 .side-heading-title, .side-part-title { font-weight: var(--w-semibold); line-height: 1.4; color: var(--fg); letter-spacing: -.005em; }
-.side-heading-meta { font-size: 12px; color: var(--fg-3); margin-top: 1px; font-variant-numeric: tabular-nums; }
-.side-part-title { display: block; padding: 3px 8px; border-radius: var(--r-6); transition: background-color var(--t-quick) var(--ease); }
+.side-heading-meta { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--space-2); font-size: 12px; color: var(--fg-3); margin-top: 1px; font-variant-numeric: tabular-nums; }
+.side-agency-meta > span + span, .side-heading-meta > span + span { padding-left: var(--space-2); border-left: 1px solid var(--line-soft); }
+.side-part-title { display: block; padding: var(--space-1) var(--space-2); border-radius: var(--r-6); transition: background-color var(--t-quick) var(--ease); }
 .side-part-title:hover { text-decoration: none; background: var(--hover); }
-.side-label { padding: 16px 8px 4px; font-size: 12px; font-weight: var(--w-medium); color: var(--fg-3); line-height: 1.4; }
-.side-label.minor { padding-top: 8px; font-weight: var(--w-regular); }
+.side-label { padding: var(--space-4) var(--space-2) var(--space-1); font-size: 12px; font-weight: var(--w-medium); color: var(--fg-3); line-height: 1.4; }
+.side-label.minor { padding-top: var(--space-2); font-weight: var(--w-regular); }
 .side-label-code { color: var(--fg-2); }
-.side-list > .side-label:first-child { padding-top: 6px; }
+.side-list > .side-label:first-child { padding-top: var(--space-2); }
 
 /* Foldable subparts (part view). The heading is a button styled as the label, with a
    caret at its right edge that shows on hover and stays (turned) while folded.
    The body folds with a grid-rows transition, then goes invisible so its rows drop out
    of the tab order. */
 .side-group-toggle {
-  display: flex; align-items: flex-start; gap: 6px; width: 100%; margin-top: 10px; padding: 5px 6px 4px 8px;
+  display: flex; align-items: flex-start; gap: var(--space-2); width: 100%; margin-top: var(--space-2); padding: var(--space-1) var(--space-2);
   border: 0; border-radius: var(--r-6); background: none; text-align: left; cursor: pointer; font-family: inherit;
   transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease);
 }
@@ -110,8 +111,8 @@
 .side-group.is-folded .side-group-body { grid-template-rows: 0fr; }
 .side-group.is-folded .side-group-inner { visibility: hidden; transition: visibility 0s linear var(--t-slow); }
 
-.side-empty { padding: 12px 8px 4px; color: var(--fg-3); font-size: 13px; }
-.side-fulltext { display: block; margin-top: 8px; padding: 6px 8px; border-radius: var(--r-6); font-size: 13px; transition: background-color var(--t-quick) var(--ease); }
+.side-empty { padding: var(--space-3) var(--space-2) var(--space-1); color: var(--fg-3); font-size: 13px; }
+.side-fulltext { display: block; margin-top: var(--space-2); padding: var(--space-1) var(--space-2); border-radius: var(--r-6); font-size: 13px; transition: background-color var(--t-quick) var(--ease); }
 .side-fulltext:hover { background: var(--hover); text-decoration: none; }
 
 /* Drag handle on the sidebar's right edge (invisible until hovered) */

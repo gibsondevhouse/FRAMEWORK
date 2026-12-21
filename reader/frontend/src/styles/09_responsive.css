@@ -56,7 +56,7 @@
   .topbar { gap: var(--space-1); padding: 0 var(--space-2); }
   .title-select { max-width: 132px; }
   .title-select-num { display: none; } /* name only on phones */
-  .title-pop { width: min(300px, 100%); }
+  .title-pop { position: fixed; top: calc(var(--topbar-h) + var(--space-1)); left: var(--space-2); right: var(--space-2); width: auto; }
   .search-wrap { margin: 0 var(--space-1); }
   #chat-toggle { width: 30px; padding: 0; }
   .doc-step .step-word, .doc-step-sep { display: none; }

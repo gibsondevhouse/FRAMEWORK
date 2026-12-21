@@ -4,20 +4,20 @@
    and the Library (#/library…) through components/page_shell.ts. Sections are
    separated by hairlines, never nested cards. Page-specific bands keep their own
    prefixes (hm-, lib-). A page root carries `.pg` (container `pg`) and its own class. */
-.view:has(> .pg) { max-width: 1160px; padding-top: 22px; padding-bottom: 108px; }
+.view:has(> .pg) { max-width: 1160px; padding-top: var(--space-5); padding-bottom: 108px; }
 .pg {
   --pg-ink: color-mix(in oklab, var(--fg-strong) 94%, var(--accent) 6%);
-  container: pg / inline-size; position: relative; display: flex; flex-direction: column; gap: 16px;
+  container: pg / inline-size; position: relative; display: flex; flex-direction: column; gap: var(--space-4);
   background-image: radial-gradient(ellipse 74% 240px at 50% -40px, color-mix(in oklab, var(--accent) 5%, transparent), transparent 74%);
   background-repeat: no-repeat;
 }
-.pg-tab-body { display: flex; flex-direction: column; gap: 18px; }
+.pg-tab-body { display: flex; flex-direction: column; gap: var(--space-4); }
 
 /* Masthead: calm dateline, serif display title, hairline-docked section tabs */
 .pg-masthead { display: flex; flex-direction: column; gap: 0; }
 .pg-folio {
-  display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 0 2px 12px; border-bottom: 1px solid var(--line-soft);
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
+  padding: 0 2px var(--space-3); border-bottom: 1px solid var(--line-soft);
   font: var(--w-regular) 11.5px/1.2 var(--sans); letter-spacing: .02em;
   color: var(--fg-3); font-variant-numeric: tabular-nums;
 }
@@ -25,32 +25,32 @@
 .pg-folio a:hover { color: var(--fg-strong); }
 .pg-folio-brand { font-weight: var(--w-medium); letter-spacing: .12em; color: var(--fg-2); font-size: 10.5px; }
 .pg-folio-left, .pg-folio-right { display: inline-flex; align-items: center; gap: 0; flex-wrap: wrap; }
-.pg-folio .sep, .pg-sub .sep, .pg-lead-kicker .sep, .pg-kpi-sub .sep { margin: 0 8px; color: var(--fg-4); }
+.pg-folio .sep, .pg-sub .sep, .pg-lead-kicker .sep, .pg-kpi-sub .sep { margin: 0 var(--space-2); color: var(--fg-4); }
 
 .pg-head {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 24px; flex-wrap: wrap;
-  padding: 20px 2px 18px;
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-6); flex-wrap: wrap;
+  padding: var(--space-5) 2px var(--space-4);
 }
 .pg-title-copy { min-width: 0; flex: 1 1 0; }
 .pg-head .pg-display {
-  margin: 0 0 6px; font: 400 38px/1.08 var(--serif);
+  margin: 0 0 var(--space-2); font: 400 38px/1.08 var(--serif);
   letter-spacing: -.02em; color: var(--pg-ink); text-rendering: optimizeLegibility;
   text-wrap: balance;
 }
 .pg-sub { margin: 0; font-size: 13.5px; line-height: 1.5; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.pg-head-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 2px; }
+.pg-head-acts { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; margin-bottom: 2px; }
 .pg-head-acts .btn { border-radius: var(--r-8); }
 .pg-head-acts .btn .icon { width: 14px; height: 14px; }
 
 /* Section tabs: single-line, sentence-case, on a horizontal hairline rule.
    Labels never truncate — the bar wraps instead. */
 .pg-tabs {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: 4px 24px; width: 100%;
+  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-1) var(--space-6); width: 100%;
   padding: 0 2px; border-bottom: 1px solid var(--line-soft);
 }
 .pg-tab {
-  position: relative; display: inline-flex; align-items: center; gap: 8px;
-  min-width: 0; padding: 8px 0 10px; margin-bottom: -1px;
+  position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
+  min-width: 0; padding: var(--space-2) 0 var(--space-3); margin-bottom: -1px;
   border: 0; border-bottom: 2px solid transparent; border-radius: 0;
   background: transparent; text-align: left; text-decoration: none;
   font: var(--w-medium) 13px/1.25 var(--sans); color: var(--fg-3); cursor: pointer;
@@ -59,7 +59,7 @@
 .pg-tab:hover { color: var(--fg); text-decoration: none; border-bottom-color: var(--line-strong); }
 .pg-tab.is-active { color: var(--pg-ink); border-bottom-color: var(--tier-hue, var(--accent)); }
 .pg-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.pg-tab-right { display: inline-flex; align-items: center; gap: 6px; flex: 0 0 auto; }
+.pg-tab-right { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; }
 .pg-tab-count {
   flex: 0 0 auto; font: var(--w-regular) 11px/1 var(--sans); color: var(--fg-4); font-variant-numeric: tabular-nums;
 }
@@ -72,12 +72,12 @@
 
 /* Tab lead: a hairline-separated editorial block, no card */
 .pg-lead {
-  display: flex; align-items: flex-end; justify-content: space-between; gap: 20px; flex-wrap: wrap;
-  padding: 18px 2px 20px; border-bottom: 1px solid var(--line-soft);
+  display: flex; align-items: flex-end; justify-content: space-between; gap: var(--space-5); flex-wrap: wrap;
+  padding: var(--space-4) 2px var(--space-5); border-bottom: 1px solid var(--line-soft);
 }
-.pg-lead-copy { min-width: 0; flex: 1 1 0; display: flex; flex-direction: column; gap: 6px; }
+.pg-lead-copy { min-width: 0; flex: 1 1 0; display: flex; flex-direction: column; gap: var(--space-2); }
 .pg-lead-kicker {
-  display: flex; align-items: center; gap: 10px; flex-wrap: wrap;
+  display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap;
   font: var(--w-regular) 11.5px/1.2 var(--sans); color: var(--fg-3);
 }
 .pg-lead-title {
@@ -85,19 +85,19 @@
   text-wrap: balance;
 }
 .pg-lead-sub { margin: 0; font-size: 13.5px; color: var(--fg-2); line-height: 1.55; max-width: 68ch; text-wrap: pretty; }
-.pg-lead-acts { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.pg-lead-acts { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
 .pg-lead-acts .btn { border-radius: var(--r-8); }
 .pg-lead-acts .btn .icon { width: 14px; height: 14px; }
 
 /* KPI strip: hairline-ruled columns, no card cells */
 .pg-kpi-strip {
-  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px;
-  padding: 14px 2px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-4);
+  padding: var(--space-3) 2px; border-top: 1px solid var(--line-soft); border-bottom: 1px solid var(--line-soft);
 }
-.pg-kpi-cell { display: flex; flex-direction: column; gap: 5px; min-width: 0; padding: 0; }
+.pg-kpi-cell { display: flex; flex-direction: column; gap: var(--space-1); min-width: 0; padding: 0; }
 .pg-kpi-cell.is-alert .pg-kpi-val { color: var(--warn); }
 .pg-kpi-lbl {
-  display: inline-flex; align-items: center; gap: 6px;
+  display: inline-flex; align-items: center; gap: var(--space-1);
   font: var(--w-medium) 11px/1.2 var(--sans);
   color: color-mix(in oklab, var(--tier-hue, var(--fg-3)) 74%, var(--fg-3));
 }
@@ -113,14 +113,14 @@
 
 /* Section flag: a quiet band heading with a count on the right */
 .pg-flag {
-  display: flex; align-items: baseline; justify-content: space-between; gap: 12px; flex-wrap: wrap;
-  padding: 4px 2px 0;
+  display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-3); flex-wrap: wrap;
+  padding: var(--space-1) 2px 0;
 }
 .pg-flag-title { margin: 0; font: 400 20px/1.25 var(--serif); letter-spacing: -.012em; color: var(--pg-ink); }
 .pg-flag-meta { font: var(--w-regular) 12px/1.3 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 @container pg (max-width: 860px) {
-  .pg-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: 12px; }
+  .pg-kpi-strip { grid-template-columns: repeat(2, minmax(0, 1fr)); row-gap: var(--space-3); }
 }
 @container pg (max-width: 560px) {
   .pg-head { flex-direction: column; align-items: flex-start; }
@@ -128,11 +128,11 @@
 }
 
 /* Library → Constitution tab before install: what the download holds. */
-.const-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 28px; margin-top: 22px; }
-.const-pv-head { margin: 0 0 10px; font: var(--w-medium) 12px/1.2 var(--sans); color: var(--fg-3); }
-.const-pv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 6px; }
-.const-pv-list.is-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: 20px; }
-.const-pv-list li { display: flex; gap: 10px; align-items: baseline; min-width: 0; font-size: 13px; color: var(--fg-2); }
+.const-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-6); margin-top: var(--space-5); }
+.const-pv-head { margin: 0 0 var(--space-2); font: var(--w-medium) 12px/1.2 var(--sans); color: var(--fg-3); }
+.const-pv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
+.const-pv-list.is-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
+.const-pv-list li { display: flex; gap: var(--space-2); align-items: baseline; min-width: 0; font-size: 13px; color: var(--fg-2); }
 .const-pv-num { flex: 0 0 auto; min-width: 4.6em; font: var(--w-medium) 12px/1.4 var(--mono); color: var(--ref-const); font-variant-numeric: tabular-nums; }
 .const-pv-list.is-cols .const-pv-num { min-width: 2.6em; }
 .const-pv-name { min-width: 0; }
@@ -144,9 +144,9 @@
 }
 
 /* Library → Public Laws: one tile per Congress, newest first; a missing one is dimmed. */
-.plaw-congs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 8px; margin: 18px 0 6px; }
+.plaw-congs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--space-2); margin: var(--space-4) 0 var(--space-1); }
 .plaw-cong {
-  display: flex; flex-direction: column; gap: 3px; padding: 10px 12px; border-radius: var(--r-8);
+  display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--r-8);
   border: 1px solid var(--line-soft); background: var(--card-bg, var(--card)); color: var(--fg-2); text-decoration: none;
   transition: background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out);
 }
@@ -156,7 +156,7 @@
 .plaw-cong-num { font: 400 17px/1.15 var(--serif); color: var(--fg-strong); }
 .plaw-cong-years { font: var(--w-regular) 11.5px/1.2 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .plaw-cong-count { font: var(--w-medium) 11.5px/1.2 var(--sans); color: color-mix(in oklab, var(--ref-usc) 75%, var(--fg-2)); font-variant-numeric: tabular-nums; }
-.plaw-explain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 24px; margin-top: 20px; max-width: 980px; }
+.plaw-explain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); margin-top: var(--space-5); max-width: 980px; }
 .plaw-explain p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--fg-2); }
 .plaw-explain strong { color: var(--fg); }
 @container pg (max-width: 760px) {

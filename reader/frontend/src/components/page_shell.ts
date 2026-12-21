@@ -2,9 +2,9 @@ import { onView } from '../core/view_dispatch';
 import { escapeHtml } from '../dom';
 
 // The shared page system Home introduced (styles/05a_page_system.css): a masthead with a
-// folio line, a serif display title, a sub line and actions; a cushioned tab switchboard;
-// a tab lead card; and a KPI strip. Callers pass already-escaped HTML for the *Html fields
-// and plain text for the rest.
+// folio line, a serif display title, a sub line and actions; single-line underline section
+// tabs; a hairline tab lead; and a KPI strip. Callers pass already-escaped HTML for the
+// *Html fields and plain text for the rest.
 
 export interface MastheadOptions {
   folioLeftHtml: string;

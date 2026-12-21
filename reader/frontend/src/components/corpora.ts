@@ -509,7 +509,7 @@ export function allSystemFrameworks(
         installed: false,
         linked_titles: installedSet.has(tNum) ? [tNum] : [],
         external_url: auth.statuteHref,
-        status_label: installedSet.has(tNum) ? `Linked · ${tNum} CFR` : 'Statutory reference',
+        status_label: installedSet.has(tNum) ? `Linked — ${tNum} CFR` : 'Statutory reference',
       });
     }
   }

@@ -4,11 +4,11 @@
 
 - Milestone: M1 — Design System Foundation & Global Chrome
 - Domain: frontend
-- Lifecycle: implementation
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `d296e2c`
-- Target: `reader/frontend/src/styles/04_sidebar.css`, `05a_page_system.css`, `08_chat.css`, `reader/frontend/src/components/page_shell.ts`, `title_switcher.ts`, `chat.ts`, `rail.ts`, `sidebar.ts`
+- Target: `reader/frontend/src/styles/04_sidebar.css`, `05a_page_system.css`, `08_chat.css`, `reader/frontend/src/components/page_shell.ts`, `title_switcher.ts`, `chat.ts`, `rail.ts`, `sidebar.ts`, with supporting `#title-pop` width and citation-chip hairline tweaks in `02_base.css`, `02b_primitives.css`, `09_responsive.css`
 - Branch or PR: `feat/c002-masthead-switchboard-chrome`
 - Depends on: `001` (merged in `298682c`)
 - Line budget: 1,050 changed lines (500 + 550)
@@ -62,10 +62,10 @@ Verified on `HEAD` (`d296e2c`) via `node .agents/skills/hallmark/scripts/sloplin
 
 ## Acceptance criteria
 
-- [ ] `sloplint --genre editorial --scope app reader/frontend` reports `0 FAIL`, `0 REFLEX 24b`, and `0 WARN` for `04_sidebar.css`, `05a_page_system.css`, and `08_chat.css`.
-- [ ] Chrome TS components (`title_switcher.ts`, `chat.ts`, `rail.ts`, `sidebar.ts`) have 0 UI `·` metadata joins and 0 avoidable inline `style=""` attributes.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is committed.
-- [ ] `test_build_stamp.py` and fast `pytest` suite pass.
+- [x] `sloplint --genre editorial --scope app reader/frontend` reports `0 FAIL`, `0 REFLEX 24b`, and `0 WARN` for `04_sidebar.css`, `05a_page_system.css`, and `08_chat.css`.
+- [x] Chrome TS components (`title_switcher.ts`, `chat.ts`, `rail.ts`, `sidebar.ts`) have 0 UI `·` metadata joins and 0 avoidable inline `style=""` attributes.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes and `reader/static/dist/` is committed.
+- [x] `test_build_stamp.py` and fast `pytest` suite pass.
 
 ## Risks
 
@@ -77,11 +77,20 @@ Revert PR and rebuild `reader/static/dist/`.
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
+
+## Evidence
+
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `04_sidebar.css`, `05a_page_system.css`, and `08_chat.css` report 0 findings (0 `FAIL`, 0 `REFLEX`, 0 `WARN`). `.side-nav-tab` is sentence-case 12px `--w-medium` with no tracking; `#tree-filter` uses `--r-8` and `--space-2`; the sidebar tray/tabs use concentric capsule radii (`--r-10` / `--r-8`) so both `WARN F7` groups in `04_sidebar.css` clear by role. `.md table` carries `font-variant-numeric: tabular-nums`, `.suggestions button` uses a `--field` hairline instead of `--card-bg`/`--card-top`, and `.setup-card` uses `--raise` with a `--line` border. Campaign totals moved from 95 `FAIL` / 549 `REFLEX` / 13 `WARN` to 67 `FAIL` / 497 `REFLEX` / 11 `WARN`; the Campaign 001 stylesheets keep 0 findings (only the 3 expected `REFLEX 7b` print-token hits in `09_responsive.css`).
+- Chrome TS: `title_switcher.ts`, `chat.ts`, `rail.ts`, and `sidebar.ts` have no multi-dot metadata chains. Tooltips, rail unit names, and corpus page titles use an em dash; chat audit fields and sidebar agency/heading meta render as separate spans (hairline columns for sidebar meta, built by one `agencyMetaHtml` helper); citation chips split cite and name with a hairline; the linked-CFR status label in `corpora.ts` uses an em dash. Remaining `·` are single byline dots allowed by Gate 63: the two `· FRAMEWORK` tab-title suffixes and the one corpus-kicker separator. `rail.ts` keeps two dynamic CSS custom property `style=""` attributes (`--w` bar width and `--rows` unit count); no avoidable inline styles remain. `page_shell.ts`'s header comment now describes single-line underline tabs and a hairline tab lead.
+- `#title-pop` width and row layout: `.title-pop` was `width: min(348px, 100%)`, which resolved against the narrow `.title-menu` trigger (`max-width: 280px`) and squeezed `.tm-name`, and the row kept `.tm-num`/`.tm-meta` on the same nowrap line. `.title-pop` is now `width: 380px` in `02_base.css` with no `max-width`, and at `≤ 600px` (`09_responsive.css`) it becomes a fixed sheet under the topbar with `left`/`right: var(--space-2)`. `.tm-item` is a two-line grid (name first, `.tm-num`/`.tm-meta` in a secondary `.tm-sub` line) with wrapping names instead of ellipsis; `.tm-download` stays a single flex row. Measured with Playwright against the built app at 1280, 768, 601, 390 and 320px: every `.tm-name` has 0 horizontal overflow (scrollWidth = clientWidth, `text-overflow: clip`), gets 232–308px, and the longest wraps to two lines at 320px; the popover measures 380px wide at 601px and above, and left/right 8px at 390px (374px wide) and 320px (304px wide). The `.setup-card` background measures `rgb(17, 17, 20)` against the chat panel's `rgb(11, 11, 13)`.
+- `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json` sha256 `171a0bc8a955ba8b3bc1dea4de0432b002830f6c5daafb6a0f0f788ecf7a4e8d`).
+- Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast suite 711 passed, 5 skipped, 558 subtests passed, with the same 1 pre-existing Windows-only failure (`tests/test_backup.py::BackupTests::test_restore_needs_confirmation_and_replaces_files_after_a_safety_copy`, `PermissionError` on `os.replace`) seen on `main` before Campaign 002. Functional browser checks `test_dark_newsroom_and_multijurisdiction_ui` and `test_chat_panel_toggle` pass (2 passed).
+- Branch: `feat/c002-masthead-switchboard-chrome` (started from `main` at `8c2f99b`, whose only change since `d296e2c` was the Campaign 002 plan/index files). Part commits: `13fd85c` (`04_sidebar.css`), `254310c` (`05a_page_system.css` + `page_shell.ts`), `c3fe315` (`08_chat.css`), `2747cc5` (chrome TS metadata, `#title-pop` width, citation-chip hairline, rebuilt dist), `f260009` (two-line `.tm-item` layout, mobile sheet margins, capsule sidebar tabs, `.setup-card` surface, shared sidebar meta helper, rebuilt dist), plus the plan-status commits.
 
 ## Stages
 
-- [ ] [Stage 001: Sidebar & Shared Page System Zero-Gate Cleanup](phase-002-0001/phase-001.md)
-- [ ] [Stage 002: Chat Stylesheet, Chrome TS Punctuation Sweep & Build Verification](phase-002-0002/phase-002.md)
+- [x] [Stage 001: Sidebar & Shared Page System Zero-Gate Cleanup](phase-002-0001/phase-001.md)
+- [x] [Stage 002: Chat Stylesheet, Chrome TS Punctuation Sweep & Build Verification](phase-002-0002/phase-002.md)

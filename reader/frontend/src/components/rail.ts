@@ -16,7 +16,7 @@ export function unitShort(u: SectionOutlineItem): string {
 
 export function unitName(u: SectionOutlineItem): string {
   const inGroup = u.group && u.kind === 'chapter';
-  return (inGroup ? `${u.group_label} · ` : '') + (u.title || u.label || '');
+  return (inGroup ? `${u.group_label} — ` : '') + (u.title || u.label || '');
 }
 
 const UNIT_KIND_MAP: Record<string, 'clause' | 'part' | 'appendix'> = {
