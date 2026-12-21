@@ -1,7 +1,7 @@
 # Stage 001: Sidebar & Shared Page System Zero-Gate Cleanup
 
 - Campaign: [002](../002-plan.md)
-- Status: push-ready
+- Status: merged
 - Depends on: none
 - Line budget: 500 changed lines (220 + 280)
 

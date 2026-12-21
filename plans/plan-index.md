@@ -4,7 +4,7 @@
 
 ## Current milestone
 
-- **M1 — Design System Foundation & Global Chrome:** Establish the Obsidian Editorial Newsroom token/surface/motion foundation from `design.md`, resolve global Floor `FAIL`s, and fix chrome defects (`#title-pop`, `#chat`, Home vertical void, `Data Sources` IA collision).
+- **M2 — Broadsheet Front Page & Editorial Newsroom:** Home (`#/`) and Newsroom (`#/news`) operate as a cohesive modern news media front page and ranked editorial desk.
 
 ## In progress now
 
@@ -13,7 +13,7 @@
 
 ## Active campaigns
 
-- [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `pr-ready`, branch: `feat/c002-masthead-switchboard-chrome`, stages: `2`, budget: `1,050` lines) — PR review before merging and starting M2 (`003`/`004`).
+None yet.
 
 ## Ready to start
 
@@ -32,3 +32,4 @@ None yet.
 ## Done
 
 - [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `merged` in `298682c`, stages: `2`, budget: `1,100` lines)
+- [002 — Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `merged` in `69789ee`, stages: `2`, budget: `1,050` lines)

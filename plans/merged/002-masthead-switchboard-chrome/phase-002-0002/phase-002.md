@@ -1,7 +1,7 @@
 # Stage 002: Chat Stylesheet, Chrome TS Punctuation Sweep & Build Verification
 
 - Campaign: [002](../002-plan.md)
-- Status: push-ready
+- Status: merged
 - Depends on: [Stage 001](../phase-002-0001/phase-001.md)
 - Line budget: 550 changed lines (250 + 300)
 

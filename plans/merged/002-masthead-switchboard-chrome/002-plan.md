@@ -5,11 +5,11 @@
 - Milestone: M1 — Design System Foundation & Global Chrome
 - Domain: frontend
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `d296e2c`
 - Target: `reader/frontend/src/styles/04_sidebar.css`, `05a_page_system.css`, `08_chat.css`, `reader/frontend/src/components/page_shell.ts`, `title_switcher.ts`, `chat.ts`, `rail.ts`, `sidebar.ts`, with supporting `#title-pop` width and citation-chip hairline tweaks in `02_base.css`, `02b_primitives.css`, `09_responsive.css`
-- Branch or PR: `feat/c002-masthead-switchboard-chrome`
+- Branch or PR: `feat/c002-masthead-switchboard-chrome` (merged to `main` in `69789ee`)
 - Depends on: `001` (merged in `298682c`)
 - Line budget: 1,050 changed lines (500 + 550)
 
@@ -88,7 +88,7 @@ Revert PR and rebuild `reader/static/dist/`.
 - `#title-pop` width and row layout: `.title-pop` was `width: min(348px, 100%)`, which resolved against the narrow `.title-menu` trigger (`max-width: 280px`) and squeezed `.tm-name`, and the row kept `.tm-num`/`.tm-meta` on the same nowrap line. `.title-pop` is now `width: 380px` in `02_base.css` with no `max-width`, and at `≤ 600px` (`09_responsive.css`) it becomes a fixed sheet under the topbar with `left`/`right: var(--space-2)`. `.tm-item` is a two-line grid (name first, `.tm-num`/`.tm-meta` in a secondary `.tm-sub` line) with wrapping names instead of ellipsis; `.tm-download` stays a single flex row. Measured with Playwright against the built app at 1280, 768, 601, 390 and 320px: every `.tm-name` has 0 horizontal overflow (scrollWidth = clientWidth, `text-overflow: clip`), gets 232–308px, and the longest wraps to two lines at 320px; the popover measures 380px wide at 601px and above, and left/right 8px at 390px (374px wide) and 320px (304px wide). The `.setup-card` background measures `rgb(17, 17, 20)` against the chat panel's `rgb(11, 11, 13)`.
 - `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json` sha256 `171a0bc8a955ba8b3bc1dea4de0432b002830f6c5daafb6a0f0f788ecf7a4e8d`).
 - Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast suite 711 passed, 5 skipped, 558 subtests passed, with the same 1 pre-existing Windows-only failure (`tests/test_backup.py::BackupTests::test_restore_needs_confirmation_and_replaces_files_after_a_safety_copy`, `PermissionError` on `os.replace`) seen on `main` before Campaign 002. Functional browser checks `test_dark_newsroom_and_multijurisdiction_ui` and `test_chat_panel_toggle` pass (2 passed).
-- Branch: `feat/c002-masthead-switchboard-chrome` (started from `main` at `8c2f99b`, whose only change since `d296e2c` was the Campaign 002 plan/index files). Part commits: `13fd85c` (`04_sidebar.css`), `254310c` (`05a_page_system.css` + `page_shell.ts`), `c3fe315` (`08_chat.css`), `2747cc5` (chrome TS metadata, `#title-pop` width, citation-chip hairline, rebuilt dist), `f260009` (two-line `.tm-item` layout, mobile sheet margins, capsule sidebar tabs, `.setup-card` surface, shared sidebar meta helper, rebuilt dist), plus the plan-status commits.
+- Branch: `feat/c002-masthead-switchboard-chrome`, merged into `main` in merge commit `69789ee` (started from `main` at `8c2f99b`, whose only change since `d296e2c` was the Campaign 002 plan/index files). Part commits: `13fd85c` (`04_sidebar.css`), `254310c` (`05a_page_system.css` + `page_shell.ts`), `c3fe315` (`08_chat.css`), `2747cc5` (chrome TS metadata, `#title-pop` width, citation-chip hairline, rebuilt dist), `f260009` (two-line `.tm-item` layout, mobile sheet margins, capsule sidebar tabs, `.setup-card` surface, shared sidebar meta helper, rebuilt dist), plus the plan-status commits.
 
 ## Stages
 
