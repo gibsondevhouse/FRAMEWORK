@@ -1,7 +1,7 @@
 # Stage 001: Sidebar & Shared Page System Zero-Gate Cleanup
 
 - Campaign: [002](../002-plan.md)
-- Status: ready
+- Status: push-ready
 - Depends on: none
 - Line budget: 500 changed lines (220 + 280)
 
@@ -42,7 +42,8 @@ Clear every `FAIL`, `REFLEX`, and `WARN` in `04_sidebar.css` and `05a_page_syste
 
 ## Evidence
 
-- Recorded upon stage completion.
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `04_sidebar.css` 0 findings (untracked 12px sentence-case `.side-nav-tab`; `box-shadow: none` differentiates its recipe from the icon-button group; `#tree-filter` radius `--r-8` and `--space-2` padding leaves the shared field recipe; all spacing on `--space-*`); `05a_page_system.css` 0 findings (all spacing on `--space-*`).
+- `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass. `page_shell.ts` header comment updated to single-line underline tabs and hairline tab lead.
 
 ## Risks and rollback
 
@@ -52,5 +53,5 @@ Clear every `FAIL`, `REFLEX`, and `WARN` in `04_sidebar.css` and `05a_page_syste
 
 Parts register: [002-0001-parts.md](002-0001-parts.md)
 
-- [ ] 001: Clear FAIL 67, WARN F7, and 24a/24b spacing in 04_sidebar.css
-- [ ] 002: Migrate 05a_page_system.css to --space-1..12 and update page_shell.ts doc comment
+- [x] 001: Clear FAIL 67, WARN F7, and 24a/24b spacing in 04_sidebar.css
+- [x] 002: Migrate 05a_page_system.css to --space-1..12 and update page_shell.ts doc comment

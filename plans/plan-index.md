@@ -13,11 +13,11 @@
 
 ## Active campaigns
 
-None yet.
+- [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `pr-ready`, branch: `feat/c002-masthead-switchboard-chrome`, stages: `2`, budget: `1,050` lines) — PR review before merging and starting M2 (`003`/`004`).
 
 ## Ready to start
 
-- [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`M1`, depends on: `001 (merged)`, stages: `2`, budget: `1,050` lines)
+None yet.
 
 ## Draft campaigns
 
