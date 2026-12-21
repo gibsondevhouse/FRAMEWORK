@@ -666,9 +666,9 @@ class BehaviorTests(BrowserCase):
         page.locator("[data-proj-act='task-add']").click()
         page.wait_for_selector(".proj-task-row", timeout=5000)
         self.assertIn("Verify GHS SDS binders", page.inner_text(".proj-task-list"))
-        self.assertEqual(page.inner_text(".proj-task-status"), "OPEN")
+        self.assertEqual(page.inner_text(".proj-task-status"), "Open")
         page.locator(".proj-task-status").click()
-        self.assertEqual(page.inner_text(".proj-task-status"), "IN PROGRESS")
+        self.assertEqual(page.inner_text(".proj-task-status"), "In progress")
 
         # 6. Visual Part TOC Atlas (Vertical-oriented thumbnails, >3 carousel initiation), See Full Part, and Title Start.
         page.goto(f"{ENV.base_url}/#/title/29/part/1910")

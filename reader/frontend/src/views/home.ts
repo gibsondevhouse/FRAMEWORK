@@ -1,7 +1,6 @@
 import {
-  ConstitutionStatus,
   AuthorityTier, CorpusSummary, HomeFrCat, HomeTab, NewsStatusSnapshot,
-  state, TitleSnapshotRow, TransferJob,
+  state, TickerTabId, TitleSnapshotRow, TransferJob,
 } from '../state';
 import { getJSON } from '../api/client';
 import { pollJobsIfActive, queueBatch, setJobs } from '../api/jobs';
@@ -32,7 +31,7 @@ import {
 } from '../components/corpora';
 import { fmtMB, fmtSections, SEP, joinSep, shortDate, statPill } from '../components/ui';
 import { startNewWorkspace } from '../views/projects';
-import { pageMastheadHtml, switchboardHtml, SwitchboardTab } from '../components/page_shell';
+import { pageMastheadHtml } from '../components/page_shell';
 import { CONST_LIB_HREF, CONST_START_HREF, constCached, constGroups, constJob, fetchConstitution } from '../core/constitution';
 import { constEdition } from './library_constitution';
 
@@ -316,181 +315,6 @@ function articleDateNoteHtml(a: HomeNewsItem): string {
     return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
   }
   return '';
-}
-
-function systemsStripHtml(
-  allFrameworks: CorpusSummary[],
-  titles: TitleSnapshotRow[],
-  status: NewsStatusSnapshot | null,
-  attention: UpdateAttentionItem[],
-  articles: HomeNewsItem[],
-): string {
-  const activeTier = state.homeTierFilter || 'all';
-  const cfrAttention = attention.filter(a => a.tier === 'cfr');
-  const cfrStaleCount = cfrAttention.length;
-  const frNeedsSync = attention.some(a => a.tier === 'fr');
-  const busy = Boolean(state.jobs.current || state.jobs.queued.length);
-
-  // Real Federal Register filings (exclude DOL enforcement records)
-  const frArticles = (articles || [])
-    .filter(a => a && a.category !== 'enforcement')
-    .sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || '')));
-
-  // Real eCFR catalog amendment info (when /api/library has hydrated)
-  const libTitles = (state.navLibData?.titles || []) as LibraryTitleRow[];
-  const week = libTitles.length ? amendedWeek({ titles: libTitles }) : { newest: '', cut: '', recent: 0 };
-  const amendedSorted = libTitles
-    .filter(t => !t.reserved && t.amended)
-    .sort((a, b) => String(b.amended || '').localeCompare(String(a.amended || '')));
-  const latestEdition = week.newest || titles.reduce((m, t) => (t.edition && t.edition > m ? t.edition : m), '') || state.metaInfo.edition || '';
-
-  const cards = SYSTEM_TIERS.map((tier) => {
-    const meta = TIER_META[tier]!;
-    const list = allFrameworks.filter(c => c.tier === tier);
-    const isSelected = activeTier === tier;
-    let headline = '';
-    let detail = '';
-    let footer = '';
-    let statusHtml = '';
-
-    if (tier === 'federal-statute') {
-      const installedUsc = list.filter(c => c.installed && c.edition);
-      const latestUsc = installedUsc.sort((a, b) => String(b.edition || '').localeCompare(String(a.edition || '')))[0];
-      const linkedCfrSet = new Set(list.flatMap(c => c.linked_titles || []));
-      const linkedRules = frArticles.filter(a =>
-        (a.category === 'rules' || a.category === 'rulemaking')
-        && (a.cfr_parts || []).some(p => linkedCfrSet.has(p.title)),
-      );
-      const latestLinked = linkedRules[0];
-      const linkedUsc = latestLinked
-        ? list.find(c => (c.linked_titles || []).some(n => (latestLinked.cfr_parts || []).some(p => p.title === n)))
-        : null;
-
-      if (latestUsc) {
-        statusHtml = statPill('synced', 'Current', { bare: true });
-        headline = `Updated ${shortDate(latestUsc.edition)}`;
-        detail = `${latestUsc.code} · ${latestUsc.name}`;
-        footer = 'Local U.S.C. edition verified';
-      } else if (latestLinked && linkedUsc) {
-        const shortUsc = (linkedUsc.code.split('§§')[0] ?? '').trim();
-        const touchedParts = [...new Set(
-          linkedRules.flatMap(a => (a.cfr_parts || []).map(p => `${p.title} CFR Part ${p.part}`)),
-        )].slice(0, 2);
-        statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
-        headline = `${shortUsc} · ${plural(linkedRules.length, 'related rule')}`;
-        detail = touchedParts.length
-          ? `Implementing rulemaking active in ${touchedParts.join(' & ')}`
-          : latestLinked.title;
-        footer = 'USLM public-law diffing next';
-      } else {
-        const codes = list.slice(0, 3).map(c => (c.code.split('§§')[0] ?? '').trim()).join(' · ');
-        statusHtml = '<span class="hm-sys-note">Feed planned</span>';
-        headline = 'No statutory changes';
-        detail = codes ? `Tracking statutory authority for ${codes}` : 'Federal enabling statutes ready for public-law tracking';
-        footer = 'USLM public-law sync planned';
-      }
-    } else if (tier === 'federal-reg') {
-      const cfrFrLead = frArticles.find(a =>
-        (a.category === 'rules' || a.category === 'rulemaking') && a.cfr_parts && a.cfr_parts.length > 0,
-      ) || frArticles.find(a => a.cfr_parts && a.cfr_parts.length > 0);
-      statusHtml = busy
-        ? statPill('busy', 'Updating', { bare: true })
-        : cfrStaleCount > 0
-          ? statPill('stale', `${cfrStaleCount} ${cfrStaleCount === 1 ? 'update' : 'updates'}`, { bare: true })
-          : statPill('synced', 'Up to date', { bare: true });
-
-      if (cfrStaleCount > 0) {
-        headline = `${plural(cfrStaleCount, 'edition update')} available`;
-        detail = cfrAttention.slice(0, 2).map(a => `${a.code} (${a.detail})`).join(' · ');
-        footer = 'Newer eCFR edition ready to sync';
-      } else if (week.recent > 0) {
-        const recentTitles = amendedSorted.filter(t => t.amended && t.amended >= week.cut);
-        headline = `${plural(week.recent, 'title')} amended this week`;
-        detail = recentTitles.slice(0, 2).map(t => `${t.title} CFR ${t.name || ''}`.trim()).join(' · ');
-        footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
-      } else if (amendedSorted.length > 0) {
-        const top = amendedSorted[0]!;
-        headline = `Amended ${shortDate(top.amended)}`;
-        detail = `${top.title} CFR · ${top.name || `Title ${top.title}`}`;
-        footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : 'Checked against eCFR';
-      } else if (cfrFrLead) {
-        const ref = cfrFrLead.cfr_parts?.[0];
-        headline = ref ? `${ref.title} CFR Part ${ref.part} · ${frCategoryLabel(cfrFrLead.category)}` : `CFR rulemaking · ${shortDate(cfrFrLead.published_at)}`;
-        detail = cfrFrLead.title;
-        footer = latestEdition ? `eCFR ${shortDate(latestEdition)} · No pending updates` : 'No pending eCFR updates';
-      } else {
-        headline = 'No recent amendments';
-        detail = latestEdition ? `All tracked CFR editions match eCFR ${shortDate(latestEdition)}` : 'Checked against latest eCFR edition';
-        footer = 'No pending eCFR updates';
-      }
-    } else if (tier === 'federal-register') {
-      const lead = frArticles[0];
-      const second = frArticles[1];
-      const lastOk = status?.sources?.federal_register?.last_ok_at;
-      const frSyncing = Boolean(status?.syncing);
-      statusHtml = frSyncing
-        ? statPill('busy', 'Syncing…', { bare: true })
-        : frNeedsSync
-          ? statPill('stale', 'Update due', { bare: true })
-          : lead
-            ? statPill('synced', lastOk ? timeAgo(Date.parse(lastOk)) : 'Current', { bare: true })
-            : '<span class="hm-sys-note">Ready</span>';
-
-      if (lead) {
-        headline = `${frCategoryLabel(lead.category)} · ${shortDate(lead.published_at)}`;
-        detail = lead.title;
-        footer = second
-          ? `Also: ${frCategoryLabel(second.category)} · ${shortDate(second.published_at)}`
-          : (lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1');
-      } else {
-        headline = 'No recent filings';
-        detail = 'Final rules, proposed rules, notices, and public inspection filings appear here after sync';
-        footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
-      }
-    }
-
-    return `
-      <button type="button" class="hm-sys-card${isSelected ? ' is-selected' : ''}" data-ref-tier="${meta.refTier}" data-hm-tier="${escapeHtml(tier)}" aria-pressed="${isSelected}">
-        <div class="hm-sys-top">
-          <span class="hm-sys-kicker">${escapeHtml(meta.short)}</span>
-          ${statusHtml}
-        </div>
-        <div class="hm-sys-val">${escapeHtml(headline)}</div>
-        <div class="hm-sys-sub">${escapeHtml(detail)}</div>
-        <div class="hm-sys-meta">${escapeHtml(footer)}</div>
-      </button>`;
-  }).join('');
-
-  return `
-    <section class="hm-systems" id="hm-systems" aria-label="Recent changes across federal frameworks">
-      <div class="hm-sys-grid">${constSysCardHtml()}${cards}</div>
-    </section>`;
-}
-
-/** The Constitution beside the three codes: a link into the reader (or its Library tab before install). */
-function constSysCardHtml(c: ConstitutionStatus | null = constCached()): string {
-  const job = constJob();
-  const installed = Boolean(c?.installed);
-  const amend = installed ? new Set(c!.outline.filter(u => u.amendment).map(u => u.amendment)).size : 0;
-  const statusHtml = job
-    ? statPill('busy', job.state === 'running' ? 'Downloading' : 'Queued', { bare: true })
-    : installed ? statPill('synced', 'Installed', { bare: true })
-      : `<span class="hm-sys-note">${c ? 'Not installed' : 'Checking…'}</span>`;
-  const headline = installed ? `${amend} amendments · ${constGroups(c!.outline).articles.length} articles` : 'The supreme law';
-  const detail = installed
-    ? `Preamble, articles and amendments with ${c!.note_count.toLocaleString()} Parliamentarian’s annotations`
-    : 'Download the full text, with the House Parliamentarian’s annotations kept apart';
-  const footer = installed ? (constEdition(c) || 'Installed') : 'GovInfo · no key needed';
-  return `
-      <a class="hm-sys-card" id="hm-sys-const" href="${installed ? CONST_START_HREF : CONST_LIB_HREF}" data-ref-tier="const">
-        <div class="hm-sys-top">
-          <span class="hm-sys-kicker">Constitution</span>
-          ${statusHtml}
-        </div>
-        <div class="hm-sys-val">${escapeHtml(headline)}</div>
-        <div class="hm-sys-sub">${escapeHtml(detail)}</div>
-        <div class="hm-sys-meta">${escapeHtml(footer)}</div>
-      </a>`;
 }
 
 function updatesBannerHtml(attention: UpdateAttentionItem[], titles: TitleSnapshotRow[]): string {
@@ -1115,72 +939,6 @@ function newsSectionHtml(
     <div class="hm-news-grid">${items}</div>`;
 }
 
-function homeTabsHtml(
-  allFrameworks: CorpusSummary[],
-  titles: TitleSnapshotRow[],
-  status: NewsStatusSnapshot | null,
-  attention: UpdateAttentionItem[],
-  totalSections: number,
-  totalRead: number,
-  projectsCount: number,
-): string {
-  const tab = state.homeTab || 'overview';
-  const uscCount = allFrameworks.filter(c => c.tier === 'federal-statute').length;
-  const cfrCount = titles.length;
-  const frCount = Number(status?.articles || 0);
-  const cfrAlert = attention.some(a => a.tier === 'cfr');
-  const frAlert = attention.some(a => a.tier === 'fr');
-
-  const tabs: Array<SwitchboardTab & { id: HomeTab }> = [
-    {
-      id: 'overview',
-      label: 'Overview',
-      abbr: 'DESK',
-      countLabel: `${allFrameworks.length} frameworks`,
-      sub: totalRead
-        ? `${fmt(totalRead)} sections studied · ${plural(projectsCount, 'workspace')}`
-        : 'All systems, reading desk & workspaces',
-      alert: attention.length > 0,
-    },
-    {
-      id: 'usc',
-      label: 'United States Code',
-      abbr: 'U.S.C.',
-      refTier: 'usc',
-      countLabel: plural(uscCount, 'statute'),
-      sub: 'Enabling acts & CFR delegation',
-    },
-    {
-      id: 'cfr',
-      label: 'Code of Federal Regulations',
-      abbr: 'CFR',
-      refTier: 'cfr',
-      countLabel: plural(cfrCount, 'title'),
-      sub: totalSections ? `${fmt(totalSections)} offline sections & key parts` : 'Codified rules & offline editions',
-      alert: cfrAlert,
-    },
-    {
-      id: 'fr',
-      label: 'Federal Register',
-      abbr: 'FR',
-      refTier: 'fr',
-      countLabel: frCount ? `${fmt(frCount)} filings` : 'Daily feed',
-      sub: 'Daily rules, deadlines & dockets',
-      alert: frAlert,
-    },
-  ];
-
-  return switchboardHtml({
-    id: 'hm-tabs',
-    idPrefix: 'hm-tab',
-    dataAttr: 'hm-tab',
-    panelId: 'hm-tab-body',
-    label: 'Home sections',
-    tabs,
-    active: tab,
-  });
-}
-
 function uscDossierCardHtml(
   c: CorpusSummary,
   titles: TitleSnapshotRow[],
@@ -1797,6 +1555,662 @@ function renderFrTabHtml(
     </section>`;
 }
 
+interface TickerTabDef {
+  id: TickerTabId;
+  abbr: string;
+  fullName: string;
+  sub: string;
+  metric: string;
+  metricSub: string;
+  refTier?: 'usc' | 'cfr' | 'fr' | 'pulse';
+  alert?: boolean;
+}
+
+interface TickerStat {
+  val: string;
+  label: string;
+}
+
+interface TickerRow {
+  tag: string;
+  text: string;
+  meta: string;
+  href?: string;
+}
+
+interface TickerSlideItem {
+  key: 'const' | 'usc' | 'cfr' | 'fr' | 'pulse';
+  tab: TickerTabId;
+  refTier: 'const' | 'usc' | 'cfr' | 'fr' | 'pulse';
+  label: string;
+  statusHtml: string;
+  headline: string;
+  rows: TickerRow[];
+  footer: string;
+  actionsHtml: string;
+  stats: TickerStat[];
+}
+
+function buildSystemSlides(
+  allFrameworks: CorpusSummary[],
+  titles: TitleSnapshotRow[],
+  status: NewsStatusSnapshot | null,
+  attention: UpdateAttentionItem[],
+  articles: HomeNewsItem[],
+  totalSections: number,
+): TickerSlideItem[] {
+  const cfrAttention = attention.filter(a => a.tier === 'cfr');
+  const cfrStaleCount = cfrAttention.length;
+  const frNeedsSync = attention.some(a => a.tier === 'fr');
+  const busy = Boolean(state.jobs.current || state.jobs.queued.length);
+
+  const frArticles = (articles || [])
+    .filter(a => a && a.category !== 'enforcement')
+    .sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || '')));
+
+  const libTitles = (state.navLibData?.titles || []) as LibraryTitleRow[];
+  const week = libTitles.length ? amendedWeek({ titles: libTitles }) : { newest: '', cut: '', recent: 0 };
+  const amendedSorted = libTitles
+    .filter(t => !t.reserved && t.amended)
+    .sort((a, b) => String(b.amended || '').localeCompare(String(a.amended || '')));
+  const latestEdition = week.newest || titles.reduce((m, t) => (t.edition && t.edition > m ? t.edition : m), '') || state.metaInfo.edition || '';
+
+  const c = constCached();
+  const cJob = constJob();
+  const cInstalled = Boolean(c?.installed);
+  const cAmend = cInstalled ? new Set(c!.outline.filter(u => u.amendment).map(u => u.amendment)).size : 0;
+  const cArticles = cInstalled ? constGroups(c!.outline).articles.length : 0;
+  const cNotes = cInstalled ? c!.note_count : 0;
+  const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
+  const constSlide: TickerSlideItem = {
+    key: 'const',
+    tab: 'overview',
+    refTier: 'const',
+    label: 'Constitution',
+    statusHtml: cJob
+      ? statPill('busy', cJob.state === 'running' ? 'Downloading' : 'Queued', { bare: true })
+      : cInstalled ? statPill('synced', 'Installed', { bare: true })
+        : `<span class="hm-sys-note">${c ? 'Not installed' : 'Checking…'}</span>`,
+    headline: cInstalled ? 'U.S. Constitution' : 'The supreme law',
+    rows: cInstalled
+      ? [
+        { tag: 'Articles', text: 'Preamble and constitutional articles', meta: `${cArticles} articles`, href: constHref },
+        { tag: 'Amendments', text: 'Bill of Rights through the 27th Amendment', meta: `${cAmend} total`, href: constHref },
+        { tag: 'Annotations', text: 'House Parliamentarian’s notes kept beside the text', meta: `${fmt(cNotes)} notes`, href: constHref },
+      ]
+      : [
+        { tag: 'Source', text: 'GovInfo official bulk data, no API key needed', meta: 'Ready', href: constHref },
+        { tag: 'Format', text: 'Preamble, articles, amendments and annotations', meta: 'Offline', href: constHref },
+        { tag: 'Action', text: 'Install from Library to read locally', meta: 'Library', href: constHref },
+      ],
+    footer: cInstalled ? (constEdition(c) || 'Local archive') : 'GovInfo bulk data',
+    actionsHtml: `
+      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? 'Open Constitution' : 'Download'}</a>
+      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
+    stats: [
+      { val: cInstalled ? String(cAmend) : '—', label: 'Amendments' },
+      { val: cInstalled ? String(cArticles) : '—', label: 'Articles' },
+      { val: cInstalled ? fmt(cNotes) : '—', label: 'Annotations' },
+    ],
+  };
+
+  const slides: TickerSlideItem[] = [constSlide];
+  for (const tier of SYSTEM_TIERS) {
+    const meta = TIER_META[tier]!;
+    const list = allFrameworks.filter(x => x.tier === tier);
+    let headline = '';
+    let rows: TickerRow[] = [];
+    let footer = '';
+    let statusHtml = '';
+    let actionsHtml = '';
+    let stats: TickerStat[] = [];
+
+    if (tier === 'federal-statute') {
+      const installedUsc = list.filter(x => x.installed && x.edition);
+      const latestUsc = installedUsc.sort((a, b) => String(b.edition || '').localeCompare(String(a.edition || '')))[0];
+      const linkedCfrSet = new Set(list.flatMap(x => x.linked_titles || []));
+      const linkedRules = frArticles.filter(a =>
+        (a.category === 'rules' || a.category === 'rulemaking')
+        && (a.cfr_parts || []).some(p => linkedCfrSet.has(p.title)),
+      );
+      const latestLinked = linkedRules[0];
+
+      if (latestUsc) {
+        statusHtml = statPill('synced', 'Current', { bare: true });
+        headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
+        footer = 'Local U.S.C. edition verified';
+      } else if (latestLinked) {
+        statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
+        headline = `${plural(linkedRules.length, 'related rule')} in motion`;
+        footer = 'USLM public-law diffing next';
+      } else {
+        statusHtml = '<span class="hm-sys-note">Feed planned</span>';
+        headline = 'Tracked enabling statutes';
+        footer = 'USLM public-law sync planned';
+      }
+      rows = list.slice(0, 3).map(item => {
+        const shortCode = (item.code.split('§§')[0] ?? item.code).trim();
+        const linked = (item.linked_titles || [])[0];
+        const linkedInstalled = linked ? titles.some(t => t.title === linked) : false;
+        return {
+          tag: shortCode,
+          text: item.name,
+          meta: linked ? (linkedInstalled ? `${linked} CFR installed` : `${linked} CFR`) : (item.installed ? 'Installed' : 'Tracked'),
+          href: corpusHashFor(item),
+        };
+      });
+      if (!rows.length) {
+        rows = [{ tag: 'U.S.C.', text: 'Install U.S. Code titles from the Library to track authority chains', meta: 'Library', href: '#/library?tab=usc' }];
+      }
+      actionsHtml = `
+        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
+        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
+      stats = [
+        { val: String(list.length), label: list.length === 1 ? 'Statute' : 'Statutes' },
+        { val: String(linkedCfrSet.size), label: 'Linked CFR' },
+        { val: String(linkedRules.length), label: 'Related rules' },
+      ];
+      slides.push({ key: 'usc', tab: 'usc', refTier: 'usc', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats });
+    } else if (tier === 'federal-reg') {
+      statusHtml = busy
+        ? statPill('busy', 'Updating', { bare: true })
+        : cfrStaleCount > 0
+          ? statPill('stale', `${cfrStaleCount} ${cfrStaleCount === 1 ? 'update' : 'updates'}`, { bare: true })
+          : statPill('synced', 'Up to date', { bare: true });
+
+      if (cfrStaleCount > 0) {
+        headline = `${plural(cfrStaleCount, 'edition update')} available`;
+        footer = 'Newer eCFR edition ready to sync';
+        rows = cfrAttention.slice(0, 3).map(a => ({
+          tag: a.code,
+          text: a.name,
+          meta: a.detail,
+        }));
+      } else if (week.recent > 0) {
+        const recentTitles = amendedSorted.filter(t => t.amended && t.amended >= week.cut);
+        headline = `${plural(week.recent, 'title')} amended this week`;
+        footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
+        rows = recentTitles.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: shortDate(t.amended),
+        }));
+      } else if (amendedSorted.length > 0) {
+        headline = 'Recent CFR amendments';
+        footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : 'Checked against eCFR';
+        rows = amendedSorted.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: shortDate(t.amended),
+        }));
+      } else if (titles.length > 0) {
+        headline = 'Installed CFR titles';
+        footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : 'Ready offline';
+        rows = titles.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: t.section_count ? `${fmt(t.section_count)} §` : 'Installed',
+          href: titleHref(t.title),
+        }));
+      } else {
+        headline = 'No CFR titles installed';
+        footer = 'Install any title 1–50 from Library';
+        rows = [{ tag: 'eCFR', text: 'Browse all 50 federal regulatory titles to build an offline archive', meta: 'Library', href: '#/library' }];
+      }
+      actionsHtml = cfrStaleCount > 0
+        ? `
+          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
+          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>`
+        : `
+          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
+          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
+      stats = [
+        { val: String(titles.length), label: 'Installed' },
+        { val: totalSections ? fmt(totalSections) : '0', label: 'Sections' },
+        { val: String(week.recent), label: 'Amended wk' },
+      ];
+      slides.push({ key: 'cfr', tab: 'cfr', refTier: 'cfr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats });
+    } else if (tier === 'federal-register') {
+      const lead = frArticles[0];
+      const lastOk = status?.sources?.federal_register?.last_ok_at;
+      const frSyncing = Boolean(status?.syncing);
+      const frTotal = Number(status?.articles || frArticles.length || 0);
+      statusHtml = frSyncing
+        ? statPill('busy', 'Syncing…', { bare: true })
+        : frNeedsSync
+          ? statPill('stale', 'Update due', { bare: true })
+          : lead
+            ? statPill('synced', lastOk ? timeAgo(Date.parse(lastOk)) : 'Current', { bare: true })
+            : '<span class="hm-sys-note">Ready</span>';
+
+      if (lead) {
+        headline = 'Recent Federal Register updates';
+        footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
+        rows = frArticles.slice(0, 3).map(a => ({
+          tag: frCategoryLabel(a.category),
+          text: a.title,
+          meta: shortDate(a.published_at),
+          href: articlePrimaryHref(a),
+        }));
+        actionsHtml = `
+          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
+      } else {
+        headline = 'No recent updates';
+        footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
+        rows = [{ tag: 'Feed', text: 'Final rules, proposed rules, notices, and public inspection filings appear here after sync', meta: 'Ready', href: '#/news' }];
+        actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>Sync feed</button>
+          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
+      }
+      stats = [
+        { val: frTotal ? fmt(frTotal) : '0', label: frTotal === 1 ? 'Filing' : 'Filings' },
+        { val: lead ? shortDate(lead.published_at) : '—', label: 'Latest' },
+        { val: lastOk ? timeAgo(Date.parse(lastOk)) : '—', label: 'Synced' },
+      ];
+      slides.push({ key: 'fr', tab: 'fr', refTier: 'fr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats });
+    }
+  }
+
+  // Pulse slide: live rollup of Federal Register rulemaking & notices
+  const frRules = frArticles.filter(a => a.category === 'rules').length;
+  const frProposed = frArticles.filter(a => a.category === 'rulemaking').length;
+  const frNotices = frArticles.filter(a => a.category === 'notices').length;
+  const deadlineItem = frArticles.find(a => a.comments_close_on);
+  const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
+  const pulseSyncing = Boolean(status?.syncing);
+  const pulseLead = frArticles[0];
+  const pulseRows: TickerRow[] = [];
+  if (deadlineItem) {
+    pulseRows.push({
+      tag: 'Deadline',
+      text: deadlineItem.title,
+      meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
+      href: articlePrimaryHref(deadlineItem),
+    });
+  }
+  for (const a of frArticles) {
+    if (pulseRows.length >= 3) break;
+    if (deadlineItem && a === deadlineItem) continue;
+    pulseRows.push({
+      tag: frCategoryLabel(a.category),
+      text: a.title,
+      meta: shortDate(a.published_at),
+      href: articlePrimaryHref(a),
+    });
+  }
+  if (!pulseRows.length) {
+    pulseRows.push({ tag: 'Pulse', text: 'Sync the feed to see recent rules, proposed rules, and comment deadlines', meta: 'Quiet', href: '#/news' });
+  }
+  slides.push({
+    key: 'pulse',
+    tab: 'pulse',
+    refTier: 'pulse',
+    label: 'Pulse',
+    statusHtml: pulseSyncing
+      ? statPill('busy', 'Syncing…', { bare: true })
+      : frArticles.length
+        ? statPill('synced', 'Live feed', { bare: true })
+        : '<span class="hm-sys-note">Quiet</span>',
+    headline: frArticles.length ? 'Latest rulemaking pulse' : 'Pulse is quiet',
+    rows: pulseRows,
+    footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : 'Federal Register Pulse',
+    actionsHtml: `
+      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+      <button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? ' disabled' : ''}>Sync feed</button>
+      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ''}`,
+    stats: [
+      { val: String(frRules), label: frRules === 1 ? 'Final rule' : 'Final rules' },
+      { val: String(frProposed), label: 'Proposed' },
+      { val: String(frNotices), label: frNotices === 1 ? 'Notice' : 'Notices' },
+    ],
+  });
+
+  return slides;
+}
+
+const TICKER_INTERVAL_MS = 7500;
+const TICKER_SLIDE_KEYS: Array<TickerSlideItem['key']> = ['const', 'usc', 'cfr', 'fr', 'pulse'];
+
+function tickerActiveSlideIndex(tab: TickerTabId, slideIdx: number): number {
+  if (tab === 'usc') return 1;
+  if (tab === 'cfr') return 2;
+  if (tab === 'fr') return 3;
+  if (tab === 'pulse') return 4;
+  return ((slideIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+}
+
+function stopTickerTimer(): void {
+  if (state.homeTickerTimer !== null) {
+    window.clearInterval(state.homeTickerTimer);
+    state.homeTickerTimer = null;
+  }
+}
+
+function restartTickerTimer(): void {
+  stopTickerTimer();
+  const root = document.getElementById('hm-updates');
+  if (!root || !root.classList.contains('hm-ticker-hero')) return;
+  if (state.homeTickerPaused || (state.homeTickerTab || 'overview') !== 'overview') return;
+  state.homeTickerTimer = window.setInterval(() => {
+    const host = document.getElementById('hm-updates');
+    if (!host || !host.classList.contains('hm-ticker-hero')) {
+      stopTickerTimer();
+      return;
+    }
+    if (state.homeTickerPaused || (state.homeTickerTab || 'overview') !== 'overview') {
+      stopTickerTimer();
+      return;
+    }
+    if (host.matches(':hover') || host.contains(document.activeElement)) return;
+    const nextIdx = (state.homeTickerSlide + 1) % TICKER_SLIDE_KEYS.length;
+    state.homeTickerSlide = nextIdx;
+    transitionTickerSlide(nextIdx);
+  }, TICKER_INTERVAL_MS);
+}
+
+function transitionTickerSlide(nextIdx: number): void {
+  const stage = document.getElementById('hm-tk-stage');
+  if (!stage) return;
+  const safeIdx = ((nextIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+  const slides = Array.from(stage.querySelectorAll<HTMLElement>('.hm-tk-slide'));
+  slides.forEach((el, idx) => {
+    if (idx === safeIdx) {
+      el.classList.remove('is-leaving');
+      // Force reflow only if already active isn't needed; re-trigger enter animation smoothly
+      if (!el.classList.contains('is-active')) {
+        el.classList.add('is-active');
+        el.setAttribute('aria-hidden', 'false');
+      }
+    } else if (el.classList.contains('is-active')) {
+      el.classList.remove('is-active');
+      el.classList.add('is-leaving');
+      el.setAttribute('aria-hidden', 'true');
+      window.setTimeout(() => {
+        el.classList.remove('is-leaving');
+      }, 540);
+    } else {
+      el.setAttribute('aria-hidden', 'true');
+    }
+  });
+
+  const root = document.getElementById('hm-updates');
+  if (root) {
+    root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || 'const';
+    const progress = root.querySelector<HTMLElement>('.hm-tk-progress');
+    if (progress) {
+      progress.classList.remove('is-running');
+      void progress.offsetWidth;
+      if (!state.homeTickerPaused && (state.homeTickerTab || 'overview') === 'overview') {
+        progress.classList.add('is-running');
+      }
+    }
+    root.querySelectorAll<HTMLButtonElement>('[data-hm-tk-dot]').forEach((dot, idx) => {
+      const isCur = idx === safeIdx;
+      dot.classList.toggle('is-current', isCur);
+      dot.setAttribute('aria-pressed', String(isCur));
+    });
+  }
+}
+
+function tickerHeroHtml(
+  allFrameworks: CorpusSummary[],
+  titles: TitleSnapshotRow[],
+  status: NewsStatusSnapshot | null,
+  attention: UpdateAttentionItem[],
+  articles: HomeNewsItem[],
+  recent: RecentSectionItem[],
+  totalSections: number,
+  totalRead: number,
+  projectsCount: number,
+): string {
+  const checkedAt = (state.navLibData as { checked_at?: number } | null)?.checked_at;
+  const frSyncing = Boolean(cachedNewsStatus()?.syncing);
+  const openTab: TickerTabId = state.homeTickerTab || 'overview';
+  const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
+  const slides = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+
+  const uscCount = allFrameworks.filter(c => c.tier === 'federal-statute').length;
+  const cfrCount = titles.length;
+  const frCount = Number(status?.articles || 0);
+  const pulseCount = articles.filter(a => a && a.category !== 'enforcement').length;
+  const cfrAlert = attention.some(a => a.tier === 'cfr');
+  const frAlert = attention.some(a => a.tier === 'fr');
+
+  const tabs: TickerTabDef[] = [
+    {
+      id: 'overview',
+      abbr: 'Desk',
+      fullName: 'Overview',
+      sub: totalRead
+        ? `${fmt(totalRead)} sections studied across ${plural(projectsCount, 'workspace')}`
+        : 'All systems, reading desk and workspaces',
+      metric: String(allFrameworks.length),
+      metricSub: allFrameworks.length === 1 ? 'framework' : 'frameworks',
+      alert: attention.length > 0,
+    },
+    {
+      id: 'usc',
+      abbr: 'U.S.C.',
+      fullName: 'United States Code',
+      sub: 'Enabling acts & CFR delegation chains',
+      metric: String(uscCount),
+      metricSub: uscCount === 1 ? 'statute' : 'statutes',
+      refTier: 'usc',
+    },
+    {
+      id: 'cfr',
+      abbr: 'CFR',
+      fullName: 'Code of Federal Regulations',
+      sub: totalSections
+        ? `${fmt(totalSections)} offline sections indexed locally`
+        : 'Codified rules & offline editions',
+      metric: String(cfrCount),
+      metricSub: cfrCount === 1 ? 'title' : 'titles',
+      refTier: 'cfr',
+      alert: cfrAlert,
+    },
+    {
+      id: 'fr',
+      abbr: 'FR',
+      fullName: 'Federal Register',
+      sub: 'Daily rules, deadlines & public dockets',
+      metric: frCount ? fmt(frCount) : '—',
+      metricSub: frCount === 1 ? 'filing' : 'filings',
+      refTier: 'fr',
+      alert: frAlert,
+    },
+    {
+      id: 'pulse',
+      abbr: 'Pulse',
+      fullName: 'Federal Register Pulse',
+      sub: 'Latest rules, proposals and deadlines',
+      metric: pulseCount ? fmt(pulseCount) : '0',
+      metricSub: pulseCount === 1 ? 'item' : 'items',
+      refTier: 'pulse',
+    },
+  ];
+
+  const tabsHtml = tabs.map(t => {
+    const isOpen = openTab === t.id;
+    const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : '';
+    return `
+      <button
+        type="button"
+        class="hm-tk-tab${isOpen ? ' is-open' : ''}${t.alert ? ' has-alert' : ''}"
+        id="hm-tk-tab-${t.id}"
+        data-hm-tk-tab="${t.id}"
+        ${tierAttr}
+        role="tab"
+        aria-selected="${isOpen}"
+        aria-expanded="${isOpen}"
+      >
+        <span class="hm-tk-tab-top">
+          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
+          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
+        </span>
+        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
+          <span class="hm-tk-expand-inner">
+            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
+            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
+          </span>
+        </span>
+      </button>`;
+  }).join('');
+
+  const slidesHtml = slides.map((s, idx) => {
+    const isActive = idx === activeSlideIdx;
+    const idAttr = s.key === 'const' ? ' id="hm-sys-const"' : '';
+    const statsHtml = s.stats.map(st => `
+      <div class="hm-tk-stat">
+        <dd class="hm-tk-stat-val">${escapeHtml(st.val)}</dd>
+        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
+      </div>`).join('');
+    const rowsHtml = s.rows.map(r => {
+      const inner = `
+        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
+        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
+        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
+      if (r.href) {
+        return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
+      }
+      return `<div class="hm-tk-row">${inner}</div>`;
+    }).join('');
+    return `
+      <div class="hm-tk-slide${isActive ? ' is-active' : ''}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
+        <div class="hm-tk-slide-main">
+          <div class="hm-tk-slide-meta">
+            <span class="hm-tk-slide-status">${s.statusHtml}</span>
+            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
+          </div>
+          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
+          <div class="hm-tk-rows">${rowsHtml}</div>
+          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
+        </div>
+        <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
+          ${statsHtml}
+        </dl>
+      </div>`;
+  }).join('');
+
+  const dotsHtml = `
+    <div class="hm-tk-dots" role="group" aria-label="Featured framework rotation">
+      ${slides.map((s, idx) => `
+        <button
+          type="button"
+          class="hm-tk-dot${idx === activeSlideIdx ? ' is-current' : ''}"
+          data-hm-tk-dot="${idx}"
+          data-ref-tier="${s.refTier}"
+          aria-label="Show ${escapeHtml(s.label)}"
+          aria-pressed="${idx === activeSlideIdx}"
+        ></button>`).join('')}
+    </div>`;
+
+  const verifiedText = checkedAt
+    ? `Checked ${timeAgo(checkedAt * 1000)}`
+    : titles.length
+      ? `${plural(titles.length, 'CFR title')} & FR feed ready on this device`
+      : 'Federal Register feed ready';
+
+  const lastRead = recent[0];
+  const resumeLinkHtml = lastRead
+    ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>`
+    : '';
+  const pauseBtnHtml = openTab === 'overview'
+    ? `<button type="button" class="hm-inline-link hm-tk-pause" data-hm-act="toggle-ticker-pause" aria-pressed="${state.homeTickerPaused}">${state.homeTickerPaused ? 'Play' : 'Pause'}</button>`
+    : '';
+
+  const statusLineHtml = attention.length
+    ? `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-stale" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, 'framework'))} need${attention.length === 1 ? 's' : ''} updating</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${dotsHtml}
+        ${pauseBtnHtml}
+        ${resumeLinkHtml}
+        ${attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
+        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`
+    : `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-synced" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">All editions current</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${dotsHtml}
+        ${pauseBtnHtml}
+        ${resumeLinkHtml}
+        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`;
+
+  const attentionListHtml = attention.length
+    ? `
+      <div class="hm-tk-attn">
+        ${attention.map(item => `
+          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
+            <span class="tier-pip" aria-hidden="true"></span>
+            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
+            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
+            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
+            <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>
+          </div>`).join('')}
+      </div>`
+    : '';
+
+  const openTierAttr = openTab === 'usc' || openTab === 'cfr' || openTab === 'fr' || openTab === 'pulse'
+    ? ` data-active-tier="${openTab}"`
+    : ' data-active-tier="desk"';
+
+  return `
+    <section
+      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? 'is-attention' : 'is-synced'} has-open-tab"
+      id="hm-updates"
+      ${openTierAttr}
+      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || 'const'}"
+      aria-label="${attention.length ? 'Frameworks needing updates' : 'Federal framework live ticker'}"
+    >
+      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
+        ${tabsHtml}
+        <span class="hm-tk-progress${!state.homeTickerPaused && openTab === 'overview' ? ' is-running' : ''}" aria-hidden="true"></span>
+      </div>
+      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
+        ${slidesHtml}
+      </div>
+      <div class="hm-tk-base">
+        ${statusLineHtml}
+      </div>
+      ${attentionListHtml}
+    </section>`;
+}
+
+function syncTickerTabState(nextTab: TickerTabId): void {
+  const root = document.getElementById('hm-updates');
+  if (!root || !root.classList.contains('hm-ticker-hero')) return;
+
+  root.classList.add('has-open-tab');
+  root.dataset.activeTier = nextTab === 'usc' || nextTab === 'cfr' || nextTab === 'fr' || nextTab === 'pulse' ? nextTab : 'desk';
+
+  root.querySelectorAll<HTMLButtonElement>('[data-hm-tk-tab]').forEach(btn => {
+    const id = btn.dataset.hmTkTab as TickerTabId;
+    const isOpen = nextTab === id;
+    btn.classList.toggle('is-open', isOpen);
+    btn.setAttribute('aria-selected', String(isOpen));
+    btn.setAttribute('aria-expanded', String(isOpen));
+    const expand = btn.querySelector('.hm-tk-expand');
+    if (expand) expand.setAttribute('aria-hidden', String(!isOpen));
+  });
+
+  const nextSlideIdx = tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0);
+  transitionTickerSlide(nextSlideIdx);
+  restartTickerTimer();
+}
+
 function renderHomeTabBody(
   titles: TitleSnapshotRow[],
   allFrameworks: CorpusSummary[],
@@ -1811,19 +2225,17 @@ function renderHomeTabBody(
   hasCachedNews: boolean,
 ): string {
   const tab = state.homeTab || 'overview';
-  if (tab === 'usc') return renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles);
-  if (tab === 'cfr') return renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention);
-  if (tab === 'fr') return renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews);
+  if (tab === 'usc') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
+  if (tab === 'cfr') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention)}`;
+  if (tab === 'fr') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews)}`;
 
   return `
     ${activeTransfersHtml()}
-    ${updatesBannerHtml(attention, titles)}
-    ${systemsStripHtml(allFrameworks, titles, status, attention, articles)}
+    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length)}
     <div class="hm-top">
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
     </div>
-    ${titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage)}
     <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
       ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
     </section>`;
@@ -1844,20 +2256,13 @@ function patchHomeDynamicBands(
   const allFrameworks = allSystemFrameworks(titles, titles, status);
   const attention = collectAttentionItems(titles, status);
 
-  const tabEl = document.getElementById('hm-tabs');
-  if (tabEl) {
-    tabEl.outerHTML = homeTabsHtml(
-      allFrameworks, titles, status, attention, totalSections, totalRead, projects.length,
-    );
-  }
-
   const activeTab = state.homeTab || 'overview';
   const tabBody = document.getElementById('hm-tab-body');
-  if (tabBody) {
-    tabBody.setAttribute('aria-labelledby', `hm-tab-${activeTab}`);
+  if (tabBody && activeTab === 'overview') {
+    tabBody.setAttribute('aria-label', 'Home desk');
   }
 
-  if (replaceBody || activeTab !== 'overview' || !document.getElementById('hm-systems')) {
+  if (replaceBody || activeTab !== 'overview' || !document.getElementById('hm-updates')) {
     if (tabBody) {
       const prevSnapLoaded = document.getElementById('hm-titles')?.dataset.snapshotLoaded;
       const prevNewsLoaded = document.getElementById('hm-news')?.dataset.newsLoaded;
@@ -1868,15 +2273,16 @@ function patchHomeDynamicBands(
       if (nextTitles && prevSnapLoaded) nextTitles.dataset.snapshotLoaded = prevSnapLoaded;
       const nextNews = document.getElementById('hm-news');
       if (nextNews && prevNewsLoaded) nextNews.dataset.newsLoaded = prevNewsLoaded;
+      restartTickerTimer();
     }
     return;
   }
 
-  const sysEl = document.getElementById('hm-systems');
-  if (sysEl) sysEl.outerHTML = systemsStripHtml(allFrameworks, titles, status, attention, articles);
-
   const updEl = document.getElementById('hm-updates');
-  if (updEl) updEl.outerHTML = updatesBannerHtml(attention, titles);
+  if (updEl) {
+    updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
+    restartTickerTimer();
+  }
 
   const box = document.getElementById('hm-titles');
   if (box) {
@@ -1941,10 +2347,10 @@ async function hydrateHome(seq: number): Promise<void> {
     patchHomeDynamicBands(titles, cachedNewsStatus());
   }).catch(() => {});
 
-  const constPromise = fetchConstitution().then((c) => {
+  const constPromise = fetchConstitution().then(() => {
     if (seq !== state.routeSeq) return;
-    const card = document.getElementById('hm-sys-const');
-    if (card) card.outerHTML = constSysCardHtml(c);
+    const titles = state.homeSnapshot?.titles || installedFallbackList();
+    patchHomeDynamicBands(titles, cachedNewsStatus());
   }).catch(() => {});
 
   await Promise.allSettled([titlesPromise, newsPromise, libPromise, constPromise]);
@@ -1970,7 +2376,6 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
   const status = cachedNewsStatus();
   const allFrameworks = allSystemFrameworks(titles, titles, status);
   const attention = collectAttentionItems(titles, status);
-  const activeTab = state.homeTab || 'overview';
 
   const sub = joinSep([
     'Federal codes, statutes & daily rulemaking',
@@ -1989,9 +2394,8 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
         subHtml: sub,
         actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} New workspace</button>
             <a class="btn btn-sm" href="#/library">${icon('download')} Library</a>`,
-        tabsHtml: homeTabsHtml(allFrameworks, titles, status, attention, totalSections, totalRead, projects.length),
       })}
-      <div id="hm-tab-body" role="tabpanel" aria-labelledby="hm-tab-${activeTab}">
+      <div id="hm-tab-body" role="tabpanel" aria-label="Home desk">
         ${renderHomeTabBody(
           titles,
           allFrameworks,
@@ -2011,6 +2415,7 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
   if (enter) enterView();
   else dom.main.scrollTop = scrollTop;
   hydrateHome(state.routeSeq);
+  restartTickerTimer();
 }
 
 function watchHomeNewsSync(seq: number): void {
@@ -2109,6 +2514,31 @@ function activateHomeTab(nextTab: HomeTab, focusTab = false): void {
 
 onView('keydown', (ev) => {
   const e = ev as KeyboardEvent;
+  const tkTabBtn = (e.target as Element | null)?.closest<HTMLElement>('.hm-ticker-hero [data-hm-tk-tab]');
+  if (tkTabBtn) {
+    const tkOrder: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
+    const cur = (tkTabBtn.dataset.hmTkTab || 'overview') as TickerTabId;
+    const idx = tkOrder.indexOf(cur);
+    if (e.key === 'Escape' && state.homeTickerTab !== 'overview') {
+      e.preventDefault();
+      state.homeTickerTab = 'overview';
+      syncTickerTabState('overview');
+      return;
+    }
+    if (idx >= 0) {
+      let nextIdx = -1;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tkOrder.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tkOrder.length) % tkOrder.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = tkOrder.length - 1;
+      if (nextIdx >= 0) {
+        e.preventDefault();
+        document.getElementById(`hm-tk-tab-${tkOrder[nextIdx]!}`)?.focus();
+        return;
+      }
+    }
+  }
+
   const tabBtn = (e.target as Element | null)?.closest<HTMLElement>('#hm-tabs [data-hm-tab]');
   if (!tabBtn) return;
   const cur = (tabBtn.dataset.hmTab || 'overview') as HomeTab;
@@ -2130,6 +2560,51 @@ onView('keydown', (ev) => {
 onView('click', async (e) => {
   if (!dom.view.querySelector('.hm')) return;
   const t = e.target as Element | null;
+
+  const tkDotBtn = t?.closest<HTMLElement>('[data-hm-tk-dot]');
+  if (tkDotBtn) {
+    const nextIdx = parseInt(tkDotBtn.dataset.hmTkDot || '0', 10);
+    if (!Number.isNaN(nextIdx)) {
+      const targetTab: TickerTabId = nextIdx === 1 ? 'usc' : nextIdx === 2 ? 'cfr' : nextIdx === 3 ? 'fr' : nextIdx === 4 ? 'pulse' : 'overview';
+      state.homeTickerSlide = nextIdx;
+      state.homeTickerTab = targetTab === 'overview' ? 'overview' : state.homeTickerTab;
+      if (state.homeTickerTab === 'overview') {
+        transitionTickerSlide(nextIdx);
+        restartTickerTimer();
+      } else {
+        state.homeTickerTab = targetTab;
+        syncTickerTabState(targetTab);
+      }
+    }
+    return;
+  }
+
+  const tkTabBtn = t?.closest<HTMLElement>('[data-hm-tk-tab]');
+  if (tkTabBtn) {
+    const clickedTab = (tkTabBtn.dataset.hmTkTab || 'overview') as TickerTabId;
+    const nextTab: TickerTabId = state.homeTickerTab === clickedTab && clickedTab !== 'overview' ? 'overview' : clickedTab;
+    state.homeTickerTab = nextTab;
+    syncTickerTabState(nextTab);
+    return;
+  }
+
+  const pauseBtn = t?.closest<HTMLElement>('[data-hm-act="toggle-ticker-pause"]');
+  if (pauseBtn) {
+    state.homeTickerPaused = !state.homeTickerPaused;
+    pauseBtn.setAttribute('aria-pressed', String(state.homeTickerPaused));
+    pauseBtn.textContent = state.homeTickerPaused ? 'Play' : 'Pause';
+    const progress = document.querySelector<HTMLElement>('#hm-updates .hm-tk-progress');
+    if (progress) {
+      progress.classList.remove('is-running');
+      if (!state.homeTickerPaused && (state.homeTickerTab || 'overview') === 'overview') {
+        void progress.offsetWidth;
+        progress.classList.add('is-running');
+      }
+    }
+    if (state.homeTickerPaused) stopTickerTimer();
+    else restartTickerTimer();
+    return;
+  }
 
   const tabBtn = t?.closest<HTMLElement>('[data-hm-tab]');
   if (tabBtn) {

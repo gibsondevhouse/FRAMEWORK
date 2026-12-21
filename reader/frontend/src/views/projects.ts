@@ -1,4 +1,4 @@
-import { ActionProjectItem, state } from '../state';
+import { ActionProjectItem, ReaderTabEntry, state } from '../state';
 import { on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import {
@@ -8,7 +8,7 @@ import {
   WorkspaceRecord, WorkspaceSectionRef,
   USC_TIER, CONST_TIER,
 } from '../core/projects_store';
-import { updateChatContext } from '../components/chat';
+import { launchChatPrompt, updateChatContext } from '../components/chat';
 import { clearTreeSelection } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, isMac, plural, showToast } from '../dom';
@@ -18,8 +18,11 @@ import { timeAgo } from '../usage';
 import { SEP, emptyStateHtml, fmtDate, joinSep, shortDate } from '../components/ui';
 import { refTierForCorpus, TIER_META, TIER_ORDER } from '../components/corpora';
 import { buildTabGroupSnapshot, formatTabLabel, restoreTabGroup } from '../components/reader_tabs';
+import { openSplitPane } from '../components/split_pane';
+import { fetchFrByCfrPart, FrPartDocSummary, resolveCitation, ResolveCandidate, ResolveResult } from '../api/client';
+import { anyFrameworkInstalled } from '../core/search_frameworks';
 import { CONST_LIB_HREF, constCached, constHref } from '../core/constitution';
-import { cfrSectionHref, uscSectionHref } from '../core/routes';
+import { cfrSectionHref, frDocumentHref, uscSectionHref } from '../core/routes';
 import { uscCite } from '../core/usc_label';
 
 export {
@@ -68,12 +71,260 @@ export function startNewWorkspace(): void {
   }, 60));
 }
 
+function sectionRefFromRoute(
+  route: string,
+  citation: string,
+  meta?: { edition?: string | null; fetched_at?: string | null; url?: string | null; part?: string | null; label?: string | null },
+): WorkspaceSectionRef | null {
+  const cfr = /^#\/title\/(\d+)\/section\/([^?#]+)/.exec(route);
+  if (cfr) {
+    const title = Number(cfr[1]);
+    const id = decodeURIComponent(cfr[2]!);
+    return {
+      title,
+      id,
+      label: meta?.label || citation || `§ ${id}`,
+      part: meta?.part || id.split('.')[0] || '',
+      tier: 'federal-reg',
+      jurisdiction: 'US',
+      edition: meta?.edition ?? null,
+      fetched_at: meta?.fetched_at ?? null,
+      source_status: 'installed',
+      ecfr_url: meta?.url ?? null,
+    };
+  }
+  const usc = /^#\/usc\/(\d+)\/section\/([^?#]+)/.exec(route);
+  if (usc) {
+    const title = Number(usc[1]);
+    const id = decodeURIComponent(usc[2]!);
+    return {
+      title,
+      id,
+      label: (meta?.label || citation || `§ ${id}`).replace(/\.\s*$/, ''),
+      tier: USC_TIER,
+      jurisdiction: 'US',
+      edition: meta?.edition ?? null,
+      fetched_at: meta?.fetched_at ?? null,
+      source_status: 'installed',
+    };
+  }
+  const cons = /^#\/constitution\/([^?#]+)/.exec(route);
+  if (cons) {
+    const id = decodeURIComponent(cons[1]!);
+    return {
+      title: 0,
+      id,
+      label: meta?.label || citation || id,
+      tier: CONST_TIER,
+      jurisdiction: 'US',
+      edition: meta?.edition ?? null,
+      fetched_at: meta?.fetched_at ?? null,
+      source_status: 'installed',
+    };
+  }
+  return null;
+}
+
+function pinResolvedRef(projectId: string | null, ref: WorkspaceSectionRef): boolean {
+  let added = false;
+  updateProject(projectId, (p) => {
+    const exists = p.sections.some(s => s.title === ref.title && s.id === ref.id && (s.tier || 'federal-reg') === (ref.tier || 'federal-reg'));
+    if (!exists) {
+      p.sections.push({ ...ref, pinned_at: nowIso(), note: '' });
+      added = true;
+    }
+  });
+  showToast(added ? `Pinned ${ref.label}` : `${ref.label} is already pinned`);
+  return added;
+}
+
+function setPinFeedback(page: Element | null, html: string, tone: 'info' | 'warn' | 'err' = 'info'): void {
+  const fb = page?.querySelector<HTMLElement>('.proj-pin-feedback');
+  if (!fb) return;
+  if (!html) { fb.hidden = true; fb.innerHTML = ''; fb.className = 'proj-pin-feedback'; return; }
+  fb.hidden = false;
+  fb.className = `proj-pin-feedback is-${tone}`;
+  fb.innerHTML = html;
+}
+
+function renderResolveCandidates(candidates: ResolveCandidate[]): string {
+  const items = candidates.slice(0, 6).filter(c => c.route).map(c => `
+    <button type="button" class="proj-pin-cand"
+      data-proj-act="pin-candidate"
+      data-route="${escapeHtml(c.route || '')}"
+      data-cite="${escapeHtml(c.citation || '')}"
+      data-label="${escapeHtml(c.label || '')}"
+      data-part="${escapeHtml(c.part || '')}">
+      <span class="proj-pin-cand-cite">${escapeHtml(c.citation || c.label || c.route || '')}</span>
+      <span class="proj-pin-cand-act">Pin</span>
+    </button>
+  `).join('');
+  return items ? `<div class="proj-pin-cands">${items}</div>` : '';
+}
+
+async function quickPinFromInput(page: HTMLElement | null): Promise<void> {
+  const inp = page?.querySelector<HTMLInputElement>('#proj-pin-input');
+  const btn = page?.querySelector<HTMLButtonElement>('[data-proj-act="pin-quick"]');
+  const q = inp?.value.trim() || '';
+  if (!q) { inp?.focus(); return; }
+  const id = projectRouteId();
+  const seq = state.routeSeq;
+  if (btn) { btn.disabled = true; btn.textContent = 'Resolving…'; }
+  setPinFeedback(page, '');
+  let res: ResolveResult | null = null;
+  try {
+    res = await resolveCitation(q, null, { signal: state.routeAbort?.signal });
+  } finally {
+    if (btn && btn.isConnected) { btn.disabled = false; btn.textContent = 'Pin'; }
+  }
+  if (seq !== state.routeSeq || routeTarget() !== 'projects') return;
+  if (!res) {
+    setPinFeedback(page, 'Couldn’t resolve that citation right now. Try again in a moment.', 'err');
+    return;
+  }
+  if (res.outcome === 'resolved' && res.route) {
+    const ref = sectionRefFromRoute(res.route, res.citation || q, {
+      edition: res.edition, fetched_at: res.fetched_at, url: res.url,
+    });
+    if (ref) {
+      pinResolvedRef(id, ref);
+      return;
+    }
+    setPinFeedback(page, `Resolved to <a href="${escapeHtml(res.route)}">${escapeHtml(res.citation || q)}</a>, which can’t be pinned directly here.`, 'info');
+    return;
+  }
+  if (res.outcome === 'ambiguous' && res.candidates?.length) {
+    const html = renderResolveCandidates(res.candidates);
+    setPinFeedback(page, html ? `<span>Multiple matches — pick one to pin:</span>${html}` : 'Multiple matches found. Include the title number (e.g. 29 CFR 1910.120).', 'info');
+    return;
+  }
+  if (res.outcome === 'not_installed') {
+    setPinFeedback(page, `${escapeHtml(res.citation || q)} isn’t installed yet. <a href="#/library">Open Library</a> to download it.`, 'warn');
+    return;
+  }
+  setPinFeedback(page, `No exact citation match for “${escapeHtml(q)}”. Try a format like <code>29 CFR 1910.120</code>, <code>42 U.S.C. 7401</code>, or <code>Art. I § 8</code>, or <a href="#/search?q=${encodeURIComponent(q)}">search full text</a>.`, 'warn');
+}
+
+function buildWorkspaceCitationsText(p: WorkspaceRecord): string {
+  const lines: string[] = [p.name];
+  if (p.description?.trim()) lines.push(p.description.trim());
+  lines.push('');
+  if (!p.sections.length) {
+    lines.push('No pinned sections.');
+  } else {
+    for (const s of p.sections) {
+      const isConst = s.tier === CONST_TIER;
+      const isUsc = s.tier === USC_TIER;
+      const prefix = isConst ? 'U.S. Const.' : isUsc ? `${s.title} U.S.C.` : `${s.title} C.F.R.`;
+      const ed = s.edition ? ` [edition ${s.edition}]` : '';
+      lines.push(`- ${prefix} ${s.label || '§ ' + s.id}${s.heading ? ` — ${s.heading}` : ''}${ed}`);
+      if (s.note?.trim()) lines.push(`  Note: ${s.note.trim()}`);
+      for (const c of (s.clips || [])) {
+        if (c.excerpt?.trim()) lines.push(`  > "${c.excerpt.trim()}" (${c.cite}${c.edition ? `, ed. ${c.edition}` : ''})`);
+      }
+    }
+  }
+  if (p.projects?.length) {
+    lines.push('', 'Action projects:');
+    for (const t of p.projects) {
+      lines.push(`- [${TASK_STATUS_LABEL[t.status] || 'Open'}] ${t.title}`);
+    }
+  }
+  return lines.join('\n');
+}
+
+function openAllPinnedInTabs(p: WorkspaceRecord): void {
+  const installed = new Set(state.installedTitles.map(t => t.title));
+  const installedUsc = new Set((state.installedUscTitles || []).map(t => t.title));
+  const constInstalled = constCached()?.installed !== false;
+  const mainTabs: ReaderTabEntry[] = [];
+  for (const s of p.sections) {
+    const isConst = s.tier === CONST_TIER;
+    const isUsc = s.tier === USC_TIER;
+    const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
+    if (!have) continue;
+    const href = isConst ? constHref(s.id) : isUsc ? uscSectionHref(s.title, s.id) : cfrSectionHref(s.title, s.id);
+    mainTabs.push({
+      id: `ws_${Date.now().toString(36)}_${mainTabs.length}`,
+      kind: 'section',
+      href,
+      label: s.label || `§ ${s.id}`,
+      heading: s.heading || '',
+      title: s.title,
+      sectionId: s.id,
+      partId: s.part || undefined,
+      tier: refTierForCorpus(s.tier || 'federal-reg'),
+    });
+  }
+  if (!mainTabs.length) {
+    showToast('No installed pinned sections to open');
+    return;
+  }
+  restoreTabGroup({
+    id: `ws_open_${Date.now().toString(36)}`,
+    name: p.name,
+    saved_at: nowIso(),
+    mainTabs,
+    activeMainIdx: 0,
+    splitTabs: [],
+    activeSplitIdx: 0,
+    splitWide: false,
+  });
+}
+
+function launchWorkspaceChat(p: WorkspaceRecord): void {
+  const authList = p.sections.map(s => {
+    const prefix = s.tier === CONST_TIER ? 'U.S. Const.' : s.tier === USC_TIER ? `${s.title} U.S.C.` : `${s.title} C.F.R.`;
+    return `${prefix} ${s.label || '§ ' + s.id}${s.heading ? ` (${s.heading})` : ''}`;
+  });
+  const parts = [`I am working in the federal-law workspace "${p.name}".`];
+  if (p.description?.trim()) parts.push(p.description.trim());
+  if (authList.length) parts.push(`Pinned authorities: ${authList.join('; ')}.`);
+  const openTasks = (p.projects || []).filter(t => t.status !== 'done').map(t => t.title);
+  if (openTasks.length) parts.push(`Open deliverables: ${openTasks.join('; ')}.`);
+  parts.push('Help me analyze how these authorities relate and highlight any compliance or effective-date questions to check.');
+  launchChatPrompt(parts.join(' '), { submit: false });
+}
+
 export function onProjectAction(btn: HTMLElement): void {
   const act = btn.dataset.projAct;
   if (act === 'export') exportProjects(loadProjects());
   else if (act === 'import') importInput.click();
   else if (act === 'new') startNewWorkspace();
-  else if (act === 'export-one') {
+  else if (act === 'pin-quick') {
+    void quickPinFromInput(btn.closest<HTMLElement>('.proj-detail'));
+  } else if (act === 'pin-candidate') {
+    const ref = sectionRefFromRoute(btn.dataset.route || '', btn.dataset.cite || '', {
+      label: btn.dataset.label || null,
+      part: btn.dataset.part || null,
+    });
+    if (ref) pinResolvedRef(projectRouteId(), ref);
+  } else if (act === 'open-all') {
+    const p = loadProjects().find(x => x.id === projectRouteId());
+    if (p) openAllPinnedInTabs(p);
+  } else if (act === 'copy-citations') {
+    const p = loadProjects().find(x => x.id === projectRouteId());
+    if (!p) return;
+    const text = buildWorkspaceCitationsText(p);
+    if (navigator.clipboard?.writeText) {
+      void navigator.clipboard.writeText(text).then(
+        () => showToast('Copied workspace citations'),
+        () => showToast('Couldn’t copy to clipboard'),
+      );
+    } else {
+      showToast('Clipboard isn’t available in this browser');
+    }
+  } else if (act === 'ask-workspace') {
+    const p = loadProjects().find(x => x.id === projectRouteId());
+    if (p) launchWorkspaceChat(p);
+  } else if (act === 'open-split') {
+    const [titleStr, ...rest] = (btn.dataset.sec || '').split('|');
+    const title = Number(titleStr);
+    const sectionId = rest.join('|');
+    if (title && sectionId) {
+      void openSplitPane({ kind: 'section', title, sectionId, label: btn.dataset.label || '', heading: btn.dataset.heading || '' });
+    }
+  } else if (act === 'export-one') {
     const p = loadProjects().find(x => x.id === btn.dataset.id);
     if (p) exportProjects([p], `${p.name.replace(/[^\w-]+/g, '-').toLowerCase() || 'workspace'}.json`);
   } else if (act === 'delete' || act === 'unpin' || act === 'tabgroup-delete') {
@@ -126,7 +377,9 @@ export function onProjectAction(btn: HTMLElement): void {
   } else if (act === 'task-add') {
     const page = btn.closest('.proj-detail');
     const inp = page?.querySelector<HTMLInputElement>('#proj-task-input');
+    const linkSel = page?.querySelector<HTMLSelectElement>('#proj-task-link');
     const title = inp?.value.trim() || '';
+    const linked = linkSel?.value ? [linkSel.value] : undefined;
     if (!title) { inp?.focus(); return; }
     updateProject(projectRouteId(), (p) => {
       if (!Array.isArray(p.projects)) p.projects = [];
@@ -134,6 +387,7 @@ export function onProjectAction(btn: HTMLElement): void {
         id: `act_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
         title,
         status: 'open',
+        ...(linked ? { linked_sections: linked } : {}),
         created_at: nowIso(),
       });
     });
@@ -151,26 +405,138 @@ onView('click', (e) => {
   if (b && dom.view.querySelector('.proj-page, .hm')) onProjectAction(b);
 });
 
-const TASK_STATUS_LABEL: Record<string, string> = { open: 'Open', in_progress: 'In Progress', done: 'Done' };
+const TASK_STATUS_LABEL: Record<string, string> = { open: 'Open', in_progress: 'In progress', done: 'Done' };
+
+function metaSpans(items: string[]): string {
+  return items.filter(Boolean).map(item => `<span>${item}</span>`).join('');
+}
+
+function sectionHrefForRef(s: WorkspaceSectionRef): string {
+  if (s.tier === CONST_TIER) return constHref(s.id);
+  if (s.tier === USC_TIER) return uscSectionHref(s.title, s.id);
+  return cfrSectionHref(s.title, s.id);
+}
+
+function renderTaskLinks(task: ActionProjectItem, secMap: Map<string, WorkspaceSectionRef>): string {
+  const keys = Array.isArray(task.linked_sections) ? task.linked_sections : [];
+  const chips = keys.map(k => {
+    const ref = secMap.get(k);
+    if (!ref) return '';
+    const href = sectionHrefForRef(ref);
+    const label = ref.tier === CONST_TIER ? ref.label : ref.tier === USC_TIER ? `${ref.title} U.S.C. ${ref.label}` : `${ref.title} CFR ${ref.label}`;
+    return `<a class="proj-task-ref" href="${href}">${escapeHtml(label)}</a>`;
+  }).filter(Boolean).join('');
+  return chips ? `<span class="proj-task-refs">${chips}</span>` : '';
+}
 
 function renderWorkspaceTasksHtml(p: WorkspaceRecord): string {
   const tasks = p.projects || [];
+  const doneCount = tasks.filter(t => t.status === 'done').length;
+  const pct = tasks.length ? Math.round((doneCount / tasks.length) * 100) : 0;
+  const secMap = new Map<string, WorkspaceSectionRef>(p.sections.map(s => [secKey(s.title, s.id), s]));
+  const linkOpts = p.sections.map(s => {
+    const label = s.tier === CONST_TIER ? s.label : s.tier === USC_TIER ? `${s.title} U.S.C. ${s.label}` : `${s.title} CFR ${s.label}`;
+    return `<option value="${escapeHtml(secKey(s.title, s.id))}">${escapeHtml(label)}</option>`;
+  }).join('');
   const rows = tasks.map(t => `
     <div class="proj-task-row is-${escapeHtml(t.status || 'open')}">
       <button type="button" class="proj-task-status" data-proj-act="task-cycle" data-task-id="${escapeHtml(t.id)}" title="Click to advance status">${escapeHtml(TASK_STATUS_LABEL[t.status] || 'Open')}</button>
-      <span class="proj-task-title">${escapeHtml(t.title)}</span>
+      <div class="proj-task-body">
+        <span class="proj-task-title">${escapeHtml(t.title)}</span>
+        ${renderTaskLinks(t, secMap)}
+      </div>
       <button type="button" class="icon-btn proj-task-del" data-proj-act="task-remove" data-task-id="${escapeHtml(t.id)}" aria-label="Remove action project">${icon('close')}</button>
     </div>
   `).join('');
   return `
-    <div class="lib-desk proj-actions-sec">
-      <header class="lib-desk-header"><h2 class="lib-desk-name">Action projects</h2><span class="lib-desk-count">${plural(tasks.length, 'project')}</span></header>
+    <section class="lib-desk proj-actions-sec" aria-label="Action projects">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Action projects</h2>
+        <span class="lib-desk-count">${tasks.length ? `${doneCount} / ${tasks.length} done` : '0'}</span>
+      </header>
+      ${tasks.length ? `<div class="proj-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Action projects completed"><span style="transform: scaleX(${doneCount / tasks.length})"></span></div>` : ''}
       <div class="proj-task-add">
-        <input type="text" class="ui-input proj-task-input" id="proj-task-input" placeholder="Add an action project (e.g. Audit GHS SDS binder for Line 4)…" aria-label="New action project title" autocomplete="off">
-        <button type="button" class="btn btn-sm btn-accent" data-proj-act="task-add">${icon('plus')} Add project</button>
+        <input type="text" class="ui-input proj-task-input" id="proj-task-input" placeholder="Add a deliverable…" aria-label="New action project title" autocomplete="off">
+        <button type="button" class="btn btn-sm" data-proj-act="task-add">${icon('plus')} Add</button>
       </div>
-      ${rows ? `<div class="proj-task-list">${rows}</div>` : '<p class="proj-task-empty">Action projects turn the legal authorities pinned below into checklists and deliverables.</p>'}
-    </div>`;
+      ${linkOpts ? `<div class="proj-task-link-row"><label class="proj-task-link-label" for="proj-task-link">Link</label><select id="proj-task-link" class="set-select proj-task-link"><option value="">None</option>${linkOpts}</select></div>` : ''}
+      ${rows ? `<div class="proj-task-list">${rows}</div>` : '<p class="proj-quiet-empty">Track checklists and deliverables tied to the authorities above.</p>'}
+    </section>`;
+}
+
+function cfrPartsForWorkspace(p: WorkspaceRecord): Array<{ title: number; part: string }> {
+  const seen = new Set<string>();
+  const out: Array<{ title: number; part: string }> = [];
+  for (const s of p.sections) {
+    if ((s.tier || 'federal-reg') !== 'federal-reg') continue;
+    const part = (s.part || s.id.split('.')[0] || '').trim();
+    if (!s.title || !part) continue;
+    const key = `${s.title}|${part}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({ title: s.title, part });
+    if (out.length >= 3) break;
+  }
+  return out;
+}
+
+async function loadWorkspaceFrPulse(p: WorkspaceRecord, container: HTMLElement, seq: number): Promise<void> {
+  const pairs = cfrPartsForWorkspace(p);
+  if (!pairs.length) return;
+  const responses = await Promise.all(
+    pairs.map(pair => fetchFrByCfrPart(pair.title, pair.part, 4, { signal: state.routeAbort?.signal })),
+  );
+  if (seq !== state.routeSeq || !container.isConnected) return;
+  const valid = responses.filter(Boolean);
+  if (!valid.length) {
+    container.innerHTML = '<div class="proj-empty is-inline"><p>Couldn’t load Federal Register activity right now.</p></div>';
+    return;
+  }
+  if (valid.every(r => !r!.installed)) {
+    container.innerHTML = '<div class="proj-empty is-inline"><p>Federal Register corpus isn’t installed yet. <a href="#/news">Open Newsroom</a> to build it for live rulemaking updates on pinned parts.</p></div>';
+    return;
+  }
+  const byDoc = new Map<string, FrPartDocSummary>();
+  for (const r of valid) {
+    for (const d of (r?.results || [])) {
+      if (d.document_number && !byDoc.has(d.document_number)) byDoc.set(d.document_number, d);
+    }
+  }
+  const docs = [...byDoc.values()]
+    .sort((a, b) => (b.publication_date || '').localeCompare(a.publication_date || ''))
+    .slice(0, 5);
+  const countEl = container.closest('.proj-fr-sec')?.querySelector('.lib-desk-count');
+  if (countEl) countEl.textContent = plural(docs.length, 'filing');
+  if (!docs.length) {
+    container.innerHTML = '<div class="proj-empty is-inline"><p>No Federal Register filings match the pinned CFR parts yet.</p></div>';
+    return;
+  }
+  container.innerHTML = `<div class="proj-fr-list">${docs.map(d => {
+    const pub = d.publication_date ? shortDate(d.publication_date) : '';
+    const eff = d.effective_on ? `Effective ${shortDate(d.effective_on)}` : d.comments_close_on ? `Comments close ${shortDate(d.comments_close_on)}` : '';
+    return `<article class="proj-fr-row">
+      <div class="proj-fr-meta proj-meta-row">
+        ${d.type ? `<span class="proj-fr-type">${escapeHtml(d.type)}</span>` : ''}
+        ${pub ? `<span>${escapeHtml(pub)}</span>` : ''}
+        ${eff ? `<span>${escapeHtml(eff)}</span>` : ''}
+      </div>
+      <h3 class="proj-fr-title"><a href="${frDocumentHref(d.document_number)}">${escapeHtml(d.title || d.document_number)}</a></h3>
+    </article>`;
+  }).join('')}</div>`;
+}
+
+function renderInstalledJumpLinks(): string {
+  const links: string[] = [];
+  if (constCached()?.installed !== false) {
+    links.push(`<a class="proj-jump-link" href="${CONST_LIB_HREF}">U.S. Constitution</a>`);
+  }
+  for (const t of (state.installedUscTitles || []).slice(0, 3)) {
+    links.push(`<a class="proj-jump-link" href="#/library/usc/${t.title}">${escapeHtml(uscCite(t.title))}</a>`);
+  }
+  for (const t of (state.installedTitles || []).slice(0, 3)) {
+    links.push(`<a class="proj-jump-link" href="#/library/${t.title}">${t.title} C.F.R.</a>`);
+  }
+  return links.length ? `<div class="proj-jump-row"><span class="proj-jump-label">Browse installed</span>${links.join('')}</div>` : '';
 }
 
 function renderWorkspaceTabGroupsHtml(p: WorkspaceRecord): string {
@@ -185,7 +551,7 @@ function renderWorkspaceTabGroupsHtml(p: WorkspaceRecord): string {
         <div class="proj-tabgroup-head">
           <div class="proj-tabgroup-meta">
             <h3 class="proj-tabgroup-name">${escapeHtml(g.name)}</h3>
-            <span class="proj-tabgroup-time">${plural(total, 'tab')}${SEP}Saved ${escapeHtml(timeAgo(Date.parse(g.saved_at) || Date.now()))}</span>
+            <span class="proj-tabgroup-time proj-meta-row">${metaSpans([plural(total, 'tab'), `Saved ${escapeHtml(timeAgo(Date.parse(g.saved_at) || Date.now()))}`])}</span>
           </div>
           <div class="proj-tabgroup-acts">
             <button type="button" class="btn btn-sm btn-accent" data-proj-act="tabgroup-restore" data-group-id="${escapeHtml(g.id)}">Open tabs</button>
@@ -198,14 +564,14 @@ function renderWorkspaceTabGroupsHtml(p: WorkspaceRecord): string {
   }).join('');
 
   return `
-    <div class="lib-desk proj-tabgroups-sec">
+    <section class="lib-desk proj-tabgroups-sec" aria-label="Saved tab groups">
       <header class="lib-desk-header">
         <h2 class="lib-desk-name">Saved tab groups</h2>
-        <span class="lib-desk-count">${plural(groups.length, 'group')}</span>
-        ${activeCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon('plus')} Save active (${activeCount})</button>` : ''}
+        <span class="lib-desk-count">${groups.length ? String(groups.length) : '0'}</span>
+        ${activeCount > 0 ? `<button type="button" class="lib-act" data-proj-act="tabgroup-save-active">Save active (${activeCount})</button>` : ''}
       </header>
-      ${rows ? `<div class="proj-tabgroup-list">${rows}</div>` : '<p class="proj-task-empty">Open multiple sections in reader tabs or side-by-side panes, then click <strong>Save group</strong> to snapshot your research path here.</p>'}
-    </div>`;
+      ${rows ? `<div class="proj-tabgroup-list">${rows}</div>` : '<p class="proj-quiet-empty">Open sections in reader tabs or side-by-side panes, then save them from the tab bar to reopen this desk later.</p>'}
+    </section>`;
 }
 
 export function titlesOf(p: WorkspaceRecord): string {
@@ -297,15 +663,21 @@ export function renderProjects(id: string | null): void {
       const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
       const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : `#/library/${s.title}`;
       const where = isConst ? 'U.S. Constitution' : `Title ${s.title}`;
-      return `<article class="proj-item has-tier-bar" data-ref-tier="${rTier}">
-        <div class="story-top"><span class="story-kicker"><span class="ref-badge">${escapeHtml(tMeta.tag)}</span>${SEP}${where}${s.part ? `${SEP}Part ${escapeHtml(s.part)}` : ''}</span>
-          <span class="proj-item-date">Pinned ${escapeHtml(shortDate((s.pinned_at || '').slice(0, 10)))}</span></div>
+      const edLabel = s.edition ? `Edition ${escapeHtml(s.edition)}` : '';
+      return `<article class="proj-item" data-ref-tier="${rTier}">
+        <div class="proj-item-top">
+          <span class="proj-item-cite proj-meta-row"><span class="ref-badge">${escapeHtml(tMeta.tag)}</span><span>${where}</span>${s.part ? `<span>Part ${escapeHtml(s.part)}</span>` : ''}${edLabel ? `<span class="proj-item-ed">${edLabel}</span>` : ''}</span>
+          <span class="proj-item-meta">
+            <span class="proj-item-date">Pinned ${escapeHtml(shortDate((s.pinned_at || '').slice(0, 10)))}</span>
+            ${have && !isConst && !isUsc ? `<button type="button" class="lib-act proj-item-split" data-proj-act="open-split" data-sec="${escapeHtml(secKey(s.title, s.id))}" data-label="${escapeHtml(s.label || '§ ' + s.id)}" data-heading="${escapeHtml(s.heading || '')}">Compare</button>` : ''}
+            <button type="button" class="lib-act is-danger proj-item-del" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button>
+          </span>
+        </div>
         <h3 class="story-name">${have ? `<a href="${href}">${escapeHtml(s.label || '§ ' + s.id)} ${escapeHtml(s.heading || '')}</a>`
           : `${escapeHtml(s.label || '§ ' + s.id)} ${escapeHtml(s.heading || '')}`}</h3>
         ${have ? '' : `<p class="proj-missing">${isConst ? 'The Constitution' : isUsc ? uscCite(s.title) : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
         <textarea class="proj-note" rows="1" data-sec="${escapeHtml(secKey(s.title, s.id))}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || '')}</textarea>
         ${renderSectionClips(s)}
-        <div class="proj-item-acts"><button type="button" class="lib-act is-danger" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button></div>
       </article>`;
     }).join('');
     return `<div class="proj-tier-group" data-ref-tier="${rTier}">
@@ -314,31 +686,69 @@ export function renderProjects(id: string | null): void {
     </div>`;
   }).join('');
   const mod = isMac ? '⌘' : 'Ctrl ';
+  const scopeLabel = titlesOf(p);
+  const activeTabCount = state.mainTabs.length + state.splitTabs.length;
+  const hasInstalled = p.sections.some(s => (s.tier === CONST_TIER ? constInstalled : s.tier === USC_TIER ? installedUsc.has(s.title) : installed.has(s.title)));
+  const canChat = anyFrameworkInstalled(state.installedFrameworks);
+  const frPairs = cfrPartsForWorkspace(p);
+  const frSectionHtml = frPairs.length ? `
+    <section class="lib-desk proj-fr-sec" aria-label="Federal Register activity">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Federal Register activity</h2>
+        <span class="lib-desk-count">Checking…</span>
+        <a class="lib-act" href="#/news">Open Newsroom</a>
+      </header>
+      <div class="proj-fr-body"><div class="proj-empty is-inline"><p>Loading recent rulemaking for pinned CFR parts…</p></div></div>
+    </section>` : '';
+  const actionsBarHtml = (p.sections.length > 0 || activeTabCount > 0) ? `
+    <div class="proj-actions-bar" role="toolbar" aria-label="Workspace actions">
+      ${hasInstalled ? `<button type="button" class="btn btn-sm" data-proj-act="open-all">${icon('book')} Open all pinned</button>` : ''}
+      ${p.sections.length ? `<button type="button" class="btn btn-sm" data-proj-act="copy-citations">${icon('copy')} Copy citations</button>` : ''}
+      ${p.sections.length && canChat ? `<button type="button" class="btn btn-sm" data-proj-act="ask-workspace">${icon('sparkle')} Analyze with Claude</button>` : ''}
+      ${activeTabCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon('plus')} Save active tabs (${activeTabCount})</button>` : ''}
+    </div>` : '';
   dom.view.innerHTML = `<div class="lib proj-page proj-detail" data-id="${escapeHtml(p.id)}">
     <div class="doc-kicker"><a href="#/projects">Workspaces</a></div>
     <div class="proj-head">
-      <span class="proj-icon" style="--hue: var(${projectHue(p)})" aria-hidden="true">${icon('folder')}</span>
+      <span class="proj-dot-lg" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>
       <input class="proj-name" value="${escapeHtml(p.name)}" maxlength="80" aria-label="Workspace name" spellcheck="false">
       <span class="proj-head-acts">
-        <button type="button" class="btn btn-sm" data-proj-act="export-one" data-id="${escapeHtml(p.id)}">Export</button>
-        <button type="button" class="btn btn-sm is-danger" data-proj-act="delete" data-id="${escapeHtml(p.id)}">Delete</button>
+        <button type="button" class="lib-act" data-proj-act="export-one" data-id="${escapeHtml(p.id)}">Export</button>
+        <button type="button" class="lib-act is-danger proj-head-del" data-proj-act="delete" data-id="${escapeHtml(p.id)}">Delete</button>
       </span>
     </div>
-    <textarea class="proj-desc" rows="1" placeholder="Add a description…" aria-label="Description">${escapeHtml(p.description || '')}</textarea>
-    <dl class="proj-props">
-      <div><dt>Tags</dt><dd><input class="proj-tags-input" value="${escapeHtml((p.tags || []).join(', '))}" placeholder="Add tags, separated by commas" aria-label="Tags"></dd></div>
-      <div><dt>Sections</dt><dd>${joinSep([plural(p.sections.length, 'section'), escapeHtml(titlesOf(p))]) || '0 sections'}</dd></div>
-      <div><dt>Created</dt><dd>${escapeHtml(fmtDate((p.created_at || '').slice(0, 10)))}</dd></div>
-      <div><dt>Updated</dt><dd data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</dd></div>
-    </dl>
-    ${renderWorkspaceTasksHtml(p)}
-    ${renderWorkspaceTabGroupsHtml(p)}
-    <div class="lib-desk">
-      <header class="lib-desk-header"><h2 class="lib-desk-name">Pinned sections</h2><span class="lib-desk-count">${plural(p.sections.length, 'section')}</span></header>
-      ${groupedHtml || `<div class="proj-empty is-inline"><p>Nothing pinned yet. Open a section and press <strong>Pin</strong> or <kbd>${mod}D</kbd> to add it here.</p></div>`}
+    <textarea class="proj-desc" rows="1" placeholder="Add a short description…" aria-label="Description">${escapeHtml(p.description || '')}</textarea>
+    <div class="proj-meta-bar">
+      <div class="proj-meta-row proj-meta-facts">
+        <span>${plural(p.sections.length, 'section')}${scopeLabel ? ` in ${escapeHtml(scopeLabel)}` : ''}</span>
+        <span>Created ${escapeHtml(fmtDate((p.created_at || '').slice(0, 10)))}</span>
+        <span>Updated <span data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</span></span>
+      </div>
+      <input id="proj-tags-input" class="proj-tags-input" value="${escapeHtml((p.tags || []).join(', '))}" placeholder="+ Add tags" aria-label="Tags">
     </div>
+    ${actionsBarHtml}
+    <section class="lib-desk proj-ledger-sec" aria-label="Pinned sections">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Pinned sections</h2>
+        <span class="lib-desk-count">${p.sections.length ? String(p.sections.length) : '0'}</span>
+        <a class="lib-act" href="#/library">Browse library</a>
+      </header>
+      <div class="proj-pin-bar">
+        <input type="text" class="ui-input proj-pin-input" id="proj-pin-input" placeholder="Pin a citation — e.g. 29 CFR 1910.120, 42 U.S.C. 7401, Art. I § 8" aria-label="Pin federal authority by citation" autocomplete="off">
+        <button type="button" class="btn btn-sm btn-accent" data-proj-act="pin-quick">${icon('bookmark')} Pin</button>
+      </div>
+      <div class="proj-pin-feedback" role="status" aria-live="polite" hidden></div>
+      ${groupedHtml || `<div class="proj-quiet-block"><p class="proj-quiet-empty">No federal authorities pinned yet. Paste a citation above, or press <kbd>${mod}D</kbd> while reading any section.</p>${renderInstalledJumpLinks()}</div>`}
+    </section>
+    <div class="proj-shelf">
+      ${renderWorkspaceTabGroupsHtml(p)}
+      ${renderWorkspaceTasksHtml(p)}
+    </div>
+    ${frSectionHtml}
   </div>`;
   for (const t of dom.view.querySelectorAll<HTMLElement>('.proj-desc, .proj-note')) autosize(t);
+  const frBody = dom.view.querySelector<HTMLElement>('.proj-fr-body');
+  if (frBody && frPairs.length) void loadWorkspaceFrPulse(p, frBody, state.routeSeq);
   if (fresh) enterView();
 }
 
@@ -375,6 +785,11 @@ onView('input', (e) => {
 onView('keydown', (e) => {
   const ke = e as KeyboardEvent;
   const target = ke.target as HTMLElement | null;
+  if (ke.key === 'Enter' && target?.id === 'proj-pin-input') {
+    ke.preventDefault();
+    void quickPinFromInput(target.closest<HTMLElement>('.proj-detail'));
+    return;
+  }
   if (ke.key === 'Enter' && target?.id === 'proj-task-input') {
     ke.preventDefault();
     const btn = target.closest('.proj-task-add')?.querySelector<HTMLElement>('[data-proj-act="task-add"]');

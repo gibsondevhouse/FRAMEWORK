@@ -12,6 +12,8 @@ export type AuthorityTier =
 
 export type HomeTab = 'overview' | 'usc' | 'cfr' | 'fr';
 
+export type TickerTabId = 'overview' | 'usc' | 'cfr' | 'fr' | 'pulse';
+
 export type HomeFrCat = 'all' | 'rules' | 'rulemaking' | 'notices' | 'public_inspection';
 
 export type RefTier =
@@ -587,6 +589,10 @@ export interface AppState {
   activeCorpus: CorpusSummary | null;
   activeDesk: DeskId;
   homeTab: HomeTab;
+  homeTickerTab: TickerTabId;
+  homeTickerSlide: number;
+  homeTickerTimer: number | null;
+  homeTickerPaused: boolean;
   homeFrCat: HomeFrCat;
   homeTierFilter: 'all' | AuthorityTier;
   homeHistoryExpanded: boolean;
@@ -670,6 +676,10 @@ export const state: AppState = {
   activeCorpus: null,
   activeDesk: 'all',
   homeTab: 'overview',
+  homeTickerTab: 'overview',
+  homeTickerSlide: 0,
+  homeTickerTimer: null,
+  homeTickerPaused: false,
   homeFrCat: 'all',
   homeTierFilter: 'all',
   homeHistoryExpanded: false,

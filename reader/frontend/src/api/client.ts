@@ -290,3 +290,34 @@ export async function resolveCitation(
   const qs = `q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ''}`;
   return tryGetJSON<ResolveResult>(`/api/resolve?${qs}`, opts);
 }
+
+// --- Federal Register by CFR part -----------------------------------------------
+
+export interface FrPartDocSummary {
+  document_number: string;
+  type?: string | null;
+  title?: string | null;
+  publication_date?: string | null;
+  effective_on?: string | null;
+  comments_close_on?: string | null;
+  citation?: string | null;
+  html_url?: string | null;
+}
+
+export interface FrByCfrResponse {
+  installed: boolean;
+  total: number;
+  results: FrPartDocSummary[];
+}
+
+export async function fetchFrByCfrPart(
+  title: number,
+  part: string,
+  limit = 4,
+  opts?: RequestInit,
+): Promise<FrByCfrResponse | null> {
+  return tryGetJSON<FrByCfrResponse>(
+    `/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`,
+    opts,
+  );
+}

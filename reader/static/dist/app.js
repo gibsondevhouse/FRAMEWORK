@@ -5,6 +5,10 @@ var state = {
 	activeCorpus: null,
 	activeDesk: "all",
 	homeTab: "overview",
+	homeTickerTab: "overview",
+	homeTickerSlide: 0,
+	homeTickerTimer: null,
+	homeTickerPaused: false,
 	homeFrCat: "all",
 	homeTierFilter: "all",
 	homeHistoryExpanded: false,
@@ -5505,6 +5509,15 @@ function fetchTitleModels(titleNum, opts) {
 function fetchNewsPreview(limit = 3, opts) {
 	return tryGetJSON(`/api/news?limit=${limit}`, opts);
 }
+/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
+*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
+*  caller treats that as "not resolved" rather than guessing. */
+async function resolveCitation(q, defaultTitle, opts) {
+	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
+}
+async function fetchFrByCfrPart(title, part, limit = 4, opts) {
+	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
+}
 // src/usage.ts
 var USAGE_KEY = "usage";
 function loadUsage() {
@@ -5739,7 +5752,7 @@ var PROJECT_HUES = [
 	"--warn",
 	"--partial",
 	"--blue",
-	"--danger"
+	"--ref-cross"
 ];
 var validProject = (p) => Boolean(p && typeof p === "object" && typeof p.id === "string" && typeof p.name === "string" && Array.isArray(p.sections));
 var normalizeWorkspace = (p) => ({
@@ -10058,6 +10071,16 @@ var HOME_PROMPTS = {
 		"Which carriers are subject to the FMCSA safety regulations?"
 	]
 };
+function launchChatPrompt(prompt, { submit = true } = {}) {
+	if (!anyFrameworkInstalled(state.installedFrameworks)) return;
+	openChat();
+	if (!state.chatConfig.configured || state.chatConfig.error || state.isGenerating) return;
+	dom.chatText.value = prompt;
+	dom.chatText.style.height = "auto";
+	dom.chatText.style.height = Math.min(dom.chatText.scrollHeight, 120) + "px";
+	if (submit) submitChat();
+	else dom.chatText.focus();
+}
 function renderChatWelcome() {
 	if (!state.chatConfig.configured) {
 		dom.chatMessages.innerHTML = `
@@ -13444,6 +13467,1794 @@ dom.sidebar.addEventListener("click", async (e) => {
 		}
 	}
 });
+// src/components/news_activity.ts
+var newsPop = document.getElementById("news-pop");
+var newsActivityCache = /* @__PURE__ */ new Map();
+state.newsActivityCtx = null;
+function newsActivityButtonHtml() {
+	return `<button type="button" class="btn" id="btn-news-activity" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("news")} <span>Activity</span></button>`;
+}
+async function fetchNewsActivity(titleNum, kind, id) {
+	if (!titleNum || titleNum < 1 || titleNum > 50) return null;
+	const key = `${titleNum}|${kind === "part" ? "part:" : ""}${id}`;
+	let data = newsActivityCache.get(key);
+	if (!data) {
+		try {
+			data = await getJSON(kind === "part" ? `/api/news/part/${encodeURIComponent(id)}?title=${titleNum}` : `/api/news/section/${encodeURIComponent(id)}?title=${titleNum}`);
+		} catch {
+			return null;
+		}
+		newsActivityCache.set(key, data);
+	}
+	return data;
+}
+async function fillNewsActivity(kind, id, seq) {
+	state.newsActivityCtx = null;
+	const titleNum = state.currentTitle;
+	if (!titleNum) return;
+	const data = await fetchNewsActivity(titleNum, kind, id);
+	if (!data || seq !== state.routeSeq) return;
+	const btn = document.getElementById("btn-news-activity");
+	if (!btn || !data.count) return;
+	state.newsActivityCtx = {
+		title: titleNum,
+		kind,
+		id,
+		data
+	};
+	const label = btn.querySelector("span");
+	if (label) label.textContent = data.count === 1 ? "1 rule or citation" : `${data.count} rules & citations`;
+	btn.hidden = false;
+}
+function newsTimelineHtml(ctx) {
+	const titleNum = ctx.title || state.currentTitle || 29;
+	const label = ctx.kind === "part" ? `Part ${ctx.id}` : `§ ${ctx.id}`;
+	const articles = ctx.data.articles || [];
+	const nodes = articles.map((a) => {
+		let meta = fmtDate(a.published_at);
+		let second = "";
+		if (a.category === "rules") {
+			meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
+			if (a.effective_status === "Delayed") meta += " · Effective date delayed";
+			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ""}`;
+		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : "");
+		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate(a.scheduled_on)}` : "");
+		else if (a.category === "enforcement") {
+			meta += " · Citation" + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : "");
+			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
+		} else meta += " · Notice";
+		const title = a.category === "enforcement" && second ? second : a.title || "";
+		const hay = `${meta} ${title} ${a.citation || ""}`.toLowerCase();
+		const actNr = inspectionActivityNr(a);
+		const frDoc = !actNr ? frDocumentNumber(a) : null;
+		const titleHtml = actNr ? `<a href="#/news/inspection/${actNr}" data-pop-nav><span class="tl-title">${escapeHtml(title)}</span></a>` : frDoc ? `<a href="#/news/fr/${encodeURIComponent(frDoc)}" data-pop-nav><span class="tl-title">${escapeHtml(title)}</span></a>` : extLink(a.link, `<span class="tl-title">${escapeHtml(title)}</span>`);
+		return `<li class="tl-node" data-kind="${escapeHtml(a.category)}" data-hay="${escapeHtml(hay)}">
+      <span class="tl-dot" aria-hidden="true"></span>
+      <div class="tl-meta">${escapeHtml(meta)}</div>
+      ${titleHtml}
+    </li>`;
+	}).join("");
+	const titleQuery = titleNum !== 29 ? `&cfr_title=${titleNum}` : "";
+	const allHref = ctx.kind === "part" ? `#/news?part=${encodeURIComponent(ctx.id)}${titleQuery}` : `#/news?section=${encodeURIComponent(ctx.id)}${titleQuery}`;
+	const filterHtml = articles.length >= 6 ? `<input type="search" class="pop-filter" id="news-pop-filter" placeholder="Filter ${articles.length} events…" aria-label="Filter activity events" autocomplete="off">` : "";
+	const stats = ctx.data.stats;
+	let statsHtml = "";
+	if (stats && stats.citation_count > 0) {
+		const bits = [
+			`${stats.citation_count} ${stats.citation_count === 1 ? "citation" : "citations"}`,
+			stats.avg_penalty ? `Avg ${fmtMoney(stats.avg_penalty)}` : "",
+			stats.fta_count ? `${stats.fta_count} FTA` : ""
+		].filter(Boolean);
+		const paras = (stats.top_paragraphs || []).slice(0, 3);
+		const paraHtml = paras.length ? `<div class="news-pop-paras">Top cited: ${paras.map((p) => {
+			const cnt = p.share_pct != null ? `${p.share_pct}%` : `${p.count}`;
+			const text = `${p.para} (${cnt})`;
+			if (ctx.kind === "section") return `<a class="citation-chip" href="${titleHref(titleNum, "section/" + encodeURIComponent(ctx.id) + "?p=" + encodeURIComponent(p.para))}" data-pop-nav>${escapeHtml(text)}</a>`;
+			return `<span class="citation-chip">${escapeHtml(text)}</span>`;
+		}).join("")}</div>` : "";
+		statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(" · "))}</div>${paraHtml}</div>`;
+	}
+	return `<div class="news-pop-head-row">
+      <div class="news-pop-head">${escapeHtml(titleNum === 29 ? `Federal Register & OSHA activity · ${label}` : `Federal Register activity · ${titleNum} CFR ${label}`)}</div>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close activity">${icon("close")}</button>
+    </div>
+    ${statsHtml}
+    ${filterHtml}
+    <ol class="reg-timeline">${nodes}</ol>
+    <a class="news-pop-foot" href="${allHref}">${icon("news")} See all in News</a>`;
+}
+var newsCtrl = createPopover({
+	el: newsPop,
+	triggerSelector: "#btn-news-activity, #split-btn-news"
+});
+var activeNewsAnchor = null;
+function openNewsActivityFor(btn, ctx) {
+	if (!btn || !ctx) return;
+	if (!newsPop.hidden && activeNewsAnchor === btn) {
+		closeNewsActivity(true);
+		return;
+	}
+	activeNewsAnchor = btn;
+	newsPop.setAttribute("aria-label", `Federal Register and OSHA activity for ${ctx.kind === "part" ? "Part " : "§ "}${ctx.id}`);
+	newsCtrl.open(btn, newsTimelineHtml(ctx), {
+		focusSelector: "#news-pop-filter, a, button",
+		returnFocus: btn
+	});
+}
+function openNewsActivity() {
+	openNewsActivityFor(document.getElementById("btn-news-activity"), state.newsActivityCtx);
+}
+function closeNewsActivity(returnFocus = true) {
+	newsCtrl.close(returnFocus);
+}
+newsPop.addEventListener("click", (e) => {
+	const t = e.target;
+	if (t?.closest("[data-pop-close]")) closeNewsActivity(true);
+	else if (t?.closest("[data-pop-nav]")) closeNewsActivity(false);
+});
+newsPop.addEventListener("input", (e) => {
+	const t = e.target;
+	if (!t || t.id !== "news-pop-filter") return;
+	const q = t.value.trim().toLowerCase();
+	for (const li of newsPop.querySelectorAll(".tl-node")) {
+		const hay = li.dataset.hay || "";
+		li.hidden = Boolean(q && !hay.includes(q));
+	}
+	newsCtrl.reposition(activeNewsAnchor?.isConnected ? activeNewsAnchor : document.getElementById("btn-news-activity"));
+});
+onView("click", (e) => {
+	if (e.target?.closest("#btn-news-activity")) openNewsActivity();
+});
+newsPop.addEventListener("keydown", (e) => {
+	if (e.key === "Escape") {
+		e.preventDefault();
+		e.stopPropagation();
+		closeNewsActivity(true);
+	}
+});
+// src/components/part_toc.ts
+var TOC_VIEW_KEY = "tocViewMode";
+function getTocViewMode() {
+	return lsGet("tocViewMode") === "compact" ? "compact" : "cards";
+}
+function shortSubpartCode(label = "", idx = 0) {
+	const m = /Subpart\s+([A-Z0-9-]+)/i.exec(label);
+	if (m) return m[1];
+	const m2 = /Subject Group\s+([A-Z0-9-]+)/i.exec(label);
+	if (m2) return m2[1];
+	return String(idx + 1);
+}
+function buildPartTocView({ partNode, front = {
+	part: "",
+	subparts: {}
+}, titleNum = state.currentTitle, tier = "cfr", isSplit = false }) {
+	const usage = loadUsage();
+	const projects = loadProjects();
+	const pinnedMap = /* @__PURE__ */ new Map();
+	for (const p of projects) for (const s of p.sections || []) if (Number(s.title) === Number(titleNum)) pinnedMap.set(String(s.id), (pinnedMap.get(String(s.id)) || 0) + 1);
+	let sectionCount = 0;
+	let activeCount = 0;
+	let reservedCount = 0;
+	let appendixCount = 0;
+	let readCount = 0;
+	let pinnedCount = 0;
+	const subparts = [];
+	const rawBlocks = [];
+	const prefix = isSplit ? "sp-toc-grp-" : "toc-grp-";
+	const hrefFor = (secId) => `#/title/${titleNum}/section/${encodeURIComponent(secId)}`;
+	const countNode = (s) => {
+		sectionCount++;
+		if (s.r) reservedCount++;
+		else activeCount++;
+		if (s.t === "appendix") appendixCount++;
+		if (usage.s?.[`${titleNum}|${s.id}`]) readCount++;
+		if (pinnedMap.has(String(s.id))) pinnedCount++;
+	};
+	let flatRun = [];
+	const flushFlat = () => {
+		if (!flatRun.length) return;
+		rawBlocks.push({
+			type: "flat",
+			children: flatRun
+		});
+		flatRun = [];
+	};
+	for (const child of partNode.c || []) if (child.t === "subpart" || child.t === "subject_group") {
+		flushFlat();
+		const children = child.c || [];
+		children.forEach(countNode);
+		const spIdx = subparts.length;
+		const anchorId = `${prefix}${spIdx}`;
+		const rawLabel = cleanInlineLabel(child.l || "");
+		const rawDesc = cleanInlineLabel(child.d || "");
+		const fullTitle = rawDesc && rawDesc !== rawLabel ? rawDesc : rawLabel;
+		const code = shortSubpartCode(rawLabel, spIdx);
+		subparts.push({
+			code,
+			rawLabel,
+			fullTitle,
+			anchorId,
+			count: children.length
+		});
+		rawBlocks.push({
+			type: "subpart",
+			child,
+			children,
+			anchorId,
+			code,
+			rawLabel,
+			fullTitle,
+			spIdx
+		});
+	} else if (child.t === "section" || child.t === "appendix") {
+		countNode(child);
+		flatRun.push(child);
+	}
+	flushFlat();
+	const totalSecs = Math.max(1, sectionCount);
+	const itemHtml = (s, idx = 0) => {
+		const tTitle = tocTitle(s);
+		const uEntry = usage.s?.[`${titleNum}|${s.id}`];
+		const isPinned = pinnedMap.has(String(s.id));
+		const pinCount = pinnedMap.get(String(s.id)) || 0;
+		const isApp = s.t === "appendix";
+		const isRes = Boolean(s.r);
+		const badges = [
+			isApp ? "<span class=\"toc-pill is-app\">Appendix</span>" : "",
+			isRes ? "<span class=\"toc-pill is-res\">Reserved</span>" : "",
+			uEntry && !isRes ? `<span class="toc-pill is-read">${uEntry.u ? escapeHtml(uEntry.ul || uEntry.u) : "Visited"}</span>` : "",
+			isPinned ? `<span class="toc-pill is-pin">${pinCount > 1 ? `Pinned ×${pinCount}` : "Pinned"}</span>` : ""
+		].filter(Boolean).join("");
+		const hay = `${s.l || ""} ${s.id || ""} ${tTitle} ${isPinned ? "pinned" : ""} ${uEntry ? "read" : ""}`.toLowerCase();
+		const seqStr = String(idx + 1).padStart(2, "0");
+		const initialMode = isApp ? "Appendix" : isRes ? "Reserved" : "CFR Section";
+		const initialInfo = isRes ? "<span class=\"toc-fact is-muted\">No active text</span>" : (uEntry?.n || 0) > 1 ? `<span class="toc-fact">${uEntry.n} reads</span>` : "<span class=\"toc-fact is-loading\" data-sec-info-loading>Loading preview…</span>";
+		return `
+      <li class="toc-item toc-slide${isRes ? " reserved" : ""}${isApp ? " is-appendix" : ""}${uEntry ? " is-read" : ""}${isPinned ? " is-pinned" : ""}" data-slide-idx="${idx}" data-sec-id="${escapeHtml(s.id)}" data-hay="${escapeHtml(hay)}">
+        <article class="toc-card">
+          <div class="toc-card-top">
+            <span class="toc-card-eyebrow">
+              <span class="toc-seq">${seqStr}</span>
+              <span class="toc-num">${escapeHtml(s.l)}</span>
+            </span>
+            ${badges ? `<span class="toc-card-badges">${badges}</span>` : ""}
+          </div>
+          <h4 class="toc-title"><a class="toc-card-link" href="${hrefFor(String(s.id))}">${escapeHtml(tTitle)}</a></h4>
+          <div class="toc-thumb-sheet">
+            <p class="toc-card-excerpt" data-sec-excerpt="${escapeHtml(s.id)}">${isRes ? "This section is reserved." : ""}</p>
+            <div class="toc-thumb-facts">
+              <span class="toc-fact toc-card-meta" data-sec-meta="${escapeHtml(s.id)}">${initialMode}</span>
+              <span class="toc-thumb-info" data-sec-info="${escapeHtml(s.id)}">${initialInfo}</span>
+            </div>
+          </div>
+          <div class="toc-card-foot">
+            <div class="toc-card-acts">
+              ${!isSplit && !isRes ? `<button type="button" class="btn btn-small toc-card-split" data-toc-split="${escapeHtml(s.id)}" title="Open ${escapeHtml(s.l)} side-by-side" aria-label="Open ${escapeHtml(s.l)} side-by-side">Side-by-side</button>` : ""}
+              <a class="btn btn-small toc-card-read" href="${hrefFor(String(s.id))}">Read ${icon("arrowRight")}</a>
+            </div>
+          </div>
+        </article>
+      </li>`;
+	};
+	const carouselCtrlHtml = (label, count) => `
+    <div class="toc-car-ctrl" aria-label="${escapeHtml(label)} carousel controls">
+      <button type="button" class="icon-btn toc-cbtn" data-car-dir="-1" title="Previous sections" aria-label="Previous sections" disabled>${icon("chevronLeft")}</button>
+      <span class="toc-ccnt">01–03 / ${String(count).padStart(2, "0")}</span>
+      <button type="button" class="icon-btn toc-cbtn" data-car-dir="1" title="Next sections" aria-label="Next sections">${icon("chevronRight")}</button>
+    </div>`;
+	let groupsHtml = "";
+	for (const blk of rawBlocks) {
+		const count = blk.children.length;
+		const isCarousel = count > 3;
+		if (blk.type === "subpart") {
+			const sharePct = Math.max(4, Math.round(count / totalSecs * 100));
+			const subpartFront = front.subparts?.[String(blk.child.id)] || "";
+			const headingText = blk.rawLabel && blk.fullTitle !== blk.rawLabel ? `<span class="toc-group-code">${escapeHtml(blk.rawLabel)}</span><span class="toc-group-name">${escapeHtml(blk.fullTitle)}</span>` : `<span class="toc-group-name">${escapeHtml(blk.fullTitle)}</span>`;
+			groupsHtml += `
+        <section class="toc-group" id="${escapeHtml(blk.anchorId)}" data-ref-tier="${tier}">
+          <header class="toc-group-head">
+            <div class="toc-group-titles">${headingText}</div>
+            <div class="toc-group-right">
+              <span class="toc-group-bar" title="${sharePct}% of part"><span style="width:${sharePct}%"></span></span>
+              <span class="toc-group-count">${count}</span>
+              ${isCarousel ? carouselCtrlHtml(blk.fullTitle, count) : ""}
+            </div>
+          </header>
+          ${subpartFront ? `<div class="front-matter"><details><summary>Subpart notes</summary>${subpartFront}</details></div>` : ""}
+          <div class="toc-carousel${isCarousel ? " is-carousel" : " is-static"}" data-count="${count}" data-active-idx="0">
+            <div class="toc-viewport" tabindex="${isCarousel ? "0" : "-1"}" role="region" aria-label="${escapeHtml(blk.fullTitle)} thumbnails">
+              <ul class="toc-list toc-carousel-track">${blk.children.map((c, idx) => itemHtml(c, idx)).join("")}</ul>
+            </div>
+            ${isCarousel ? `<div class="toc-cpips" role="tablist" aria-label="Jump to page in ${escapeHtml(blk.fullTitle)}"></div>` : ""}
+          </div>
+        </section>`;
+		} else {
+			const flatHead = isCarousel ? `<header class="toc-group-head">
+            <div class="toc-group-titles"><span class="toc-group-name">Sections</span></div>
+            <div class="toc-group-right">
+              <span class="toc-group-count">${count}</span>
+              ${carouselCtrlHtml("Sections", count)}
+            </div>
+          </header>` : "";
+			groupsHtml += `
+        <section class="toc-group is-flat" data-ref-tier="${tier}">
+          ${flatHead}
+          <div class="toc-carousel${isCarousel ? " is-carousel" : " is-static"}" data-count="${count}" data-active-idx="0">
+            <div class="toc-viewport" tabindex="${isCarousel ? "0" : "-1"}" role="region" aria-label="Part sections thumbnails">
+              <ul class="toc-list toc-carousel-track">${blk.children.map((c, idx) => itemHtml(c, idx)).join("")}</ul>
+            </div>
+            ${isCarousel ? `<div class="toc-cpips" role="tablist" aria-label="Jump to page in sections"></div>` : ""}
+          </div>
+        </section>`;
+		}
+	}
+	const statItems = [
+		subparts.length ? `<div class="toc-stat"><span class="toc-stat-val">${subparts.length}</span><span class="toc-stat-lbl">${subparts.length === 1 ? "Subpart" : "Subparts"}</span></div>` : "",
+		`<div class="toc-stat"><span class="toc-stat-val">${activeCount}</span><span class="toc-stat-lbl">${activeCount === 1 ? "Active §" : "Active §§"}</span></div>`,
+		appendixCount ? `<div class="toc-stat is-app"><span class="toc-stat-val">${appendixCount}</span><span class="toc-stat-lbl">${appendixCount === 1 ? "Appendix" : "Appendices"}</span></div>` : "",
+		reservedCount ? `<div class="toc-stat is-muted"><span class="toc-stat-val">${reservedCount}</span><span class="toc-stat-lbl">Reserved</span></div>` : "",
+		readCount ? `<div class="toc-stat is-read"><span class="toc-stat-val">${readCount}</span><span class="toc-stat-lbl">Visited</span></div>` : "",
+		pinnedCount ? `<div class="toc-stat is-pin"><span class="toc-stat-val">${pinnedCount}</span><span class="toc-stat-lbl">Pinned</span></div>` : ""
+	].filter(Boolean).join("");
+	const mapBarHtml = subparts.length >= 2 ? `<div class="toc-map-bar" role="navigation" aria-label="Part structure map">
+        ${subparts.map((sp, i) => {
+		const pct = Math.max(2, Math.round(sp.count / totalSecs * 100));
+		return `<button type="button" class="toc-map-seg" style="flex:${Math.max(1, sp.count)} 1 0;--seg-i:${i % 6}" data-toc-jump="${escapeHtml(sp.anchorId)}" title="${escapeHtml(sp.rawLabel)}: ${escapeHtml(sp.fullTitle)} (${plural(sp.count, "section")}, ${pct}%)"><span class="toc-map-code">${escapeHtml(sp.code)}</span></button>`;
+	}).join("")}
+      </div>
+      <div class="toc-subpart-chips">
+        ${subparts.map((sp) => `<button type="button" class="toc-sub-chip" data-toc-jump="${escapeHtml(sp.anchorId)}"><span class="toc-sub-code">${escapeHtml(sp.code)}</span><span class="toc-sub-name">${escapeHtml(sp.fullTitle)}</span><span class="toc-sub-cnt">${sp.count}</span></button>`).join("")}
+      </div>` : "";
+	const atlasHtml = sectionCount > 0 ? `<section class="toc-atlas surface-card has-tier-bar" data-ref-tier="${tier}" aria-label="Part visual overview">
+        <div class="toc-atlas-stats">${statItems}</div>
+        ${mapBarHtml}
+      </section>` : "";
+	return {
+		sectionCount,
+		subpartCount: subparts.length,
+		atlasHtml,
+		groupsHtml
+	};
+}
+var MAX_CONCURRENT_HYDRATE = 4;
+var activeHydrates = 0;
+var hydrateQueue = [];
+var tocResizeObservers = /* @__PURE__ */ new WeakMap();
+function pumpHydrateQueue() {
+	while (activeHydrates < MAX_CONCURRENT_HYDRATE && hydrateQueue.length > 0) {
+		const task = hydrateQueue.shift();
+		if (!task || task.signal?.aborted || !task.slide.isConnected || task.slide.dataset.hydrated === "1") continue;
+		activeHydrates++;
+		hydrateSlideExcerptNow(task.slide, task.titleNum, task.signal).finally(() => {
+			activeHydrates--;
+			pumpHydrateQueue();
+		});
+	}
+}
+function hydrateSlideExcerpt(slide, titleNum, signal) {
+	if (!slide || slide.dataset.hydrated === "1" || slide.dataset.queued === "1" || slide.classList.contains("reserved")) return;
+	if (signal?.aborted) return;
+	slide.dataset.queued = "1";
+	hydrateQueue.push({
+		slide,
+		titleNum,
+		signal
+	});
+	pumpHydrateQueue();
+}
+async function hydrateSlideExcerptNow(slide, titleNum, signal) {
+	if (!slide || slide.dataset.hydrated === "1" || slide.classList.contains("reserved")) return;
+	if (signal?.aborted) return;
+	const secId = slide.dataset.secId;
+	if (!secId) return;
+	const cacheKey = `${titleNum}|${secId}|`;
+	let data = state.peekCache.get(cacheKey) || state.peekCache.get(`${titleNum}|${secId}|full`) || null;
+	if (!data) try {
+		data = await fetchSectionCached(titleNum, secId, "?unit=", cacheKey, { signal });
+		if (!data) return;
+	} catch {
+		delete slide.dataset.queued;
+		return;
+	}
+	if (!slide.isConnected || signal?.aborted) return;
+	slide.dataset.hydrated = "1";
+	const exEl = slide.querySelector("[data-sec-excerpt]");
+	const metaEl = slide.querySelector("[data-sec-meta]");
+	const infoEl = slide.querySelector("[data-sec-info]");
+	const { excerpt, refCount, docLen } = data.reserved ? {
+		excerpt: "This section is reserved.",
+		refCount: 0,
+		docLen: 0
+	} : extractDocExcerpt(data.html || "", {
+		maxChars: 240,
+		maxParas: 3
+	});
+	if (exEl && excerpt) exEl.textContent = excerpt;
+	const outline = Array.isArray(data.outline) ? data.outline : [];
+	if (metaEl) {
+		if (outline.length > 1) metaEl.textContent = `${outline.length} units`;
+		else if (data.kind === "appendix") metaEl.textContent = "Appendix";
+		else metaEl.textContent = "Single page";
+	}
+	if (infoEl) {
+		const totalChars = outline.reduce((acc, u) => acc + (Number(u.chars) || 0), 0) || docLen;
+		const mins = totalChars > 0 ? Math.max(1, Math.round(totalChars / 1200)) : 0;
+		const appGroups = new Set(outline.filter((u) => u.kind === "appendix").map((u) => u.group || u.key));
+		const facts = [];
+		if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? "<1 min" : `~${mins} min`}</span>`);
+		if (appGroups.size > 0) facts.push(`<span class="toc-fact is-app">+${appGroups.size} app.</span>`);
+		if (refCount > 0) facts.push(`<span class="toc-fact">${refCount} ${refCount === 1 ? "ref" : "refs"}</span>`);
+		infoEl.innerHTML = facts.join("");
+	}
+}
+function getColsPerView(carousel) {
+	if (!carousel) return 3;
+	const raw = parseInt(getComputedStyle(carousel).getPropertyValue("--toc-cols"), 10);
+	return Number.isFinite(raw) && raw >= 1 ? Math.min(raw, 3) : 3;
+}
+function buildCarouselPipList(totalSlides, perView) {
+	const maxIdx = Math.max(0, totalSlides - perView);
+	if (maxIdx <= 0) return [];
+	const indices = [0];
+	for (let i = perView; i < maxIdx; i += perView) indices.push(i);
+	if (indices[indices.length - 1] !== maxIdx) indices.push(maxIdx);
+	return indices;
+}
+function positionCarousel(carousel) {
+	if (!carousel) return;
+	const viewport = carousel.querySelector(".toc-viewport");
+	const track = carousel.querySelector(".toc-carousel-track");
+	const wrap = carousel.closest(".toc-groups-wrap");
+	const grp = carousel.closest(".toc-group") || carousel;
+	if (!viewport || !track) return;
+	if (wrap && (wrap.classList.contains("is-compact") || wrap.classList.contains("is-filtering")) || !carousel.classList.contains("is-carousel")) {
+		track.style.transform = "none";
+		return;
+	}
+	const slides = [...track.querySelectorAll(".toc-slide:not([hidden])")];
+	const perView = getColsPerView(carousel);
+	const maxIdx = Math.max(0, slides.length - perView);
+	const rawIdx = Number(carousel.dataset.activeIdx) || 0;
+	const clamped = Math.max(0, Math.min(rawIdx, maxIdx));
+	carousel.dataset.activeIdx = String(clamped);
+	if (slides.length <= perView || !slides[0]) track.style.transform = "none";
+	else {
+		const targetSlide = slides[clamped] || slides[0];
+		const offsetX = Math.max(0, Math.round(targetSlide.offsetLeft - slides[0].offsetLeft));
+		track.style.transform = `translate3d(${-offsetX}px, 0, 0)`;
+	}
+	slides.forEach((s, i) => {
+		const visible = i >= clamped && i < clamped + perView;
+		s.classList.toggle("is-visible", visible);
+		s.setAttribute("aria-hidden", String(!visible));
+	});
+	const prevBtn = grp.querySelector("[data-car-dir=\"-1\"]");
+	const nextBtn = grp.querySelector("[data-car-dir=\"1\"]");
+	if (prevBtn) prevBtn.disabled = clamped <= 0;
+	if (nextBtn) nextBtn.disabled = clamped >= maxIdx;
+	const cntEl = grp.querySelector(".toc-ccnt");
+	if (cntEl) cntEl.textContent = `${String(clamped + 1).padStart(2, "0")}–${String(Math.min(slides.length, clamped + perView)).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`;
+	const pipRow = carousel.querySelector(".toc-cpips");
+	if (pipRow) {
+		const pages = buildCarouselPipList(slides.length, perView);
+		const activePage = pages.reduce((best, pIdx) => pIdx <= clamped ? pIdx : best, 0);
+		pipRow.innerHTML = pages.map((pIdx, pageNo) => {
+			const on = pIdx === activePage;
+			const endP = Math.min(slides.length, pIdx + perView);
+			return `<button type="button" role="tab" class="toc-cpip${on ? " is-active" : ""}" data-car-idx="${pIdx}" title="Show ${pIdx + 1}–${endP}" aria-label="Page ${pageNo + 1}: items ${pIdx + 1} to ${endP}" aria-selected="${on}"></button>`;
+		}).join("");
+	}
+}
+function setCarouselIndex(carousel, nextIdx, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
+	if (!carousel) return;
+	const track = carousel.querySelector(".toc-carousel-track");
+	if (!track) return;
+	const slides = [...track.querySelectorAll(".toc-slide:not([hidden])")];
+	if (!slides.length) return;
+	const perView = getColsPerView(carousel);
+	const maxIdx = Math.max(0, slides.length - perView);
+	const clamped = Math.max(0, Math.min(nextIdx, maxIdx));
+	carousel.dataset.activeIdx = String(clamped);
+	positionCarousel(carousel);
+	const endIdx = Math.min(slides.length, clamped + perView + 1);
+	for (let i = clamped; i < endIdx; i++) hydrateSlideExcerpt(slides[i], titleNum, signal);
+}
+function initPartTocCarousels(container, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
+	if (!container) return;
+	requestAnimationFrame(() => {
+		if (signal?.aborted) return;
+		const cars = [...container.querySelectorAll(".toc-carousel")];
+		for (const car of cars) if (car.classList.contains("is-carousel")) positionCarousel(car);
+		const observeAndHydrate = (car) => {
+			if (car.classList.contains("is-carousel")) setCarouselIndex(car, Number(car.dataset.activeIdx) || 0, {
+				titleNum,
+				signal
+			});
+			else for (const slide of car.querySelectorAll(".toc-slide:not([hidden])")) hydrateSlideExcerpt(slide, titleNum, signal);
+		};
+		if (typeof IntersectionObserver !== "undefined") {
+			const scrollRoot = container.closest(".split-body") || container.closest("#main, .main") || null;
+			const io = new IntersectionObserver((entries) => {
+				for (const entry of entries) {
+					if (!entry.isIntersecting) continue;
+					io.unobserve(entry.target);
+					observeAndHydrate(entry.target);
+				}
+			}, {
+				root: scrollRoot,
+				rootMargin: "600px 0px"
+			});
+			for (const car of cars) io.observe(car);
+			if (signal) signal.addEventListener("abort", () => io.disconnect(), { once: true });
+		} else for (const car of cars) observeAndHydrate(car);
+		const wrap = container.querySelector(".toc-groups-wrap");
+		if (wrap && typeof ResizeObserver !== "undefined") {
+			const prevRo = tocResizeObservers.get(wrap);
+			if (prevRo) try {
+				prevRo.disconnect();
+			} catch {}
+			const ro = new ResizeObserver(() => {
+				for (const car of wrap.querySelectorAll(".toc-carousel.is-carousel")) positionCarousel(car);
+			});
+			tocResizeObservers.set(wrap, ro);
+			ro.observe(wrap);
+			if (signal) signal.addEventListener("abort", () => {
+				ro.disconnect();
+				tocResizeObservers.delete(wrap);
+			}, { once: true });
+		}
+	});
+}
+function handlePartTocCarouselClick(e, root, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
+	const t = e.target;
+	const dirBtn = t?.closest("[data-car-dir]");
+	if (dirBtn) {
+		const car = dirBtn.closest(".toc-group")?.querySelector(".toc-carousel");
+		if (car) setCarouselIndex(car, (Number(car.dataset.activeIdx) || 0) + Number(dirBtn.dataset.carDir) * getColsPerView(car), {
+			titleNum,
+			signal
+		});
+		return true;
+	}
+	const pipBtn = t?.closest("[data-car-idx]");
+	if (pipBtn) {
+		const car = pipBtn.closest(".toc-carousel");
+		if (car) setCarouselIndex(car, Number(pipBtn.dataset.carIdx) || 0, {
+			titleNum,
+			signal
+		});
+		return true;
+	}
+	const jumpBtn = t?.closest("[data-toc-jump]");
+	if (jumpBtn && jumpBtn.dataset.tocJump) {
+		const id = jumpBtn.dataset.tocJump;
+		const target = root ? root.querySelector(`#${CSS.escape(id)}`) : document.getElementById(id);
+		if (target) {
+			target.hidden = false;
+			smoothScrollToTarget(target, { block: "start" });
+			target.classList.remove("flash");
+			target.offsetWidth;
+			target.classList.add("flash");
+		}
+		return true;
+	}
+	return false;
+}
+function handlePartTocCarouselKeydown(e, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
+	if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
+	const car = e.target?.closest(".toc-carousel.is-carousel");
+	if (!car) return false;
+	const wrap = car.closest(".toc-groups-wrap");
+	if (wrap?.classList.contains("is-compact") || wrap?.classList.contains("is-filtering")) return false;
+	e.preventDefault();
+	setCarouselIndex(car, (Number(car.dataset.activeIdx) || 0) + (e.key === "ArrowRight" ? 1 : -1) * getColsPerView(car), {
+		titleNum,
+		signal
+	});
+	return true;
+}
+// src/components/pin_pop.ts
+var pinPop = document.getElementById("pin-pop");
+var pinTargetOverride = null;
+var pinAnchorOverride = null;
+var pinPopMode = "pin";
+function activePinSection() {
+	return pinTargetOverride || currentSectionRef();
+}
+function pinButtonHtml(secRef = null, id = "btn-pin") {
+	const ref = secRef || currentSectionRef();
+	const n = ref ? projectsWith(ref.title, ref.id).length : 0;
+	return `<button type="button" class="${id === "btn-pin" ? "btn" : "btn btn-small"}${n ? " is-pinned" : ""}" id="${id}" aria-haspopup="dialog" aria-expanded="false" title="Pin to a workspace (${isMac ? "⌘" : "Ctrl "}D)">${icon(n ? "bookmarkFilled" : "bookmark")} ${n ? "Pinned" : "Pin"}</button>`;
+}
+function updatePinButton() {
+	const b = document.getElementById("btn-pin");
+	if (b) b.outerHTML = pinButtonHtml();
+	const sb = document.getElementById("split-btn-pin");
+	if (sb && state.splitState?.sectionId) sb.outerHTML = pinButtonHtml({
+		title: state.splitState.title,
+		id: state.splitState.sectionId
+	}, "split-btn-pin");
+}
+function renderPinMenu() {
+	const sec = activePinSection();
+	if (!sec) return;
+	const list = loadProjects();
+	pinPop.innerHTML = `<div class="pin-head">
+      <span>Pin <strong>${escapeHtml(sec.label)}</strong> to</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close pin menu">${icon("close")}</button>
+    </div>
+    ${list.length ? `<div class="pin-list" role="group" aria-label="Workspaces">${list.map((p) => {
+		const on = p.sections.some((s) => s.title === sec.title && s.id === sec.id);
+		return `<button type="button" class="pin-opt" role="menuitemcheckbox" aria-checked="${on}" data-proj="${escapeHtml(p.id)}">
+        <span class="pin-check">${on ? icon("check") : ""}</span>${projDot(p)}<span class="pin-name">${escapeHtml(p.name)}</span><span class="pin-count">${p.sections.length}</span></button>`;
+	}).join("")}</div>` : "<p class=\"pin-none\">No workspaces yet. Name one to start.</p>"}
+    <form class="pin-new"><input class="dr-input" name="name" placeholder="New workspace…" maxlength="80" autocomplete="off" aria-label="New workspace name"></form>`;
+}
+var pinCtrl = createPopover({
+	el: pinPop,
+	triggerSelector: "#btn-pin, #split-btn-pin, [data-tabs-act=\"save-group\"], [data-split-tabs-act=\"save-group\"]",
+	onClose: () => {
+		pinTargetOverride = null;
+		pinAnchorOverride = null;
+		pinPopMode = "pin";
+	}
+});
+function renderSaveGroupMenu(initialName = "") {
+	const list = loadProjects();
+	const mainCount = state.mainTabs.length;
+	const splitCount = state.splitTabs.length;
+	const counts = `${mainCount} main${splitCount ? ` + ${splitCount} side-by-side` : ""}`;
+	const groupName = initialName || suggestTabGroupName();
+	pinPop.innerHTML = `<div class="pin-head">
+      <span>Save <strong>${escapeHtml(counts)}</strong> tab group</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close save tab group menu">${icon("close")}</button>
+    </div>
+    <div class="pin-group-field">
+      <input class="dr-input" id="pin-group-name" value="${escapeHtml(groupName)}" placeholder="Research path name…" maxlength="80" autocomplete="off" aria-label="Tab group name">
+    </div>
+    ${list.length ? `<div class="pin-list" role="group" aria-label="Choose workspace">${list.map((p) => {
+		const grpCount = (p.tab_groups || []).length;
+		return `<button type="button" class="pin-opt" data-save-group-proj="${escapeHtml(p.id)}">
+        <span class="pin-check">${icon("folder")}</span>${projDot(p)}<span class="pin-name">${escapeHtml(p.name)}</span><span class="pin-count">${grpCount ? `${grpCount} grp` : p.sections.length}</span></button>`;
+	}).join("")}</div>` : "<p class=\"pin-none\">No workspaces yet. Name one below to save this research path.</p>"}
+    <form class="pin-new"><input class="dr-input" name="name" placeholder="New workspace…" maxlength="80" autocomplete="off" aria-label="New workspace name and save"></form>`;
+}
+function openSaveTabGroupMenu(anchorEl) {
+	if (!anchorEl) return;
+	if (!pinPop.hidden && pinPopMode === "tabgroup" && pinAnchorOverride === anchorEl) {
+		closePinMenu(true);
+		return;
+	}
+	pinPopMode = "tabgroup";
+	pinTargetOverride = null;
+	pinAnchorOverride = anchorEl;
+	renderSaveGroupMenu();
+	pinCtrl.open(anchorEl, null, {
+		focusSelector: "#pin-group-name, .pin-opt",
+		returnFocus: anchorEl
+	});
+}
+function openPinMenu(anchorEl = null, customRef = null) {
+	if (!(customRef || currentSectionRef())) return;
+	pinPopMode = "pin";
+	pinTargetOverride = customRef || null;
+	const btn = anchorEl || document.getElementById("btn-pin");
+	pinAnchorOverride = btn;
+	renderPinMenu();
+	pinCtrl.open(btn, null, {
+		focusSelector: ".pin-opt, .pin-new input",
+		returnFocus: btn || document.activeElement
+	});
+}
+function toggleSplitPinMenu(anchorEl, customRef) {
+	if (!pinPop.hidden && pinTargetOverride?.id === customRef?.id && pinTargetOverride?.title === customRef?.title) closePinMenu(true);
+	else openPinMenu(anchorEl, customRef);
+}
+function closePinMenu(returnFocus = true) {
+	pinCtrl.close(returnFocus);
+}
+pinPop.addEventListener("click", (e) => {
+	const t = e.target;
+	if (t?.closest("[data-pop-close]")) {
+		closePinMenu(true);
+		return;
+	}
+	const saveProjBtn = t?.closest("[data-save-group-proj]");
+	if (saveProjBtn && pinPopMode === "tabgroup") {
+		const snapshot = buildTabGroupSnapshot(pinPop.querySelector("#pin-group-name")?.value || "");
+		if (saveProjBtn.dataset.saveGroupProj) addTabGroupToWorkspace(saveProjBtn.dataset.saveGroupProj, snapshot);
+		closePinMenu(true);
+		return;
+	}
+	const opt = t?.closest(".pin-opt");
+	if (!opt || !opt.dataset.proj) return;
+	const sec = activePinSection();
+	if (!sec) return;
+	const targetAnchor = pinAnchorOverride?.isConnected ? pinAnchorOverride : document.getElementById(pinAnchorOverride?.id || "btn-pin");
+	togglePin(opt.dataset.proj, sec);
+	const focusId = opt.dataset.proj;
+	renderPinMenu();
+	pinCtrl.reposition(targetAnchor);
+	pinPop.querySelector(`.pin-opt[data-proj="${focusId}"]`)?.focus();
+});
+pinPop.addEventListener("submit", (e) => {
+	e.preventDefault();
+	const name = e.target.elements.namedItem("name")?.value.trim() || "";
+	if (!name) return;
+	if (pinPopMode === "tabgroup") {
+		const grpName = pinPop.querySelector("#pin-group-name")?.value || "";
+		addTabGroupToWorkspace(createProject(name).id, buildTabGroupSnapshot(grpName));
+		closePinMenu(true);
+		return;
+	}
+	const sec = activePinSection();
+	if (!sec) return;
+	const targetAnchor = pinAnchorOverride?.isConnected ? pinAnchorOverride : document.getElementById(pinAnchorOverride?.id || "btn-pin");
+	const p = createProject(name);
+	togglePin(p.id, sec);
+	renderPinMenu();
+	pinCtrl.reposition(targetAnchor);
+	pinPop.querySelector(`.pin-opt[data-proj="${p.id}"]`)?.focus();
+});
+pinPop.addEventListener("keydown", (e) => {
+	if (e.key === "Escape") {
+		e.preventDefault();
+		e.stopPropagation();
+		closePinMenu(true);
+		return;
+	}
+	if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+	const items = [...pinPop.querySelectorAll(".pin-opt, input")];
+	if (!items.length) return;
+	const i = items.indexOf(document.activeElement);
+	e.preventDefault();
+	items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
+});
+onView("click", (e) => {
+	if (e.target?.closest("#btn-pin")) {
+		if (pinPop.hidden) openPinMenu();
+		else closePinMenu();
+	}
+});
+on$1("pin:open", () => openPinMenu());
+on$1("tabs:save-group", ({ anchor }) => openSaveTabGroupMenu(anchor));
+on$1("projects:changed", () => updatePinButton());
+// src/components/refs_popovers.ts
+var LEDGER_GROUPS = [
+	{
+		tier: "usc",
+		label: "Federal Statutes · U.S.C."
+	},
+	{
+		tier: "cfr",
+		label: "Current Title CFR"
+	},
+	{
+		tier: "cross",
+		label: "Cross-Title CFR"
+	},
+	{
+		tier: "state",
+		label: "State Authorities"
+	},
+	{
+		tier: "county",
+		label: "County & Municipal"
+	},
+	{
+		tier: "ibr",
+		label: "IBR Standards"
+	},
+	{
+		tier: "fr",
+		label: "Federal Register"
+	},
+	{
+		tier: "uninstalled",
+		label: "Uninstalled Corpora"
+	},
+	{
+		tier: "local",
+		label: "Clauses, Tables & Figures"
+	},
+	{
+		tier: "web",
+		label: "External Portals"
+	}
+];
+var activeLedgerItems = [];
+function renderCitedByListHtml(graphData, targetTitle = state.currentTitle, filter = "") {
+	const q = filter.trim().toLowerCase();
+	const rows = (graphData.cited_by || []).filter((c) => {
+		if (!q) return true;
+		return `${c.id} ${c.label} ${c.title} ${c.part}`.toLowerCase().includes(q);
+	});
+	if (!rows.length) return "<p class=\"peek-text is-empty\">No matching citing sections.</p>";
+	return `<div class="cited-list">${rows.slice(0, 50).map((c) => {
+		return `
+      <div class="cited-row">
+        <a class="cited-link" href="${cfrSectionHref(targetTitle, c.id)}">
+          <span class="cited-num">${escapeHtml(c.label)}</span>
+          <span class="cited-title">${escapeHtml(c.title)}</span>
+        </a>
+        <button type="button" class="lib-act cited-split" data-cited-tab="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open in reader tab">Tab</button>
+        <button type="button" class="lib-act cited-split" data-cited-split="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open side-by-side">Split</button>
+      </div>`;
+	}).join("")}</div>`;
+}
+function openCitedByPopover(btn, graphData, targetTitle = state.currentTitle) {
+	const total = graphData.cited_by_count || 0;
+	const filterHtml = total >= 6 ? `<input type="search" class="pop-filter" id="cited-pop-filter" placeholder="Filter ${total} citing sections…" aria-label="Filter citing sections" autocomplete="off">` : "";
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">Cited by ${plural(total, "section")} in Title ${targetTitle}</div>
+      <span class="peek-badge">CITED BY</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
+    </div>
+    ${filterHtml}
+    <div id="cited-pop-list">${renderCitedByListHtml(graphData, targetTitle)}</div>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: "#cited-pop-filter, .cited-link",
+		refTier: "cfr"
+	});
+	const filterEl = document.getElementById("cited-pop-filter");
+	if (filterEl) filterEl.addEventListener("input", () => {
+		const slot = document.getElementById("cited-pop-list");
+		if (slot) slot.innerHTML = renderCitedByListHtml(graphData, targetTitle, filterEl.value);
+		citePop.reposition(btn);
+	});
+}
+function classifyDomRef(el) {
+	if (el.classList.contains("xref-usc")) return "usc";
+	if (el.classList.contains("xref-fr")) return "fr";
+	if (el.classList.contains("xref-ibr")) return "ibr";
+	if (el.classList.contains("xref-state")) return "state";
+	if (el.classList.contains("xref-county")) return "county";
+	if (el.classList.contains("xref-external")) return "uninstalled";
+	if (el.classList.contains("xref-cross")) return "cross";
+	if (el.classList.contains("xref-local") || el.classList.contains("xref-anchor") || el.classList.contains("ftref")) return "local";
+	if (el.classList.contains("xref-web")) return "web";
+	return "cfr";
+}
+function collectSectionReferences(root = dom.view, fallbackTitle = state.currentTitle) {
+	const bodies = root ? [...root.querySelectorAll(".reg-body, .front-matter, .split-body")] : [];
+	const scopes = bodies.length ? bodies : root ? [root] : [];
+	if (!scopes.length) return [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const scope of scopes) {
+		const nodes = scope.querySelectorAll("a.xref, button.xref-anchor, button.xref-ibr, .ftref[data-anchor]");
+		for (const el of nodes) {
+			const tier = classifyDomRef(el);
+			const label = cleanInlineLabel(el.textContent);
+			if (!label) continue;
+			const rawHref = el.getAttribute("href") || "";
+			const uscLocal = /^\/usc\/(\d+)\/([^?#]+)$/.exec(rawHref);
+			const href = uscLocal ? `#/usc/${uscLocal[1]}/section/${uscLocal[2]}` : rawHref;
+			const anchor = el.dataset.anchor || "";
+			const ibrCode = el.dataset.ibrCode || "";
+			const localPara = el.dataset.localPara || "";
+			const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
+			if (seen.has(dedupKey)) continue;
+			let sub;
+			if (tier === "usc") sub = el.getAttribute("title")?.replace(/^View\s+|\s+at Cornell LII$/g, "") || "United States Code";
+			else if (tier === "fr") sub = "Federal Register";
+			else if (tier === "ibr") sub = el.getAttribute("title") || "Incorporated consensus standard";
+			else if (tier === "uninstalled") sub = `Title ${el.dataset.cfrTitle || ""} CFR (click to download)`;
+			else if (tier === "local") sub = el.classList.contains("ftref") ? "Footnote in section" : localPara ? "Clause in section" : "Table / Figure / Appendix";
+			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
+			else {
+				const parsed = parseCfrHref(href, fallbackTitle);
+				sub = parsed?.kind === "section" ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ""}` : parsed?.kind === "part" ? `${parsed.title} CFR Part ${parsed.part}` : "CFR Reference";
+			}
+			const parsed = href.startsWith("#") ? parseCfrHref(href, fallbackTitle) : null;
+			const canSplit = Boolean(parsed?.kind === "section" || parsed?.kind === "part");
+			seen.set(dedupKey, {
+				idx: seen.size,
+				tier,
+				code: label,
+				sub,
+				href,
+				external: el.getAttribute("target") === "_blank",
+				splitHref: canSplit ? href : "",
+				splitTitle: parsed?.title || fallbackTitle,
+				el
+			});
+		}
+	}
+	return [...seen.values()];
+}
+function renderRefsLedgerHtml(items, filter = "") {
+	const q = filter.trim().toLowerCase();
+	const filtered = q ? items.filter((x) => `${x.code} ${x.sub} ${x.tier}`.toLowerCase().includes(q)) : items;
+	if (!filtered.length) return "<p class=\"peek-text is-empty\">No matching references in this section.</p>";
+	const byTier = /* @__PURE__ */ new Map();
+	for (const item of filtered) {
+		let bucket = byTier.get(item.tier);
+		if (!bucket) {
+			bucket = [];
+			byTier.set(item.tier, bucket);
+		}
+		bucket.push(item);
+	}
+	return `<div class="refs-ledger-wrap">${LEDGER_GROUPS.filter((g) => byTier.has(g.tier)).map((g) => {
+		const groupItems = byTier.get(g.tier) || [];
+		return `
+      <div class="refs-ledger-group" data-ref-tier="${g.tier}">
+        <div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(g.label)}</span><span class="refs-ledger-count">${groupItems.length}</span></div>
+        ${groupItems.slice(0, 25).map((item) => `
+          <div class="refs-ledger-row">
+            ${item.external && item.href ? `<a class="refs-ledger-link" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></a>` : `<button type="button" class="refs-ledger-link" data-ledger-idx="${item.idx}"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></button>`}
+            ${item.splitHref ? `<button type="button" class="lib-act cited-split" data-ledger-tab="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open in reader tab">Tab</button><button type="button" class="lib-act cited-split" data-ledger-split="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open side-by-side">Split</button>` : ""}
+          </div>
+        `).join("")}
+      </div>`;
+	}).join("")}</div>`;
+}
+function openRefsLedgerPopover(btn, root = dom.view, fallbackTitle = state.currentTitle) {
+	activeLedgerItems = collectSectionReferences(root, fallbackTitle);
+	const total = activeLedgerItems.length;
+	const topTier = activeLedgerItems[0]?.tier || "cfr";
+	const filterHtml = total >= 8 ? `<input type="search" class="pop-filter" id="refs-ledger-filter" placeholder="Filter ${total} outgoing references…" aria-label="Filter section references" autocomplete="off">` : "";
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">Outgoing References (${total})</div>
+      <span class="peek-badge">LEDGER</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference ledger">${icon("close")}</button>
+    </div>
+    ${filterHtml}
+    <div id="refs-ledger-list">${renderRefsLedgerHtml(activeLedgerItems)}</div>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: "#refs-ledger-filter, .refs-ledger-link",
+		refTier: topTier
+	});
+	const filterEl = document.getElementById("refs-ledger-filter");
+	if (filterEl) filterEl.addEventListener("input", () => {
+		const slot = document.getElementById("refs-ledger-list");
+		if (slot) slot.innerHTML = renderRefsLedgerHtml(activeLedgerItems, filterEl.value);
+		citePop.reposition(btn);
+	});
+}
+if (dom.citePop) dom.citePop.addEventListener("click", (e) => {
+	const t = e.target;
+	const sp = t?.closest("[data-cited-split]");
+	if (sp) {
+		const secId = sp.dataset.citedSplit;
+		const tNum = Number(sp.dataset.citedTitle) || state.currentTitle;
+		citePop.close(false);
+		if (secId) emit("split:open", {
+			title: tNum,
+			sectionId: secId,
+			pushHistory: true
+		});
+		return;
+	}
+	const ctab = t?.closest("[data-cited-tab]");
+	if (ctab) {
+		const secId = ctab.dataset.citedTab;
+		const tNum = Number(ctab.dataset.citedTitle) || state.currentTitle;
+		citePop.close(false);
+		if (secId) openMainReaderTab({
+			kind: "section",
+			title: tNum,
+			sectionId: secId
+		});
+		return;
+	}
+	const lsp = t?.closest("[data-ledger-split]");
+	if (lsp) {
+		const baseTitle = Number(lsp.dataset.ledgerTitle) || state.currentTitle;
+		const parsed = parseCfrHref(lsp.dataset.ledgerSplit || "", baseTitle);
+		citePop.close(false);
+		if (parsed?.kind === "section") emit("split:open", {
+			title: parsed.title,
+			sectionId: parsed.section,
+			para: parsed.para,
+			unit: parsed.unit,
+			pushHistory: true
+		});
+		else if (parsed?.kind === "part") emit("split:open", {
+			kind: "part",
+			title: parsed.title,
+			partId: parsed.part,
+			pushHistory: true
+		});
+		return;
+	}
+	const ltab = t?.closest("[data-ledger-tab]");
+	if (ltab) {
+		const baseTitle = Number(ltab.dataset.ledgerTitle) || state.currentTitle;
+		const parsed = parseCfrHref(ltab.dataset.ledgerTab || "", baseTitle);
+		citePop.close(false);
+		if (parsed?.kind === "section") openMainReaderTab({
+			kind: "section",
+			title: parsed.title,
+			sectionId: parsed.section,
+			para: parsed.para,
+			unit: parsed.unit
+		});
+		else if (parsed?.kind === "part") openMainReaderTab({
+			kind: "part",
+			title: parsed.title,
+			partId: parsed.part
+		});
+		return;
+	}
+	const ljmp = t?.closest("[data-ledger-idx]");
+	if (ljmp) {
+		const idx = Number(ljmp.dataset.ledgerIdx);
+		const item = activeLedgerItems[idx];
+		if (!item) return;
+		if (item.el?.isConnected && (item.tier === "local" || item.tier === "ibr" || item.tier === "uninstalled")) {
+			citePop.close(false);
+			flashElements([item.el], true);
+		} else if (item.href && item.href.startsWith("#")) {
+			citePop.close(false);
+			window.location.hash = item.href;
+		}
+	}
+});
+// src/components/split_pane.ts
+var splitAbort = null;
+var splitSeq = 0;
+var activeSplitDoc = null;
+var activeSplitGraph = null;
+var activeSplitNewsCtx = null;
+var splitParaTools = createParaToolsController({
+	root: dom.splitPane,
+	bodySelector: ".split-body",
+	paraSelector: ".split-body .reg-p[id]",
+	isActive: () => Boolean(activeSplitDoc),
+	getSectionRef: activeSplitSectionRef
+});
+function activeSplitTab() {
+	return state.splitTabs.find((t) => t.id === state.activeSplitTabId) || state.splitTabs[0] || null;
+}
+function unitQueryFor(view, para) {
+	if (view === "full") return "";
+	if (view) return "?unit=" + encodeURIComponent(view);
+	const pClause = para && /^\(([a-z])\)/i.exec(para.trim());
+	return "?unit=" + encodeURIComponent(pClause ? pClause[1].toLowerCase() : "");
+}
+function buildSplitHash(entry = state.splitState) {
+	return buildReaderHref(entry);
+}
+function makeSplitTab(entry) {
+	return {
+		id: entry.id || `stab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
+		kind: entry.kind || (entry.partId && !entry.sectionId ? "part" : "section"),
+		title: Number(entry.title) || state.currentTitle || 29,
+		sectionId: entry.sectionId ? String(entry.sectionId) : void 0,
+		partId: entry.partId ? String(entry.partId) : void 0,
+		full: Boolean(entry.full),
+		para: entry.para || null,
+		unit: entry.unit || null,
+		label: entry.label || formatTabLabel(entry),
+		heading: entry.heading || "",
+		history: Array.isArray(entry.history) && entry.history.length ? entry.history : [{ ...entry }]
+	};
+}
+function syncSplitTabStripInPlace() {
+	const host = dom.splitPane?.querySelector("#split-tabs");
+	if (host) host.outerHTML = splitTabsBarHtml();
+}
+function splitTabsBarHtml() {
+	if (!state.splitTabs.length) return "";
+	return `
+    <div id="split-tabs" class="reader-tabs is-split-tabs" role="tablist" aria-label="Side-by-side reader tabs">
+      <div class="reader-tabs-strip">${state.splitTabs.map((tab) => {
+		const active = tab.id === state.activeSplitTabId;
+		const tier = Number(tab.title) !== Number(state.currentTitle) ? "cross" : "cfr";
+		const label = tab.label || formatTabLabel(tab);
+		const titleAttr = `${label}${tab.heading ? ` — ${tab.heading}` : ""}`;
+		return `
+      <div class="reader-tab${active ? " is-active" : ""}" data-ref-tier="${tier}" role="presentation">
+        <button type="button" class="reader-tab-btn" role="tab" aria-selected="${active ? "true" : "false"}" data-split-tab="${escapeHtml(tab.id)}" title="${escapeHtml(titleAttr)}">
+          <span class="tier-pip" aria-hidden="true"></span>
+          <span class="reader-tab-label">${escapeHtml(label)}</span>
+        </button>
+        <button type="button" class="reader-tab-close" data-split-tab-close="${escapeHtml(tab.id)}" aria-label="Close ${escapeHtml(label)}" title="Close tab">${icon("close")}</button>
+      </div>`;
+	}).join("")}</div>
+      <div class="reader-tabs-acts">
+        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" title="Save current main & side-by-side tabs as a workspace tab group">${icon("folder")} <span>Save group</span></button>
+      </div>
+    </div>`;
+}
+function splitHeaderHtml({ splitTier = "cfr", kickerHtml, titleText, hasBack = false, isLoading = false }) {
+	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon("stack")}</button>
+       <button type="button" class="icon-btn${state.splitWide ? " is-active" : ""}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon("expand")}</button>
+       <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon("plus")} Main tab</button>
+       <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
+       <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>`;
+	return `
+    <header class="split-head" data-ref-tier="${splitTier}">
+      ${hasBack ? `<button type="button" class="icon-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon("chevronLeft")}</button>` : ""}
+      <div class="split-head-meta">
+        <div class="doc-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
+        <h2 class="split-head-title">${escapeHtml(titleText)}</h2>
+      </div>
+      <div class="split-head-acts">${acts}</div>
+    </header>`;
+}
+function closeSplitPane() {
+	splitParaTools.hide();
+	if (splitAbort) {
+		try {
+			splitAbort.abort();
+		} catch {}
+		splitAbort = null;
+	}
+	splitSeq++;
+	activeSplitDoc = null;
+	activeSplitGraph = null;
+	activeSplitNewsCtx = null;
+	state.splitState = null;
+	state.splitTabs = [];
+	state.activeSplitTabId = null;
+	persistSessionTabs();
+	renderMainTabs();
+	if (dom.splitPane) {
+		dom.splitPane.hidden = true;
+		dom.splitPane.innerHTML = "";
+	}
+	if (dom.mainStage) dom.mainStage.classList.remove("is-split", "is-split-wide");
+}
+function closeSplitTab(tabId) {
+	const idx = state.splitTabs.findIndex((t) => t.id === tabId);
+	if (idx < 0) return;
+	if (state.splitTabs.length <= 1) {
+		closeSplitPane();
+		return;
+	}
+	const wasActive = state.splitTabs[idx].id === state.activeSplitTabId;
+	state.splitTabs.splice(idx, 1);
+	if (wasActive) {
+		const next = state.splitTabs[Math.min(idx, state.splitTabs.length - 1)] || state.splitTabs[0];
+		state.activeSplitTabId = next.id || null;
+		persistSessionTabs();
+		openSplitPane({
+			...next,
+			tabId: next.id,
+			newTab: false,
+			pushHistory: false
+		});
+	} else {
+		persistSessionTabs();
+		syncSplitTabStripInPlace();
+	}
+}
+function promoteSplitToMain() {
+	if (!state.splitState) return;
+	const target = buildSplitHash(state.splitState);
+	closeSplitPane();
+	window.location.hash = target;
+}
+function moveActiveSplitToMainTab() {
+	const active = activeSplitTab() || state.splitState;
+	if (!active) return;
+	const target = {
+		kind: active.kind || (active.partId && !active.sectionId ? "part" : "section"),
+		title: active.title,
+		sectionId: active.sectionId,
+		partId: active.partId,
+		unit: active.unit || null,
+		full: Boolean(active.full),
+		para: active.para || null,
+		label: active.label || formatTabLabel(active),
+		heading: active.heading || "",
+		href: buildSplitHash(active)
+	};
+	if (active.id && state.splitTabs.length > 1) closeSplitTab(active.id);
+	else closeSplitPane();
+	openMainReaderTab(target);
+}
+function activeSplitSectionRef() {
+	if (!activeSplitDoc || !state.splitState || state.splitState.kind === "part") return null;
+	return {
+		title: state.splitState.title,
+		id: activeSplitDoc.id,
+		label: cleanInlineLabel(activeSplitDoc.label) || `§ ${activeSplitDoc.id}`,
+		heading: cleanInlineLabel(activeSplitDoc.section_title || activeSplitDoc.title_label || ""),
+		part: activeSplitDoc.part || "",
+		tier: "federal-reg",
+		jurisdiction: "US",
+		edition: activeSplitDoc.edition ?? null,
+		fetched_at: activeSplitDoc.fetched_at ?? null,
+		source_status: activeSplitDoc.source_status ?? null,
+		ecfr_url: activeSplitDoc.ecfr_url ?? null
+	};
+}
+function swapSplitWithMain() {
+	if (!state.splitState) return;
+	const splitHref = buildSplitHash(state.splitState);
+	const mainSec = currentSectionRef();
+	const mainPart = !mainSec && state.currentPart ? {
+		kind: "part",
+		title: state.currentTitle,
+		partId: state.currentPart
+	} : null;
+	if (!mainSec && !mainPart) {
+		promoteSplitToMain();
+		return;
+	}
+	const nextSplit = mainSec ? {
+		kind: "section",
+		title: mainSec.title,
+		sectionId: mainSec.id,
+		unit: state.currentSection?.unit || null,
+		label: `${mainSec.title} CFR ${mainSec.label}`,
+		heading: mainSec.heading
+	} : {
+		kind: "part",
+		title: mainPart.title,
+		partId: mainPart.partId,
+		label: `${mainPart.title} CFR Part ${mainPart.partId}`
+	};
+	state.swapMotionX = 36;
+	window.location.hash = splitHref;
+	openSplitPane({
+		...nextSplit,
+		newTab: false,
+		pushHistory: true,
+		fromX: -36
+	});
+}
+async function loadTreeForTitle(tNum, signal) {
+	if (tNum === state.currentTitle && state.treeData) return state.treeData;
+	if (titleTreeCache.has(tNum)) return titleTreeCache.get(tNum) || null;
+	try {
+		return await fetchTitleTree(tNum, { signal });
+	} catch {
+		return null;
+	}
+}
+function renderSplitLoading(tNum, labelText) {
+	dom.splitPane.innerHTML = `
+    ${splitTabsBarHtml()}
+    ${splitHeaderHtml({
+		splitTier: tNum !== state.currentTitle ? "cross" : "cfr",
+		kickerHtml: `${tNum} CFR · ${escapeHtml(labelText)}`,
+		titleText: "Loading…",
+		isLoading: true
+	})}
+    <div class="split-body">${skeletonHtml("doc", `Loading ${labelText}…`)}</div>
+  `;
+}
+function renderSplitUnavailable(tNum, titleLabel, bodyMsg) {
+	dom.splitPane.innerHTML = `
+    ${splitTabsBarHtml()}
+    ${splitHeaderHtml({
+		splitTier: "uninstalled",
+		kickerHtml: `${tNum} CFR`,
+		titleText: titleLabel,
+		hasBack: (activeSplitTab()?.history?.length || 0) > 1
+	})}
+    <div class="split-body"><p class="muted">${escapeHtml(bodyMsg)}</p></div>
+  `;
+}
+function updateSplitRefsBtn() {
+	const btn = document.getElementById("split-btn-refs");
+	if (!btn || !state.splitState) return;
+	const refs = collectSectionReferences(dom.splitPane, state.splitState.title);
+	const span = btn.querySelector("span");
+	if (span) span.textContent = refs.length ? `Refs ${refs.length}` : "Refs";
+	btn.hidden = refs.length === 0;
+}
+function splitActionsBarHtml({ pinRef = null, partId = null, ecfrUrl = "", partFull = false } = {}) {
+	return `
+    <div class="split-tools">
+      ${partId ? `<button type="button" class="btn btn-small" data-split-part="${escapeHtml(partId)}" data-split-full="${partFull ? "1" : "0"}" title="${partFull ? "View Full Part text" : `View Part ${escapeHtml(partId)} TOC`}">${icon("list")} ${partFull ? "Full part" : `Part ${escapeHtml(partId)}`}</button>` : ""}
+      ${pinRef ? pinButtonHtml(pinRef, "split-btn-pin") : ""}
+      <button type="button" class="btn btn-small" id="split-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
+      <button type="button" class="btn btn-small" id="split-btn-cited" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("link")} <span>Cited by</span></button>
+      <button type="button" class="btn btn-small" id="split-btn-news" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("news")} <span>Activity</span></button>
+      <div class="spacer"></div>
+      <button type="button" class="btn btn-small" data-split-act="copy" title="Copy link">${icon("link")} Copy</button>
+      ${ecfrUrl ? `<a class="btn btn-small" href="${escapeHtml(ecfrUrl)}" target="_blank" rel="noopener noreferrer" title="View on eCFR">${icon("external")} eCFR</a>` : ""}
+      <div class="size-ctl split-size-ctl" role="group" aria-label="Text size">
+        <button type="button" data-split-act="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
+        <button type="button" data-split-act="font-inc" title="Larger text" aria-label="Larger text">A+</button>
+      </div>
+    </div>`;
+}
+async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
+	const tNum = nextEntry.title;
+	const partId = nextEntry.partId || "";
+	const full = Boolean(nextEntry.full);
+	const tab = activeSplitTab();
+	const hasBack = (tab?.history?.length || 0) > 1;
+	if (full) {
+		const [tree, fullRes] = await Promise.all([loadTreeForTitle(tNum, signal), fetchPartFull(tNum, partId, { signal })]);
+		if (seq !== splitSeq) return;
+		if (!fullRes.ok) {
+			renderSplitUnavailable(tNum, `Part ${partId}`, `Couldn’t load full text for Title ${tNum} Part ${partId}.`);
+			return;
+		}
+		const data = await fullRes.json();
+		if (seq !== splitSeq) return;
+		const partNode = tree ? findPartInTree(tree, partId) : null;
+		const heading = cleanInlineLabel(partNode?.d || partNode?.l || `Part ${partId}`);
+		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
+		if (tab) {
+			tab.label = `${tNum} CFR Part ${partId} · Full`;
+			tab.heading = heading;
+			persistSessionTabs();
+		}
+		const sectionsHtml = (data.sections || []).map((s) => `
+      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.-]/g, "_"))}">
+        <header class="full-section-head has-tier-bar" data-ref-tier="${splitTier}">
+          <a class="full-section-anchor" href="#/title/${tNum}/section/${encodeURIComponent(s.id)}">
+            <span class="full-section-num">${escapeHtml(s.label)}</span>
+            <span class="full-section-title">${escapeHtml(s.title || "")}</span>
+          </a>
+        </header>
+        ${s.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : s.html || ""}
+      </article>`).join("");
+		dom.splitPane.innerHTML = `
+      ${splitTabsBarHtml()}
+      ${splitHeaderHtml({
+			splitTier,
+			kickerHtml: `${tNum} CFR · Full Part ${escapeHtml(partId)}`,
+			titleText: heading,
+			hasBack
+		})}
+      ${splitActionsBarHtml({
+			partId,
+			partFull: false
+		})}
+      <div class="split-body">${sectionsHtml || "<p class=\"muted\">No sections in this part.</p>"}</div>
+    `;
+		const bodyEl = dom.splitPane.querySelector(".split-body");
+		if (bodyEl) {
+			enhanceDomAnchors(bodyEl);
+			animateCalm(bodyEl, {
+				fromY: fromX ? 0 : 14,
+				fromX,
+				fromScale: .992,
+				duration: 640
+			});
+		}
+		updateSplitRefsBtn();
+		hydrateSplitNews(tNum, "part", partId, seq);
+		dom.splitPane.scrollTop = 0;
+		return;
+	}
+	const [tree, frontRes] = await Promise.all([loadTreeForTitle(tNum, signal), fetchPartFront(tNum, partId, { signal })]);
+	if (seq !== splitSeq) return;
+	const partNode = tree ? findPartInTree(tree, partId) : null;
+	if (!partNode) {
+		renderSplitUnavailable(tNum, `Part ${partId}`, `Title ${tNum} Part ${partId} isn’t installed yet.`);
+		return;
+	}
+	const front = frontRes.ok ? await frontRes.json() : {
+		part: "",
+		subparts: {}
+	};
+	const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
+	if (tab) {
+		tab.label = `${tNum} CFR Part ${partId}`;
+		tab.heading = cleanInlineLabel(partNode.d || partNode.l);
+		persistSessionTabs();
+	}
+	const toc = buildPartTocView({
+		partNode,
+		front,
+		titleNum: tNum,
+		tier: splitTier,
+		isSplit: true
+	});
+	dom.splitPane.innerHTML = `
+    ${splitTabsBarHtml()}
+    ${splitHeaderHtml({
+		splitTier,
+		kickerHtml: `${tNum} CFR · ${escapeHtml(partNode.l)}`,
+		titleText: partNode.d || partNode.l || `Part ${partId}`,
+		hasBack
+	})}
+    ${splitActionsBarHtml({
+		partId,
+		partFull: true
+	})}
+    <div class="split-body">
+      ${front.part ? `<div class="front-matter"><details><summary>Authority and source</summary>${front.part}</details></div>` : ""}
+      ${toc.atlasHtml}
+      <div class="toc-groups-wrap">
+        ${toc.groupsHtml || "<p class=\"muted\">No sections listed in this part.</p>"}
+      </div>
+    </div>
+  `;
+	animateCalm(dom.splitPane.querySelector(".split-body"), {
+		fromY: fromX ? 0 : 14,
+		fromX,
+		fromScale: .992,
+		duration: 640
+	});
+	initPartTocCarousels(dom.splitPane, {
+		titleNum: tNum,
+		signal
+	});
+	updateSplitRefsBtn();
+	hydrateSplitNews(tNum, "part", partId, seq);
+	dom.splitPane.scrollTop = 0;
+}
+async function hydrateSplitNews(tNum, kind, id, seq) {
+	if (tNum !== 29) return;
+	const data = await fetchNewsActivity(tNum, kind, id);
+	if (!data || !data.count || seq !== splitSeq) return;
+	activeSplitNewsCtx = {
+		kind,
+		id,
+		data
+	};
+	const btn = document.getElementById("split-btn-news");
+	if (btn) {
+		const span = btn.querySelector("span");
+		if (span) span.textContent = `${data.count} ${data.count === 1 ? "rule" : "rules"}`;
+		btn.hidden = false;
+	}
+}
+async function openSplitPane({ kind = null, title, sectionId = null, partId = null, full = false, para = null, unit = null, label = "", heading = "", pushHistory = true, newTab = true, tabId = null, fromX = 0 }) {
+	if (!dom.splitPane || !dom.mainStage) return;
+	const resolvedKind = kind || (partId && !sectionId ? "part" : "section");
+	if (resolvedKind === "section" && !sectionId) return;
+	if (resolvedKind === "part" && !partId) return;
+	splitParaTools.hide();
+	activeSplitGraph = null;
+	activeSplitNewsCtx = null;
+	const tNum = Number(title) || state.currentTitle || 29;
+	const nextEntry = resolvedKind === "part" ? {
+		kind: "part",
+		title: tNum,
+		partId: String(partId),
+		full: Boolean(full),
+		label: label || `${tNum} CFR Part ${partId}${full ? " · Full" : ""}`,
+		heading
+	} : {
+		kind: "section",
+		title: tNum,
+		sectionId: String(sectionId),
+		para: para || null,
+		unit: unit || null,
+		label: label || `${tNum} CFR § ${sectionId}`,
+		heading
+	};
+	let targetTab = tabId ? state.splitTabs.find((t) => t.id === tabId) || null : null;
+	if (!targetTab && newTab) {
+		targetTab = state.splitTabs.find((t) => tabIdentityMatch(t, nextEntry)) || null;
+		if (targetTab) Object.assign(targetTab, {
+			...nextEntry,
+			id: targetTab.id,
+			history: targetTab.history || []
+		});
+		else {
+			targetTab = makeSplitTab(nextEntry);
+			state.splitTabs.push(targetTab);
+		}
+	} else if (!targetTab) {
+		targetTab = activeSplitTab();
+		if (!targetTab) {
+			targetTab = makeSplitTab(nextEntry);
+			state.splitTabs.push(targetTab);
+		} else Object.assign(targetTab, {
+			...nextEntry,
+			id: targetTab.id,
+			history: targetTab.history || []
+		});
+	}
+	state.activeSplitTabId = targetTab.id || null;
+	if (pushHistory) {
+		const hist = targetTab.history || (targetTab.history = []);
+		const top = hist[hist.length - 1];
+		if (!(top && top.kind === nextEntry.kind && top.title === nextEntry.title && top.sectionId === nextEntry.sectionId && top.partId === nextEntry.partId && Boolean(top.full) === Boolean(nextEntry.full) && top.unit === nextEntry.unit && top.para === nextEntry.para)) hist.push({ ...nextEntry });
+	}
+	if (splitAbort) try {
+		splitAbort.abort();
+	} catch {}
+	splitAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
+	const seq = ++splitSeq;
+	const wasClosed = dom.splitPane.hidden;
+	dom.splitPane.hidden = false;
+	if (wasClosed) {
+		dom.mainStage.classList.remove("is-split");
+		dom.mainStage.offsetWidth;
+	}
+	dom.mainStage.classList.add("is-split");
+	dom.mainStage.classList.toggle("is-split-wide", Boolean(state.splitWide));
+	state.splitState = nextEntry;
+	persistSessionTabs();
+	renderMainTabs();
+	if (wasClosed) {
+		renderSplitLoading(tNum, resolvedKind === "part" ? `Part ${partId}` : `§ ${sectionId}`);
+		animateCalm(dom.splitPane, {
+			fromX: 34,
+			fromY: 0,
+			fromScale: .985,
+			duration: 740
+		});
+	} else {
+		syncSplitTabStripInPlace();
+		const prevBody = dom.splitPane.querySelector(".split-body");
+		if (prevBody) {
+			prevBody.style.transition = "opacity var(--t-quick) var(--ease-calm)";
+			prevBody.style.opacity = "0.35";
+		}
+	}
+	try {
+		if (resolvedKind === "part") {
+			await openSplitPart(nextEntry, seq, splitAbort?.signal, { fromX });
+			return;
+		}
+		const res = await fetchSectionRaw(tNum, sectionId, unitQueryFor(unit, para), { signal: splitAbort?.signal });
+		if (seq !== splitSeq) return;
+		if (!res.ok) {
+			renderSplitUnavailable(tNum, `§ ${sectionId}`, `Couldn’t load § ${sectionId} from Title ${tNum}.`);
+			return;
+		}
+		const data = await res.json();
+		if (seq !== splitSeq) return;
+		activeSplitDoc = data;
+		state.peekCache.set(`${tNum}|${sectionId}|${data.unit || "full"}`, data);
+		const docHeading = cleanInlineLabel(data.section_title || data.title_label || "");
+		const docLabel = cleanInlineLabel(data.label);
+		targetTab.label = `${tNum} CFR ${docLabel}`;
+		targetTab.heading = docHeading;
+		persistSessionTabs();
+		const hasBack = (targetTab.history?.length || 0) > 1;
+		const outline = data.outline || [];
+		const unitsHtml = data.mode === "units" && outline.length > 1 ? `<div class="split-units" role="navigation" aria-label="Section parts">
+          ${outline.map((u) => `<button type="button" class="split-unit-chip${data.unit === u.key ? " is-active" : ""}" data-split-unit="${escapeHtml(u.key)}">${escapeHtml(unitShort(u))}</button>`).join("")}
+          <button type="button" class="split-unit-chip${!data.unit ? " is-active" : ""}" data-split-unit="full">Full</button>
+        </div>` : "";
+		const partKicker = data.part ? ` · <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>` : "";
+		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
+		const pinRef = activeSplitSectionRef();
+		dom.splitPane.innerHTML = `
+      ${splitTabsBarHtml()}
+      ${splitHeaderHtml({
+			splitTier,
+			kickerHtml: `${tNum} CFR${partKicker}`,
+			titleText: `${docLabel} ${docHeading}`,
+			hasBack
+		})}
+      ${splitActionsBarHtml({
+			pinRef,
+			partId: data.part,
+			ecfrUrl: data.ecfr_url || "",
+			partFull: false
+		})}
+      ${unitsHtml}
+      <div class="split-body">
+        ${data.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : ""}
+        ${data.html || ""}
+      </div>
+    `;
+		const bodyEl = dom.splitPane.querySelector(".split-body");
+		if (bodyEl) {
+			enhanceDomAnchors(bodyEl);
+			animateCalm(bodyEl, {
+				fromY: fromX ? 0 : 14,
+				fromX,
+				fromScale: .992,
+				duration: wasClosed ? 680 : 600,
+				delay: wasClosed ? 110 : 0
+			});
+			updateSplitRefsBtn();
+			const applyGraph = (g) => {
+				if (!g || seq !== splitSeq || !bodyEl.isConnected) return;
+				activeSplitGraph = g;
+				if (g.cited_by_count > 0) {
+					const citedBtn = document.getElementById("split-btn-cited");
+					if (citedBtn) {
+						const span = citedBtn.querySelector("span");
+						if (span) span.textContent = `Cited by ${g.cited_by_count}`;
+						citedBtn.hidden = false;
+					}
+				}
+				if (g.ibr?.length) {
+					wrapIbrMentions(bodyEl, g.ibr);
+					updateSplitRefsBtn();
+				}
+			};
+			fetchSectionGraph(tNum, data.id, { signal: splitAbort?.signal }).then(applyGraph).catch(() => {});
+			hydrateSplitNews(tNum, "section", data.id, seq);
+			if (para) highlightTarget(bodyEl, para, 60);
+			else dom.splitPane.scrollTop = 0;
+		}
+	} catch (err) {
+		if (err instanceof Error && err.name === "AbortError") return;
+		if (seq !== splitSeq) return;
+		renderSplitUnavailable(tNum, resolvedKind === "part" ? `Part ${partId}` : `§ ${sectionId}`, (err instanceof Error ? err.message : "") || "Error");
+	}
+}
+function restoreSplitTabs(entries, activeIdx = 0, wide = false) {
+	if (!entries || !entries.length) {
+		closeSplitPane();
+		return;
+	}
+	state.splitWide = Boolean(wide);
+	state.splitTabs = entries.map((e) => makeSplitTab(e));
+	const active = state.splitTabs[Math.min(activeIdx, state.splitTabs.length - 1)] || state.splitTabs[0];
+	state.activeSplitTabId = active.id || null;
+	persistSessionTabs();
+	openSplitPane({
+		...active,
+		tabId: active.id,
+		newTab: false,
+		pushHistory: false
+	});
+}
+registerSplitTabHandlers({
+	restore: restoreSplitTabs,
+	close: closeSplitPane
+});
+function getActiveSplitDoc() {
+	return activeSplitDoc;
+}
+if (dom.splitPane) {
+	dom.splitPane.addEventListener("click", async (e) => {
+		if (await splitParaTools.handleClick(e)) return;
+		const t = e.target;
+		const splitTabClose = t?.closest("[data-split-tab-close]");
+		if (splitTabClose?.dataset.splitTabClose) {
+			e.preventDefault();
+			e.stopPropagation();
+			closeSplitTab(splitTabClose.dataset.splitTabClose);
+			return;
+		}
+		const splitTabBtn = t?.closest("[data-split-tab]");
+		if (splitTabBtn) {
+			const tab = state.splitTabs.find((x) => x.id === splitTabBtn.dataset.splitTab);
+			if (tab) openSplitPane({
+				...tab,
+				tabId: tab.id,
+				newTab: false,
+				pushHistory: false
+			});
+			return;
+		}
+		const saveSplitGroupBtn = t?.closest("[data-split-tabs-act=\"save-group\"]");
+		if (saveSplitGroupBtn) {
+			openSaveTabGroupMenu(saveSplitGroupBtn);
+			return;
+		}
+		const splitPin = t?.closest("#split-btn-pin");
+		if (splitPin) {
+			const ref = activeSplitSectionRef();
+			if (ref) toggleSplitPinMenu(splitPin, ref);
+			return;
+		}
+		const splitRefs = t?.closest("#split-btn-refs");
+		if (splitRefs && state.splitState) {
+			openRefsLedgerPopover(splitRefs, dom.splitPane, state.splitState.title);
+			return;
+		}
+		const splitCited = t?.closest("#split-btn-cited");
+		if (splitCited && activeSplitGraph && state.splitState) {
+			openCitedByPopover(splitCited, activeSplitGraph, state.splitState.title);
+			return;
+		}
+		const splitNews = t?.closest("#split-btn-news");
+		if (splitNews && activeSplitNewsCtx) {
+			openNewsActivityFor(splitNews, activeSplitNewsCtx);
+			return;
+		}
+		const partBtn = t?.closest("[data-split-part]");
+		if (partBtn && state.splitState) {
+			openSplitPane({
+				kind: "part",
+				title: state.splitState.title,
+				partId: partBtn.dataset.splitPart,
+				full: partBtn.dataset.splitFull === "1",
+				newTab: false,
+				pushHistory: true
+			});
+			return;
+		}
+		const actBtn = t?.closest("[data-split-act]");
+		if (actBtn) {
+			const act = actBtn.dataset.splitAct;
+			if (act === "close") closeSplitPane();
+			else if (act === "promote") promoteSplitToMain();
+			else if (act === "to-main-tab") moveActiveSplitToMainTab();
+			else if (act === "swap") swapSplitWithMain();
+			else if (act === "wide") {
+				state.splitWide = !state.splitWide;
+				dom.mainStage?.classList.toggle("is-split-wide", state.splitWide);
+				actBtn.classList.toggle("is-active", state.splitWide);
+				persistSessionTabs();
+			} else if (act === "copy") await copyText(new URL(buildSplitHash(), window.location.href).href, "Link copied", "Couldn’t copy the link");
+			else if (act === "font-dec") adjustFontSize(-1);
+			else if (act === "font-inc") adjustFontSize(1);
+			else if (act === "back") {
+				const tab = activeSplitTab();
+				if (tab && tab.history && tab.history.length > 1) {
+					tab.history.pop();
+					const prev = tab.history[tab.history.length - 1];
+					if (prev) openSplitPane({
+						...prev,
+						tabId: tab.id,
+						newTab: false,
+						pushHistory: false
+					});
+				}
+			}
+			return;
+		}
+		const unitBtn = t?.closest("[data-split-unit]");
+		if (unitBtn && state.splitState) {
+			openSplitPane({
+				kind: "section",
+				title: state.splitState.title,
+				sectionId: state.splitState.sectionId,
+				para: null,
+				unit: unitBtn.dataset.splitUnit,
+				newTab: false,
+				pushHistory: false
+			});
+			return;
+		}
+		if (handlePartTocCarouselClick(e, dom.splitPane, {
+			titleNum: state.splitState?.title || state.currentTitle,
+			signal: splitAbort?.signal
+		})) return;
+		const anchorTrigger = t?.closest("[data-anchor]");
+		if (anchorTrigger?.dataset.anchor) {
+			e.preventDefault();
+			scrollToAnchor(anchorTrigger.dataset.anchor, dom.splitPane);
+			return;
+		}
+		const localPara = t?.closest("a.xref-local[data-local-para]");
+		if (localPara) {
+			e.preventDefault();
+			highlightTarget(dom.splitPane, localPara.dataset.localPara || "", 0);
+			return;
+		}
+		const figLink = t?.closest("a.reg-figure:not(.is-broken)");
+		if (figLink && dom.splitPane.contains(figLink)) {
+			e.preventDefault();
+			openFigureModal(figLink);
+			return;
+		}
+		const link = t?.closest("a[href^=\"#\"]");
+		if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && link.getAttribute("target") !== "_blank") {
+			if (!link.classList.contains("xref-local") && Boolean(link.closest(".reg-body, .full-section .reg-body, .front-matter")) && link.classList.contains("xref")) return;
+			const parsed = parseCfrHref(link.getAttribute("href"), state.splitState?.title || state.currentTitle);
+			if (parsed && parsed.kind === "section") {
+				e.preventDefault();
+				openSplitPane({
+					kind: "section",
+					title: parsed.title,
+					sectionId: parsed.section,
+					para: parsed.para,
+					unit: parsed.unit,
+					newTab: false,
+					pushHistory: true
+				});
+			} else if (parsed && parsed.kind === "part") {
+				e.preventDefault();
+				openSplitPane({
+					kind: "part",
+					title: parsed.title,
+					partId: parsed.part,
+					newTab: false,
+					pushHistory: true
+				});
+			}
+		}
+	});
+	dom.splitPane.addEventListener("keydown", (e) => {
+		handlePartTocCarouselKeydown(e, {
+			titleNum: state.splitState?.title || state.currentTitle,
+			signal: splitAbort?.signal
+		});
+	});
+	bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || "");
+}
+on$1("split:open", (opts) => openSplitPane(opts));
 var CONST_START_HREF = "#/constitution/";
 var CONST_LIB_HREF = "#/library/constitution";
 var constHref = (id) => `#/constitution/${encodeURIComponent(id)}`;
@@ -13507,12 +15318,255 @@ function startNewWorkspace() {
 		}
 	}, 60));
 }
+function sectionRefFromRoute(route, citation, meta) {
+	const cfr = /^#\/title\/(\d+)\/section\/([^?#]+)/.exec(route);
+	if (cfr) {
+		const title = Number(cfr[1]);
+		const id = decodeURIComponent(cfr[2]);
+		return {
+			title,
+			id,
+			label: meta?.label || citation || `§ ${id}`,
+			part: meta?.part || id.split(".")[0] || "",
+			tier: "federal-reg",
+			jurisdiction: "US",
+			edition: meta?.edition ?? null,
+			fetched_at: meta?.fetched_at ?? null,
+			source_status: "installed",
+			ecfr_url: meta?.url ?? null
+		};
+	}
+	const usc = /^#\/usc\/(\d+)\/section\/([^?#]+)/.exec(route);
+	if (usc) {
+		const title = Number(usc[1]);
+		const id = decodeURIComponent(usc[2]);
+		return {
+			title,
+			id,
+			label: (meta?.label || citation || `§ ${id}`).replace(/\.\s*$/, ""),
+			tier: USC_TIER,
+			jurisdiction: "US",
+			edition: meta?.edition ?? null,
+			fetched_at: meta?.fetched_at ?? null,
+			source_status: "installed"
+		};
+	}
+	const cons = /^#\/constitution\/([^?#]+)/.exec(route);
+	if (cons) {
+		const id = decodeURIComponent(cons[1]);
+		return {
+			title: 0,
+			id,
+			label: meta?.label || citation || id,
+			tier: CONST_TIER,
+			jurisdiction: "US",
+			edition: meta?.edition ?? null,
+			fetched_at: meta?.fetched_at ?? null,
+			source_status: "installed"
+		};
+	}
+	return null;
+}
+function pinResolvedRef(projectId, ref) {
+	let added = false;
+	updateProject(projectId, (p) => {
+		if (!p.sections.some((s) => s.title === ref.title && s.id === ref.id && (s.tier || "federal-reg") === (ref.tier || "federal-reg"))) {
+			p.sections.push({
+				...ref,
+				pinned_at: nowIso(),
+				note: ""
+			});
+			added = true;
+		}
+	});
+	showToast(added ? `Pinned ${ref.label}` : `${ref.label} is already pinned`);
+	return added;
+}
+function setPinFeedback(page, html, tone = "info") {
+	const fb = page?.querySelector(".proj-pin-feedback");
+	if (!fb) return;
+	if (!html) {
+		fb.hidden = true;
+		fb.innerHTML = "";
+		fb.className = "proj-pin-feedback";
+		return;
+	}
+	fb.hidden = false;
+	fb.className = `proj-pin-feedback is-${tone}`;
+	fb.innerHTML = html;
+}
+function renderResolveCandidates(candidates) {
+	const items = candidates.slice(0, 6).filter((c) => c.route).map((c) => `
+    <button type="button" class="proj-pin-cand"
+      data-proj-act="pin-candidate"
+      data-route="${escapeHtml(c.route || "")}"
+      data-cite="${escapeHtml(c.citation || "")}"
+      data-label="${escapeHtml(c.label || "")}"
+      data-part="${escapeHtml(c.part || "")}">
+      <span class="proj-pin-cand-cite">${escapeHtml(c.citation || c.label || c.route || "")}</span>
+      <span class="proj-pin-cand-act">Pin</span>
+    </button>
+  `).join("");
+	return items ? `<div class="proj-pin-cands">${items}</div>` : "";
+}
+async function quickPinFromInput(page) {
+	const inp = page?.querySelector("#proj-pin-input");
+	const btn = page?.querySelector("[data-proj-act=\"pin-quick\"]");
+	const q = inp?.value.trim() || "";
+	if (!q) {
+		inp?.focus();
+		return;
+	}
+	const id = projectRouteId$1();
+	const seq = state.routeSeq;
+	if (btn) {
+		btn.disabled = true;
+		btn.textContent = "Resolving…";
+	}
+	setPinFeedback(page, "");
+	let res = null;
+	try {
+		res = await resolveCitation(q, null, { signal: state.routeAbort?.signal });
+	} finally {
+		if (btn && btn.isConnected) {
+			btn.disabled = false;
+			btn.textContent = "Pin";
+		}
+	}
+	if (seq !== state.routeSeq || routeTarget() !== "projects") return;
+	if (!res) {
+		setPinFeedback(page, "Couldn’t resolve that citation right now. Try again in a moment.", "err");
+		return;
+	}
+	if (res.outcome === "resolved" && res.route) {
+		const ref = sectionRefFromRoute(res.route, res.citation || q, {
+			edition: res.edition,
+			fetched_at: res.fetched_at,
+			url: res.url
+		});
+		if (ref) {
+			pinResolvedRef(id, ref);
+			return;
+		}
+		setPinFeedback(page, `Resolved to <a href="${escapeHtml(res.route)}">${escapeHtml(res.citation || q)}</a>, which can’t be pinned directly here.`, "info");
+		return;
+	}
+	if (res.outcome === "ambiguous" && res.candidates?.length) {
+		const html = renderResolveCandidates(res.candidates);
+		setPinFeedback(page, html ? `<span>Multiple matches — pick one to pin:</span>${html}` : "Multiple matches found. Include the title number (e.g. 29 CFR 1910.120).", "info");
+		return;
+	}
+	if (res.outcome === "not_installed") {
+		setPinFeedback(page, `${escapeHtml(res.citation || q)} isn’t installed yet. <a href="#/library">Open Library</a> to download it.`, "warn");
+		return;
+	}
+	setPinFeedback(page, `No exact citation match for “${escapeHtml(q)}”. Try a format like <code>29 CFR 1910.120</code>, <code>42 U.S.C. 7401</code>, or <code>Art. I § 8</code>, or <a href="#/search?q=${encodeURIComponent(q)}">search full text</a>.`, "warn");
+}
+function buildWorkspaceCitationsText(p) {
+	const lines = [p.name];
+	if (p.description?.trim()) lines.push(p.description.trim());
+	lines.push("");
+	if (!p.sections.length) lines.push("No pinned sections.");
+	else for (const s of p.sections) {
+		const isConst = s.tier === CONST_TIER;
+		const isUsc = s.tier === USC_TIER;
+		const prefix = isConst ? "U.S. Const." : isUsc ? `${s.title} U.S.C.` : `${s.title} C.F.R.`;
+		const ed = s.edition ? ` [edition ${s.edition}]` : "";
+		lines.push(`- ${prefix} ${s.label || "§ " + s.id}${s.heading ? ` — ${s.heading}` : ""}${ed}`);
+		if (s.note?.trim()) lines.push(`  Note: ${s.note.trim()}`);
+		for (const c of s.clips || []) if (c.excerpt?.trim()) lines.push(`  > "${c.excerpt.trim()}" (${c.cite}${c.edition ? `, ed. ${c.edition}` : ""})`);
+	}
+	if (p.projects?.length) {
+		lines.push("", "Action projects:");
+		for (const t of p.projects) lines.push(`- [${TASK_STATUS_LABEL[t.status] || "Open"}] ${t.title}`);
+	}
+	return lines.join("\n");
+}
+function openAllPinnedInTabs(p) {
+	const installed = new Set(state.installedTitles.map((t) => t.title));
+	const installedUsc = new Set((state.installedUscTitles || []).map((t) => t.title));
+	const constInstalled = constCached()?.installed !== false;
+	const mainTabs = [];
+	for (const s of p.sections) {
+		const isConst = s.tier === CONST_TIER;
+		const isUsc = s.tier === USC_TIER;
+		if (!(isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title))) continue;
+		const href = isConst ? constHref(s.id) : isUsc ? uscSectionHref$1(s.title, s.id) : cfrSectionHref(s.title, s.id);
+		mainTabs.push({
+			id: `ws_${Date.now().toString(36)}_${mainTabs.length}`,
+			kind: "section",
+			href,
+			label: s.label || `§ ${s.id}`,
+			heading: s.heading || "",
+			title: s.title,
+			sectionId: s.id,
+			partId: s.part || void 0,
+			tier: refTierForCorpus(s.tier || "federal-reg")
+		});
+	}
+	if (!mainTabs.length) {
+		showToast("No installed pinned sections to open");
+		return;
+	}
+	restoreTabGroup({
+		id: `ws_open_${Date.now().toString(36)}`,
+		name: p.name,
+		saved_at: nowIso(),
+		mainTabs,
+		activeMainIdx: 0,
+		splitTabs: [],
+		activeSplitIdx: 0,
+		splitWide: false
+	});
+}
+function launchWorkspaceChat(p) {
+	const authList = p.sections.map((s) => {
+		return `${s.tier === "federal-constitution" ? "U.S. Const." : s.tier === "federal-statute" ? `${s.title} U.S.C.` : `${s.title} C.F.R.`} ${s.label || "§ " + s.id}${s.heading ? ` (${s.heading})` : ""}`;
+	});
+	const parts = [`I am working in the federal-law workspace "${p.name}".`];
+	if (p.description?.trim()) parts.push(p.description.trim());
+	if (authList.length) parts.push(`Pinned authorities: ${authList.join("; ")}.`);
+	const openTasks = (p.projects || []).filter((t) => t.status !== "done").map((t) => t.title);
+	if (openTasks.length) parts.push(`Open deliverables: ${openTasks.join("; ")}.`);
+	parts.push("Help me analyze how these authorities relate and highlight any compliance or effective-date questions to check.");
+	launchChatPrompt(parts.join(" "), { submit: false });
+}
 function onProjectAction(btn) {
 	const act = btn.dataset.projAct;
 	if (act === "export") exportProjects(loadProjects());
 	else if (act === "import") importInput.click();
 	else if (act === "new") startNewWorkspace();
-	else if (act === "export-one") {
+	else if (act === "pin-quick") quickPinFromInput(btn.closest(".proj-detail"));
+	else if (act === "pin-candidate") {
+		const ref = sectionRefFromRoute(btn.dataset.route || "", btn.dataset.cite || "", {
+			label: btn.dataset.label || null,
+			part: btn.dataset.part || null
+		});
+		if (ref) pinResolvedRef(projectRouteId$1(), ref);
+	} else if (act === "open-all") {
+		const p = loadProjects().find((x) => x.id === projectRouteId$1());
+		if (p) openAllPinnedInTabs(p);
+	} else if (act === "copy-citations") {
+		const p = loadProjects().find((x) => x.id === projectRouteId$1());
+		if (!p) return;
+		const text = buildWorkspaceCitationsText(p);
+		if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(() => showToast("Copied workspace citations"), () => showToast("Couldn’t copy to clipboard"));
+		else showToast("Clipboard isn’t available in this browser");
+	} else if (act === "ask-workspace") {
+		const p = loadProjects().find((x) => x.id === projectRouteId$1());
+		if (p) launchWorkspaceChat(p);
+	} else if (act === "open-split") {
+		const [titleStr, ...rest] = (btn.dataset.sec || "").split("|");
+		const title = Number(titleStr);
+		const sectionId = rest.join("|");
+		if (title && sectionId) openSplitPane({
+			kind: "section",
+			title,
+			sectionId,
+			label: btn.dataset.label || "",
+			heading: btn.dataset.heading || ""
+		});
+	} else if (act === "export-one") {
 		const p = loadProjects().find((x) => x.id === btn.dataset.id);
 		if (p) exportProjects([p], `${p.name.replace(/[^\w-]+/g, "-").toLowerCase() || "workspace"}.json`);
 	} else if (act === "delete" || act === "unpin" || act === "tabgroup-delete") {
@@ -13571,8 +15625,11 @@ function onProjectAction(btn) {
 			p.projects = (p.projects || []).filter((x) => x.id !== taskId);
 		});
 	} else if (act === "task-add") {
-		const inp = btn.closest(".proj-detail")?.querySelector("#proj-task-input");
+		const page = btn.closest(".proj-detail");
+		const inp = page?.querySelector("#proj-task-input");
+		const linkSel = page?.querySelector("#proj-task-link");
 		const title = inp?.value.trim() || "";
+		const linked = linkSel?.value ? [linkSel.value] : void 0;
 		if (!title) {
 			inp?.focus();
 			return;
@@ -13583,6 +15640,7 @@ function onProjectAction(btn) {
 				id: `act_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
 				title,
 				status: "open",
+				...linked ? { linked_sections: linked } : {},
 				created_at: nowIso()
 			});
 		});
@@ -13599,27 +15657,119 @@ onView("click", (e) => {
 });
 var TASK_STATUS_LABEL = {
 	open: "Open",
-	in_progress: "In Progress",
+	in_progress: "In progress",
 	done: "Done"
 };
+function metaSpans(items) {
+	return items.filter(Boolean).map((item) => `<span>${item}</span>`).join("");
+}
+function sectionHrefForRef(s) {
+	if (s.tier === "federal-constitution") return constHref(s.id);
+	if (s.tier === "federal-statute") return uscSectionHref$1(s.title, s.id);
+	return cfrSectionHref(s.title, s.id);
+}
+function renderTaskLinks(task, secMap) {
+	const chips = (Array.isArray(task.linked_sections) ? task.linked_sections : []).map((k) => {
+		const ref = secMap.get(k);
+		if (!ref) return "";
+		return `<a class="proj-task-ref" href="${sectionHrefForRef(ref)}">${escapeHtml(ref.tier === "federal-constitution" ? ref.label : ref.tier === "federal-statute" ? `${ref.title} U.S.C. ${ref.label}` : `${ref.title} CFR ${ref.label}`)}</a>`;
+	}).filter(Boolean).join("");
+	return chips ? `<span class="proj-task-refs">${chips}</span>` : "";
+}
 function renderWorkspaceTasksHtml(p) {
 	const tasks = p.projects || [];
+	const doneCount = tasks.filter((t) => t.status === "done").length;
+	const pct = tasks.length ? Math.round(doneCount / tasks.length * 100) : 0;
+	const secMap = new Map(p.sections.map((s) => [secKey(s.title, s.id), s]));
+	const linkOpts = p.sections.map((s) => {
+		const label = s.tier === "federal-constitution" ? s.label : s.tier === "federal-statute" ? `${s.title} U.S.C. ${s.label}` : `${s.title} CFR ${s.label}`;
+		return `<option value="${escapeHtml(secKey(s.title, s.id))}">${escapeHtml(label)}</option>`;
+	}).join("");
 	const rows = tasks.map((t) => `
     <div class="proj-task-row is-${escapeHtml(t.status || "open")}">
       <button type="button" class="proj-task-status" data-proj-act="task-cycle" data-task-id="${escapeHtml(t.id)}" title="Click to advance status">${escapeHtml(TASK_STATUS_LABEL[t.status] || "Open")}</button>
-      <span class="proj-task-title">${escapeHtml(t.title)}</span>
+      <div class="proj-task-body">
+        <span class="proj-task-title">${escapeHtml(t.title)}</span>
+        ${renderTaskLinks(t, secMap)}
+      </div>
       <button type="button" class="icon-btn proj-task-del" data-proj-act="task-remove" data-task-id="${escapeHtml(t.id)}" aria-label="Remove action project">${icon("close")}</button>
     </div>
   `).join("");
 	return `
-    <div class="lib-desk proj-actions-sec">
-      <header class="lib-desk-header"><h2 class="lib-desk-name">Action projects</h2><span class="lib-desk-count">${plural(tasks.length, "project")}</span></header>
+    <section class="lib-desk proj-actions-sec" aria-label="Action projects">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Action projects</h2>
+        <span class="lib-desk-count">${tasks.length ? `${doneCount} / ${tasks.length} done` : "0"}</span>
+      </header>
+      ${tasks.length ? `<div class="proj-progress" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Action projects completed"><span style="transform: scaleX(${doneCount / tasks.length})"></span></div>` : ""}
       <div class="proj-task-add">
-        <input type="text" class="ui-input proj-task-input" id="proj-task-input" placeholder="Add an action project (e.g. Audit GHS SDS binder for Line 4)…" aria-label="New action project title" autocomplete="off">
-        <button type="button" class="btn btn-sm btn-accent" data-proj-act="task-add">${icon("plus")} Add project</button>
+        <input type="text" class="ui-input proj-task-input" id="proj-task-input" placeholder="Add a deliverable…" aria-label="New action project title" autocomplete="off">
+        <button type="button" class="btn btn-sm" data-proj-act="task-add">${icon("plus")} Add</button>
       </div>
-      ${rows ? `<div class="proj-task-list">${rows}</div>` : "<p class=\"proj-task-empty\">Action projects turn the legal authorities pinned below into checklists and deliverables.</p>"}
-    </div>`;
+      ${linkOpts ? `<div class="proj-task-link-row"><label class="proj-task-link-label" for="proj-task-link">Link</label><select id="proj-task-link" class="set-select proj-task-link"><option value="">None</option>${linkOpts}</select></div>` : ""}
+      ${rows ? `<div class="proj-task-list">${rows}</div>` : "<p class=\"proj-quiet-empty\">Track checklists and deliverables tied to the authorities above.</p>"}
+    </section>`;
+}
+function cfrPartsForWorkspace(p) {
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const s of p.sections) {
+		if ((s.tier || "federal-reg") !== "federal-reg") continue;
+		const part = (s.part || s.id.split(".")[0] || "").trim();
+		if (!s.title || !part) continue;
+		const key = `${s.title}|${part}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		out.push({
+			title: s.title,
+			part
+		});
+		if (out.length >= 3) break;
+	}
+	return out;
+}
+async function loadWorkspaceFrPulse(p, container, seq) {
+	const pairs = cfrPartsForWorkspace(p);
+	if (!pairs.length) return;
+	const responses = await Promise.all(pairs.map((pair) => fetchFrByCfrPart(pair.title, pair.part, 4, { signal: state.routeAbort?.signal })));
+	if (seq !== state.routeSeq || !container.isConnected) return;
+	const valid = responses.filter(Boolean);
+	if (!valid.length) {
+		container.innerHTML = "<div class=\"proj-empty is-inline\"><p>Couldn’t load Federal Register activity right now.</p></div>";
+		return;
+	}
+	if (valid.every((r) => !r.installed)) {
+		container.innerHTML = "<div class=\"proj-empty is-inline\"><p>Federal Register corpus isn’t installed yet. <a href=\"#/news\">Open Newsroom</a> to build it for live rulemaking updates on pinned parts.</p></div>";
+		return;
+	}
+	const byDoc = /* @__PURE__ */ new Map();
+	for (const r of valid) for (const d of r?.results || []) if (d.document_number && !byDoc.has(d.document_number)) byDoc.set(d.document_number, d);
+	const docs = [...byDoc.values()].sort((a, b) => (b.publication_date || "").localeCompare(a.publication_date || "")).slice(0, 5);
+	const countEl = container.closest(".proj-fr-sec")?.querySelector(".lib-desk-count");
+	if (countEl) countEl.textContent = plural(docs.length, "filing");
+	if (!docs.length) {
+		container.innerHTML = "<div class=\"proj-empty is-inline\"><p>No Federal Register filings match the pinned CFR parts yet.</p></div>";
+		return;
+	}
+	container.innerHTML = `<div class="proj-fr-list">${docs.map((d) => {
+		const pub = d.publication_date ? shortDate(d.publication_date) : "";
+		const eff = d.effective_on ? `Effective ${shortDate(d.effective_on)}` : d.comments_close_on ? `Comments close ${shortDate(d.comments_close_on)}` : "";
+		return `<article class="proj-fr-row">
+      <div class="proj-fr-meta proj-meta-row">
+        ${d.type ? `<span class="proj-fr-type">${escapeHtml(d.type)}</span>` : ""}
+        ${pub ? `<span>${escapeHtml(pub)}</span>` : ""}
+        ${eff ? `<span>${escapeHtml(eff)}</span>` : ""}
+      </div>
+      <h3 class="proj-fr-title"><a href="${frDocumentHref(d.document_number)}">${escapeHtml(d.title || d.document_number)}</a></h3>
+    </article>`;
+	}).join("")}</div>`;
+}
+function renderInstalledJumpLinks() {
+	const links = [];
+	if (constCached()?.installed !== false) links.push(`<a class="proj-jump-link" href="${CONST_LIB_HREF}">U.S. Constitution</a>`);
+	for (const t of (state.installedUscTitles || []).slice(0, 3)) links.push(`<a class="proj-jump-link" href="#/library/usc/${t.title}">${escapeHtml(uscCite(t.title))}</a>`);
+	for (const t of (state.installedTitles || []).slice(0, 3)) links.push(`<a class="proj-jump-link" href="#/library/${t.title}">${t.title} C.F.R.</a>`);
+	return links.length ? `<div class="proj-jump-row"><span class="proj-jump-label">Browse installed</span>${links.join("")}</div>` : "";
 }
 function renderWorkspaceTabGroupsHtml(p) {
 	const groups = p.tab_groups || [];
@@ -13633,7 +15783,7 @@ function renderWorkspaceTabGroupsHtml(p) {
         <div class="proj-tabgroup-head">
           <div class="proj-tabgroup-meta">
             <h3 class="proj-tabgroup-name">${escapeHtml(g.name)}</h3>
-            <span class="proj-tabgroup-time">${plural(total, "tab")}${SEP}Saved ${escapeHtml(timeAgo(Date.parse(g.saved_at) || Date.now()))}</span>
+            <span class="proj-tabgroup-time proj-meta-row">${metaSpans([plural(total, "tab"), `Saved ${escapeHtml(timeAgo(Date.parse(g.saved_at) || Date.now()))}`])}</span>
           </div>
           <div class="proj-tabgroup-acts">
             <button type="button" class="btn btn-sm btn-accent" data-proj-act="tabgroup-restore" data-group-id="${escapeHtml(g.id)}">Open tabs</button>
@@ -13645,14 +15795,14 @@ function renderWorkspaceTabGroupsHtml(p) {
       </article>`;
 	}).join("");
 	return `
-    <div class="lib-desk proj-tabgroups-sec">
+    <section class="lib-desk proj-tabgroups-sec" aria-label="Saved tab groups">
       <header class="lib-desk-header">
         <h2 class="lib-desk-name">Saved tab groups</h2>
-        <span class="lib-desk-count">${plural(groups.length, "group")}</span>
-        ${activeCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon("plus")} Save active (${activeCount})</button>` : ""}
+        <span class="lib-desk-count">${groups.length ? String(groups.length) : "0"}</span>
+        ${activeCount > 0 ? `<button type="button" class="lib-act" data-proj-act="tabgroup-save-active">Save active (${activeCount})</button>` : ""}
       </header>
-      ${rows ? `<div class="proj-tabgroup-list">${rows}</div>` : "<p class=\"proj-task-empty\">Open multiple sections in reader tabs or side-by-side panes, then click <strong>Save group</strong> to snapshot your research path here.</p>"}
-    </div>`;
+      ${rows ? `<div class="proj-tabgroup-list">${rows}</div>` : "<p class=\"proj-quiet-empty\">Open sections in reader tabs or side-by-side panes, then save them from the tab bar to reopen this desk later.</p>"}
+    </section>`;
 }
 function titlesOf(p) {
 	const ts = [...new Set(p.sections.filter((s) => s.tier !== CONST_TIER).map((s) => s.title))].sort((a, b) => a - b);
@@ -13747,14 +15897,20 @@ function renderProjects(id) {
 			const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
 			const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : `#/library/${s.title}`;
 			const where = isConst ? "U.S. Constitution" : `Title ${s.title}`;
-			return `<article class="proj-item has-tier-bar" data-ref-tier="${rTier}">
-        <div class="story-top"><span class="story-kicker"><span class="ref-badge">${escapeHtml(tMeta.tag)}</span>${SEP}${where}${s.part ? `${SEP}Part ${escapeHtml(s.part)}` : ""}</span>
-          <span class="proj-item-date">Pinned ${escapeHtml(shortDate((s.pinned_at || "").slice(0, 10)))}</span></div>
+			const edLabel = s.edition ? `Edition ${escapeHtml(s.edition)}` : "";
+			return `<article class="proj-item" data-ref-tier="${rTier}">
+        <div class="proj-item-top">
+          <span class="proj-item-cite proj-meta-row"><span class="ref-badge">${escapeHtml(tMeta.tag)}</span><span>${where}</span>${s.part ? `<span>Part ${escapeHtml(s.part)}</span>` : ""}${edLabel ? `<span class="proj-item-ed">${edLabel}</span>` : ""}</span>
+          <span class="proj-item-meta">
+            <span class="proj-item-date">Pinned ${escapeHtml(shortDate((s.pinned_at || "").slice(0, 10)))}</span>
+            ${have && !isConst && !isUsc ? `<button type="button" class="lib-act proj-item-split" data-proj-act="open-split" data-sec="${escapeHtml(secKey(s.title, s.id))}" data-label="${escapeHtml(s.label || "§ " + s.id)}" data-heading="${escapeHtml(s.heading || "")}">Compare</button>` : ""}
+            <button type="button" class="lib-act is-danger proj-item-del" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button>
+          </span>
+        </div>
         <h3 class="story-name">${have ? `<a href="${href}">${escapeHtml(s.label || "§ " + s.id)} ${escapeHtml(s.heading || "")}</a>` : `${escapeHtml(s.label || "§ " + s.id)} ${escapeHtml(s.heading || "")}`}</h3>
         ${have ? "" : `<p class="proj-missing">${isConst ? "The Constitution" : isUsc ? uscCite(s.title) : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
         <textarea class="proj-note" rows="1" data-sec="${escapeHtml(secKey(s.title, s.id))}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || "")}</textarea>
         ${renderSectionClips(s)}
-        <div class="proj-item-acts"><button type="button" class="lib-act is-danger" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button></div>
       </article>`;
 		}).join("");
 		return `<div class="proj-tier-group" data-ref-tier="${rTier}">
@@ -13763,31 +15919,69 @@ function renderProjects(id) {
     </div>`;
 	}).join("");
 	const mod = isMac ? "⌘" : "Ctrl ";
+	const scopeLabel = titlesOf(p);
+	const activeTabCount = state.mainTabs.length + state.splitTabs.length;
+	const hasInstalled = p.sections.some((s) => s.tier === "federal-constitution" ? constInstalled : s.tier === "federal-statute" ? installedUsc.has(s.title) : installed.has(s.title));
+	const canChat = anyFrameworkInstalled(state.installedFrameworks);
+	const frPairs = cfrPartsForWorkspace(p);
+	const frSectionHtml = frPairs.length ? `
+    <section class="lib-desk proj-fr-sec" aria-label="Federal Register activity">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Federal Register activity</h2>
+        <span class="lib-desk-count">Checking…</span>
+        <a class="lib-act" href="#/news">Open Newsroom</a>
+      </header>
+      <div class="proj-fr-body"><div class="proj-empty is-inline"><p>Loading recent rulemaking for pinned CFR parts…</p></div></div>
+    </section>` : "";
+	const actionsBarHtml = p.sections.length > 0 || activeTabCount > 0 ? `
+    <div class="proj-actions-bar" role="toolbar" aria-label="Workspace actions">
+      ${hasInstalled ? `<button type="button" class="btn btn-sm" data-proj-act="open-all">${icon("book")} Open all pinned</button>` : ""}
+      ${p.sections.length ? `<button type="button" class="btn btn-sm" data-proj-act="copy-citations">${icon("copy")} Copy citations</button>` : ""}
+      ${p.sections.length && canChat ? `<button type="button" class="btn btn-sm" data-proj-act="ask-workspace">${icon("sparkle")} Analyze with Claude</button>` : ""}
+      ${activeTabCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon("plus")} Save active tabs (${activeTabCount})</button>` : ""}
+    </div>` : "";
 	dom.view.innerHTML = `<div class="lib proj-page proj-detail" data-id="${escapeHtml(p.id)}">
     <div class="doc-kicker"><a href="#/projects">Workspaces</a></div>
     <div class="proj-head">
-      <span class="proj-icon" style="--hue: var(${projectHue(p)})" aria-hidden="true">${icon("folder")}</span>
+      <span class="proj-dot-lg" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>
       <input class="proj-name" value="${escapeHtml(p.name)}" maxlength="80" aria-label="Workspace name" spellcheck="false">
       <span class="proj-head-acts">
-        <button type="button" class="btn btn-sm" data-proj-act="export-one" data-id="${escapeHtml(p.id)}">Export</button>
-        <button type="button" class="btn btn-sm is-danger" data-proj-act="delete" data-id="${escapeHtml(p.id)}">Delete</button>
+        <button type="button" class="lib-act" data-proj-act="export-one" data-id="${escapeHtml(p.id)}">Export</button>
+        <button type="button" class="lib-act is-danger proj-head-del" data-proj-act="delete" data-id="${escapeHtml(p.id)}">Delete</button>
       </span>
     </div>
-    <textarea class="proj-desc" rows="1" placeholder="Add a description…" aria-label="Description">${escapeHtml(p.description || "")}</textarea>
-    <dl class="proj-props">
-      <div><dt>Tags</dt><dd><input class="proj-tags-input" value="${escapeHtml((p.tags || []).join(", "))}" placeholder="Add tags, separated by commas" aria-label="Tags"></dd></div>
-      <div><dt>Sections</dt><dd>${joinSep([plural(p.sections.length, "section"), escapeHtml(titlesOf(p))]) || "0 sections"}</dd></div>
-      <div><dt>Created</dt><dd>${escapeHtml(fmtDate((p.created_at || "").slice(0, 10)))}</dd></div>
-      <div><dt>Updated</dt><dd data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</dd></div>
-    </dl>
-    ${renderWorkspaceTasksHtml(p)}
-    ${renderWorkspaceTabGroupsHtml(p)}
-    <div class="lib-desk">
-      <header class="lib-desk-header"><h2 class="lib-desk-name">Pinned sections</h2><span class="lib-desk-count">${plural(p.sections.length, "section")}</span></header>
-      ${groupedHtml || `<div class="proj-empty is-inline"><p>Nothing pinned yet. Open a section and press <strong>Pin</strong> or <kbd>${mod}D</kbd> to add it here.</p></div>`}
+    <textarea class="proj-desc" rows="1" placeholder="Add a short description…" aria-label="Description">${escapeHtml(p.description || "")}</textarea>
+    <div class="proj-meta-bar">
+      <div class="proj-meta-row proj-meta-facts">
+        <span>${plural(p.sections.length, "section")}${scopeLabel ? ` in ${escapeHtml(scopeLabel)}` : ""}</span>
+        <span>Created ${escapeHtml(fmtDate((p.created_at || "").slice(0, 10)))}</span>
+        <span>Updated <span data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</span></span>
+      </div>
+      <input id="proj-tags-input" class="proj-tags-input" value="${escapeHtml((p.tags || []).join(", "))}" placeholder="+ Add tags" aria-label="Tags">
     </div>
+    ${actionsBarHtml}
+    <section class="lib-desk proj-ledger-sec" aria-label="Pinned sections">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Pinned sections</h2>
+        <span class="lib-desk-count">${p.sections.length ? String(p.sections.length) : "0"}</span>
+        <a class="lib-act" href="#/library">Browse library</a>
+      </header>
+      <div class="proj-pin-bar">
+        <input type="text" class="ui-input proj-pin-input" id="proj-pin-input" placeholder="Pin a citation — e.g. 29 CFR 1910.120, 42 U.S.C. 7401, Art. I § 8" aria-label="Pin federal authority by citation" autocomplete="off">
+        <button type="button" class="btn btn-sm btn-accent" data-proj-act="pin-quick">${icon("bookmark")} Pin</button>
+      </div>
+      <div class="proj-pin-feedback" role="status" aria-live="polite" hidden></div>
+      ${groupedHtml || `<div class="proj-quiet-block"><p class="proj-quiet-empty">No federal authorities pinned yet. Paste a citation above, or press <kbd>${mod}D</kbd> while reading any section.</p>${renderInstalledJumpLinks()}</div>`}
+    </section>
+    <div class="proj-shelf">
+      ${renderWorkspaceTabGroupsHtml(p)}
+      ${renderWorkspaceTasksHtml(p)}
+    </div>
+    ${frSectionHtml}
   </div>`;
 	for (const t of dom.view.querySelectorAll(".proj-desc, .proj-note")) autosize(t);
+	const frBody = dom.view.querySelector(".proj-fr-body");
+	if (frBody && frPairs.length) loadWorkspaceFrPulse(p, frBody, state.routeSeq);
 	if (fresh) enterView();
 }
 function autosize(t) {
@@ -13820,6 +16014,11 @@ onView("input", (e) => {
 onView("keydown", (e) => {
 	const ke = e;
 	const target = ke.target;
+	if (ke.key === "Enter" && target?.id === "proj-pin-input") {
+		ke.preventDefault();
+		quickPinFromInput(target.closest(".proj-detail"));
+		return;
+	}
 	if (ke.key === "Enter" && target?.id === "proj-task-input") {
 		ke.preventDefault();
 		const btn = target.closest(".proj-task-add")?.querySelector("[data-proj-act=\"task-add\"]");
@@ -14197,132 +16396,6 @@ function articleDateNoteHtml(a) {
 	}
 	if (a.scheduled_on) return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
 	return "";
-}
-function systemsStripHtml(allFrameworks, titles, status, attention, articles) {
-	const activeTier = state.homeTierFilter || "all";
-	const cfrAttention = attention.filter((a) => a.tier === "cfr");
-	const cfrStaleCount = cfrAttention.length;
-	const frNeedsSync = attention.some((a) => a.tier === "fr");
-	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
-	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement").sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
-	const libTitles = state.navLibData?.titles || [];
-	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
-		newest: "",
-		cut: "",
-		recent: 0
-	};
-	const amendedSorted = libTitles.filter((t) => !t.reserved && t.amended).sort((a, b) => String(b.amended || "").localeCompare(String(a.amended || "")));
-	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
-	const cards = SYSTEM_TIERS.map((tier) => {
-		const meta = TIER_META[tier];
-		const list = allFrameworks.filter((c) => c.tier === tier);
-		const isSelected = activeTier === tier;
-		let headline = "";
-		let detail = "";
-		let footer = "";
-		let statusHtml = "";
-		if (tier === "federal-statute") {
-			const latestUsc = list.filter((c) => c.installed && c.edition).sort((a, b) => String(b.edition || "").localeCompare(String(a.edition || "")))[0];
-			const linkedCfrSet = new Set(list.flatMap((c) => c.linked_titles || []));
-			const linkedRules = frArticles.filter((a) => (a.category === "rules" || a.category === "rulemaking") && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
-			const latestLinked = linkedRules[0];
-			const linkedUsc = latestLinked ? list.find((c) => (c.linked_titles || []).some((n) => (latestLinked.cfr_parts || []).some((p) => p.title === n))) : null;
-			if (latestUsc) {
-				statusHtml = statPill("synced", "Current", { bare: true });
-				headline = `Updated ${shortDate(latestUsc.edition)}`;
-				detail = `${latestUsc.code} · ${latestUsc.name}`;
-				footer = "Local U.S.C. edition verified";
-			} else if (latestLinked && linkedUsc) {
-				const shortUsc = (linkedUsc.code.split("§§")[0] ?? "").trim();
-				const touchedParts = [...new Set(linkedRules.flatMap((a) => (a.cfr_parts || []).map((p) => `${p.title} CFR Part ${p.part}`)))].slice(0, 2);
-				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
-				headline = `${shortUsc} · ${plural(linkedRules.length, "related rule")}`;
-				detail = touchedParts.length ? `Implementing rulemaking active in ${touchedParts.join(" & ")}` : latestLinked.title;
-				footer = "USLM public-law diffing next";
-			} else {
-				const codes = list.slice(0, 3).map((c) => (c.code.split("§§")[0] ?? "").trim()).join(" · ");
-				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
-				headline = "No statutory changes";
-				detail = codes ? `Tracking statutory authority for ${codes}` : "Federal enabling statutes ready for public-law tracking";
-				footer = "USLM public-law sync planned";
-			}
-		} else if (tier === "federal-reg") {
-			const cfrFrLead = frArticles.find((a) => (a.category === "rules" || a.category === "rulemaking") && a.cfr_parts && a.cfr_parts.length > 0) || frArticles.find((a) => a.cfr_parts && a.cfr_parts.length > 0);
-			statusHtml = busy ? statPill("busy", "Updating", { bare: true }) : cfrStaleCount > 0 ? statPill("stale", `${cfrStaleCount} ${cfrStaleCount === 1 ? "update" : "updates"}`, { bare: true }) : statPill("synced", "Up to date", { bare: true });
-			if (cfrStaleCount > 0) {
-				headline = `${plural(cfrStaleCount, "edition update")} available`;
-				detail = cfrAttention.slice(0, 2).map((a) => `${a.code} (${a.detail})`).join(" · ");
-				footer = "Newer eCFR edition ready to sync";
-			} else if (week.recent > 0) {
-				const recentTitles = amendedSorted.filter((t) => t.amended && t.amended >= week.cut);
-				headline = `${plural(week.recent, "title")} amended this week`;
-				detail = recentTitles.slice(0, 2).map((t) => `${t.title} CFR ${t.name || ""}`.trim()).join(" · ");
-				footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
-			} else if (amendedSorted.length > 0) {
-				const top = amendedSorted[0];
-				headline = `Amended ${shortDate(top.amended)}`;
-				detail = `${top.title} CFR · ${top.name || `Title ${top.title}`}`;
-				footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : "Checked against eCFR";
-			} else if (cfrFrLead) {
-				const ref = cfrFrLead.cfr_parts?.[0];
-				headline = ref ? `${ref.title} CFR Part ${ref.part} · ${frCategoryLabel(cfrFrLead.category)}` : `CFR rulemaking · ${shortDate(cfrFrLead.published_at)}`;
-				detail = cfrFrLead.title;
-				footer = latestEdition ? `eCFR ${shortDate(latestEdition)} · No pending updates` : "No pending eCFR updates";
-			} else {
-				headline = "No recent amendments";
-				detail = latestEdition ? `All tracked CFR editions match eCFR ${shortDate(latestEdition)}` : "Checked against latest eCFR edition";
-				footer = "No pending eCFR updates";
-			}
-		} else if (tier === "federal-register") {
-			const lead = frArticles[0];
-			const second = frArticles[1];
-			const lastOk = status?.sources?.federal_register?.last_ok_at;
-			statusHtml = Boolean(status?.syncing) ? statPill("busy", "Syncing…", { bare: true }) : frNeedsSync ? statPill("stale", "Update due", { bare: true }) : lead ? statPill("synced", lastOk ? timeAgo(Date.parse(lastOk)) : "Current", { bare: true }) : "<span class=\"hm-sys-note\">Ready</span>";
-			if (lead) {
-				headline = `${frCategoryLabel(lead.category)} · ${shortDate(lead.published_at)}`;
-				detail = lead.title;
-				footer = second ? `Also: ${frCategoryLabel(second.category)} · ${shortDate(second.published_at)}` : lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-			} else {
-				headline = "No recent filings";
-				detail = "Final rules, proposed rules, notices, and public inspection filings appear here after sync";
-				footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-			}
-		}
-		return `
-      <button type="button" class="hm-sys-card${isSelected ? " is-selected" : ""}" data-ref-tier="${meta.refTier}" data-hm-tier="${escapeHtml(tier)}" aria-pressed="${isSelected}">
-        <div class="hm-sys-top">
-          <span class="hm-sys-kicker">${escapeHtml(meta.short)}</span>
-          ${statusHtml}
-        </div>
-        <div class="hm-sys-val">${escapeHtml(headline)}</div>
-        <div class="hm-sys-sub">${escapeHtml(detail)}</div>
-        <div class="hm-sys-meta">${escapeHtml(footer)}</div>
-      </button>`;
-	}).join("");
-	return `
-    <section class="hm-systems" id="hm-systems" aria-label="Recent changes across federal frameworks">
-      <div class="hm-sys-grid">${constSysCardHtml()}${cards}</div>
-    </section>`;
-}
-/** The Constitution beside the three codes: a link into the reader (or its Library tab before install). */
-function constSysCardHtml(c = constCached()) {
-	const job = constJob();
-	const installed = Boolean(c?.installed);
-	const amend = installed ? new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size : 0;
-	const statusHtml = job ? statPill("busy", job.state === "running" ? "Downloading" : "Queued", { bare: true }) : installed ? statPill("synced", "Installed", { bare: true }) : `<span class="hm-sys-note">${c ? "Not installed" : "Checking…"}</span>`;
-	const headline = installed ? `${amend} amendments · ${constGroups(c.outline).articles.length} articles` : "The supreme law";
-	const detail = installed ? `Preamble, articles and amendments with ${c.note_count.toLocaleString()} Parliamentarian’s annotations` : "Download the full text, with the House Parliamentarian’s annotations kept apart";
-	const footer = installed ? constEdition(c) || "Installed" : "GovInfo · no key needed";
-	return `
-      <a class="hm-sys-card" id="hm-sys-const" href="${installed ? CONST_START_HREF : CONST_LIB_HREF}" data-ref-tier="const">
-        <div class="hm-sys-top">
-          <span class="hm-sys-kicker">Constitution</span>
-          ${statusHtml}
-        </div>
-        <div class="hm-sys-val">${escapeHtml(headline)}</div>
-        <div class="hm-sys-sub">${escapeHtml(detail)}</div>
-        <div class="hm-sys-meta">${escapeHtml(footer)}</div>
-      </a>`;
 }
 function updatesBannerHtml(attention, titles) {
 	const checkedAt = state.navLibData?.checked_at;
@@ -14827,58 +16900,6 @@ function newsSectionHtml(data, status, opts = {}) {
       </div>
     </div>
     <div class="hm-news-grid">${items}</div>`;
-}
-function homeTabsHtml(allFrameworks, titles, status, attention, totalSections, totalRead, projectsCount) {
-	const tab = state.homeTab || "overview";
-	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
-	const cfrCount = titles.length;
-	const frCount = Number(status?.articles || 0);
-	const cfrAlert = attention.some((a) => a.tier === "cfr");
-	const frAlert = attention.some((a) => a.tier === "fr");
-	return switchboardHtml({
-		id: "hm-tabs",
-		idPrefix: "hm-tab",
-		dataAttr: "hm-tab",
-		panelId: "hm-tab-body",
-		label: "Home sections",
-		tabs: [
-			{
-				id: "overview",
-				label: "Overview",
-				abbr: "DESK",
-				countLabel: `${allFrameworks.length} frameworks`,
-				sub: totalRead ? `${fmt(totalRead)} sections studied · ${plural(projectsCount, "workspace")}` : "All systems, reading desk & workspaces",
-				alert: attention.length > 0
-			},
-			{
-				id: "usc",
-				label: "United States Code",
-				abbr: "U.S.C.",
-				refTier: "usc",
-				countLabel: plural(uscCount, "statute"),
-				sub: "Enabling acts & CFR delegation"
-			},
-			{
-				id: "cfr",
-				label: "Code of Federal Regulations",
-				abbr: "CFR",
-				refTier: "cfr",
-				countLabel: plural(cfrCount, "title"),
-				sub: totalSections ? `${fmt(totalSections)} offline sections & key parts` : "Codified rules & offline editions",
-				alert: cfrAlert
-			},
-			{
-				id: "fr",
-				label: "Federal Register",
-				abbr: "FR",
-				refTier: "fr",
-				countLabel: frCount ? `${fmt(frCount)} filings` : "Daily feed",
-				sub: "Daily rules, deadlines & dockets",
-				alert: frAlert
-			}
-		],
-		active: tab
-	});
 }
 function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	const auth = authorityForCorpus(c);
@@ -15414,20 +17435,660 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
       ${feedHtml}
     </section>`;
 }
+function buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections) {
+	const cfrAttention = attention.filter((a) => a.tier === "cfr");
+	const cfrStaleCount = cfrAttention.length;
+	const frNeedsSync = attention.some((a) => a.tier === "fr");
+	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
+	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement").sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
+	const libTitles = state.navLibData?.titles || [];
+	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
+		newest: "",
+		cut: "",
+		recent: 0
+	};
+	const amendedSorted = libTitles.filter((t) => !t.reserved && t.amended).sort((a, b) => String(b.amended || "").localeCompare(String(a.amended || "")));
+	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
+	const c = constCached();
+	const cJob = constJob();
+	const cInstalled = Boolean(c?.installed);
+	const cAmend = cInstalled ? new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size : 0;
+	const cArticles = cInstalled ? constGroups(c.outline).articles.length : 0;
+	const cNotes = cInstalled ? c.note_count : 0;
+	const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
+	const slides = [{
+		key: "const",
+		tab: "overview",
+		refTier: "const",
+		label: "Constitution",
+		statusHtml: cJob ? statPill("busy", cJob.state === "running" ? "Downloading" : "Queued", { bare: true }) : cInstalled ? statPill("synced", "Installed", { bare: true }) : `<span class="hm-sys-note">${c ? "Not installed" : "Checking…"}</span>`,
+		headline: cInstalled ? "U.S. Constitution" : "The supreme law",
+		rows: cInstalled ? [
+			{
+				tag: "Articles",
+				text: "Preamble and constitutional articles",
+				meta: `${cArticles} articles`,
+				href: constHref
+			},
+			{
+				tag: "Amendments",
+				text: "Bill of Rights through the 27th Amendment",
+				meta: `${cAmend} total`,
+				href: constHref
+			},
+			{
+				tag: "Annotations",
+				text: "House Parliamentarian’s notes kept beside the text",
+				meta: `${fmt(cNotes)} notes`,
+				href: constHref
+			}
+		] : [
+			{
+				tag: "Source",
+				text: "GovInfo official bulk data, no API key needed",
+				meta: "Ready",
+				href: constHref
+			},
+			{
+				tag: "Format",
+				text: "Preamble, articles, amendments and annotations",
+				meta: "Offline",
+				href: constHref
+			},
+			{
+				tag: "Action",
+				text: "Install from Library to read locally",
+				meta: "Library",
+				href: constHref
+			}
+		],
+		footer: cInstalled ? constEdition(c) || "Local archive" : "GovInfo bulk data",
+		actionsHtml: `
+      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? "Open Constitution" : "Download"}</a>
+      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
+		stats: [
+			{
+				val: cInstalled ? String(cAmend) : "—",
+				label: "Amendments"
+			},
+			{
+				val: cInstalled ? String(cArticles) : "—",
+				label: "Articles"
+			},
+			{
+				val: cInstalled ? fmt(cNotes) : "—",
+				label: "Annotations"
+			}
+		]
+	}];
+	for (const tier of SYSTEM_TIERS) {
+		const meta = TIER_META[tier];
+		const list = allFrameworks.filter((x) => x.tier === tier);
+		let headline = "";
+		let rows = [];
+		let footer = "";
+		let statusHtml = "";
+		let actionsHtml = "";
+		let stats = [];
+		if (tier === "federal-statute") {
+			const latestUsc = list.filter((x) => x.installed && x.edition).sort((a, b) => String(b.edition || "").localeCompare(String(a.edition || "")))[0];
+			const linkedCfrSet = new Set(list.flatMap((x) => x.linked_titles || []));
+			const linkedRules = frArticles.filter((a) => (a.category === "rules" || a.category === "rulemaking") && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
+			const latestLinked = linkedRules[0];
+			if (latestUsc) {
+				statusHtml = statPill("synced", "Current", { bare: true });
+				headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
+				footer = "Local U.S.C. edition verified";
+			} else if (latestLinked) {
+				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
+				headline = `${plural(linkedRules.length, "related rule")} in motion`;
+				footer = "USLM public-law diffing next";
+			} else {
+				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
+				headline = "Tracked enabling statutes";
+				footer = "USLM public-law sync planned";
+			}
+			rows = list.slice(0, 3).map((item) => {
+				const shortCode = (item.code.split("§§")[0] ?? item.code).trim();
+				const linked = (item.linked_titles || [])[0];
+				const linkedInstalled = linked ? titles.some((t) => t.title === linked) : false;
+				return {
+					tag: shortCode,
+					text: item.name,
+					meta: linked ? linkedInstalled ? `${linked} CFR installed` : `${linked} CFR` : item.installed ? "Installed" : "Tracked",
+					href: corpusHashFor(item)
+				};
+			});
+			if (!rows.length) rows = [{
+				tag: "U.S.C.",
+				text: "Install U.S. Code titles from the Library to track authority chains",
+				meta: "Library",
+				href: "#/library?tab=usc"
+			}];
+			actionsHtml = `
+        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
+        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
+			stats = [
+				{
+					val: String(list.length),
+					label: list.length === 1 ? "Statute" : "Statutes"
+				},
+				{
+					val: String(linkedCfrSet.size),
+					label: "Linked CFR"
+				},
+				{
+					val: String(linkedRules.length),
+					label: "Related rules"
+				}
+			];
+			slides.push({
+				key: "usc",
+				tab: "usc",
+				refTier: "usc",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats
+			});
+		} else if (tier === "federal-reg") {
+			statusHtml = busy ? statPill("busy", "Updating", { bare: true }) : cfrStaleCount > 0 ? statPill("stale", `${cfrStaleCount} ${cfrStaleCount === 1 ? "update" : "updates"}`, { bare: true }) : statPill("synced", "Up to date", { bare: true });
+			if (cfrStaleCount > 0) {
+				headline = `${plural(cfrStaleCount, "edition update")} available`;
+				footer = "Newer eCFR edition ready to sync";
+				rows = cfrAttention.slice(0, 3).map((a) => ({
+					tag: a.code,
+					text: a.name,
+					meta: a.detail
+				}));
+			} else if (week.recent > 0) {
+				const recentTitles = amendedSorted.filter((t) => t.amended && t.amended >= week.cut);
+				headline = `${plural(week.recent, "title")} amended this week`;
+				footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
+				rows = recentTitles.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: shortDate(t.amended)
+				}));
+			} else if (amendedSorted.length > 0) {
+				headline = "Recent CFR amendments";
+				footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : "Checked against eCFR";
+				rows = amendedSorted.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: shortDate(t.amended)
+				}));
+			} else if (titles.length > 0) {
+				headline = "Installed CFR titles";
+				footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : "Ready offline";
+				rows = titles.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: t.section_count ? `${fmt(t.section_count)} §` : "Installed",
+					href: titleHref(t.title)
+				}));
+			} else {
+				headline = "No CFR titles installed";
+				footer = "Install any title 1–50 from Library";
+				rows = [{
+					tag: "eCFR",
+					text: "Browse all 50 federal regulatory titles to build an offline archive",
+					meta: "Library",
+					href: "#/library"
+				}];
+			}
+			actionsHtml = cfrStaleCount > 0 ? `
+          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
+          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>` : `
+          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
+          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
+			stats = [
+				{
+					val: String(titles.length),
+					label: "Installed"
+				},
+				{
+					val: totalSections ? fmt(totalSections) : "0",
+					label: "Sections"
+				},
+				{
+					val: String(week.recent),
+					label: "Amended wk"
+				}
+			];
+			slides.push({
+				key: "cfr",
+				tab: "cfr",
+				refTier: "cfr",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats
+			});
+		} else if (tier === "federal-register") {
+			const lead = frArticles[0];
+			const lastOk = status?.sources?.federal_register?.last_ok_at;
+			const frSyncing = Boolean(status?.syncing);
+			const frTotal = Number(status?.articles || frArticles.length || 0);
+			statusHtml = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frNeedsSync ? statPill("stale", "Update due", { bare: true }) : lead ? statPill("synced", lastOk ? timeAgo(Date.parse(lastOk)) : "Current", { bare: true }) : "<span class=\"hm-sys-note\">Ready</span>";
+			if (lead) {
+				headline = "Recent Federal Register updates";
+				footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
+				rows = frArticles.slice(0, 3).map((a) => ({
+					tag: frCategoryLabel(a.category),
+					text: a.title,
+					meta: shortDate(a.published_at),
+					href: articlePrimaryHref(a)
+				}));
+				actionsHtml = `
+          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
+			} else {
+				headline = "No recent updates";
+				footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
+				rows = [{
+					tag: "Feed",
+					text: "Final rules, proposed rules, notices, and public inspection filings appear here after sync",
+					meta: "Ready",
+					href: "#/news"
+				}];
+				actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>
+          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
+			}
+			stats = [
+				{
+					val: frTotal ? fmt(frTotal) : "0",
+					label: frTotal === 1 ? "Filing" : "Filings"
+				},
+				{
+					val: lead ? shortDate(lead.published_at) : "—",
+					label: "Latest"
+				},
+				{
+					val: lastOk ? timeAgo(Date.parse(lastOk)) : "—",
+					label: "Synced"
+				}
+			];
+			slides.push({
+				key: "fr",
+				tab: "fr",
+				refTier: "fr",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats
+			});
+		}
+	}
+	const frRules = frArticles.filter((a) => a.category === "rules").length;
+	const frProposed = frArticles.filter((a) => a.category === "rulemaking").length;
+	const frNotices = frArticles.filter((a) => a.category === "notices").length;
+	const deadlineItem = frArticles.find((a) => a.comments_close_on);
+	const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
+	const pulseSyncing = Boolean(status?.syncing);
+	const pulseLead = frArticles[0];
+	const pulseRows = [];
+	if (deadlineItem) pulseRows.push({
+		tag: "Deadline",
+		text: deadlineItem.title,
+		meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
+		href: articlePrimaryHref(deadlineItem)
+	});
+	for (const a of frArticles) {
+		if (pulseRows.length >= 3) break;
+		if (deadlineItem && a === deadlineItem) continue;
+		pulseRows.push({
+			tag: frCategoryLabel(a.category),
+			text: a.title,
+			meta: shortDate(a.published_at),
+			href: articlePrimaryHref(a)
+		});
+	}
+	if (!pulseRows.length) pulseRows.push({
+		tag: "Pulse",
+		text: "Sync the feed to see recent rules, proposed rules, and comment deadlines",
+		meta: "Quiet",
+		href: "#/news"
+	});
+	slides.push({
+		key: "pulse",
+		tab: "pulse",
+		refTier: "pulse",
+		label: "Pulse",
+		statusHtml: pulseSyncing ? statPill("busy", "Syncing…", { bare: true }) : frArticles.length ? statPill("synced", "Live feed", { bare: true }) : "<span class=\"hm-sys-note\">Quiet</span>",
+		headline: frArticles.length ? "Latest rulemaking pulse" : "Pulse is quiet",
+		rows: pulseRows,
+		footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : "Federal Register Pulse",
+		actionsHtml: `
+      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+      <button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>
+      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ""}`,
+		stats: [
+			{
+				val: String(frRules),
+				label: frRules === 1 ? "Final rule" : "Final rules"
+			},
+			{
+				val: String(frProposed),
+				label: "Proposed"
+			},
+			{
+				val: String(frNotices),
+				label: frNotices === 1 ? "Notice" : "Notices"
+			}
+		]
+	});
+	return slides;
+}
+var TICKER_INTERVAL_MS = 7500;
+var TICKER_SLIDE_KEYS = [
+	"const",
+	"usc",
+	"cfr",
+	"fr",
+	"pulse"
+];
+function tickerActiveSlideIndex(tab, slideIdx) {
+	if (tab === "usc") return 1;
+	if (tab === "cfr") return 2;
+	if (tab === "fr") return 3;
+	if (tab === "pulse") return 4;
+	return (slideIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+}
+function stopTickerTimer() {
+	if (state.homeTickerTimer !== null) {
+		window.clearInterval(state.homeTickerTimer);
+		state.homeTickerTimer = null;
+	}
+}
+function restartTickerTimer() {
+	stopTickerTimer();
+	const root = document.getElementById("hm-updates");
+	if (!root || !root.classList.contains("hm-ticker-hero")) return;
+	if (state.homeTickerPaused || (state.homeTickerTab || "overview") !== "overview") return;
+	state.homeTickerTimer = window.setInterval(() => {
+		const host = document.getElementById("hm-updates");
+		if (!host || !host.classList.contains("hm-ticker-hero")) {
+			stopTickerTimer();
+			return;
+		}
+		if (state.homeTickerPaused || (state.homeTickerTab || "overview") !== "overview") {
+			stopTickerTimer();
+			return;
+		}
+		if (host.matches(":hover") || host.contains(document.activeElement)) return;
+		const nextIdx = (state.homeTickerSlide + 1) % TICKER_SLIDE_KEYS.length;
+		state.homeTickerSlide = nextIdx;
+		transitionTickerSlide(nextIdx);
+	}, TICKER_INTERVAL_MS);
+}
+function transitionTickerSlide(nextIdx) {
+	const stage = document.getElementById("hm-tk-stage");
+	if (!stage) return;
+	const safeIdx = (nextIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+	Array.from(stage.querySelectorAll(".hm-tk-slide")).forEach((el, idx) => {
+		if (idx === safeIdx) {
+			el.classList.remove("is-leaving");
+			if (!el.classList.contains("is-active")) {
+				el.classList.add("is-active");
+				el.setAttribute("aria-hidden", "false");
+			}
+		} else if (el.classList.contains("is-active")) {
+			el.classList.remove("is-active");
+			el.classList.add("is-leaving");
+			el.setAttribute("aria-hidden", "true");
+			window.setTimeout(() => {
+				el.classList.remove("is-leaving");
+			}, 540);
+		} else el.setAttribute("aria-hidden", "true");
+	});
+	const root = document.getElementById("hm-updates");
+	if (root) {
+		root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || "const";
+		const progress = root.querySelector(".hm-tk-progress");
+		if (progress) {
+			progress.classList.remove("is-running");
+			progress.offsetWidth;
+			if (!state.homeTickerPaused && (state.homeTickerTab || "overview") === "overview") progress.classList.add("is-running");
+		}
+		root.querySelectorAll("[data-hm-tk-dot]").forEach((dot, idx) => {
+			const isCur = idx === safeIdx;
+			dot.classList.toggle("is-current", isCur);
+			dot.setAttribute("aria-pressed", String(isCur));
+		});
+	}
+}
+function tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount) {
+	const checkedAt = state.navLibData?.checked_at;
+	const frSyncing = Boolean(cachedNewsStatus()?.syncing);
+	const openTab = state.homeTickerTab || "overview";
+	const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
+	const slides = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
+	const cfrCount = titles.length;
+	const frCount = Number(status?.articles || 0);
+	const pulseCount = articles.filter((a) => a && a.category !== "enforcement").length;
+	const cfrAlert = attention.some((a) => a.tier === "cfr");
+	const frAlert = attention.some((a) => a.tier === "fr");
+	const tabsHtml = [
+		{
+			id: "overview",
+			abbr: "Desk",
+			fullName: "Overview",
+			sub: totalRead ? `${fmt(totalRead)} sections studied across ${plural(projectsCount, "workspace")}` : "All systems, reading desk and workspaces",
+			metric: String(allFrameworks.length),
+			metricSub: allFrameworks.length === 1 ? "framework" : "frameworks",
+			alert: attention.length > 0
+		},
+		{
+			id: "usc",
+			abbr: "U.S.C.",
+			fullName: "United States Code",
+			sub: "Enabling acts & CFR delegation chains",
+			metric: String(uscCount),
+			metricSub: uscCount === 1 ? "statute" : "statutes",
+			refTier: "usc"
+		},
+		{
+			id: "cfr",
+			abbr: "CFR",
+			fullName: "Code of Federal Regulations",
+			sub: totalSections ? `${fmt(totalSections)} offline sections indexed locally` : "Codified rules & offline editions",
+			metric: String(cfrCount),
+			metricSub: cfrCount === 1 ? "title" : "titles",
+			refTier: "cfr",
+			alert: cfrAlert
+		},
+		{
+			id: "fr",
+			abbr: "FR",
+			fullName: "Federal Register",
+			sub: "Daily rules, deadlines & public dockets",
+			metric: frCount ? fmt(frCount) : "—",
+			metricSub: frCount === 1 ? "filing" : "filings",
+			refTier: "fr",
+			alert: frAlert
+		},
+		{
+			id: "pulse",
+			abbr: "Pulse",
+			fullName: "Federal Register Pulse",
+			sub: "Latest rules, proposals and deadlines",
+			metric: pulseCount ? fmt(pulseCount) : "0",
+			metricSub: pulseCount === 1 ? "item" : "items",
+			refTier: "pulse"
+		}
+	].map((t) => {
+		const isOpen = openTab === t.id;
+		const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : "";
+		return `
+      <button
+        type="button"
+        class="hm-tk-tab${isOpen ? " is-open" : ""}${t.alert ? " has-alert" : ""}"
+        id="hm-tk-tab-${t.id}"
+        data-hm-tk-tab="${t.id}"
+        ${tierAttr}
+        role="tab"
+        aria-selected="${isOpen}"
+        aria-expanded="${isOpen}"
+      >
+        <span class="hm-tk-tab-top">
+          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
+          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
+        </span>
+        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
+          <span class="hm-tk-expand-inner">
+            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
+            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
+          </span>
+        </span>
+      </button>`;
+	}).join("");
+	const slidesHtml = slides.map((s, idx) => {
+		const isActive = idx === activeSlideIdx;
+		const idAttr = s.key === "const" ? " id=\"hm-sys-const\"" : "";
+		const statsHtml = s.stats.map((st) => `
+      <div class="hm-tk-stat">
+        <dd class="hm-tk-stat-val">${escapeHtml(st.val)}</dd>
+        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
+      </div>`).join("");
+		const rowsHtml = s.rows.map((r) => {
+			const inner = `
+        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
+        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
+        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
+			if (r.href) return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
+			return `<div class="hm-tk-row">${inner}</div>`;
+		}).join("");
+		return `
+      <div class="hm-tk-slide${isActive ? " is-active" : ""}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
+        <div class="hm-tk-slide-main">
+          <div class="hm-tk-slide-meta">
+            <span class="hm-tk-slide-status">${s.statusHtml}</span>
+            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
+          </div>
+          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
+          <div class="hm-tk-rows">${rowsHtml}</div>
+          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
+        </div>
+        <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
+          ${statsHtml}
+        </dl>
+      </div>`;
+	}).join("");
+	const dotsHtml = `
+    <div class="hm-tk-dots" role="group" aria-label="Featured framework rotation">
+      ${slides.map((s, idx) => `
+        <button
+          type="button"
+          class="hm-tk-dot${idx === activeSlideIdx ? " is-current" : ""}"
+          data-hm-tk-dot="${idx}"
+          data-ref-tier="${s.refTier}"
+          aria-label="Show ${escapeHtml(s.label)}"
+          aria-pressed="${idx === activeSlideIdx}"
+        ></button>`).join("")}
+    </div>`;
+	const verifiedText = checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready";
+	const lastRead = recent[0];
+	const resumeLinkHtml = lastRead ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>` : "";
+	const pauseBtnHtml = openTab === "overview" ? `<button type="button" class="hm-inline-link hm-tk-pause" data-hm-act="toggle-ticker-pause" aria-pressed="${state.homeTickerPaused}">${state.homeTickerPaused ? "Play" : "Pause"}</button>` : "";
+	const statusLineHtml = attention.length ? `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-stale" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${dotsHtml}
+        ${pauseBtnHtml}
+        ${resumeLinkHtml}
+        ${attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
+        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>` : `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-synced" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">All editions current</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${dotsHtml}
+        ${pauseBtnHtml}
+        ${resumeLinkHtml}
+        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`;
+	const attentionListHtml = attention.length ? `
+      <div class="hm-tk-attn">
+        ${attention.map((item) => `
+          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
+            <span class="tier-pip" aria-hidden="true"></span>
+            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
+            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
+            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
+            <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>
+          </div>`).join("")}
+      </div>` : "";
+	const openTierAttr = openTab === "usc" || openTab === "cfr" || openTab === "fr" || openTab === "pulse" ? ` data-active-tier="${openTab}"` : " data-active-tier=\"desk\"";
+	return `
+    <section
+      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? "is-attention" : "is-synced"} has-open-tab"
+      id="hm-updates"
+      ${openTierAttr}
+      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || "const"}"
+      aria-label="${attention.length ? "Frameworks needing updates" : "Federal framework live ticker"}"
+    >
+      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
+        ${tabsHtml}
+        <span class="hm-tk-progress${!state.homeTickerPaused && openTab === "overview" ? " is-running" : ""}" aria-hidden="true"></span>
+      </div>
+      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
+        ${slidesHtml}
+      </div>
+      <div class="hm-tk-base">
+        ${statusLineHtml}
+      </div>
+      ${attentionListHtml}
+    </section>`;
+}
+function syncTickerTabState(nextTab) {
+	const root = document.getElementById("hm-updates");
+	if (!root || !root.classList.contains("hm-ticker-hero")) return;
+	root.classList.add("has-open-tab");
+	root.dataset.activeTier = nextTab === "usc" || nextTab === "cfr" || nextTab === "fr" || nextTab === "pulse" ? nextTab : "desk";
+	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
+		const isOpen = nextTab === btn.dataset.hmTkTab;
+		btn.classList.toggle("is-open", isOpen);
+		btn.setAttribute("aria-selected", String(isOpen));
+		btn.setAttribute("aria-expanded", String(isOpen));
+		const expand = btn.querySelector(".hm-tk-expand");
+		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
+	});
+	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
+	restartTickerTimer();
+}
 function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, hasCachedNews) {
 	const tab = state.homeTab || "overview";
-	if (tab === "usc") return renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles);
-	if (tab === "cfr") return renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention);
-	if (tab === "fr") return renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews);
+	if (tab === "usc") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
+	if (tab === "cfr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention)}`;
+	if (tab === "fr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews)}`;
 	return `
     ${activeTransfersHtml()}
-    ${updatesBannerHtml(attention, titles)}
-    ${systemsStripHtml(allFrameworks, titles, status, attention, articles)}
+    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length)}
     <div class="hm-top">
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
     </div>
-    ${titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage)}
     <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
       ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
     </section>`;
@@ -15440,12 +18101,10 @@ function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles(), 
 	const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
 	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
-	const tabEl = document.getElementById("hm-tabs");
-	if (tabEl) tabEl.outerHTML = homeTabsHtml(allFrameworks, titles, status, attention, totalSections, totalRead, projects.length);
 	const activeTab = state.homeTab || "overview";
 	const tabBody = document.getElementById("hm-tab-body");
-	if (tabBody) tabBody.setAttribute("aria-labelledby", `hm-tab-${activeTab}`);
-	if (replaceBody || activeTab !== "overview" || !document.getElementById("hm-systems")) {
+	if (tabBody && activeTab === "overview") tabBody.setAttribute("aria-label", "Home desk");
+	if (replaceBody || activeTab !== "overview" || !document.getElementById("hm-updates")) {
 		if (tabBody) {
 			const prevSnapLoaded = document.getElementById("hm-titles")?.dataset.snapshotLoaded;
 			const prevNewsLoaded = document.getElementById("hm-news")?.dataset.newsLoaded;
@@ -15454,13 +18113,15 @@ function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles(), 
 			if (nextTitles && prevSnapLoaded) nextTitles.dataset.snapshotLoaded = prevSnapLoaded;
 			const nextNews = document.getElementById("hm-news");
 			if (nextNews && prevNewsLoaded) nextNews.dataset.newsLoaded = prevNewsLoaded;
+			restartTickerTimer();
 		}
 		return;
 	}
-	const sysEl = document.getElementById("hm-systems");
-	if (sysEl) sysEl.outerHTML = systemsStripHtml(allFrameworks, titles, status, attention, articles);
 	const updEl = document.getElementById("hm-updates");
-	if (updEl) updEl.outerHTML = updatesBannerHtml(attention, titles);
+	if (updEl) {
+		updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
+		restartTickerTimer();
+	}
 	const box = document.getElementById("hm-titles");
 	if (box) {
 		const loaded = box.dataset.snapshotLoaded;
@@ -15521,10 +18182,9 @@ async function hydrateHome(seq) {
 		updateRailBadge();
 		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus());
 	}).catch(() => {});
-	const constPromise = fetchConstitution().then((c) => {
+	const constPromise = fetchConstitution().then(() => {
 		if (seq !== state.routeSeq) return;
-		const card = document.getElementById("hm-sys-const");
-		if (card) card.outerHTML = constSysCardHtml(c);
+		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus());
 	}).catch(() => {});
 	await Promise.allSettled([
 		titlesPromise,
@@ -15550,7 +18210,6 @@ function renderHomeScreen({ enter = true } = {}) {
 	const status = cachedNewsStatus();
 	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
-	const activeTab = state.homeTab || "overview";
 	const sub = joinSep([
 		"Federal codes, statutes & daily rulemaking",
 		totalRead ? `${fmt(totalRead)} ${totalRead === 1 ? "section" : "sections"} studied` : "",
@@ -15566,16 +18225,16 @@ function renderHomeScreen({ enter = true } = {}) {
 		title: "Home",
 		subHtml: sub,
 		actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} New workspace</button>
-            <a class="btn btn-sm" href="#/library">${icon("download")} Library</a>`,
-		tabsHtml: homeTabsHtml(allFrameworks, titles, status, attention, totalSections, totalRead, projects.length)
+            <a class="btn btn-sm" href="#/library">${icon("download")} Library</a>`
 	})}
-      <div id="hm-tab-body" role="tabpanel" aria-labelledby="hm-tab-${activeTab}">
+      <div id="hm-tab-body" role="tabpanel" aria-label="Home desk">
         ${renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, cachedNews?.data?.articles || [], Boolean(cachedNews && cachedNews.data))}
       </div>
     </div>`;
 	if (enter) enterView();
 	else dom.main.scrollTop = scrollTop;
 	hydrateHome(state.routeSeq);
+	restartTickerTimer();
 }
 function watchHomeNewsSync(seq) {
 	const token = ++state.homeSyncToken;
@@ -15677,6 +18336,36 @@ function activateHomeTab(nextTab, focusTab = false) {
 }
 onView("keydown", (ev) => {
 	const e = ev;
+	const tkTabBtn = e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]");
+	if (tkTabBtn) {
+		const tkOrder = [
+			"overview",
+			"usc",
+			"cfr",
+			"fr",
+			"pulse"
+		];
+		const cur = tkTabBtn.dataset.hmTkTab || "overview";
+		const idx = tkOrder.indexOf(cur);
+		if (e.key === "Escape" && state.homeTickerTab !== "overview") {
+			e.preventDefault();
+			state.homeTickerTab = "overview";
+			syncTickerTabState("overview");
+			return;
+		}
+		if (idx >= 0) {
+			let nextIdx = -1;
+			if (e.key === "ArrowRight") nextIdx = (idx + 1) % tkOrder.length;
+			else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tkOrder.length) % tkOrder.length;
+			else if (e.key === "Home") nextIdx = 0;
+			else if (e.key === "End") nextIdx = tkOrder.length - 1;
+			if (nextIdx >= 0) {
+				e.preventDefault();
+				document.getElementById(`hm-tk-tab-${tkOrder[nextIdx]}`)?.focus();
+				return;
+			}
+		}
+	}
 	const tabBtn = e.target?.closest("#hm-tabs [data-hm-tab]");
 	if (!tabBtn) return;
 	const cur = tabBtn.dataset.hmTab || "overview";
@@ -15695,6 +18384,48 @@ onView("keydown", (ev) => {
 onView("click", async (e) => {
 	if (!dom.view.querySelector(".hm")) return;
 	const t = e.target;
+	const tkDotBtn = t?.closest("[data-hm-tk-dot]");
+	if (tkDotBtn) {
+		const nextIdx = parseInt(tkDotBtn.dataset.hmTkDot || "0", 10);
+		if (!Number.isNaN(nextIdx)) {
+			const targetTab = nextIdx === 1 ? "usc" : nextIdx === 2 ? "cfr" : nextIdx === 3 ? "fr" : nextIdx === 4 ? "pulse" : "overview";
+			state.homeTickerSlide = nextIdx;
+			state.homeTickerTab = targetTab === "overview" ? "overview" : state.homeTickerTab;
+			if (state.homeTickerTab === "overview") {
+				transitionTickerSlide(nextIdx);
+				restartTickerTimer();
+			} else {
+				state.homeTickerTab = targetTab;
+				syncTickerTabState(targetTab);
+			}
+		}
+		return;
+	}
+	const tkTabBtn = t?.closest("[data-hm-tk-tab]");
+	if (tkTabBtn) {
+		const clickedTab = tkTabBtn.dataset.hmTkTab || "overview";
+		const nextTab = state.homeTickerTab === clickedTab && clickedTab !== "overview" ? "overview" : clickedTab;
+		state.homeTickerTab = nextTab;
+		syncTickerTabState(nextTab);
+		return;
+	}
+	const pauseBtn = t?.closest("[data-hm-act=\"toggle-ticker-pause\"]");
+	if (pauseBtn) {
+		state.homeTickerPaused = !state.homeTickerPaused;
+		pauseBtn.setAttribute("aria-pressed", String(state.homeTickerPaused));
+		pauseBtn.textContent = state.homeTickerPaused ? "Play" : "Pause";
+		const progress = document.querySelector("#hm-updates .hm-tk-progress");
+		if (progress) {
+			progress.classList.remove("is-running");
+			if (!state.homeTickerPaused && (state.homeTickerTab || "overview") === "overview") {
+				progress.offsetWidth;
+				progress.classList.add("is-running");
+			}
+		}
+		if (state.homeTickerPaused) stopTickerTimer();
+		else restartTickerTimer();
+		return;
+	}
 	const tabBtn = t?.closest("[data-hm-tab]");
 	if (tabBtn) {
 		activateHomeTab(tabBtn.dataset.hmTab || "overview", false);
@@ -19175,595 +21906,6 @@ onView("input", (e) => {
 on$1("jobs:finished", () => {
 	if (dom.view.querySelector(".agenda-front")) loadAgendaTab(new URLSearchParams(location.hash.split("?")[1] || "cat=agenda"));
 });
-// src/components/news_activity.ts
-var newsPop = document.getElementById("news-pop");
-var newsActivityCache = /* @__PURE__ */ new Map();
-state.newsActivityCtx = null;
-function newsActivityButtonHtml() {
-	return `<button type="button" class="btn" id="btn-news-activity" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("news")} <span>Activity</span></button>`;
-}
-async function fetchNewsActivity(titleNum, kind, id) {
-	if (!titleNum || titleNum < 1 || titleNum > 50) return null;
-	const key = `${titleNum}|${kind === "part" ? "part:" : ""}${id}`;
-	let data = newsActivityCache.get(key);
-	if (!data) {
-		try {
-			data = await getJSON(kind === "part" ? `/api/news/part/${encodeURIComponent(id)}?title=${titleNum}` : `/api/news/section/${encodeURIComponent(id)}?title=${titleNum}`);
-		} catch {
-			return null;
-		}
-		newsActivityCache.set(key, data);
-	}
-	return data;
-}
-async function fillNewsActivity(kind, id, seq) {
-	state.newsActivityCtx = null;
-	const titleNum = state.currentTitle;
-	if (!titleNum) return;
-	const data = await fetchNewsActivity(titleNum, kind, id);
-	if (!data || seq !== state.routeSeq) return;
-	const btn = document.getElementById("btn-news-activity");
-	if (!btn || !data.count) return;
-	state.newsActivityCtx = {
-		title: titleNum,
-		kind,
-		id,
-		data
-	};
-	const label = btn.querySelector("span");
-	if (label) label.textContent = data.count === 1 ? "1 rule or citation" : `${data.count} rules & citations`;
-	btn.hidden = false;
-}
-function newsTimelineHtml(ctx) {
-	const titleNum = ctx.title || state.currentTitle || 29;
-	const label = ctx.kind === "part" ? `Part ${ctx.id}` : `§ ${ctx.id}`;
-	const articles = ctx.data.articles || [];
-	const nodes = articles.map((a) => {
-		let meta = fmtDate(a.published_at);
-		let second = "";
-		if (a.category === "rules") {
-			meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
-			if (a.effective_status === "Delayed") meta += " · Effective date delayed";
-			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ""}`;
-		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : "");
-		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate(a.scheduled_on)}` : "");
-		else if (a.category === "enforcement") {
-			meta += " · Citation" + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : "");
-			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
-		} else meta += " · Notice";
-		const title = a.category === "enforcement" && second ? second : a.title || "";
-		const hay = `${meta} ${title} ${a.citation || ""}`.toLowerCase();
-		const actNr = inspectionActivityNr(a);
-		const frDoc = !actNr ? frDocumentNumber(a) : null;
-		const titleHtml = actNr ? `<a href="#/news/inspection/${actNr}" data-pop-nav><span class="tl-title">${escapeHtml(title)}</span></a>` : frDoc ? `<a href="#/news/fr/${encodeURIComponent(frDoc)}" data-pop-nav><span class="tl-title">${escapeHtml(title)}</span></a>` : extLink(a.link, `<span class="tl-title">${escapeHtml(title)}</span>`);
-		return `<li class="tl-node" data-kind="${escapeHtml(a.category)}" data-hay="${escapeHtml(hay)}">
-      <span class="tl-dot" aria-hidden="true"></span>
-      <div class="tl-meta">${escapeHtml(meta)}</div>
-      ${titleHtml}
-    </li>`;
-	}).join("");
-	const titleQuery = titleNum !== 29 ? `&cfr_title=${titleNum}` : "";
-	const allHref = ctx.kind === "part" ? `#/news?part=${encodeURIComponent(ctx.id)}${titleQuery}` : `#/news?section=${encodeURIComponent(ctx.id)}${titleQuery}`;
-	const filterHtml = articles.length >= 6 ? `<input type="search" class="pop-filter" id="news-pop-filter" placeholder="Filter ${articles.length} events…" aria-label="Filter activity events" autocomplete="off">` : "";
-	const stats = ctx.data.stats;
-	let statsHtml = "";
-	if (stats && stats.citation_count > 0) {
-		const bits = [
-			`${stats.citation_count} ${stats.citation_count === 1 ? "citation" : "citations"}`,
-			stats.avg_penalty ? `Avg ${fmtMoney(stats.avg_penalty)}` : "",
-			stats.fta_count ? `${stats.fta_count} FTA` : ""
-		].filter(Boolean);
-		const paras = (stats.top_paragraphs || []).slice(0, 3);
-		const paraHtml = paras.length ? `<div class="news-pop-paras">Top cited: ${paras.map((p) => {
-			const cnt = p.share_pct != null ? `${p.share_pct}%` : `${p.count}`;
-			const text = `${p.para} (${cnt})`;
-			if (ctx.kind === "section") return `<a class="citation-chip" href="${titleHref(titleNum, "section/" + encodeURIComponent(ctx.id) + "?p=" + encodeURIComponent(p.para))}" data-pop-nav>${escapeHtml(text)}</a>`;
-			return `<span class="citation-chip">${escapeHtml(text)}</span>`;
-		}).join("")}</div>` : "";
-		statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(" · "))}</div>${paraHtml}</div>`;
-	}
-	return `<div class="news-pop-head-row">
-      <div class="news-pop-head">${escapeHtml(titleNum === 29 ? `Federal Register & OSHA activity · ${label}` : `Federal Register activity · ${titleNum} CFR ${label}`)}</div>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close activity">${icon("close")}</button>
-    </div>
-    ${statsHtml}
-    ${filterHtml}
-    <ol class="reg-timeline">${nodes}</ol>
-    <a class="news-pop-foot" href="${allHref}">${icon("news")} See all in News</a>`;
-}
-var newsCtrl = createPopover({
-	el: newsPop,
-	triggerSelector: "#btn-news-activity, #split-btn-news"
-});
-var activeNewsAnchor = null;
-function openNewsActivityFor(btn, ctx) {
-	if (!btn || !ctx) return;
-	if (!newsPop.hidden && activeNewsAnchor === btn) {
-		closeNewsActivity(true);
-		return;
-	}
-	activeNewsAnchor = btn;
-	newsPop.setAttribute("aria-label", `Federal Register and OSHA activity for ${ctx.kind === "part" ? "Part " : "§ "}${ctx.id}`);
-	newsCtrl.open(btn, newsTimelineHtml(ctx), {
-		focusSelector: "#news-pop-filter, a, button",
-		returnFocus: btn
-	});
-}
-function openNewsActivity() {
-	openNewsActivityFor(document.getElementById("btn-news-activity"), state.newsActivityCtx);
-}
-function closeNewsActivity(returnFocus = true) {
-	newsCtrl.close(returnFocus);
-}
-newsPop.addEventListener("click", (e) => {
-	const t = e.target;
-	if (t?.closest("[data-pop-close]")) closeNewsActivity(true);
-	else if (t?.closest("[data-pop-nav]")) closeNewsActivity(false);
-});
-newsPop.addEventListener("input", (e) => {
-	const t = e.target;
-	if (!t || t.id !== "news-pop-filter") return;
-	const q = t.value.trim().toLowerCase();
-	for (const li of newsPop.querySelectorAll(".tl-node")) {
-		const hay = li.dataset.hay || "";
-		li.hidden = Boolean(q && !hay.includes(q));
-	}
-	newsCtrl.reposition(activeNewsAnchor?.isConnected ? activeNewsAnchor : document.getElementById("btn-news-activity"));
-});
-onView("click", (e) => {
-	if (e.target?.closest("#btn-news-activity")) openNewsActivity();
-});
-newsPop.addEventListener("keydown", (e) => {
-	if (e.key === "Escape") {
-		e.preventDefault();
-		e.stopPropagation();
-		closeNewsActivity(true);
-	}
-});
-// src/components/pin_pop.ts
-var pinPop = document.getElementById("pin-pop");
-var pinTargetOverride = null;
-var pinAnchorOverride = null;
-var pinPopMode = "pin";
-function activePinSection() {
-	return pinTargetOverride || currentSectionRef();
-}
-function pinButtonHtml(secRef = null, id = "btn-pin") {
-	const ref = secRef || currentSectionRef();
-	const n = ref ? projectsWith(ref.title, ref.id).length : 0;
-	return `<button type="button" class="${id === "btn-pin" ? "btn" : "btn btn-small"}${n ? " is-pinned" : ""}" id="${id}" aria-haspopup="dialog" aria-expanded="false" title="Pin to a workspace (${isMac ? "⌘" : "Ctrl "}D)">${icon(n ? "bookmarkFilled" : "bookmark")} ${n ? "Pinned" : "Pin"}</button>`;
-}
-function updatePinButton() {
-	const b = document.getElementById("btn-pin");
-	if (b) b.outerHTML = pinButtonHtml();
-	const sb = document.getElementById("split-btn-pin");
-	if (sb && state.splitState?.sectionId) sb.outerHTML = pinButtonHtml({
-		title: state.splitState.title,
-		id: state.splitState.sectionId
-	}, "split-btn-pin");
-}
-function renderPinMenu() {
-	const sec = activePinSection();
-	if (!sec) return;
-	const list = loadProjects();
-	pinPop.innerHTML = `<div class="pin-head">
-      <span>Pin <strong>${escapeHtml(sec.label)}</strong> to</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close pin menu">${icon("close")}</button>
-    </div>
-    ${list.length ? `<div class="pin-list" role="group" aria-label="Workspaces">${list.map((p) => {
-		const on = p.sections.some((s) => s.title === sec.title && s.id === sec.id);
-		return `<button type="button" class="pin-opt" role="menuitemcheckbox" aria-checked="${on}" data-proj="${escapeHtml(p.id)}">
-        <span class="pin-check">${on ? icon("check") : ""}</span>${projDot(p)}<span class="pin-name">${escapeHtml(p.name)}</span><span class="pin-count">${p.sections.length}</span></button>`;
-	}).join("")}</div>` : "<p class=\"pin-none\">No workspaces yet. Name one to start.</p>"}
-    <form class="pin-new"><input class="dr-input" name="name" placeholder="New workspace…" maxlength="80" autocomplete="off" aria-label="New workspace name"></form>`;
-}
-var pinCtrl = createPopover({
-	el: pinPop,
-	triggerSelector: "#btn-pin, #split-btn-pin, [data-tabs-act=\"save-group\"], [data-split-tabs-act=\"save-group\"]",
-	onClose: () => {
-		pinTargetOverride = null;
-		pinAnchorOverride = null;
-		pinPopMode = "pin";
-	}
-});
-function renderSaveGroupMenu(initialName = "") {
-	const list = loadProjects();
-	const mainCount = state.mainTabs.length;
-	const splitCount = state.splitTabs.length;
-	const counts = `${mainCount} main${splitCount ? ` + ${splitCount} side-by-side` : ""}`;
-	const groupName = initialName || suggestTabGroupName();
-	pinPop.innerHTML = `<div class="pin-head">
-      <span>Save <strong>${escapeHtml(counts)}</strong> tab group</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close save tab group menu">${icon("close")}</button>
-    </div>
-    <div class="pin-group-field">
-      <input class="dr-input" id="pin-group-name" value="${escapeHtml(groupName)}" placeholder="Research path name…" maxlength="80" autocomplete="off" aria-label="Tab group name">
-    </div>
-    ${list.length ? `<div class="pin-list" role="group" aria-label="Choose workspace">${list.map((p) => {
-		const grpCount = (p.tab_groups || []).length;
-		return `<button type="button" class="pin-opt" data-save-group-proj="${escapeHtml(p.id)}">
-        <span class="pin-check">${icon("folder")}</span>${projDot(p)}<span class="pin-name">${escapeHtml(p.name)}</span><span class="pin-count">${grpCount ? `${grpCount} grp` : p.sections.length}</span></button>`;
-	}).join("")}</div>` : "<p class=\"pin-none\">No workspaces yet. Name one below to save this research path.</p>"}
-    <form class="pin-new"><input class="dr-input" name="name" placeholder="New workspace…" maxlength="80" autocomplete="off" aria-label="New workspace name and save"></form>`;
-}
-function openSaveTabGroupMenu(anchorEl) {
-	if (!anchorEl) return;
-	if (!pinPop.hidden && pinPopMode === "tabgroup" && pinAnchorOverride === anchorEl) {
-		closePinMenu(true);
-		return;
-	}
-	pinPopMode = "tabgroup";
-	pinTargetOverride = null;
-	pinAnchorOverride = anchorEl;
-	renderSaveGroupMenu();
-	pinCtrl.open(anchorEl, null, {
-		focusSelector: "#pin-group-name, .pin-opt",
-		returnFocus: anchorEl
-	});
-}
-function openPinMenu(anchorEl = null, customRef = null) {
-	if (!(customRef || currentSectionRef())) return;
-	pinPopMode = "pin";
-	pinTargetOverride = customRef || null;
-	const btn = anchorEl || document.getElementById("btn-pin");
-	pinAnchorOverride = btn;
-	renderPinMenu();
-	pinCtrl.open(btn, null, {
-		focusSelector: ".pin-opt, .pin-new input",
-		returnFocus: btn || document.activeElement
-	});
-}
-function toggleSplitPinMenu(anchorEl, customRef) {
-	if (!pinPop.hidden && pinTargetOverride?.id === customRef?.id && pinTargetOverride?.title === customRef?.title) closePinMenu(true);
-	else openPinMenu(anchorEl, customRef);
-}
-function closePinMenu(returnFocus = true) {
-	pinCtrl.close(returnFocus);
-}
-pinPop.addEventListener("click", (e) => {
-	const t = e.target;
-	if (t?.closest("[data-pop-close]")) {
-		closePinMenu(true);
-		return;
-	}
-	const saveProjBtn = t?.closest("[data-save-group-proj]");
-	if (saveProjBtn && pinPopMode === "tabgroup") {
-		const snapshot = buildTabGroupSnapshot(pinPop.querySelector("#pin-group-name")?.value || "");
-		if (saveProjBtn.dataset.saveGroupProj) addTabGroupToWorkspace(saveProjBtn.dataset.saveGroupProj, snapshot);
-		closePinMenu(true);
-		return;
-	}
-	const opt = t?.closest(".pin-opt");
-	if (!opt || !opt.dataset.proj) return;
-	const sec = activePinSection();
-	if (!sec) return;
-	const targetAnchor = pinAnchorOverride?.isConnected ? pinAnchorOverride : document.getElementById(pinAnchorOverride?.id || "btn-pin");
-	togglePin(opt.dataset.proj, sec);
-	const focusId = opt.dataset.proj;
-	renderPinMenu();
-	pinCtrl.reposition(targetAnchor);
-	pinPop.querySelector(`.pin-opt[data-proj="${focusId}"]`)?.focus();
-});
-pinPop.addEventListener("submit", (e) => {
-	e.preventDefault();
-	const name = e.target.elements.namedItem("name")?.value.trim() || "";
-	if (!name) return;
-	if (pinPopMode === "tabgroup") {
-		const grpName = pinPop.querySelector("#pin-group-name")?.value || "";
-		addTabGroupToWorkspace(createProject(name).id, buildTabGroupSnapshot(grpName));
-		closePinMenu(true);
-		return;
-	}
-	const sec = activePinSection();
-	if (!sec) return;
-	const targetAnchor = pinAnchorOverride?.isConnected ? pinAnchorOverride : document.getElementById(pinAnchorOverride?.id || "btn-pin");
-	const p = createProject(name);
-	togglePin(p.id, sec);
-	renderPinMenu();
-	pinCtrl.reposition(targetAnchor);
-	pinPop.querySelector(`.pin-opt[data-proj="${p.id}"]`)?.focus();
-});
-pinPop.addEventListener("keydown", (e) => {
-	if (e.key === "Escape") {
-		e.preventDefault();
-		e.stopPropagation();
-		closePinMenu(true);
-		return;
-	}
-	if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
-	const items = [...pinPop.querySelectorAll(".pin-opt, input")];
-	if (!items.length) return;
-	const i = items.indexOf(document.activeElement);
-	e.preventDefault();
-	items[(i + (e.key === "ArrowDown" ? 1 : -1) + items.length) % items.length]?.focus();
-});
-onView("click", (e) => {
-	if (e.target?.closest("#btn-pin")) {
-		if (pinPop.hidden) openPinMenu();
-		else closePinMenu();
-	}
-});
-on$1("pin:open", () => openPinMenu());
-on$1("tabs:save-group", ({ anchor }) => openSaveTabGroupMenu(anchor));
-on$1("projects:changed", () => updatePinButton());
-// src/components/refs_popovers.ts
-var LEDGER_GROUPS = [
-	{
-		tier: "usc",
-		label: "Federal Statutes · U.S.C."
-	},
-	{
-		tier: "cfr",
-		label: "Current Title CFR"
-	},
-	{
-		tier: "cross",
-		label: "Cross-Title CFR"
-	},
-	{
-		tier: "state",
-		label: "State Authorities"
-	},
-	{
-		tier: "county",
-		label: "County & Municipal"
-	},
-	{
-		tier: "ibr",
-		label: "IBR Standards"
-	},
-	{
-		tier: "fr",
-		label: "Federal Register"
-	},
-	{
-		tier: "uninstalled",
-		label: "Uninstalled Corpora"
-	},
-	{
-		tier: "local",
-		label: "Clauses, Tables & Figures"
-	},
-	{
-		tier: "web",
-		label: "External Portals"
-	}
-];
-var activeLedgerItems = [];
-function renderCitedByListHtml(graphData, targetTitle = state.currentTitle, filter = "") {
-	const q = filter.trim().toLowerCase();
-	const rows = (graphData.cited_by || []).filter((c) => {
-		if (!q) return true;
-		return `${c.id} ${c.label} ${c.title} ${c.part}`.toLowerCase().includes(q);
-	});
-	if (!rows.length) return "<p class=\"peek-text is-empty\">No matching citing sections.</p>";
-	return `<div class="cited-list">${rows.slice(0, 50).map((c) => {
-		return `
-      <div class="cited-row">
-        <a class="cited-link" href="${cfrSectionHref(targetTitle, c.id)}">
-          <span class="cited-num">${escapeHtml(c.label)}</span>
-          <span class="cited-title">${escapeHtml(c.title)}</span>
-        </a>
-        <button type="button" class="lib-act cited-split" data-cited-tab="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open in reader tab">Tab</button>
-        <button type="button" class="lib-act cited-split" data-cited-split="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open side-by-side">Split</button>
-      </div>`;
-	}).join("")}</div>`;
-}
-function openCitedByPopover(btn, graphData, targetTitle = state.currentTitle) {
-	const total = graphData.cited_by_count || 0;
-	const filterHtml = total >= 6 ? `<input type="search" class="pop-filter" id="cited-pop-filter" placeholder="Filter ${total} citing sections…" aria-label="Filter citing sections" autocomplete="off">` : "";
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">Cited by ${plural(total, "section")} in Title ${targetTitle}</div>
-      <span class="peek-badge">CITED BY</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
-    </div>
-    ${filterHtml}
-    <div id="cited-pop-list">${renderCitedByListHtml(graphData, targetTitle)}</div>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: "#cited-pop-filter, .cited-link",
-		refTier: "cfr"
-	});
-	const filterEl = document.getElementById("cited-pop-filter");
-	if (filterEl) filterEl.addEventListener("input", () => {
-		const slot = document.getElementById("cited-pop-list");
-		if (slot) slot.innerHTML = renderCitedByListHtml(graphData, targetTitle, filterEl.value);
-		citePop.reposition(btn);
-	});
-}
-function classifyDomRef(el) {
-	if (el.classList.contains("xref-usc")) return "usc";
-	if (el.classList.contains("xref-fr")) return "fr";
-	if (el.classList.contains("xref-ibr")) return "ibr";
-	if (el.classList.contains("xref-state")) return "state";
-	if (el.classList.contains("xref-county")) return "county";
-	if (el.classList.contains("xref-external")) return "uninstalled";
-	if (el.classList.contains("xref-cross")) return "cross";
-	if (el.classList.contains("xref-local") || el.classList.contains("xref-anchor") || el.classList.contains("ftref")) return "local";
-	if (el.classList.contains("xref-web")) return "web";
-	return "cfr";
-}
-function collectSectionReferences(root = dom.view, fallbackTitle = state.currentTitle) {
-	const bodies = root ? [...root.querySelectorAll(".reg-body, .front-matter, .split-body")] : [];
-	const scopes = bodies.length ? bodies : root ? [root] : [];
-	if (!scopes.length) return [];
-	const seen = /* @__PURE__ */ new Map();
-	for (const scope of scopes) {
-		const nodes = scope.querySelectorAll("a.xref, button.xref-anchor, button.xref-ibr, .ftref[data-anchor]");
-		for (const el of nodes) {
-			const tier = classifyDomRef(el);
-			const label = cleanInlineLabel(el.textContent);
-			if (!label) continue;
-			const rawHref = el.getAttribute("href") || "";
-			const uscLocal = /^\/usc\/(\d+)\/([^?#]+)$/.exec(rawHref);
-			const href = uscLocal ? `#/usc/${uscLocal[1]}/section/${uscLocal[2]}` : rawHref;
-			const anchor = el.dataset.anchor || "";
-			const ibrCode = el.dataset.ibrCode || "";
-			const localPara = el.dataset.localPara || "";
-			const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
-			if (seen.has(dedupKey)) continue;
-			let sub;
-			if (tier === "usc") sub = el.getAttribute("title")?.replace(/^View\s+|\s+at Cornell LII$/g, "") || "United States Code";
-			else if (tier === "fr") sub = "Federal Register";
-			else if (tier === "ibr") sub = el.getAttribute("title") || "Incorporated consensus standard";
-			else if (tier === "uninstalled") sub = `Title ${el.dataset.cfrTitle || ""} CFR (click to download)`;
-			else if (tier === "local") sub = el.classList.contains("ftref") ? "Footnote in section" : localPara ? "Clause in section" : "Table / Figure / Appendix";
-			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
-			else {
-				const parsed = parseCfrHref(href, fallbackTitle);
-				sub = parsed?.kind === "section" ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ""}` : parsed?.kind === "part" ? `${parsed.title} CFR Part ${parsed.part}` : "CFR Reference";
-			}
-			const parsed = href.startsWith("#") ? parseCfrHref(href, fallbackTitle) : null;
-			const canSplit = Boolean(parsed?.kind === "section" || parsed?.kind === "part");
-			seen.set(dedupKey, {
-				idx: seen.size,
-				tier,
-				code: label,
-				sub,
-				href,
-				external: el.getAttribute("target") === "_blank",
-				splitHref: canSplit ? href : "",
-				splitTitle: parsed?.title || fallbackTitle,
-				el
-			});
-		}
-	}
-	return [...seen.values()];
-}
-function renderRefsLedgerHtml(items, filter = "") {
-	const q = filter.trim().toLowerCase();
-	const filtered = q ? items.filter((x) => `${x.code} ${x.sub} ${x.tier}`.toLowerCase().includes(q)) : items;
-	if (!filtered.length) return "<p class=\"peek-text is-empty\">No matching references in this section.</p>";
-	const byTier = /* @__PURE__ */ new Map();
-	for (const item of filtered) {
-		let bucket = byTier.get(item.tier);
-		if (!bucket) {
-			bucket = [];
-			byTier.set(item.tier, bucket);
-		}
-		bucket.push(item);
-	}
-	return `<div class="refs-ledger-wrap">${LEDGER_GROUPS.filter((g) => byTier.has(g.tier)).map((g) => {
-		const groupItems = byTier.get(g.tier) || [];
-		return `
-      <div class="refs-ledger-group" data-ref-tier="${g.tier}">
-        <div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(g.label)}</span><span class="refs-ledger-count">${groupItems.length}</span></div>
-        ${groupItems.slice(0, 25).map((item) => `
-          <div class="refs-ledger-row">
-            ${item.external && item.href ? `<a class="refs-ledger-link" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></a>` : `<button type="button" class="refs-ledger-link" data-ledger-idx="${item.idx}"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></button>`}
-            ${item.splitHref ? `<button type="button" class="lib-act cited-split" data-ledger-tab="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open in reader tab">Tab</button><button type="button" class="lib-act cited-split" data-ledger-split="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open side-by-side">Split</button>` : ""}
-          </div>
-        `).join("")}
-      </div>`;
-	}).join("")}</div>`;
-}
-function openRefsLedgerPopover(btn, root = dom.view, fallbackTitle = state.currentTitle) {
-	activeLedgerItems = collectSectionReferences(root, fallbackTitle);
-	const total = activeLedgerItems.length;
-	const topTier = activeLedgerItems[0]?.tier || "cfr";
-	const filterHtml = total >= 8 ? `<input type="search" class="pop-filter" id="refs-ledger-filter" placeholder="Filter ${total} outgoing references…" aria-label="Filter section references" autocomplete="off">` : "";
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">Outgoing References (${total})</div>
-      <span class="peek-badge">LEDGER</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference ledger">${icon("close")}</button>
-    </div>
-    ${filterHtml}
-    <div id="refs-ledger-list">${renderRefsLedgerHtml(activeLedgerItems)}</div>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: "#refs-ledger-filter, .refs-ledger-link",
-		refTier: topTier
-	});
-	const filterEl = document.getElementById("refs-ledger-filter");
-	if (filterEl) filterEl.addEventListener("input", () => {
-		const slot = document.getElementById("refs-ledger-list");
-		if (slot) slot.innerHTML = renderRefsLedgerHtml(activeLedgerItems, filterEl.value);
-		citePop.reposition(btn);
-	});
-}
-if (dom.citePop) dom.citePop.addEventListener("click", (e) => {
-	const t = e.target;
-	const sp = t?.closest("[data-cited-split]");
-	if (sp) {
-		const secId = sp.dataset.citedSplit;
-		const tNum = Number(sp.dataset.citedTitle) || state.currentTitle;
-		citePop.close(false);
-		if (secId) emit("split:open", {
-			title: tNum,
-			sectionId: secId,
-			pushHistory: true
-		});
-		return;
-	}
-	const ctab = t?.closest("[data-cited-tab]");
-	if (ctab) {
-		const secId = ctab.dataset.citedTab;
-		const tNum = Number(ctab.dataset.citedTitle) || state.currentTitle;
-		citePop.close(false);
-		if (secId) openMainReaderTab({
-			kind: "section",
-			title: tNum,
-			sectionId: secId
-		});
-		return;
-	}
-	const lsp = t?.closest("[data-ledger-split]");
-	if (lsp) {
-		const baseTitle = Number(lsp.dataset.ledgerTitle) || state.currentTitle;
-		const parsed = parseCfrHref(lsp.dataset.ledgerSplit || "", baseTitle);
-		citePop.close(false);
-		if (parsed?.kind === "section") emit("split:open", {
-			title: parsed.title,
-			sectionId: parsed.section,
-			para: parsed.para,
-			unit: parsed.unit,
-			pushHistory: true
-		});
-		else if (parsed?.kind === "part") emit("split:open", {
-			kind: "part",
-			title: parsed.title,
-			partId: parsed.part,
-			pushHistory: true
-		});
-		return;
-	}
-	const ltab = t?.closest("[data-ledger-tab]");
-	if (ltab) {
-		const baseTitle = Number(ltab.dataset.ledgerTitle) || state.currentTitle;
-		const parsed = parseCfrHref(ltab.dataset.ledgerTab || "", baseTitle);
-		citePop.close(false);
-		if (parsed?.kind === "section") openMainReaderTab({
-			kind: "section",
-			title: parsed.title,
-			sectionId: parsed.section,
-			para: parsed.para,
-			unit: parsed.unit
-		});
-		else if (parsed?.kind === "part") openMainReaderTab({
-			kind: "part",
-			title: parsed.title,
-			partId: parsed.part
-		});
-		return;
-	}
-	const ljmp = t?.closest("[data-ledger-idx]");
-	if (ljmp) {
-		const idx = Number(ljmp.dataset.ledgerIdx);
-		const item = activeLedgerItems[idx];
-		if (!item) return;
-		if (item.el?.isConnected && (item.tier === "local" || item.tier === "ibr" || item.tier === "uninstalled")) {
-			citePop.close(false);
-			flashElements([item.el], true);
-		} else if (item.href && item.href.startsWith("#")) {
-			citePop.close(false);
-			window.location.hash = item.href;
-		}
-	}
-});
 // src/views/reader.ts
 var READING_MODE_KEY = "readingModeByPart:v1";
 function loadReadingModePrefs() {
@@ -19985,447 +22127,6 @@ async function loadSection(sectionId, params, view) {
 		setViewHead("");
 		renderViewError(dom.view, "Failed to load section", (err instanceof Error ? err.message : "") || "Unexpected error", { onRetry: () => loadSection(sectionId, params, view) });
 	}
-}
-// src/components/part_toc.ts
-var TOC_VIEW_KEY = "tocViewMode";
-function getTocViewMode() {
-	return lsGet("tocViewMode") === "compact" ? "compact" : "cards";
-}
-function shortSubpartCode(label = "", idx = 0) {
-	const m = /Subpart\s+([A-Z0-9-]+)/i.exec(label);
-	if (m) return m[1];
-	const m2 = /Subject Group\s+([A-Z0-9-]+)/i.exec(label);
-	if (m2) return m2[1];
-	return String(idx + 1);
-}
-function buildPartTocView({ partNode, front = {
-	part: "",
-	subparts: {}
-}, titleNum = state.currentTitle, tier = "cfr", isSplit = false }) {
-	const usage = loadUsage();
-	const projects = loadProjects();
-	const pinnedMap = /* @__PURE__ */ new Map();
-	for (const p of projects) for (const s of p.sections || []) if (Number(s.title) === Number(titleNum)) pinnedMap.set(String(s.id), (pinnedMap.get(String(s.id)) || 0) + 1);
-	let sectionCount = 0;
-	let activeCount = 0;
-	let reservedCount = 0;
-	let appendixCount = 0;
-	let readCount = 0;
-	let pinnedCount = 0;
-	const subparts = [];
-	const rawBlocks = [];
-	const prefix = isSplit ? "sp-toc-grp-" : "toc-grp-";
-	const hrefFor = (secId) => `#/title/${titleNum}/section/${encodeURIComponent(secId)}`;
-	const countNode = (s) => {
-		sectionCount++;
-		if (s.r) reservedCount++;
-		else activeCount++;
-		if (s.t === "appendix") appendixCount++;
-		if (usage.s?.[`${titleNum}|${s.id}`]) readCount++;
-		if (pinnedMap.has(String(s.id))) pinnedCount++;
-	};
-	let flatRun = [];
-	const flushFlat = () => {
-		if (!flatRun.length) return;
-		rawBlocks.push({
-			type: "flat",
-			children: flatRun
-		});
-		flatRun = [];
-	};
-	for (const child of partNode.c || []) if (child.t === "subpart" || child.t === "subject_group") {
-		flushFlat();
-		const children = child.c || [];
-		children.forEach(countNode);
-		const spIdx = subparts.length;
-		const anchorId = `${prefix}${spIdx}`;
-		const rawLabel = cleanInlineLabel(child.l || "");
-		const rawDesc = cleanInlineLabel(child.d || "");
-		const fullTitle = rawDesc && rawDesc !== rawLabel ? rawDesc : rawLabel;
-		const code = shortSubpartCode(rawLabel, spIdx);
-		subparts.push({
-			code,
-			rawLabel,
-			fullTitle,
-			anchorId,
-			count: children.length
-		});
-		rawBlocks.push({
-			type: "subpart",
-			child,
-			children,
-			anchorId,
-			code,
-			rawLabel,
-			fullTitle,
-			spIdx
-		});
-	} else if (child.t === "section" || child.t === "appendix") {
-		countNode(child);
-		flatRun.push(child);
-	}
-	flushFlat();
-	const totalSecs = Math.max(1, sectionCount);
-	const itemHtml = (s, idx = 0) => {
-		const tTitle = tocTitle(s);
-		const uEntry = usage.s?.[`${titleNum}|${s.id}`];
-		const isPinned = pinnedMap.has(String(s.id));
-		const pinCount = pinnedMap.get(String(s.id)) || 0;
-		const isApp = s.t === "appendix";
-		const isRes = Boolean(s.r);
-		const badges = [
-			isApp ? "<span class=\"toc-pill is-app\">Appendix</span>" : "",
-			isRes ? "<span class=\"toc-pill is-res\">Reserved</span>" : "",
-			uEntry && !isRes ? `<span class="toc-pill is-read">${uEntry.u ? escapeHtml(uEntry.ul || uEntry.u) : "Visited"}</span>` : "",
-			isPinned ? `<span class="toc-pill is-pin">${pinCount > 1 ? `Pinned ×${pinCount}` : "Pinned"}</span>` : ""
-		].filter(Boolean).join("");
-		const hay = `${s.l || ""} ${s.id || ""} ${tTitle} ${isPinned ? "pinned" : ""} ${uEntry ? "read" : ""}`.toLowerCase();
-		const seqStr = String(idx + 1).padStart(2, "0");
-		const initialMode = isApp ? "Appendix" : isRes ? "Reserved" : "CFR Section";
-		const initialInfo = isRes ? "<span class=\"toc-fact is-muted\">No active text</span>" : (uEntry?.n || 0) > 1 ? `<span class="toc-fact">${uEntry.n} reads</span>` : "<span class=\"toc-fact is-loading\" data-sec-info-loading>Loading preview…</span>";
-		return `
-      <li class="toc-item toc-slide${isRes ? " reserved" : ""}${isApp ? " is-appendix" : ""}${uEntry ? " is-read" : ""}${isPinned ? " is-pinned" : ""}" data-slide-idx="${idx}" data-sec-id="${escapeHtml(s.id)}" data-hay="${escapeHtml(hay)}">
-        <article class="toc-card">
-          <div class="toc-card-top">
-            <span class="toc-card-eyebrow">
-              <span class="toc-seq">${seqStr}</span>
-              <span class="toc-num">${escapeHtml(s.l)}</span>
-            </span>
-            ${badges ? `<span class="toc-card-badges">${badges}</span>` : ""}
-          </div>
-          <h4 class="toc-title"><a class="toc-card-link" href="${hrefFor(String(s.id))}">${escapeHtml(tTitle)}</a></h4>
-          <div class="toc-thumb-sheet">
-            <p class="toc-card-excerpt" data-sec-excerpt="${escapeHtml(s.id)}">${isRes ? "This section is reserved." : ""}</p>
-            <div class="toc-thumb-facts">
-              <span class="toc-fact toc-card-meta" data-sec-meta="${escapeHtml(s.id)}">${initialMode}</span>
-              <span class="toc-thumb-info" data-sec-info="${escapeHtml(s.id)}">${initialInfo}</span>
-            </div>
-          </div>
-          <div class="toc-card-foot">
-            <div class="toc-card-acts">
-              ${!isSplit && !isRes ? `<button type="button" class="btn btn-small toc-card-split" data-toc-split="${escapeHtml(s.id)}" title="Open ${escapeHtml(s.l)} side-by-side" aria-label="Open ${escapeHtml(s.l)} side-by-side">Side-by-side</button>` : ""}
-              <a class="btn btn-small toc-card-read" href="${hrefFor(String(s.id))}">Read ${icon("arrowRight")}</a>
-            </div>
-          </div>
-        </article>
-      </li>`;
-	};
-	const carouselCtrlHtml = (label, count) => `
-    <div class="toc-car-ctrl" aria-label="${escapeHtml(label)} carousel controls">
-      <button type="button" class="icon-btn toc-cbtn" data-car-dir="-1" title="Previous sections" aria-label="Previous sections" disabled>${icon("chevronLeft")}</button>
-      <span class="toc-ccnt">01–03 / ${String(count).padStart(2, "0")}</span>
-      <button type="button" class="icon-btn toc-cbtn" data-car-dir="1" title="Next sections" aria-label="Next sections">${icon("chevronRight")}</button>
-    </div>`;
-	let groupsHtml = "";
-	for (const blk of rawBlocks) {
-		const count = blk.children.length;
-		const isCarousel = count > 3;
-		if (blk.type === "subpart") {
-			const sharePct = Math.max(4, Math.round(count / totalSecs * 100));
-			const subpartFront = front.subparts?.[String(blk.child.id)] || "";
-			const headingText = blk.rawLabel && blk.fullTitle !== blk.rawLabel ? `<span class="toc-group-code">${escapeHtml(blk.rawLabel)}</span><span class="toc-group-name">${escapeHtml(blk.fullTitle)}</span>` : `<span class="toc-group-name">${escapeHtml(blk.fullTitle)}</span>`;
-			groupsHtml += `
-        <section class="toc-group" id="${escapeHtml(blk.anchorId)}" data-ref-tier="${tier}">
-          <header class="toc-group-head">
-            <div class="toc-group-titles">${headingText}</div>
-            <div class="toc-group-right">
-              <span class="toc-group-bar" title="${sharePct}% of part"><span style="width:${sharePct}%"></span></span>
-              <span class="toc-group-count">${count}</span>
-              ${isCarousel ? carouselCtrlHtml(blk.fullTitle, count) : ""}
-            </div>
-          </header>
-          ${subpartFront ? `<div class="front-matter"><details><summary>Subpart notes</summary>${subpartFront}</details></div>` : ""}
-          <div class="toc-carousel${isCarousel ? " is-carousel" : " is-static"}" data-count="${count}" data-active-idx="0">
-            <div class="toc-viewport" tabindex="${isCarousel ? "0" : "-1"}" role="region" aria-label="${escapeHtml(blk.fullTitle)} thumbnails">
-              <ul class="toc-list toc-carousel-track">${blk.children.map((c, idx) => itemHtml(c, idx)).join("")}</ul>
-            </div>
-            ${isCarousel ? `<div class="toc-cpips" role="tablist" aria-label="Jump to page in ${escapeHtml(blk.fullTitle)}"></div>` : ""}
-          </div>
-        </section>`;
-		} else {
-			const flatHead = isCarousel ? `<header class="toc-group-head">
-            <div class="toc-group-titles"><span class="toc-group-name">Sections</span></div>
-            <div class="toc-group-right">
-              <span class="toc-group-count">${count}</span>
-              ${carouselCtrlHtml("Sections", count)}
-            </div>
-          </header>` : "";
-			groupsHtml += `
-        <section class="toc-group is-flat" data-ref-tier="${tier}">
-          ${flatHead}
-          <div class="toc-carousel${isCarousel ? " is-carousel" : " is-static"}" data-count="${count}" data-active-idx="0">
-            <div class="toc-viewport" tabindex="${isCarousel ? "0" : "-1"}" role="region" aria-label="Part sections thumbnails">
-              <ul class="toc-list toc-carousel-track">${blk.children.map((c, idx) => itemHtml(c, idx)).join("")}</ul>
-            </div>
-            ${isCarousel ? `<div class="toc-cpips" role="tablist" aria-label="Jump to page in sections"></div>` : ""}
-          </div>
-        </section>`;
-		}
-	}
-	const statItems = [
-		subparts.length ? `<div class="toc-stat"><span class="toc-stat-val">${subparts.length}</span><span class="toc-stat-lbl">${subparts.length === 1 ? "Subpart" : "Subparts"}</span></div>` : "",
-		`<div class="toc-stat"><span class="toc-stat-val">${activeCount}</span><span class="toc-stat-lbl">${activeCount === 1 ? "Active §" : "Active §§"}</span></div>`,
-		appendixCount ? `<div class="toc-stat is-app"><span class="toc-stat-val">${appendixCount}</span><span class="toc-stat-lbl">${appendixCount === 1 ? "Appendix" : "Appendices"}</span></div>` : "",
-		reservedCount ? `<div class="toc-stat is-muted"><span class="toc-stat-val">${reservedCount}</span><span class="toc-stat-lbl">Reserved</span></div>` : "",
-		readCount ? `<div class="toc-stat is-read"><span class="toc-stat-val">${readCount}</span><span class="toc-stat-lbl">Visited</span></div>` : "",
-		pinnedCount ? `<div class="toc-stat is-pin"><span class="toc-stat-val">${pinnedCount}</span><span class="toc-stat-lbl">Pinned</span></div>` : ""
-	].filter(Boolean).join("");
-	const mapBarHtml = subparts.length >= 2 ? `<div class="toc-map-bar" role="navigation" aria-label="Part structure map">
-        ${subparts.map((sp, i) => {
-		const pct = Math.max(2, Math.round(sp.count / totalSecs * 100));
-		return `<button type="button" class="toc-map-seg" style="flex:${Math.max(1, sp.count)} 1 0;--seg-i:${i % 6}" data-toc-jump="${escapeHtml(sp.anchorId)}" title="${escapeHtml(sp.rawLabel)}: ${escapeHtml(sp.fullTitle)} (${plural(sp.count, "section")}, ${pct}%)"><span class="toc-map-code">${escapeHtml(sp.code)}</span></button>`;
-	}).join("")}
-      </div>
-      <div class="toc-subpart-chips">
-        ${subparts.map((sp) => `<button type="button" class="toc-sub-chip" data-toc-jump="${escapeHtml(sp.anchorId)}"><span class="toc-sub-code">${escapeHtml(sp.code)}</span><span class="toc-sub-name">${escapeHtml(sp.fullTitle)}</span><span class="toc-sub-cnt">${sp.count}</span></button>`).join("")}
-      </div>` : "";
-	const atlasHtml = sectionCount > 0 ? `<section class="toc-atlas surface-card has-tier-bar" data-ref-tier="${tier}" aria-label="Part visual overview">
-        <div class="toc-atlas-stats">${statItems}</div>
-        ${mapBarHtml}
-      </section>` : "";
-	return {
-		sectionCount,
-		subpartCount: subparts.length,
-		atlasHtml,
-		groupsHtml
-	};
-}
-var MAX_CONCURRENT_HYDRATE = 4;
-var activeHydrates = 0;
-var hydrateQueue = [];
-var tocResizeObservers = /* @__PURE__ */ new WeakMap();
-function pumpHydrateQueue() {
-	while (activeHydrates < MAX_CONCURRENT_HYDRATE && hydrateQueue.length > 0) {
-		const task = hydrateQueue.shift();
-		if (!task || task.signal?.aborted || !task.slide.isConnected || task.slide.dataset.hydrated === "1") continue;
-		activeHydrates++;
-		hydrateSlideExcerptNow(task.slide, task.titleNum, task.signal).finally(() => {
-			activeHydrates--;
-			pumpHydrateQueue();
-		});
-	}
-}
-function hydrateSlideExcerpt(slide, titleNum, signal) {
-	if (!slide || slide.dataset.hydrated === "1" || slide.dataset.queued === "1" || slide.classList.contains("reserved")) return;
-	if (signal?.aborted) return;
-	slide.dataset.queued = "1";
-	hydrateQueue.push({
-		slide,
-		titleNum,
-		signal
-	});
-	pumpHydrateQueue();
-}
-async function hydrateSlideExcerptNow(slide, titleNum, signal) {
-	if (!slide || slide.dataset.hydrated === "1" || slide.classList.contains("reserved")) return;
-	if (signal?.aborted) return;
-	const secId = slide.dataset.secId;
-	if (!secId) return;
-	const cacheKey = `${titleNum}|${secId}|`;
-	let data = state.peekCache.get(cacheKey) || state.peekCache.get(`${titleNum}|${secId}|full`) || null;
-	if (!data) try {
-		data = await fetchSectionCached(titleNum, secId, "?unit=", cacheKey, { signal });
-		if (!data) return;
-	} catch {
-		delete slide.dataset.queued;
-		return;
-	}
-	if (!slide.isConnected || signal?.aborted) return;
-	slide.dataset.hydrated = "1";
-	const exEl = slide.querySelector("[data-sec-excerpt]");
-	const metaEl = slide.querySelector("[data-sec-meta]");
-	const infoEl = slide.querySelector("[data-sec-info]");
-	const { excerpt, refCount, docLen } = data.reserved ? {
-		excerpt: "This section is reserved.",
-		refCount: 0,
-		docLen: 0
-	} : extractDocExcerpt(data.html || "", {
-		maxChars: 240,
-		maxParas: 3
-	});
-	if (exEl && excerpt) exEl.textContent = excerpt;
-	const outline = Array.isArray(data.outline) ? data.outline : [];
-	if (metaEl) {
-		if (outline.length > 1) metaEl.textContent = `${outline.length} units`;
-		else if (data.kind === "appendix") metaEl.textContent = "Appendix";
-		else metaEl.textContent = "Single page";
-	}
-	if (infoEl) {
-		const totalChars = outline.reduce((acc, u) => acc + (Number(u.chars) || 0), 0) || docLen;
-		const mins = totalChars > 0 ? Math.max(1, Math.round(totalChars / 1200)) : 0;
-		const appGroups = new Set(outline.filter((u) => u.kind === "appendix").map((u) => u.group || u.key));
-		const facts = [];
-		if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? "<1 min" : `~${mins} min`}</span>`);
-		if (appGroups.size > 0) facts.push(`<span class="toc-fact is-app">+${appGroups.size} app.</span>`);
-		if (refCount > 0) facts.push(`<span class="toc-fact">${refCount} ${refCount === 1 ? "ref" : "refs"}</span>`);
-		infoEl.innerHTML = facts.join("");
-	}
-}
-function getColsPerView(carousel) {
-	if (!carousel) return 3;
-	const raw = parseInt(getComputedStyle(carousel).getPropertyValue("--toc-cols"), 10);
-	return Number.isFinite(raw) && raw >= 1 ? Math.min(raw, 3) : 3;
-}
-function buildCarouselPipList(totalSlides, perView) {
-	const maxIdx = Math.max(0, totalSlides - perView);
-	if (maxIdx <= 0) return [];
-	const indices = [0];
-	for (let i = perView; i < maxIdx; i += perView) indices.push(i);
-	if (indices[indices.length - 1] !== maxIdx) indices.push(maxIdx);
-	return indices;
-}
-function positionCarousel(carousel) {
-	if (!carousel) return;
-	const viewport = carousel.querySelector(".toc-viewport");
-	const track = carousel.querySelector(".toc-carousel-track");
-	const wrap = carousel.closest(".toc-groups-wrap");
-	const grp = carousel.closest(".toc-group") || carousel;
-	if (!viewport || !track) return;
-	if (wrap && (wrap.classList.contains("is-compact") || wrap.classList.contains("is-filtering")) || !carousel.classList.contains("is-carousel")) {
-		track.style.transform = "none";
-		return;
-	}
-	const slides = [...track.querySelectorAll(".toc-slide:not([hidden])")];
-	const perView = getColsPerView(carousel);
-	const maxIdx = Math.max(0, slides.length - perView);
-	const rawIdx = Number(carousel.dataset.activeIdx) || 0;
-	const clamped = Math.max(0, Math.min(rawIdx, maxIdx));
-	carousel.dataset.activeIdx = String(clamped);
-	if (slides.length <= perView || !slides[0]) track.style.transform = "none";
-	else {
-		const targetSlide = slides[clamped] || slides[0];
-		const offsetX = Math.max(0, Math.round(targetSlide.offsetLeft - slides[0].offsetLeft));
-		track.style.transform = `translate3d(${-offsetX}px, 0, 0)`;
-	}
-	slides.forEach((s, i) => {
-		const visible = i >= clamped && i < clamped + perView;
-		s.classList.toggle("is-visible", visible);
-		s.setAttribute("aria-hidden", String(!visible));
-	});
-	const prevBtn = grp.querySelector("[data-car-dir=\"-1\"]");
-	const nextBtn = grp.querySelector("[data-car-dir=\"1\"]");
-	if (prevBtn) prevBtn.disabled = clamped <= 0;
-	if (nextBtn) nextBtn.disabled = clamped >= maxIdx;
-	const cntEl = grp.querySelector(".toc-ccnt");
-	if (cntEl) cntEl.textContent = `${String(clamped + 1).padStart(2, "0")}–${String(Math.min(slides.length, clamped + perView)).padStart(2, "0")} / ${String(slides.length).padStart(2, "0")}`;
-	const pipRow = carousel.querySelector(".toc-cpips");
-	if (pipRow) {
-		const pages = buildCarouselPipList(slides.length, perView);
-		const activePage = pages.reduce((best, pIdx) => pIdx <= clamped ? pIdx : best, 0);
-		pipRow.innerHTML = pages.map((pIdx, pageNo) => {
-			const on = pIdx === activePage;
-			const endP = Math.min(slides.length, pIdx + perView);
-			return `<button type="button" role="tab" class="toc-cpip${on ? " is-active" : ""}" data-car-idx="${pIdx}" title="Show ${pIdx + 1}–${endP}" aria-label="Page ${pageNo + 1}: items ${pIdx + 1} to ${endP}" aria-selected="${on}"></button>`;
-		}).join("");
-	}
-}
-function setCarouselIndex(carousel, nextIdx, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
-	if (!carousel) return;
-	const track = carousel.querySelector(".toc-carousel-track");
-	if (!track) return;
-	const slides = [...track.querySelectorAll(".toc-slide:not([hidden])")];
-	if (!slides.length) return;
-	const perView = getColsPerView(carousel);
-	const maxIdx = Math.max(0, slides.length - perView);
-	const clamped = Math.max(0, Math.min(nextIdx, maxIdx));
-	carousel.dataset.activeIdx = String(clamped);
-	positionCarousel(carousel);
-	const endIdx = Math.min(slides.length, clamped + perView + 1);
-	for (let i = clamped; i < endIdx; i++) hydrateSlideExcerpt(slides[i], titleNum, signal);
-}
-function initPartTocCarousels(container, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
-	if (!container) return;
-	requestAnimationFrame(() => {
-		if (signal?.aborted) return;
-		const cars = [...container.querySelectorAll(".toc-carousel")];
-		for (const car of cars) if (car.classList.contains("is-carousel")) positionCarousel(car);
-		const observeAndHydrate = (car) => {
-			if (car.classList.contains("is-carousel")) setCarouselIndex(car, Number(car.dataset.activeIdx) || 0, {
-				titleNum,
-				signal
-			});
-			else for (const slide of car.querySelectorAll(".toc-slide:not([hidden])")) hydrateSlideExcerpt(slide, titleNum, signal);
-		};
-		if (typeof IntersectionObserver !== "undefined") {
-			const scrollRoot = container.closest(".split-body") || container.closest("#main, .main") || null;
-			const io = new IntersectionObserver((entries) => {
-				for (const entry of entries) {
-					if (!entry.isIntersecting) continue;
-					io.unobserve(entry.target);
-					observeAndHydrate(entry.target);
-				}
-			}, {
-				root: scrollRoot,
-				rootMargin: "600px 0px"
-			});
-			for (const car of cars) io.observe(car);
-			if (signal) signal.addEventListener("abort", () => io.disconnect(), { once: true });
-		} else for (const car of cars) observeAndHydrate(car);
-		const wrap = container.querySelector(".toc-groups-wrap");
-		if (wrap && typeof ResizeObserver !== "undefined") {
-			const prevRo = tocResizeObservers.get(wrap);
-			if (prevRo) try {
-				prevRo.disconnect();
-			} catch {}
-			const ro = new ResizeObserver(() => {
-				for (const car of wrap.querySelectorAll(".toc-carousel.is-carousel")) positionCarousel(car);
-			});
-			tocResizeObservers.set(wrap, ro);
-			ro.observe(wrap);
-			if (signal) signal.addEventListener("abort", () => {
-				ro.disconnect();
-				tocResizeObservers.delete(wrap);
-			}, { once: true });
-		}
-	});
-}
-function handlePartTocCarouselClick(e, root, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
-	const t = e.target;
-	const dirBtn = t?.closest("[data-car-dir]");
-	if (dirBtn) {
-		const car = dirBtn.closest(".toc-group")?.querySelector(".toc-carousel");
-		if (car) setCarouselIndex(car, (Number(car.dataset.activeIdx) || 0) + Number(dirBtn.dataset.carDir) * getColsPerView(car), {
-			titleNum,
-			signal
-		});
-		return true;
-	}
-	const pipBtn = t?.closest("[data-car-idx]");
-	if (pipBtn) {
-		const car = pipBtn.closest(".toc-carousel");
-		if (car) setCarouselIndex(car, Number(pipBtn.dataset.carIdx) || 0, {
-			titleNum,
-			signal
-		});
-		return true;
-	}
-	const jumpBtn = t?.closest("[data-toc-jump]");
-	if (jumpBtn && jumpBtn.dataset.tocJump) {
-		const id = jumpBtn.dataset.tocJump;
-		const target = root ? root.querySelector(`#${CSS.escape(id)}`) : document.getElementById(id);
-		if (target) {
-			target.hidden = false;
-			smoothScrollToTarget(target, { block: "start" });
-			target.classList.remove("flash");
-			target.offsetWidth;
-			target.classList.add("flash");
-		}
-		return true;
-	}
-	return false;
-}
-function handlePartTocCarouselKeydown(e, { titleNum = state.currentTitle, signal = state.routeAbort?.signal } = {}) {
-	if (e.key !== "ArrowLeft" && e.key !== "ArrowRight") return false;
-	const car = e.target?.closest(".toc-carousel.is-carousel");
-	if (!car) return false;
-	const wrap = car.closest(".toc-groups-wrap");
-	if (wrap?.classList.contains("is-compact") || wrap?.classList.contains("is-filtering")) return false;
-	e.preventDefault();
-	setCarouselIndex(car, (Number(car.dataset.activeIdx) || 0) + (e.key === "ArrowRight" ? 1 : -1) * getColsPerView(car), {
-		titleNum,
-		signal
-	});
-	return true;
 }
 // src/views/reader_part.ts
 async function loadPart(partId) {
@@ -22936,764 +24637,6 @@ dom.sidebarResizer.addEventListener("dblclick", () => {
 	saveNav();
 });
 dom.sidebarResizer.setAttribute("aria-valuenow", String(Math.round(dom.sidebar.getBoundingClientRect().width) || 288));
-// src/components/split_pane.ts
-var splitAbort = null;
-var splitSeq = 0;
-var activeSplitDoc = null;
-var activeSplitGraph = null;
-var activeSplitNewsCtx = null;
-var splitParaTools = createParaToolsController({
-	root: dom.splitPane,
-	bodySelector: ".split-body",
-	paraSelector: ".split-body .reg-p[id]",
-	isActive: () => Boolean(activeSplitDoc),
-	getSectionRef: activeSplitSectionRef
-});
-function activeSplitTab() {
-	return state.splitTabs.find((t) => t.id === state.activeSplitTabId) || state.splitTabs[0] || null;
-}
-function unitQueryFor(view, para) {
-	if (view === "full") return "";
-	if (view) return "?unit=" + encodeURIComponent(view);
-	const pClause = para && /^\(([a-z])\)/i.exec(para.trim());
-	return "?unit=" + encodeURIComponent(pClause ? pClause[1].toLowerCase() : "");
-}
-function buildSplitHash(entry = state.splitState) {
-	return buildReaderHref(entry);
-}
-function makeSplitTab(entry) {
-	return {
-		id: entry.id || `stab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
-		kind: entry.kind || (entry.partId && !entry.sectionId ? "part" : "section"),
-		title: Number(entry.title) || state.currentTitle || 29,
-		sectionId: entry.sectionId ? String(entry.sectionId) : void 0,
-		partId: entry.partId ? String(entry.partId) : void 0,
-		full: Boolean(entry.full),
-		para: entry.para || null,
-		unit: entry.unit || null,
-		label: entry.label || formatTabLabel(entry),
-		heading: entry.heading || "",
-		history: Array.isArray(entry.history) && entry.history.length ? entry.history : [{ ...entry }]
-	};
-}
-function syncSplitTabStripInPlace() {
-	const host = dom.splitPane?.querySelector("#split-tabs");
-	if (host) host.outerHTML = splitTabsBarHtml();
-}
-function splitTabsBarHtml() {
-	if (!state.splitTabs.length) return "";
-	return `
-    <div id="split-tabs" class="reader-tabs is-split-tabs" role="tablist" aria-label="Side-by-side reader tabs">
-      <div class="reader-tabs-strip">${state.splitTabs.map((tab) => {
-		const active = tab.id === state.activeSplitTabId;
-		const tier = Number(tab.title) !== Number(state.currentTitle) ? "cross" : "cfr";
-		const label = tab.label || formatTabLabel(tab);
-		const titleAttr = `${label}${tab.heading ? ` — ${tab.heading}` : ""}`;
-		return `
-      <div class="reader-tab${active ? " is-active" : ""}" data-ref-tier="${tier}" role="presentation">
-        <button type="button" class="reader-tab-btn" role="tab" aria-selected="${active ? "true" : "false"}" data-split-tab="${escapeHtml(tab.id)}" title="${escapeHtml(titleAttr)}">
-          <span class="tier-pip" aria-hidden="true"></span>
-          <span class="reader-tab-label">${escapeHtml(label)}</span>
-        </button>
-        <button type="button" class="reader-tab-close" data-split-tab-close="${escapeHtml(tab.id)}" aria-label="Close ${escapeHtml(label)}" title="Close tab">${icon("close")}</button>
-      </div>`;
-	}).join("")}</div>
-      <div class="reader-tabs-acts">
-        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" title="Save current main & side-by-side tabs as a workspace tab group">${icon("folder")} <span>Save group</span></button>
-      </div>
-    </div>`;
-}
-function splitHeaderHtml({ splitTier = "cfr", kickerHtml, titleText, hasBack = false, isLoading = false }) {
-	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon("stack")}</button>
-       <button type="button" class="icon-btn${state.splitWide ? " is-active" : ""}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon("expand")}</button>
-       <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon("plus")} Main tab</button>
-       <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
-       <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>`;
-	return `
-    <header class="split-head" data-ref-tier="${splitTier}">
-      ${hasBack ? `<button type="button" class="icon-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon("chevronLeft")}</button>` : ""}
-      <div class="split-head-meta">
-        <div class="doc-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
-        <h2 class="split-head-title">${escapeHtml(titleText)}</h2>
-      </div>
-      <div class="split-head-acts">${acts}</div>
-    </header>`;
-}
-function closeSplitPane() {
-	splitParaTools.hide();
-	if (splitAbort) {
-		try {
-			splitAbort.abort();
-		} catch {}
-		splitAbort = null;
-	}
-	splitSeq++;
-	activeSplitDoc = null;
-	activeSplitGraph = null;
-	activeSplitNewsCtx = null;
-	state.splitState = null;
-	state.splitTabs = [];
-	state.activeSplitTabId = null;
-	persistSessionTabs();
-	renderMainTabs();
-	if (dom.splitPane) {
-		dom.splitPane.hidden = true;
-		dom.splitPane.innerHTML = "";
-	}
-	if (dom.mainStage) dom.mainStage.classList.remove("is-split", "is-split-wide");
-}
-function closeSplitTab(tabId) {
-	const idx = state.splitTabs.findIndex((t) => t.id === tabId);
-	if (idx < 0) return;
-	if (state.splitTabs.length <= 1) {
-		closeSplitPane();
-		return;
-	}
-	const wasActive = state.splitTabs[idx].id === state.activeSplitTabId;
-	state.splitTabs.splice(idx, 1);
-	if (wasActive) {
-		const next = state.splitTabs[Math.min(idx, state.splitTabs.length - 1)] || state.splitTabs[0];
-		state.activeSplitTabId = next.id || null;
-		persistSessionTabs();
-		openSplitPane({
-			...next,
-			tabId: next.id,
-			newTab: false,
-			pushHistory: false
-		});
-	} else {
-		persistSessionTabs();
-		syncSplitTabStripInPlace();
-	}
-}
-function promoteSplitToMain() {
-	if (!state.splitState) return;
-	const target = buildSplitHash(state.splitState);
-	closeSplitPane();
-	window.location.hash = target;
-}
-function moveActiveSplitToMainTab() {
-	const active = activeSplitTab() || state.splitState;
-	if (!active) return;
-	const target = {
-		kind: active.kind || (active.partId && !active.sectionId ? "part" : "section"),
-		title: active.title,
-		sectionId: active.sectionId,
-		partId: active.partId,
-		unit: active.unit || null,
-		full: Boolean(active.full),
-		para: active.para || null,
-		label: active.label || formatTabLabel(active),
-		heading: active.heading || "",
-		href: buildSplitHash(active)
-	};
-	if (active.id && state.splitTabs.length > 1) closeSplitTab(active.id);
-	else closeSplitPane();
-	openMainReaderTab(target);
-}
-function activeSplitSectionRef() {
-	if (!activeSplitDoc || !state.splitState || state.splitState.kind === "part") return null;
-	return {
-		title: state.splitState.title,
-		id: activeSplitDoc.id,
-		label: cleanInlineLabel(activeSplitDoc.label) || `§ ${activeSplitDoc.id}`,
-		heading: cleanInlineLabel(activeSplitDoc.section_title || activeSplitDoc.title_label || ""),
-		part: activeSplitDoc.part || "",
-		tier: "federal-reg",
-		jurisdiction: "US",
-		edition: activeSplitDoc.edition ?? null,
-		fetched_at: activeSplitDoc.fetched_at ?? null,
-		source_status: activeSplitDoc.source_status ?? null,
-		ecfr_url: activeSplitDoc.ecfr_url ?? null
-	};
-}
-function swapSplitWithMain() {
-	if (!state.splitState) return;
-	const splitHref = buildSplitHash(state.splitState);
-	const mainSec = currentSectionRef();
-	const mainPart = !mainSec && state.currentPart ? {
-		kind: "part",
-		title: state.currentTitle,
-		partId: state.currentPart
-	} : null;
-	if (!mainSec && !mainPart) {
-		promoteSplitToMain();
-		return;
-	}
-	const nextSplit = mainSec ? {
-		kind: "section",
-		title: mainSec.title,
-		sectionId: mainSec.id,
-		unit: state.currentSection?.unit || null,
-		label: `${mainSec.title} CFR ${mainSec.label}`,
-		heading: mainSec.heading
-	} : {
-		kind: "part",
-		title: mainPart.title,
-		partId: mainPart.partId,
-		label: `${mainPart.title} CFR Part ${mainPart.partId}`
-	};
-	state.swapMotionX = 36;
-	window.location.hash = splitHref;
-	openSplitPane({
-		...nextSplit,
-		newTab: false,
-		pushHistory: true,
-		fromX: -36
-	});
-}
-async function loadTreeForTitle(tNum, signal) {
-	if (tNum === state.currentTitle && state.treeData) return state.treeData;
-	if (titleTreeCache.has(tNum)) return titleTreeCache.get(tNum) || null;
-	try {
-		return await fetchTitleTree(tNum, { signal });
-	} catch {
-		return null;
-	}
-}
-function renderSplitLoading(tNum, labelText) {
-	dom.splitPane.innerHTML = `
-    ${splitTabsBarHtml()}
-    ${splitHeaderHtml({
-		splitTier: tNum !== state.currentTitle ? "cross" : "cfr",
-		kickerHtml: `${tNum} CFR · ${escapeHtml(labelText)}`,
-		titleText: "Loading…",
-		isLoading: true
-	})}
-    <div class="split-body">${skeletonHtml("doc", `Loading ${labelText}…`)}</div>
-  `;
-}
-function renderSplitUnavailable(tNum, titleLabel, bodyMsg) {
-	dom.splitPane.innerHTML = `
-    ${splitTabsBarHtml()}
-    ${splitHeaderHtml({
-		splitTier: "uninstalled",
-		kickerHtml: `${tNum} CFR`,
-		titleText: titleLabel,
-		hasBack: (activeSplitTab()?.history?.length || 0) > 1
-	})}
-    <div class="split-body"><p class="muted">${escapeHtml(bodyMsg)}</p></div>
-  `;
-}
-function updateSplitRefsBtn() {
-	const btn = document.getElementById("split-btn-refs");
-	if (!btn || !state.splitState) return;
-	const refs = collectSectionReferences(dom.splitPane, state.splitState.title);
-	const span = btn.querySelector("span");
-	if (span) span.textContent = refs.length ? `Refs ${refs.length}` : "Refs";
-	btn.hidden = refs.length === 0;
-}
-function splitActionsBarHtml({ pinRef = null, partId = null, ecfrUrl = "", partFull = false } = {}) {
-	return `
-    <div class="split-tools">
-      ${partId ? `<button type="button" class="btn btn-small" data-split-part="${escapeHtml(partId)}" data-split-full="${partFull ? "1" : "0"}" title="${partFull ? "View Full Part text" : `View Part ${escapeHtml(partId)} TOC`}">${icon("list")} ${partFull ? "Full part" : `Part ${escapeHtml(partId)}`}</button>` : ""}
-      ${pinRef ? pinButtonHtml(pinRef, "split-btn-pin") : ""}
-      <button type="button" class="btn btn-small" id="split-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
-      <button type="button" class="btn btn-small" id="split-btn-cited" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("link")} <span>Cited by</span></button>
-      <button type="button" class="btn btn-small" id="split-btn-news" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("news")} <span>Activity</span></button>
-      <div class="spacer"></div>
-      <button type="button" class="btn btn-small" data-split-act="copy" title="Copy link">${icon("link")} Copy</button>
-      ${ecfrUrl ? `<a class="btn btn-small" href="${escapeHtml(ecfrUrl)}" target="_blank" rel="noopener noreferrer" title="View on eCFR">${icon("external")} eCFR</a>` : ""}
-      <div class="size-ctl split-size-ctl" role="group" aria-label="Text size">
-        <button type="button" data-split-act="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
-        <button type="button" data-split-act="font-inc" title="Larger text" aria-label="Larger text">A+</button>
-      </div>
-    </div>`;
-}
-async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
-	const tNum = nextEntry.title;
-	const partId = nextEntry.partId || "";
-	const full = Boolean(nextEntry.full);
-	const tab = activeSplitTab();
-	const hasBack = (tab?.history?.length || 0) > 1;
-	if (full) {
-		const [tree, fullRes] = await Promise.all([loadTreeForTitle(tNum, signal), fetchPartFull(tNum, partId, { signal })]);
-		if (seq !== splitSeq) return;
-		if (!fullRes.ok) {
-			renderSplitUnavailable(tNum, `Part ${partId}`, `Couldn’t load full text for Title ${tNum} Part ${partId}.`);
-			return;
-		}
-		const data = await fullRes.json();
-		if (seq !== splitSeq) return;
-		const partNode = tree ? findPartInTree(tree, partId) : null;
-		const heading = cleanInlineLabel(partNode?.d || partNode?.l || `Part ${partId}`);
-		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
-		if (tab) {
-			tab.label = `${tNum} CFR Part ${partId} · Full`;
-			tab.heading = heading;
-			persistSessionTabs();
-		}
-		const sectionsHtml = (data.sections || []).map((s) => `
-      <article class="full-section" id="split-sec-${escapeHtml(String(s.id).replace(/[^a-zA-Z0-9.-]/g, "_"))}">
-        <header class="full-section-head has-tier-bar" data-ref-tier="${splitTier}">
-          <a class="full-section-anchor" href="#/title/${tNum}/section/${encodeURIComponent(s.id)}">
-            <span class="full-section-num">${escapeHtml(s.label)}</span>
-            <span class="full-section-title">${escapeHtml(s.title || "")}</span>
-          </a>
-        </header>
-        ${s.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : s.html || ""}
-      </article>`).join("");
-		dom.splitPane.innerHTML = `
-      ${splitTabsBarHtml()}
-      ${splitHeaderHtml({
-			splitTier,
-			kickerHtml: `${tNum} CFR · Full Part ${escapeHtml(partId)}`,
-			titleText: heading,
-			hasBack
-		})}
-      ${splitActionsBarHtml({
-			partId,
-			partFull: false
-		})}
-      <div class="split-body">${sectionsHtml || "<p class=\"muted\">No sections in this part.</p>"}</div>
-    `;
-		const bodyEl = dom.splitPane.querySelector(".split-body");
-		if (bodyEl) {
-			enhanceDomAnchors(bodyEl);
-			animateCalm(bodyEl, {
-				fromY: fromX ? 0 : 14,
-				fromX,
-				fromScale: .992,
-				duration: 640
-			});
-		}
-		updateSplitRefsBtn();
-		hydrateSplitNews(tNum, "part", partId, seq);
-		dom.splitPane.scrollTop = 0;
-		return;
-	}
-	const [tree, frontRes] = await Promise.all([loadTreeForTitle(tNum, signal), fetchPartFront(tNum, partId, { signal })]);
-	if (seq !== splitSeq) return;
-	const partNode = tree ? findPartInTree(tree, partId) : null;
-	if (!partNode) {
-		renderSplitUnavailable(tNum, `Part ${partId}`, `Title ${tNum} Part ${partId} isn’t installed yet.`);
-		return;
-	}
-	const front = frontRes.ok ? await frontRes.json() : {
-		part: "",
-		subparts: {}
-	};
-	const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
-	if (tab) {
-		tab.label = `${tNum} CFR Part ${partId}`;
-		tab.heading = cleanInlineLabel(partNode.d || partNode.l);
-		persistSessionTabs();
-	}
-	const toc = buildPartTocView({
-		partNode,
-		front,
-		titleNum: tNum,
-		tier: splitTier,
-		isSplit: true
-	});
-	dom.splitPane.innerHTML = `
-    ${splitTabsBarHtml()}
-    ${splitHeaderHtml({
-		splitTier,
-		kickerHtml: `${tNum} CFR · ${escapeHtml(partNode.l)}`,
-		titleText: partNode.d || partNode.l || `Part ${partId}`,
-		hasBack
-	})}
-    ${splitActionsBarHtml({
-		partId,
-		partFull: true
-	})}
-    <div class="split-body">
-      ${front.part ? `<div class="front-matter"><details><summary>Authority and source</summary>${front.part}</details></div>` : ""}
-      ${toc.atlasHtml}
-      <div class="toc-groups-wrap">
-        ${toc.groupsHtml || "<p class=\"muted\">No sections listed in this part.</p>"}
-      </div>
-    </div>
-  `;
-	animateCalm(dom.splitPane.querySelector(".split-body"), {
-		fromY: fromX ? 0 : 14,
-		fromX,
-		fromScale: .992,
-		duration: 640
-	});
-	initPartTocCarousels(dom.splitPane, {
-		titleNum: tNum,
-		signal
-	});
-	updateSplitRefsBtn();
-	hydrateSplitNews(tNum, "part", partId, seq);
-	dom.splitPane.scrollTop = 0;
-}
-async function hydrateSplitNews(tNum, kind, id, seq) {
-	if (tNum !== 29) return;
-	const data = await fetchNewsActivity(tNum, kind, id);
-	if (!data || !data.count || seq !== splitSeq) return;
-	activeSplitNewsCtx = {
-		kind,
-		id,
-		data
-	};
-	const btn = document.getElementById("split-btn-news");
-	if (btn) {
-		const span = btn.querySelector("span");
-		if (span) span.textContent = `${data.count} ${data.count === 1 ? "rule" : "rules"}`;
-		btn.hidden = false;
-	}
-}
-async function openSplitPane({ kind = null, title, sectionId = null, partId = null, full = false, para = null, unit = null, label = "", heading = "", pushHistory = true, newTab = true, tabId = null, fromX = 0 }) {
-	if (!dom.splitPane || !dom.mainStage) return;
-	const resolvedKind = kind || (partId && !sectionId ? "part" : "section");
-	if (resolvedKind === "section" && !sectionId) return;
-	if (resolvedKind === "part" && !partId) return;
-	splitParaTools.hide();
-	activeSplitGraph = null;
-	activeSplitNewsCtx = null;
-	const tNum = Number(title) || state.currentTitle || 29;
-	const nextEntry = resolvedKind === "part" ? {
-		kind: "part",
-		title: tNum,
-		partId: String(partId),
-		full: Boolean(full),
-		label: label || `${tNum} CFR Part ${partId}${full ? " · Full" : ""}`,
-		heading
-	} : {
-		kind: "section",
-		title: tNum,
-		sectionId: String(sectionId),
-		para: para || null,
-		unit: unit || null,
-		label: label || `${tNum} CFR § ${sectionId}`,
-		heading
-	};
-	let targetTab = tabId ? state.splitTabs.find((t) => t.id === tabId) || null : null;
-	if (!targetTab && newTab) {
-		targetTab = state.splitTabs.find((t) => tabIdentityMatch(t, nextEntry)) || null;
-		if (targetTab) Object.assign(targetTab, {
-			...nextEntry,
-			id: targetTab.id,
-			history: targetTab.history || []
-		});
-		else {
-			targetTab = makeSplitTab(nextEntry);
-			state.splitTabs.push(targetTab);
-		}
-	} else if (!targetTab) {
-		targetTab = activeSplitTab();
-		if (!targetTab) {
-			targetTab = makeSplitTab(nextEntry);
-			state.splitTabs.push(targetTab);
-		} else Object.assign(targetTab, {
-			...nextEntry,
-			id: targetTab.id,
-			history: targetTab.history || []
-		});
-	}
-	state.activeSplitTabId = targetTab.id || null;
-	if (pushHistory) {
-		const hist = targetTab.history || (targetTab.history = []);
-		const top = hist[hist.length - 1];
-		if (!(top && top.kind === nextEntry.kind && top.title === nextEntry.title && top.sectionId === nextEntry.sectionId && top.partId === nextEntry.partId && Boolean(top.full) === Boolean(nextEntry.full) && top.unit === nextEntry.unit && top.para === nextEntry.para)) hist.push({ ...nextEntry });
-	}
-	if (splitAbort) try {
-		splitAbort.abort();
-	} catch {}
-	splitAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
-	const seq = ++splitSeq;
-	const wasClosed = dom.splitPane.hidden;
-	dom.splitPane.hidden = false;
-	if (wasClosed) {
-		dom.mainStage.classList.remove("is-split");
-		dom.mainStage.offsetWidth;
-	}
-	dom.mainStage.classList.add("is-split");
-	dom.mainStage.classList.toggle("is-split-wide", Boolean(state.splitWide));
-	state.splitState = nextEntry;
-	persistSessionTabs();
-	renderMainTabs();
-	if (wasClosed) {
-		renderSplitLoading(tNum, resolvedKind === "part" ? `Part ${partId}` : `§ ${sectionId}`);
-		animateCalm(dom.splitPane, {
-			fromX: 34,
-			fromY: 0,
-			fromScale: .985,
-			duration: 740
-		});
-	} else {
-		syncSplitTabStripInPlace();
-		const prevBody = dom.splitPane.querySelector(".split-body");
-		if (prevBody) {
-			prevBody.style.transition = "opacity var(--t-quick) var(--ease-calm)";
-			prevBody.style.opacity = "0.35";
-		}
-	}
-	try {
-		if (resolvedKind === "part") {
-			await openSplitPart(nextEntry, seq, splitAbort?.signal, { fromX });
-			return;
-		}
-		const res = await fetchSectionRaw(tNum, sectionId, unitQueryFor(unit, para), { signal: splitAbort?.signal });
-		if (seq !== splitSeq) return;
-		if (!res.ok) {
-			renderSplitUnavailable(tNum, `§ ${sectionId}`, `Couldn’t load § ${sectionId} from Title ${tNum}.`);
-			return;
-		}
-		const data = await res.json();
-		if (seq !== splitSeq) return;
-		activeSplitDoc = data;
-		state.peekCache.set(`${tNum}|${sectionId}|${data.unit || "full"}`, data);
-		const docHeading = cleanInlineLabel(data.section_title || data.title_label || "");
-		const docLabel = cleanInlineLabel(data.label);
-		targetTab.label = `${tNum} CFR ${docLabel}`;
-		targetTab.heading = docHeading;
-		persistSessionTabs();
-		const hasBack = (targetTab.history?.length || 0) > 1;
-		const outline = data.outline || [];
-		const unitsHtml = data.mode === "units" && outline.length > 1 ? `<div class="split-units" role="navigation" aria-label="Section parts">
-          ${outline.map((u) => `<button type="button" class="split-unit-chip${data.unit === u.key ? " is-active" : ""}" data-split-unit="${escapeHtml(u.key)}">${escapeHtml(unitShort(u))}</button>`).join("")}
-          <button type="button" class="split-unit-chip${!data.unit ? " is-active" : ""}" data-split-unit="full">Full</button>
-        </div>` : "";
-		const partKicker = data.part ? ` · <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>` : "";
-		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
-		const pinRef = activeSplitSectionRef();
-		dom.splitPane.innerHTML = `
-      ${splitTabsBarHtml()}
-      ${splitHeaderHtml({
-			splitTier,
-			kickerHtml: `${tNum} CFR${partKicker}`,
-			titleText: `${docLabel} ${docHeading}`,
-			hasBack
-		})}
-      ${splitActionsBarHtml({
-			pinRef,
-			partId: data.part,
-			ecfrUrl: data.ecfr_url || "",
-			partFull: false
-		})}
-      ${unitsHtml}
-      <div class="split-body">
-        ${data.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : ""}
-        ${data.html || ""}
-      </div>
-    `;
-		const bodyEl = dom.splitPane.querySelector(".split-body");
-		if (bodyEl) {
-			enhanceDomAnchors(bodyEl);
-			animateCalm(bodyEl, {
-				fromY: fromX ? 0 : 14,
-				fromX,
-				fromScale: .992,
-				duration: wasClosed ? 680 : 600,
-				delay: wasClosed ? 110 : 0
-			});
-			updateSplitRefsBtn();
-			const applyGraph = (g) => {
-				if (!g || seq !== splitSeq || !bodyEl.isConnected) return;
-				activeSplitGraph = g;
-				if (g.cited_by_count > 0) {
-					const citedBtn = document.getElementById("split-btn-cited");
-					if (citedBtn) {
-						const span = citedBtn.querySelector("span");
-						if (span) span.textContent = `Cited by ${g.cited_by_count}`;
-						citedBtn.hidden = false;
-					}
-				}
-				if (g.ibr?.length) {
-					wrapIbrMentions(bodyEl, g.ibr);
-					updateSplitRefsBtn();
-				}
-			};
-			fetchSectionGraph(tNum, data.id, { signal: splitAbort?.signal }).then(applyGraph).catch(() => {});
-			hydrateSplitNews(tNum, "section", data.id, seq);
-			if (para) highlightTarget(bodyEl, para, 60);
-			else dom.splitPane.scrollTop = 0;
-		}
-	} catch (err) {
-		if (err instanceof Error && err.name === "AbortError") return;
-		if (seq !== splitSeq) return;
-		renderSplitUnavailable(tNum, resolvedKind === "part" ? `Part ${partId}` : `§ ${sectionId}`, (err instanceof Error ? err.message : "") || "Error");
-	}
-}
-function restoreSplitTabs(entries, activeIdx = 0, wide = false) {
-	if (!entries || !entries.length) {
-		closeSplitPane();
-		return;
-	}
-	state.splitWide = Boolean(wide);
-	state.splitTabs = entries.map((e) => makeSplitTab(e));
-	const active = state.splitTabs[Math.min(activeIdx, state.splitTabs.length - 1)] || state.splitTabs[0];
-	state.activeSplitTabId = active.id || null;
-	persistSessionTabs();
-	openSplitPane({
-		...active,
-		tabId: active.id,
-		newTab: false,
-		pushHistory: false
-	});
-}
-registerSplitTabHandlers({
-	restore: restoreSplitTabs,
-	close: closeSplitPane
-});
-function getActiveSplitDoc() {
-	return activeSplitDoc;
-}
-if (dom.splitPane) {
-	dom.splitPane.addEventListener("click", async (e) => {
-		if (await splitParaTools.handleClick(e)) return;
-		const t = e.target;
-		const splitTabClose = t?.closest("[data-split-tab-close]");
-		if (splitTabClose?.dataset.splitTabClose) {
-			e.preventDefault();
-			e.stopPropagation();
-			closeSplitTab(splitTabClose.dataset.splitTabClose);
-			return;
-		}
-		const splitTabBtn = t?.closest("[data-split-tab]");
-		if (splitTabBtn) {
-			const tab = state.splitTabs.find((x) => x.id === splitTabBtn.dataset.splitTab);
-			if (tab) openSplitPane({
-				...tab,
-				tabId: tab.id,
-				newTab: false,
-				pushHistory: false
-			});
-			return;
-		}
-		const saveSplitGroupBtn = t?.closest("[data-split-tabs-act=\"save-group\"]");
-		if (saveSplitGroupBtn) {
-			openSaveTabGroupMenu(saveSplitGroupBtn);
-			return;
-		}
-		const splitPin = t?.closest("#split-btn-pin");
-		if (splitPin) {
-			const ref = activeSplitSectionRef();
-			if (ref) toggleSplitPinMenu(splitPin, ref);
-			return;
-		}
-		const splitRefs = t?.closest("#split-btn-refs");
-		if (splitRefs && state.splitState) {
-			openRefsLedgerPopover(splitRefs, dom.splitPane, state.splitState.title);
-			return;
-		}
-		const splitCited = t?.closest("#split-btn-cited");
-		if (splitCited && activeSplitGraph && state.splitState) {
-			openCitedByPopover(splitCited, activeSplitGraph, state.splitState.title);
-			return;
-		}
-		const splitNews = t?.closest("#split-btn-news");
-		if (splitNews && activeSplitNewsCtx) {
-			openNewsActivityFor(splitNews, activeSplitNewsCtx);
-			return;
-		}
-		const partBtn = t?.closest("[data-split-part]");
-		if (partBtn && state.splitState) {
-			openSplitPane({
-				kind: "part",
-				title: state.splitState.title,
-				partId: partBtn.dataset.splitPart,
-				full: partBtn.dataset.splitFull === "1",
-				newTab: false,
-				pushHistory: true
-			});
-			return;
-		}
-		const actBtn = t?.closest("[data-split-act]");
-		if (actBtn) {
-			const act = actBtn.dataset.splitAct;
-			if (act === "close") closeSplitPane();
-			else if (act === "promote") promoteSplitToMain();
-			else if (act === "to-main-tab") moveActiveSplitToMainTab();
-			else if (act === "swap") swapSplitWithMain();
-			else if (act === "wide") {
-				state.splitWide = !state.splitWide;
-				dom.mainStage?.classList.toggle("is-split-wide", state.splitWide);
-				actBtn.classList.toggle("is-active", state.splitWide);
-				persistSessionTabs();
-			} else if (act === "copy") await copyText(new URL(buildSplitHash(), window.location.href).href, "Link copied", "Couldn’t copy the link");
-			else if (act === "font-dec") adjustFontSize(-1);
-			else if (act === "font-inc") adjustFontSize(1);
-			else if (act === "back") {
-				const tab = activeSplitTab();
-				if (tab && tab.history && tab.history.length > 1) {
-					tab.history.pop();
-					const prev = tab.history[tab.history.length - 1];
-					if (prev) openSplitPane({
-						...prev,
-						tabId: tab.id,
-						newTab: false,
-						pushHistory: false
-					});
-				}
-			}
-			return;
-		}
-		const unitBtn = t?.closest("[data-split-unit]");
-		if (unitBtn && state.splitState) {
-			openSplitPane({
-				kind: "section",
-				title: state.splitState.title,
-				sectionId: state.splitState.sectionId,
-				para: null,
-				unit: unitBtn.dataset.splitUnit,
-				newTab: false,
-				pushHistory: false
-			});
-			return;
-		}
-		if (handlePartTocCarouselClick(e, dom.splitPane, {
-			titleNum: state.splitState?.title || state.currentTitle,
-			signal: splitAbort?.signal
-		})) return;
-		const anchorTrigger = t?.closest("[data-anchor]");
-		if (anchorTrigger?.dataset.anchor) {
-			e.preventDefault();
-			scrollToAnchor(anchorTrigger.dataset.anchor, dom.splitPane);
-			return;
-		}
-		const localPara = t?.closest("a.xref-local[data-local-para]");
-		if (localPara) {
-			e.preventDefault();
-			highlightTarget(dom.splitPane, localPara.dataset.localPara || "", 0);
-			return;
-		}
-		const figLink = t?.closest("a.reg-figure:not(.is-broken)");
-		if (figLink && dom.splitPane.contains(figLink)) {
-			e.preventDefault();
-			openFigureModal(figLink);
-			return;
-		}
-		const link = t?.closest("a[href^=\"#\"]");
-		if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && link.getAttribute("target") !== "_blank") {
-			if (!link.classList.contains("xref-local") && Boolean(link.closest(".reg-body, .full-section .reg-body, .front-matter")) && link.classList.contains("xref")) return;
-			const parsed = parseCfrHref(link.getAttribute("href"), state.splitState?.title || state.currentTitle);
-			if (parsed && parsed.kind === "section") {
-				e.preventDefault();
-				openSplitPane({
-					kind: "section",
-					title: parsed.title,
-					sectionId: parsed.section,
-					para: parsed.para,
-					unit: parsed.unit,
-					newTab: false,
-					pushHistory: true
-				});
-			} else if (parsed && parsed.kind === "part") {
-				e.preventDefault();
-				openSplitPane({
-					kind: "part",
-					title: parsed.title,
-					partId: parsed.part,
-					newTab: false,
-					pushHistory: true
-				});
-			}
-		}
-	});
-	dom.splitPane.addEventListener("keydown", (e) => {
-		handlePartTocCarouselKeydown(e, {
-			titleNum: state.splitState?.title || state.currentTitle,
-			signal: splitAbort?.signal
-		});
-	});
-	bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || "");
-}
-on$1("split:open", (opts) => openSplitPane(opts));
 // src/components/selection_tool.ts
 state.selectedText = "";
 var selectedPara = "";

@@ -6,7 +6,7 @@ import { lsGet, lsSet, showToast } from '../dom';
 
 export const PROJECTS_KEY = 'framework_projects_v1';
 
-export const PROJECT_HUES = ['--accent', '--ok', '--warn', '--partial', '--blue', '--danger'];
+export const PROJECT_HUES = ['--accent', '--ok', '--warn', '--partial', '--blue', '--ref-cross'];
 
 export interface WorkspaceSectionRef {
   title: number;
