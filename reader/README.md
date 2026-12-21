@@ -105,7 +105,7 @@ python -m venv .venv
 .\.venv\Scripts\pip install -r reader\requirements.txt
 ```
 
-*(On macOS, you can also just double-click `Start FRAMEWORK.command` in the repo root to handle setup and launch automatically.)*
+*(You can also just double-click `Start FRAMEWORK (macOS).command` on macOS or `Start FRAMEWORK (Windows).bat` on Windows in the repo root to handle setup and launch automatically.)*
 
 `reader/requirements.txt` is a locked list: every package at one exact version, with checksums that `pip` verifies as it installs. The ranges it is compiled from are in `reader/requirements.in`.
 
@@ -195,7 +195,8 @@ FRAMEWORK/
 ├── CLAUDE.md                  # Detailed technical notes for working on the code
 ├── AGENTS.md                  # Short entry point for coding agents (defers to CLAUDE.md)
 ├── README.md                  # Top-level overview
-├── Start FRAMEWORK.command    # One-click macOS launcher
+├── Start FRAMEWORK (macOS).command    # One-click macOS launcher
+├── Start FRAMEWORK (Windows).bat      # One-click Windows launcher
 ├── docs/
 │   ├── plans/                 # Historical archive of earlier design plans (active plans live in Linear)
 │   ├── notes/                 # Lightweight dev logs for cleanup and follow-ups

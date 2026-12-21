@@ -32,8 +32,8 @@ The only times FRAMEWORK reaches out to the internet are when you choose to down
 
 You'll need **Python 3.10 or newer** — and nothing else at runtime. The web frontend ships pre-built (committed in `reader/static/dist/`, fonts self-hosted), so **no Node.js is required** to run FRAMEWORK.
 
-### The easy way on macOS
-Double-click **`Start FRAMEWORK.command`** in the repository root. On the first run, it creates a `.venv` for you, installs the dependencies, starts the server, and opens your browser.
+### The easy way (macOS & Windows)
+Double-click **`Start FRAMEWORK (macOS).command`** (on macOS) or **`Start FRAMEWORK (Windows).bat`** (on Windows) in the repository root. On the first run, it creates a `.venv` for you, installs the dependencies, starts the server, and opens your browser.
 
 ### Manual setup (macOS / Linux)
 

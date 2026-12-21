@@ -17,11 +17,10 @@ None yet.
 
 ## Ready to start
 
-None yet — Campaigns `001`–`009` are currently `draft` awaiting stage/part detailing (starting with `001`).
+- [001 — Design Tokens, Base Primitives & Floor Gate Zero](active/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, depends on: `none`, stages: `2`, budget: `1,100` lines)
 
 ## Draft campaigns
 
-- [001 — Design Tokens, Base Primitives & Floor Gate Zero](active/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, depends on: `none`)
 - [002 — Unified Masthead, Underline Switchboard & Global Chrome](active/002-masthead-switchboard-chrome/002-plan.md) (`M1`, depends on: `001`)
 - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`M2`, depends on: `002`)
 - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`M2`, depends on: `002`)
