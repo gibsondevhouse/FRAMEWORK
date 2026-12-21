@@ -257,7 +257,9 @@ test('news helpers parse queries, build URLs/hashes, detect changes, and format 
   assert.equal(frDocumentNumber({ category: 'rules', guid: 'fr:2026-17726' }), '2026-17726');
   assert.equal(frDocumentNumber({ category: 'public_inspection', guid: 'fr:2026-22222' }), null);
   assert.equal(newsViewFromParams(new URLSearchParams('cfr_title=40')).cfr_title, '40');
-  assert.equal(newsKicker({ category: 'rules', citation: '91 FR 1234' }), 'FINAL RULE · 91 FR 1234');
+  assert.equal(newsKicker({ category: 'rules', citation: '91 FR 1234' }), 'Final rule — 91 FR 1234');
+  assert.equal(newsKicker({ category: 'enforcement', state: 'CA' }), 'Enforcement, CA');
+  assert.equal(newsKicker({ category: 'public_inspection', doc_type: 'Rule' }), 'Public inspection, Rule');
   assert.equal(newsSectionHref(29, '1910.1200'), '#/title/29/section/1910.1200');
   assert.equal(newsPartHref(40, '261'), '#/library/40');
   assert.match(extLink('javascript:evil()', '<b>X</b>'), /^<b>X<\/b>$/);
@@ -311,6 +313,9 @@ test('splitClauses splits numbered clauses and leaves plain text whole', () => {
   assert.equal(splitClauses('1 Year after the ratification of this article.')[0].n, null);
   // A number inside a sentence (no closing punctuation before it) does not split.
   assert.equal(splitClauses('1 Each State shall have 2 Senators. 2 The Senate shall choose.').length, 2);
+  // Art. I § 2 regression: bracketed clause heads must still split (Clauses 3–5 were merging into 2).
+  const art1s2 = splitClauses('1 The House shall be chosen every second Year. 2 No Person shall be a Representative under 25. 3 [Representatives] shall be apportioned. 4 When vacancies happen. 5 The House shall choose.');
+  assert.deepEqual(art1s2.map(c => c.n), [1, 2, 3, 4, 5]);
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {
