@@ -20,7 +20,7 @@
 .search-wrap { position: relative; flex: 1 1 auto; max-width: 520px; margin: 0 auto; min-width: 0; }
 .search-wrap > .icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--fg-3); pointer-events: none; }
 #search {
-  width: 100%; height: 32px; padding: 0 var(--space-8) 0 var(--space-7); border-radius: var(--r-8);
+  width: 100%; height: 32px; padding: 0 calc(var(--space-8) + var(--space-1)) 0 var(--space-7); border-radius: var(--r-8);
   font: 13px/1 var(--sans); color: var(--fg); outline: none;
   border: 1px solid var(--line); background: var(--field);
   box-shadow: var(--shadow-inset-field);

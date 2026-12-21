@@ -13075,7 +13075,7 @@ function beatsRibbonHtml() {
 	};
 	return `
     <div class="ts-beats-bar">
-      <div class="lib-seg ts-beats" role="group" aria-label="Filter edition by department">
+      <div class="seg lib-seg ts-beats" role="group" aria-label="Filter edition by department">
         ${pill("front", "Front Page")}
         ${top.map((b) => pill(b.key, b.info.code)).join("")}
       </div>
@@ -19713,7 +19713,7 @@ function cfrTabHtml(d) {
     <div class="lib-broadsheet${lead ? "" : " is-wire-only"}">${lead ? suiteHero(lead, d) : ""}${libWire(d)}</div>
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter titles or agencies…" aria-label="Filter titles or agencies" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}">
-      <div class="lib-seg" role="group" aria-label="Order titles">${LIB_SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${lib.sort === k}">${label}</button>`).join("")}</div>
+      <div class="seg lib-seg" role="group" aria-label="Order titles">${LIB_SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${lib.sort === k}">${label}</button>`).join("")}</div>
     </div>
     <div class="lib-list" id="lib-list">${libTitleList(d, lib.sort)}</div>
     <div class="lib-none" id="lib-none" aria-live="polite" hidden>No title matches. Try an agency (“OSHA”) or a topic.</div>`;
@@ -20949,7 +20949,7 @@ function newsCardHtml(a, { hero = false } = {}) {
 }
 function newsTabsHtml(view, status) {
 	const counts = status?.counts || {};
-	return `<div class="lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
+	return `<div class="seg lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
 		const on = view.cat === c.key;
 		const n = counts[c.key];
 		return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ""}</button>`;
@@ -21665,7 +21665,7 @@ function filtersHtml(view, f, st) {
         ${agencies.map((a) => `<option value="${escapeHtml(a.code)}"${sel(a.code, view.agency)}>${escapeHtml(a.acronym || a.name || a.code)} (${fmt(a.entries)})</option>`).join("")}
       </select>
     </div>
-    <div class="lib-seg agenda-stages" role="group" aria-label="Stage">
+    <div class="seg lib-seg agenda-stages" role="group" aria-label="Stage">
       <button type="button" data-agenda-stage="" aria-pressed="${!view.stage}">All stages</button>
       ${stages.map((s) => `<button type="button" data-agenda-stage="${escapeHtml(s.key)}" aria-pressed="${view.stage === s.key}">${escapeHtml(stageShort(s.label))} <span class="news-tab-count">${fmt(s.entries)}</span></button>`).join("")}
     </div>`;
@@ -23728,11 +23728,11 @@ function renderSearchView() {
 	const { query, allTitles, data, view, filters, framework } = state.searchState;
 	const rawResults = data.results || [];
 	let scopeHtml = "";
-	if (state.installedTitles.length > 1) scopeHtml = `<span class="search-scope" role="group" aria-label="CFR search scope">
+	if (state.installedTitles.length > 1) scopeHtml = `<span class="seg search-scope" role="group" aria-label="CFR search scope">
       <a class="${allTitles ? "" : "scope-on"}" href="${searchHash(query, false, framework)}"${allTitles ? "" : " aria-current=\"true\""}>Title ${state.currentTitle}</a>
       <a class="${allTitles ? "scope-on" : ""}" href="${searchHash(query, true, framework)}"${allTitles ? " aria-current=\"true\"" : ""}>All ${state.installedTitles.length} titles</a>
     </span>`;
-	const viewToggleHtml = rawResults.length ? `<span class="search-view-toggle" role="group" aria-label="Results layout">
+	const viewToggleHtml = rawResults.length ? `<span class="seg search-view-toggle" role="group" aria-label="Results layout">
     <button type="button" class="${view === "compact" ? "is-on" : ""}" data-sview="compact" aria-pressed="${view === "compact"}">Compact</button>
     <button type="button" class="${view === "grouped" ? "is-on" : ""}" data-sview="grouped" aria-pressed="${view === "grouped"}">Grouped</button>
   </span>` : "";

@@ -407,33 +407,29 @@ select option { background: var(--pop); color: var(--fg); }
 .ui-select:hover { border-color: var(--line-strong); background-image: var(--chevron-hover); }
 .ui-select:focus-visible { outline: none; border-color: var(--line-strong); box-shadow: var(--field-focus); background-image: var(--chevron-hover); }
 
-/* Segmented control (shared group classes: .lib-seg, .search-scope, .search-view-toggle) */
-.lib-seg, .search-scope, .search-view-toggle {
+/* Segmented control (canonical .seg; .lib-seg, .search-scope, .search-view-toggle are layout hooks) */
+.seg {
   display: inline-flex; align-items: center; padding: 2px; gap: 2px;
   border-radius: var(--r-8); border: 1px solid var(--line); background: var(--raise);
 }
-.lib-seg button, .lib-seg a,
-.search-scope a, .search-view-toggle button {
+.seg button, .seg a {
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
   height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--r-6);
   background: transparent; color: var(--fg-3); box-shadow: none;
   font: var(--w-medium) 12px/1 var(--sans); cursor: pointer; white-space: nowrap; text-decoration: none;
   transition: background-color var(--t-ui) var(--ease-calm), color var(--t-quick) var(--ease-calm), box-shadow var(--t-ui) var(--ease-calm), transform var(--t-quick) var(--ease-tactile);
 }
-.lib-seg button:active, .lib-seg a:active { transform: scale(.96); }
-.lib-seg button:hover, .lib-seg a:hover,
-.search-scope a:hover, .search-view-toggle button:hover {
+.seg button:active, .seg a:active { transform: scale(.96); }
+.seg button:hover, .seg a:hover {
   color: var(--fg-strong); text-decoration: none;
 }
-.lib-seg button[aria-pressed="true"],
-.search-scope a.scope-on, .search-view-toggle button.is-on {
+.seg button[aria-pressed="true"], .seg button.is-on, .seg a.is-on, .seg a.scope-on {
   background: var(--active); color: var(--fg-strong); box-shadow: var(--shadow-sm);
 }
-.lib-seg button:focus-visible, .lib-seg a:focus-visible,
-.search-scope a:focus-visible, .search-view-toggle button:focus-visible {
+.seg button:focus-visible, .seg a:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 1px;
 }
-.lib-seg button:disabled { opacity: .5; cursor: not-allowed; }
+.seg button:disabled { opacity: .5; cursor: not-allowed; }
 
 /* Raised surface card */
 .surface-card {
@@ -614,7 +610,7 @@ select option { background: var(--pop); color: var(--fg); }
 .search-wrap { position: relative; flex: 1 1 auto; max-width: 520px; margin: 0 auto; min-width: 0; }
 .search-wrap > .icon { position: absolute; left: 10px; top: 50%; transform: translateY(-50%); color: var(--fg-3); pointer-events: none; }
 #search {
-  width: 100%; height: 32px; padding: 0 var(--space-8) 0 var(--space-7); border-radius: var(--r-8);
+  width: 100%; height: 32px; padding: 0 calc(var(--space-8) + var(--space-1)) 0 var(--space-7); border-radius: var(--r-8);
   font: 13px/1 var(--sans); color: var(--fg); outline: none;
   border: 1px solid var(--line); background: var(--field);
   box-shadow: var(--shadow-inset-field);

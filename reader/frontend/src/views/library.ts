@@ -676,7 +676,7 @@ function cfrTabHtml(d: LibraryCatalogData): string {
     <div class="lib-broadsheet${lead ? '' : ' is-wire-only'}">${lead ? suiteHero(lead, d) : ''}${libWire(d)}</div>
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter titles or agencies…" aria-label="Filter titles or agencies" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}">
-      <div class="lib-seg" role="group" aria-label="Order titles">${LIB_SORTS.map(([k, label]) =>
+      <div class="seg lib-seg" role="group" aria-label="Order titles">${LIB_SORTS.map(([k, label]) =>
         `<button type="button" data-sort="${k}" aria-pressed="${lib.sort === k}">${label}</button>`).join('')}</div>
     </div>
     <div class="lib-list" id="lib-list">${libTitleList(d, lib.sort)}</div>

@@ -556,7 +556,7 @@ export function newsCardHtml(a: NewsArticle, { hero = false }: { hero?: boolean 
 
 export function newsTabsHtml(view: NewsViewQuery, status: NewsStatusResponse | null | undefined): string {
   const counts = status?.counts || {};
-  return `<div class="lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map(c => {
+  return `<div class="seg lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map(c => {
     const on = view.cat === c.key;
     const n = counts[c.key];
     return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ''}</button>`;
