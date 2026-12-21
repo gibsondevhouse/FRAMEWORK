@@ -17,11 +17,11 @@
   },
   "devDependencies": {
     "oxlint": "1.98.0",
-    "typescript": "7.0.2",
-    "vite": "8.4.0"
+    "typescript": "7.1.2",
+    "vite": "8.4.4"
   },
   "dependencies": {
-    "dompurify": "3.5.0",
-    "marked": "18.4.0"
+    "dompurify": "3.5.1",
+    "marked": "18.4.2"
   }
 }
