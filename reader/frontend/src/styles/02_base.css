@@ -131,7 +131,7 @@ select option { background: var(--pop); color: var(--fg); }
 .title-select[aria-expanded="true"] .title-select-caret { transform: rotate(180deg); }
 
 .title-pop {
-  position: absolute; top: calc(100% + 4px); left: 0; z-index: var(--z-dock); width: min(348px, 100%); max-height: min(480px, calc(100vh - 80px));
+  position: absolute; top: calc(100% + 4px); left: 0; z-index: var(--z-dock); width: 380px; max-width: calc(100vw - var(--space-8)); max-height: min(480px, calc(100vh - 80px));
   overflow-y: auto; padding: var(--space-2); border-radius: var(--r-10);
   background: var(--pop); border: 1px solid var(--line-strong); box-shadow: var(--shadow-menu);
   animation: pop-in var(--t-quick) var(--ease-out); transform-origin: top left;

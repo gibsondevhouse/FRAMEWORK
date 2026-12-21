@@ -138,6 +138,7 @@
   color: var(--fg-strong); text-decoration: none;
 }
 .citation-chip:active { transform: scale(.98); }
+.citation-chip-cite + .citation-chip-name { margin-left: var(--space-1); padding-left: var(--space-2); border-left: 1px solid var(--line); }
 .citation-chip.is-dim { color: var(--fg-3); }
 .citation-chip.is-extra { display: none; }
 

@@ -287,12 +287,13 @@ export function itemHtml(node: TreeNode): string {
 export function agencyRowHtml(node: TreeNode): string {
   const info = agencyInfo(node);
   const isAncestor = node.k === state.currentAgencyKey;
-  const meta = [info.range && `Parts ${info.range}`, plural(node.partCount || 0, 'part')].filter(Boolean).join(' · ');
+  const meta = [info.range ? `Parts ${info.range}` : '', plural(node.partCount || 0, 'part')].filter(Boolean)
+    .map(m => `<span>${escapeHtml(m)}</span>`).join('');
   return `<button type="button" class="side-agency${isAncestor ? ' ancestor-current' : ''}" data-action="agency" data-k="${node.k}"`
     + ` title="${escapeHtml(tooltipFor(node))}">`
     + `<span class="side-agency-code">${hl(info.code)}</span>`
     + `<span class="side-agency-body"><span class="side-agency-name">${hl(info.name)}</span>`
-    + `<span class="side-agency-meta">${escapeHtml(meta)}</span></span></button>`;
+    + `<span class="side-agency-meta">${meta}</span></span></button>`;
 }
 
 export function agencyLabelHtml(agencyNode: TreeNode): string {
@@ -350,11 +351,12 @@ export function agencyViewHtml(agency: TreeNode): string {
       body += parts.map(itemHtml).join('');
     }
   }
-  const meta = [info.range && `Parts ${info.range}`, plural(agency.partCount || 0, 'part')].filter(Boolean).join(' · ');
+  const meta = [info.range ? `Parts ${info.range}` : '', plural(agency.partCount || 0, 'part')].filter(Boolean)
+    .map(m => `<span>${escapeHtml(m)}</span>`).join('');
   return `<div class="side-head">`
     + crumbsHtml([{ label: 'Agencies', action: 'agencies' }, { label: info.code }])
     + `<div class="side-heading" title="${escapeHtml(tooltipFor(agency))}"><div class="side-heading-title">${escapeHtml(info.name)}</div>`
-    + `<div class="side-heading-meta">${escapeHtml(meta)}</div></div>`
+    + `<div class="side-heading-meta">${meta}</div></div>`
     + `</div><div class="side-list">${body}</div>`;
 }
 
