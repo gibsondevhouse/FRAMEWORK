@@ -113,8 +113,10 @@ function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {
           const tag = c.partial ? 'Partial' : (c.status_label || (c.agencies?.[0] || ''));
           return `<button type="button" class="tm-item${isCurrent ? ' is-current' : ''}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === 'federal-reg' ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
             <span class="tier-pip${c.installed === false ? ' is-hollow' : ''}" aria-hidden="true"></span>
-            <span class="tm-num">${escapeHtml(numText)}</span><span class="tm-name">${escapeHtml(c.name)}</span>
-            ${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ''}
+            <span class="tm-main">
+              <span class="tm-name">${escapeHtml(c.name)}</span>
+              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ''}</span>
+            </span>
             ${isCurrent ? icon('check', 'tm-check') : '<span class="tm-check" aria-hidden="true"></span>'}
           </button>`;
         }).join('')}

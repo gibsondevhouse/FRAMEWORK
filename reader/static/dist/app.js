@@ -6796,7 +6796,7 @@ function allSystemFrameworks(titles = state.installedTitles, snapshotRows = stat
 				installed: false,
 				linked_titles: installedSet.has(tNum) ? [tNum] : [],
 				external_url: auth.statuteHref,
-				status_label: installedSet.has(tNum) ? `Linked · ${tNum} CFR` : "Statutory reference"
+				status_label: installedSet.has(tNum) ? `Linked — ${tNum} CFR` : "Statutory reference"
 			});
 		}
 	}
@@ -8169,10 +8169,13 @@ function itemHtml(node) {
 	if (leaf && state.visited.has(String(node.id))) cls.push("visited");
 	return `<a class="${cls.join(" ")}" href="${href}" data-k="${node.k}" title="${escapeHtml(tooltipFor(node))}"${isPage ? " aria-current=\"page\"" : ""}><span class="side-num">${hl(num)}</span><span class="side-text">${hl(text)}</span></a>`;
 }
+function agencyMetaHtml(range, partCount) {
+	return [range ? `Parts ${range}` : "", plural(partCount, "part")].filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+}
 function agencyRowHtml(node) {
 	const info = agencyInfo(node);
 	const isAncestor = node.k === state.currentAgencyKey;
-	const meta = [info.range ? `Parts ${info.range}` : "", plural(node.partCount || 0, "part")].filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+	const meta = agencyMetaHtml(info.range, node.partCount || 0);
 	return `<button type="button" class="side-agency${isAncestor ? " ancestor-current" : ""}" data-action="agency" data-k="${node.k}" title="${escapeHtml(tooltipFor(node))}"><span class="side-agency-code">${hl(info.code)}</span><span class="side-agency-body"><span class="side-agency-name">${hl(info.name)}</span><span class="side-agency-meta">${meta}</span></span></button>`;
 }
 function agencyLabelHtml(agencyNode) {
@@ -8224,7 +8227,7 @@ function agencyViewHtml(agency) {
 			body += parts.map(itemHtml).join("");
 		}
 	}
-	const meta = [info.range ? `Parts ${info.range}` : "", plural(agency.partCount || 0, "part")].filter(Boolean).map((m) => `<span>${escapeHtml(m)}</span>`).join("");
+	const meta = agencyMetaHtml(info.range, agency.partCount || 0);
 	return `<div class="side-head">` + crumbsHtml([{
 		label: "Agencies",
 		action: "agencies"
@@ -9329,8 +9332,10 @@ function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 			const tag = c.partial ? "Partial" : c.status_label || c.agencies?.[0] || "";
 			return `<button type="button" class="tm-item${isCurrent ? " is-current" : ""}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === "federal-reg" ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
             <span class="tier-pip${c.installed === false ? " is-hollow" : ""}" aria-hidden="true"></span>
-            <span class="tm-num">${escapeHtml(numText)}</span><span class="tm-name">${escapeHtml(c.name)}</span>
-            ${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ""}
+            <span class="tm-main">
+              <span class="tm-name">${escapeHtml(c.name)}</span>
+              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ""}</span>
+            </span>
             ${isCurrent ? icon("check", "tm-check") : "<span class=\"tm-check\" aria-hidden=\"true\"></span>"}
           </button>`;
 		}).join("")}

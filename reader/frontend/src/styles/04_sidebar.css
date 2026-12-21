@@ -9,9 +9,9 @@
 #tree-filter:hover { border-color: var(--line-strong); }
 #tree-filter:focus { border-color: var(--line-strong); background: var(--panel); box-shadow: var(--shadow-inset-field), var(--field-focus); }
 
-.side-nav-tabs { display: flex; gap: 2px; margin-top: var(--space-2); padding: 2px; border-radius: var(--r-8); background: var(--hover); }
+.side-nav-tabs { display: flex; gap: 2px; margin-top: var(--space-2); padding: 2px; border-radius: var(--r-10); background: var(--hover); }
 .side-nav-tab {
-  flex: 1; height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--r-6); background: transparent; box-shadow: none;
+  flex: 1; height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--r-8); background: transparent;
   color: var(--fg-3); font: var(--w-medium) 12px/1 var(--sans); cursor: pointer; text-align: center;
   transition: background-color var(--t-snap) var(--ease), color var(--t-quick) var(--ease-out);
 }

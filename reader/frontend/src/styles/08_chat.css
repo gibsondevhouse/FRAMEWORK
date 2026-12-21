@@ -31,7 +31,7 @@
 }
 .suggestions button:hover { background: var(--hover); border-color: var(--line-strong); color: var(--fg-strong); }
 .suggestions button:active { transform: scale(.98); }
-.setup-card { padding: var(--space-5) var(--space-6); border-radius: var(--r-8); background: var(--panel); border: 1px solid var(--line-soft); box-shadow: none; font-size: 13px; line-height: 1.55; color: var(--fg-2); }
+.setup-card { padding: var(--space-5) var(--space-6); border-radius: var(--r-8); background: var(--raise); border: 1px solid var(--line); box-shadow: none; font-size: 13px; line-height: 1.55; color: var(--fg-2); }
 .setup-card h3 { font: var(--w-semibold) 14px/1.4 var(--sans); color: var(--fg); margin: 0 0 var(--space-2); }
 .setup-card p { margin: 0 0 var(--space-2); }
 .setup-card ol { margin: 0; padding-left: var(--space-5); }
