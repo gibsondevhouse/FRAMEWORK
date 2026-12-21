@@ -254,7 +254,7 @@ html.drawer-collapsed .main, html.drawer-retracted .main, html.drawer-fly .main 
    with a dimmed backdrop; the page keeps its width. */
 html.drawer-fly .sidebar {
   position: fixed; top: var(--topbar-h); bottom: 0; left: var(--rail-w); width: var(--sidebar-w); max-width: calc(100% - var(--rail-w));
-  z-index: var(--z-drawer); border-right: 1px solid var(--line-strong); box-shadow: var(--shadow-pop);
+  z-index: var(--z-drawer); border-right: 0; box-shadow: var(--shadow-pop);
   background: color-mix(in oklab, var(--panel) 92%, transparent);
   -webkit-backdrop-filter: blur(18px) saturate(140%); backdrop-filter: blur(18px) saturate(140%);
   transform: translateX(-100%); visibility: hidden;
