@@ -27,7 +27,7 @@ export function commandList(): Array<[string, string, string]> {
     ...uscCommands,
     ['Refresh Federal Register feed', 'cmd:news-refresh', ''],
     ['New workspace', 'cmd:new-project', ''],
-    ['Data sources & API keys', '#/help', ''],
+    ['Connections & API keys', '#/help', ''],
     ['Edit API keys', 'cmd:env-modal', ''],
     ['Toggle sidebar / framework drawer', 'cmd:drawer', `${mod}B`],
     ['Ask Claude', 'cmd:chat', `${mod}J`],

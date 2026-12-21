@@ -11,7 +11,6 @@ the U.S. Code's own. Margin notes (`sidenote`, e.g. "42 USC 6921 note.") render 
 """
 from __future__ import annotations
 
-import re
 import xml.etree.ElementTree as ET
 from html import escape
 
@@ -46,9 +45,7 @@ def _child_text(el: ET.Element, tag: str) -> str:
 def _section_html(sec: ET.Element) -> str:
     flat = _FlatBody()
     flat.level(sec, 0, root=True)
-    html = "".join(flat.out)
-    # Sidenotes hold plain text only (see _sidenotes_to_blocks), so this span never nests.
-    return re.sub(r'<span class="usc-plawSidenote">([^<]*)</span>', r'<p class="plaw-sidenote">\1</p>', html)
+    return "".join(flat.out)
 
 
 def _plain_block(el: ET.Element) -> list[str]:

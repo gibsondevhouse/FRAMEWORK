@@ -152,7 +152,7 @@ export function updateDock(): void {
     set('left', m.left);
     set('right', m.right);
     const fill = el.querySelector<HTMLElement>('[data-f="fill"]');
-    if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
+    if (fill && m.pct != null) fill.style.transform = `scaleX(${m.pct / 100})`;
   }
   const sr = `${j ? j.label : 'Download'}: ${m.label}`;
   if (sr !== dock.srText) {

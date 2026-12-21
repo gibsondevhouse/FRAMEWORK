@@ -3,7 +3,7 @@
    Pinned to the top of the reading panel. It is frosted glass with no hard edge: the tint
    and the blur both fade out toward the bottom, so text dissolves into it as it scrolls up.
    Buttons show only the number; the name is in a small popup on hover or keyboard focus. */
-.view-head { position: sticky; top: 0; z-index: var(--z-sticky); height: 48px; }
+.view-head { position: sticky; top: 0; z-index: var(--z-sticky); height: var(--view-head-h); }
 .view-head::before {
   content: ""; position: absolute; inset: 0 0 -28px 0; z-index: -1; pointer-events: none;
   background: linear-gradient(to bottom,
@@ -44,7 +44,7 @@
 .doc-kicker a { color: inherit; border-radius: var(--r-4); transition: color var(--t-quick) var(--ease); }
 .doc-kicker a:hover { color: var(--fg); text-decoration: none; }
 .doc-kicker .doc-prov { margin-left: 8px; font-weight: var(--w-regular); color: var(--fg-4); }
-.doc-title { font: var(--w-semibold) 28px/1.22 var(--sans); letter-spacing: -.025em; margin: 6px 0 20px; text-wrap: balance; text-rendering: optimizeLegibility; }
+.doc-title { font: 400 30px/1.2 var(--serif); letter-spacing: -.02em; margin: 6px 0 20px; text-wrap: balance; text-rendering: optimizeLegibility; }
 .doc-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-bottom: 24px; padding-bottom: 18px; border-bottom: 1px solid var(--line-soft); }
 .doc-actions .spacer { flex: 1 1 8px; }
 .doc-actions .btn { height: 26px; padding: 0 9px; gap: 5px; font-size: 12.5px; }
@@ -101,6 +101,7 @@ h5.reg-subhead { font-size: .94em; color: var(--fg-2); }
 .reg-extract { background: transparent; border: 0; border-left: 2px solid var(--line-strong); border-radius: 0; }
 .reg-nested { margin-top: 1.6em; }
 .reg-stars { text-align: center; color: var(--fg-4); letter-spacing: .4em; }
+.reg-elide { color: var(--fg-4); letter-spacing: .3em; }
 .reg-amend { font-size: 13px; color: var(--fg-3); }
 .reg-dash .dash-line { display: inline-block; width: 60%; border-bottom: 1px solid var(--fg-4); }
 /* Figures are black-on-white line art from the Federal Register: shown on a soft dark-room slate matte
@@ -271,7 +272,8 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .reg-table caption { caption-side: top; text-align: left; padding: 10px 12px; font-weight: var(--w-medium); color: var(--fg); }
 .reg-table th, .reg-table td { border: 1px solid var(--line-soft); padding: 7px 12px; vertical-align: top; text-align: left; }
 .reg-table th { background: var(--hover); font-weight: var(--w-medium); color: var(--fg); }
-.table-wrap .reg-table thead th { position: sticky; top: 0; z-index: 2; background: var(--card); border-bottom: 1px solid var(--line-strong); }
+.table-wrap .reg-table thead th { position: sticky; top: var(--view-head-h); z-index: 2; background: var(--card); border-bottom: 1px solid var(--line-strong); }
+.reader-tabs:not([hidden]) ~ .view .table-wrap .reg-table thead th { top: calc(var(--view-head-h) + 36px); }
 .table-wrap .reg-table tbody tr:hover td { background: var(--hover); }
 .reg-table td.right { text-align: right; font-variant-numeric: tabular-nums; }
 .reg-table td.center, .reg-table th.center { text-align: center; }
@@ -373,7 +375,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 
 /* ---------- Citation Peek & Uninstalled Resolver Popover (#cite-pop) ---------- */
 .cite-pop {
-  position: fixed; z-index: var(--z-cite-pop); width: min(440px, calc(100vw - 20px)); max-height: min(460px, 68vh);
+  position: fixed; z-index: var(--z-cite-pop); width: min(440px, calc(100% - 20px)); max-height: min(460px, 68vh);
   overflow-y: auto; padding: 12px 14px;
   background: var(--pop); border: 1px solid var(--line-strong); border-radius: var(--r-8); box-shadow: var(--shadow-pop);
   transform-origin: top left; animation: pop-in var(--t-base) var(--ease-calm);
@@ -388,7 +390,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .peek-text.is-empty { padding: 8px 0; }
 .peek-badge {
   flex: none; padding: 2px 6px; border-radius: var(--r-4); border: 1px solid var(--line);
-  font: var(--w-semibold) 10px/1.2 var(--mono); letter-spacing: .05em; text-transform: uppercase; color: var(--fg-3);
+  font: var(--w-medium) 10.5px/1.2 var(--sans); color: var(--fg-3);
 }
 .cite-pop[data-ref-tier] .peek-badge {
   border-color: color-mix(in oklab, var(--tier-hue) 34%, var(--line));
@@ -398,7 +400,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .refs-ledger-wrap { display: flex; flex-direction: column; gap: 10px; margin-top: 6px; max-height: 300px; overflow-y: auto; }
 .refs-ledger-head {
   display: flex; align-items: center; gap: 6px; padding: 3px 4px 4px; border-bottom: 1px solid var(--line-soft);
-  font: var(--w-semibold) 10.5px/1.2 var(--mono); letter-spacing: .06em; text-transform: uppercase;
+  font: var(--w-medium) 11px/1.3 var(--sans);
   color: var(--tier-hue, var(--fg-3));
 }
 .refs-ledger-count { margin-left: auto; color: var(--fg-3); font-variant-numeric: tabular-nums; }
@@ -419,14 +421,13 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .peek-fig-img { max-width: 100%; max-height: 200px; height: auto; display: inline-block; filter: brightness(.90) contrast(1.04); }
 
 /* ---------- Uninstalled / Missing CFR Download Card ---------- */
-.resolver-card { position: relative; overflow: hidden; max-width: 600px; margin: 28px auto 0; padding: 24px 26px; background: var(--card-bg); border: 1px solid var(--line); border-radius: var(--r-12); box-shadow: var(--card-top); }
-.resolver-card::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; pointer-events: none; background: var(--tier-hue, var(--ref-uninstalled)); }
+.resolver-card { position: relative; max-width: 600px; margin: 28px auto 0; padding: 0 0 24px; border-bottom: 1px solid var(--line-soft); }
 .resolver-card.is-catalog-slot { margin-top: 8px; }
 .resolver-card .doc-title { font-size: 24px; margin: 6px 0 12px; }
 .resolver-card.is-catalog-slot .doc-title { font-size: 20px; }
 .resolver-meta { font: var(--w-medium) 12px/1.4 var(--sans); color: var(--fg-3); margin-bottom: 4px; }
 .resolver-msg { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--fg-2); }
-.resolver-acts { display: flex; flex-wrap: wrap; gap: 8px; }
+.resolver-acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 20px; padding-top: 16px; border-top: 1px solid var(--line-soft); }
 .resolver-progress { margin: 0 0 12px; padding: 10px 12px; border-radius: var(--r-8); border: 1px solid var(--line); background: var(--field); }
 .resolver-progress-head { display: flex; align-items: center; gap: 8px; font: var(--w-medium) 12.5px/1.3 var(--sans); color: var(--fg); margin-bottom: 6px; }
 .resolver-note { margin: 6px 0 0; font-size: 11.5px; color: var(--fg-3); }
@@ -544,7 +545,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 }
 .toc-stat { display: inline-flex; align-items: baseline; gap: 6px; font-variant-numeric: tabular-nums; }
 .toc-stat-val { font: var(--w-semibold) 17px/1 var(--sans); letter-spacing: -.015em; color: var(--fg-strong); }
-.toc-stat-lbl { font: var(--w-medium) 11px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--fg-3); }
+.toc-stat-lbl { font: var(--w-medium) 11px/1 var(--sans); color: var(--fg-3); }
 .toc-stat.is-app .toc-stat-val { color: var(--ref-ibr); }
 .toc-stat.is-read .toc-stat-val { color: var(--ref-cfr); }
 .toc-stat.is-pin .toc-stat-val { color: var(--editorial-gold); }
@@ -585,7 +586,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
   display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 6px 0 18px;
 }
 .part-toc-filter { flex: 1 1 220px; max-width: 380px; }
-.toc-tools-label { font: var(--w-medium) 12px/1 var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--fg-3); }
+.toc-tools-label { font: var(--w-medium) 12px/1 var(--sans); color: var(--fg-3); }
 .toc-filter-meta { font: var(--w-medium) 12px/1 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .toc-view-toggle { margin-left: auto; }
 .part-toc-empty { margin-top: 20px; font-size: 13px; }
@@ -605,7 +606,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 }
 .toc-group-titles { display: flex; flex-wrap: wrap; align-items: baseline; gap: 8px; min-width: 0; flex: 1 1 200px; }
 .toc-group-code {
-  font: var(--w-semibold) 10.5px/1 var(--mono); text-transform: uppercase; letter-spacing: .06em;
+  font: var(--w-medium) 11px/1.2 var(--sans);
   color: var(--tier-hue, var(--ref-cfr));
 }
 .toc-group-name { font: var(--w-semibold) 13.5px/1.35 var(--sans); color: var(--fg-strong); }
@@ -669,8 +670,8 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .toc-num { font: var(--w-semibold) 12.5px/1.2 var(--mono); color: var(--tier-hue, var(--ref-cfr)); font-variant-numeric: tabular-nums; }
 .toc-card-badges { display: inline-flex; align-items: center; justify-content: flex-end; gap: 4px; flex-wrap: wrap; }
 .toc-pill {
-  display: inline-flex; align-items: center; height: 17px; padding: 0 5px; border-radius: var(--r-4);
-  font: var(--w-semibold) 9px/1 var(--mono); text-transform: uppercase; letter-spacing: .04em;
+  display: inline-flex; align-items: center; height: 17px; padding: 0 6px; border-radius: var(--r-4);
+  font: var(--w-medium) 10px/1 var(--sans);
   border: 1px solid var(--line); background: var(--field); color: var(--fg-3); white-space: nowrap;
 }
 .toc-pill.is-app { color: var(--ref-ibr); border-color: color-mix(in oklab, var(--ref-ibr) 36%, transparent); background: color-mix(in oklab, var(--ref-ibr) 10%, transparent); }
@@ -800,7 +801,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .search-filter-input:focus { border-color: var(--line-strong); background: var(--panel); box-shadow: var(--shadow-inset-field), var(--field-focus); }
 .search-filter-input::placeholder { color: var(--fg-4); }
 .search-filter-pills { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
-.search-filter-label { font-size: 11px; font-weight: var(--w-medium); text-transform: uppercase; letter-spacing: .04em; color: var(--fg-4); margin-right: 2px; }
+.search-filter-label { font-size: 11px; font-weight: var(--w-medium); color: var(--fg-4); margin-right: 2px; }
 .sf-pill { display: inline-flex; align-items: center; gap: 5px; height: 24px; padding: 0 9px; border: 1px solid var(--line-soft); border-radius: var(--r-pill); background: transparent; color: var(--fg-3); font: var(--w-regular) 12px/1 var(--sans); font-variant-numeric: tabular-nums; cursor: pointer; transition: background-color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease); }
 .sf-pill:hover { background: var(--hover); color: var(--fg); border-color: var(--line); }
 .sf-pill.is-active { background: var(--active); color: var(--fg); border-color: var(--line-strong); font-weight: var(--w-medium); }
@@ -856,13 +857,14 @@ mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0
 .usc-quotedContent .usc-level, .usc-note-card .usc-level { margin: 6px 0 6px 1.25em; }
 .usc-quotedContent .usc-num, .usc-note-card .usc-num { color: var(--fg-3); font-weight: var(--w-medium); margin-right: .2em; }
 .usc-quotedContent .usc-heading { font-weight: var(--w-semibold); color: var(--fg); }
+.usc-heading-run { font-weight: var(--w-semibold); color: var(--fg); margin-top: 1.2em; }
 .usc-body .usc-sourceCredit { margin: 1.6em 0 0; padding-top: 12px; border-top: 1px solid var(--line-soft); font-size: 13px; color: var(--fg-3); line-height: 1.55; }
 .usc-node-tools { margin-bottom: 14px; }
 .usc-notes { margin-top: 32px; padding-top: 20px; border-top: 1px solid var(--line); max-width: 66ch; }
-.usc-notes-head { display: flex; align-items: center; gap: 8px; font-size: 14px; font-weight: var(--w-semibold); letter-spacing: .04em; text-transform: uppercase; color: var(--fg-2); margin: 0 0 16px; }
+.usc-notes-head { display: flex; align-items: center; gap: 8px; font: var(--w-semibold) 15px/1.3 var(--sans); color: var(--fg-2); margin: 0 0 16px; }
 .usc-notes-count { font-size: 12px; font-weight: var(--w-medium); color: var(--fg-3); background: var(--card); border: 1px solid var(--line); border-radius: 99px; padding: 1px 8px; font-variant-numeric: tabular-nums; }
 .usc-note-group { margin-bottom: 20px; }
-.usc-note-cat { font-size: 12px; font-weight: var(--w-semibold); letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); margin: 0 0 8px; }
+.usc-note-cat { font: var(--w-medium) 12.5px/1.3 var(--sans); color: var(--fg-3); margin: 0 0 8px; }
 .usc-note-card { background: var(--card); border: 1px solid var(--line-soft); border-radius: var(--r-8); padding: 12px 14px; margin-bottom: 8px; font-size: 13.5px; line-height: 1.6; color: var(--fg-2); }
 .usc-note-card .usc-heading { display: block; font-weight: var(--w-semibold); color: var(--fg); margin-bottom: 4px; }
 .usc-note-card p { margin: 6px 0 0; }
@@ -889,6 +891,7 @@ mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0
 .plaw-body > .plaw-sec-head:first-child, .plaw-body .reg-unit:first-child .plaw-sec-head { margin-top: 0; }
 .plaw-sec-title { font-weight: var(--w-regular); color: var(--fg-2); }
 .plaw-preamble { color: var(--fg); }
+.reg-proviso { font-style: italic; color: var(--fg-2); }
 .plaw-sidenote {
   margin: -.3em 0 .9em; padding-left: 10px; border-left: 2px solid color-mix(in oklab, var(--ref-usc) 40%, var(--line));
   font: var(--w-regular) .78em/1.5 var(--sans); color: var(--fg-3);

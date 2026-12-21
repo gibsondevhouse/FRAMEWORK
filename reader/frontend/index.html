@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="color-scheme" content="dark">
+  <meta name="description" content="FRAMEWORK — a local-first federal legal intelligence workstation: U.S. Constitution, U.S. Code, Public Laws, CFR, Federal Register and Unified Agenda, read and cross-referenced side by side.">
   <title>FRAMEWORK</title>
   <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='8' fill='%23070708' stroke='%23ffffff' stroke-opacity='.16' stroke-width='1.5'/><path d='M9.5 10h13' stroke='%23E5B84B' stroke-width='2.6' stroke-linecap='round'/><path d='M10.5 10v12.5M10.5 16.5h8.5' stroke='%23FAFAFC' stroke-width='2.4' stroke-linecap='round'/></svg>">
   <link rel="preload" as="font" type="font/woff2" href="/static/fonts/GeistVariable.woff2" crossorigin>
@@ -130,9 +131,9 @@
           <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3" stroke-width="2.25"/><path stroke-width="2.25" d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 0 1 0 2.83 2 2 0 0 1-2.83 0l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-2 2 2 2 0 0 1-2-2v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 0 1-2.83 0 2 2 0 0 1 0-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1-2-2 2 2 0 0 1 2-2h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 0 1 0-2.83 2 2 0 0 1 2.83 0l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 2-2 2 2 0 0 1 2 2v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 0 1 2.83 0 2 2 0 0 1 0 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 2 2 2 2 0 0 1-2 2h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
           <span class="ar-label">Settings</span>
         </a>
-        <a class="ar-btn ar-desktop-only" data-target="help" href="#/help" aria-label="Data sources and keys" data-tip="Data Sources" data-keys="">
+        <a class="ar-btn ar-desktop-only" data-target="help" href="#/help" aria-label="Connections &amp; API keys" data-tip="Connections &amp; keys" data-keys="">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="5.5" cy="8" r="2.75"/><path d="M8.25 8H14M11.75 8v2.25M13.5 8v1.5"/></svg>
-          <span class="ar-label">Data Sources</span>
+          <span class="ar-label">Connections &amp; keys</span>
         </a>
       </div>
     </nav>
@@ -195,7 +196,7 @@
       </div>
       <form class="chat-input" id="chat-form">
         <textarea id="chat-text" rows="1" placeholder="Ask about this provision or any installed federal code…" aria-label="Message Claude"></textarea>
-        <button class="send-btn" id="chat-send" type="submit" title="Send (Enter)" aria-label="Send message">
+        <button class="send-btn" id="chat-send" type="submit" title="Send (Enter)" aria-label="Send message" disabled>
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 13V3.5M4 7l4-4 4 4"/></svg>
         </button>
       </form>

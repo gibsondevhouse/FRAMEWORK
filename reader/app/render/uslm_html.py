@@ -22,7 +22,10 @@ _BLOCK = {"content": "div", "chapeau": "p", "continuation": "p", "p": "p", "sour
           "quotedContent": "blockquote", "note": "section", "notes": "div", "level": "div"}
 _INLINE = {"b": "b", "i": "i", "sup": "sup", "sub": "sub", "inline": "span", "date": "span",
            "span": "span", "term": "dfn", "shortTitle": "span", "del": "del", "ins": "ins", "em": "em",
-           "strong": "strong", "br": "br"}
+           "strong": "strong", "br": "br",
+           # Amending-language runs that sit inside a section's sentence: keep them in the
+           # paragraph flow instead of flushing them as blocks (QUIRK: "is amended / by / adding").
+           "amendingAction": "span", "quotedText": "span", "page": "span"}
 _TABLE = {"table", "thead", "tbody", "tfoot", "tr", "td", "th", "caption", "colgroup", "col"}
 _SKIP = {"toc", "layout", "meta"}
 _SPAN_ATTRS = ("colspan", "rowspan")
@@ -171,6 +174,21 @@ class _FlatBody:
             elif tag in _LEVEL_TAGS:
                 self.flush(depth)
                 self.level(c, depth + 1)
+            elif tag in ("num", "heading", "headingText"):
+                # A heading inside the paragraph stream becomes its own subhead block,
+                # not a bare span stranded between two paragraphs.
+                self.flush(depth)
+                self.out.append(f'<p class="reg-p usc-heading-run">{render_element(c)}</p>')
+            elif tag == "plawSidenote":
+                # A Public Law margin note interrupts the paragraph as its own small line;
+                # inside quotedContent render_element keeps it inline (it is part of the quote).
+                self.flush(depth)
+                self.out.append(f'<p class="plaw-sidenote">{_children(c)}</p>')
+            elif tag == "proviso":
+                # "Provided, That…" clauses are sentence-level: their own paragraph, not a
+                # bare span stranded between two paragraphs.
+                self.flush(depth)
+                self.out.append(f'<p class="reg-p reg-proviso">{_children(c)}</p>')
             elif tag in _INLINE or tag == "ref":
                 self.run.append(render_element(c))
             else:
@@ -183,13 +201,16 @@ class _FlatBody:
             tag = _local(c)
             if tag in _SKIP or (tag in ("notes", "note") and root):
                 continue
-            if tag in ("num", "heading"):
+            if tag in ("num", "heading", "headingText"):
                 if not root:
                     text = _children(c).strip()
                     if tag == "num":
                         self.mark, self.carry = self.carry + text, ""
                     else:
                         self.heading = text
+                # At the root the caller renders the section's own number and heading
+                # (the unit's label/title); don't strand them between paragraphs.
+                continue
             elif tag in _LEVEL_TAGS:
                 if self.mark and not self.heading and not "".join(self.run).strip():
                     self.carry, self.mark, self.run = self.mark, "", []
@@ -203,6 +224,12 @@ class _FlatBody:
                 self.flush(depth)
                 self.flow(c, depth)
                 self.flush(depth, " reg-continuation")
+            elif tag == "plawSidenote":
+                self.flush(depth)
+                self.out.append(f'<p class="plaw-sidenote">{_children(c)}</p>')
+            elif tag == "proviso":
+                self.flush(depth)
+                self.out.append(f'<p class="reg-p reg-proviso">{_children(c)}</p>')
             elif tag == "p":
                 self.flow(c, depth)
                 self.flush(depth)

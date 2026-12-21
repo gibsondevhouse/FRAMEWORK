@@ -102,5 +102,5 @@ export function segmentedHtml({
 
 export function transferTrackHtml(pct: number | null | undefined, { bindFill = false }: { bindFill?: boolean } = {}): string {
   const fillAttr = bindFill ? ' data-f="fill"' : '';
-  return `<div class="dock-track"><span class="dock-fill${pct == null ? ' is-indeterminate' : ''}"${fillAttr} style="width:${pct == null ? 35 : pct}%"></span></div>`;
+  return `<div class="dock-track"><span class="dock-fill${pct == null ? ' is-indeterminate' : ''}"${fillAttr} style="transform:scaleX(${pct == null ? 35 : pct}%)"></span></div>`;
 }

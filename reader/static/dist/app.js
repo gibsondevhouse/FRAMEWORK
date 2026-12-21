@@ -5658,7 +5658,7 @@ function segmentedHtml({ label, items, value, cls = "seg", role = "group", dataA
 	}).join("")}</div>`;
 }
 function transferTrackHtml(pct, { bindFill = false } = {}) {
-	return `<div class="dock-track"><span class="dock-fill${pct == null ? " is-indeterminate" : ""}"${bindFill ? " data-f=\"fill\"" : ""} style="width:${pct == null ? 35 : pct}%"></span></div>`;
+	return `<div class="dock-track"><span class="dock-fill${pct == null ? " is-indeterminate" : ""}"${bindFill ? " data-f=\"fill\"" : ""} style="transform:scaleX(${pct == null ? 35 : pct}%)"></span></div>`;
 }
 // src/core/library_meta.ts
 var isStale = (t) => Boolean(t.installed && t.latest && t.installed.edition && t.latest > t.installed.edition);
@@ -6128,13 +6128,13 @@ function frDocumentNumber(a) {
 	return m ? m[1] : null;
 }
 function newsKicker(a) {
-	if (a.category === "enforcement") return ["ENFORCEMENT", a.state].filter(Boolean).join(" · ");
-	if (a.category === "public_inspection") return ["PUBLIC INSPECTION", (a.doc_type || "").toUpperCase()].filter(Boolean).join(" · ");
-	return [a.category === "rules" ? "FINAL RULE" : a.category === "rulemaking" ? "PROPOSED RULE" : "NOTICE", a.citation].filter(Boolean).join(" · ");
+	if (a.category === "enforcement") return a.state ? `Enforcement, ${a.state}` : "Enforcement";
+	if (a.category === "public_inspection") return ["Public inspection", a.doc_type].filter(Boolean).join(", ");
+	return [a.category === "rules" ? "Final rule" : a.category === "rulemaking" ? "Proposed rule" : "Notice", a.citation].filter(Boolean).join(" — ");
 }
 function newsBylineHtml(a) {
 	const src = a.source || "";
-	return `<div class="news-byline">${escapeHtml(fmtDate(a.published_at))}<span class="sep" aria-hidden="true">·</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
+	return `<div class="news-byline">${escapeHtml(fmtDate(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
 }
 function newsStatusPillHtml(status) {
 	if (!status) return "";
@@ -6147,7 +6147,7 @@ function newsStatusPillHtml(status) {
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
 function linkifyNewsText(text) {
-	return escapeHtml(text || "").replace(NEWS_CITE_RE, (m, a, b) => {
+	return escapeHtml(text || "").replace(/\x02/g, "<mark>").replace(/\x03/g, "</mark>").replace(NEWS_CITE_RE, (m, a, b) => {
 		return `<a class="citation-link" href="${newsSectionHref(29, a || b)}">${m}</a>`;
 	});
 }
@@ -6248,7 +6248,7 @@ var TIER_META = {
 		label: "U.S. Constitution",
 		short: "Const.",
 		refTier: "const",
-		tag: "CONSTITUTION",
+		tag: "Constitution",
 		subtitle: "The supreme law"
 	},
 	"federal-statute": {
@@ -6262,21 +6262,21 @@ var TIER_META = {
 		label: "Code of Federal Regulations (CFR)",
 		short: "CFR",
 		refTier: "cfr",
-		tag: "FEDERAL REG",
+		tag: "CFR",
 		subtitle: "Codified federal rules"
 	},
 	"federal-register": {
 		label: "Federal Register (FR)",
 		short: "FR",
 		refTier: "fr",
-		tag: "FED REGISTER",
+		tag: "Federal Register",
 		subtitle: "Daily rulemaking & notices"
 	},
 	"standard": {
 		label: "Incorporated Standards (IBR)",
 		short: "IBR",
 		refTier: "ibr",
-		tag: "STANDARD",
+		tag: "IBR",
 		subtitle: "Standards incorporated by reference"
 	}
 };
@@ -6704,6 +6704,12 @@ function normalizeCorporaList(titles = state.installedTitles, snapshotRows = sta
 		});
 	}
 	return [...byId.values()];
+}
+/** Keep one non-CFR corpus (Constitution, Public Laws, Unified Agenda) in the switcher, sidebar quick-jump and Home shelf. */
+function upsertExtraCorpus(c) {
+	const i = state.extraCorpora.findIndex((x) => x.corpus_id === c.corpus_id);
+	if (i >= 0) state.extraCorpora[i] = c;
+	else state.extraCorpora.push(c);
 }
 function syncCorporaState() {
 	state.corpora = normalizeCorporaList();
@@ -7361,7 +7367,7 @@ function routeTarget(path = state.activeRoute) {
 	if (rest.startsWith("/news")) return "news";
 	if (rest.startsWith("/settings")) return "settings";
 	if (rest.startsWith("/help")) return "help";
-	if (rest.startsWith("/search")) return "overview";
+	if (rest.startsWith("/search")) return "search";
 	return "reader";
 }
 function announce(text) {
@@ -7425,6 +7431,8 @@ function panelMeta(panel) {
 	if (panel === "corpus" && state.activeCorpus) {
 		const meta = TIER_META[state.activeCorpus.tier];
 		if (state.activeCorpus.tier === "federal-constitution") return meta?.subtitle || "";
+		if (state.activeCorpus.tier === "federal-register") return meta?.subtitle || "";
+		if (state.activeCorpus.corpus_id?.startsWith("us:plaw:")) return "Pub. L.";
 		return meta?.short || state.activeCorpus.jurisdiction_label || "";
 	}
 	if (panel === "reader") {
@@ -8700,7 +8708,7 @@ function updateDock() {
 		set("left", m.left);
 		set("right", m.right);
 		const fill = el.querySelector("[data-f=\"fill\"]");
-		if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
+		if (fill && m.pct != null) fill.style.transform = `scaleX(${m.pct / 100})`;
 	}
 	const sr = `${j ? j.label : "Download"}: ${m.label}`;
 	if (sr !== dock.srText) {
@@ -9514,7 +9522,7 @@ function renderCorpusStaging(corpus) {
 	const extUrl = safeHttpUrl(corpus.external_url);
 	const dolOn = Boolean(state.navNewsStatus?.dol_configured);
 	const frQuick = corpus.tier === "federal-register" ? `
-    <div class="hm-title-parts" style="margin-top:16px">
+    <div class="hm-title-parts">
       <a class="hm-part-chip" href="#/news?cat=rules"><span class="hm-part-num">Final Rules</span></a>
       <a class="hm-part-chip" href="#/news?cat=rulemaking"><span class="hm-part-num">Proposed Rules</span></a>
       <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
@@ -9522,17 +9530,17 @@ function renderCorpusStaging(corpus) {
       ${dolOn ? "<a class=\"hm-part-chip\" href=\"#/news?cat=enforcement\"><span class=\"hm-part-num\">Enforcement</span></a>" : ""}
     </div>` : "";
 	const linkedChips = linked.length ? `
-    <div class="hm-title-parts" style="margin-top:14px">
+    <div class="hm-title-parts">
       ${linked.map((t) => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/">${t.title} CFR · ${escapeHtml(t.name)}</a>`).join("")}
     </div>` : "";
 	const auth = authorityForCorpus(corpus);
 	const authDetailHtml = auth ? `
-    <div class="hm-usc-dossier" style="margin-top:18px">
+    <div class="hm-usc-dossier">
       <div class="hm-usc-sec-lbl">Principal Enacted Acts</div>
       <div class="hm-usc-acts">
         ${auth.acts.map((a) => `<span class="hm-usc-act">${escapeHtml(a)}</span>`).join("")}
       </div>
-      <div class="hm-usc-sec-lbl" style="margin-top:14px">Key Enabling Provisions &amp; Implementing CFR Rules</div>
+      <div class="hm-usc-sec-lbl">Key Enabling Provisions &amp; Implementing CFR Rules</div>
       <div class="hm-usc-provs">
         ${auth.provisions.map((p) => {
 		const isInst = state.installedTitles.some((x) => x.title === p.cfrTitle);
@@ -9560,7 +9568,7 @@ function renderCorpusStaging(corpus) {
       ${linkedChips}
       ${authDetailHtml}
       <div class="resolver-acts">
-        ${corpus.tier === "federal-register" ? `<a class="btn btn-accent" href="#/news">Open Newsroom ${icon("chevronRight")}</a>` : ""}
+        ${corpus.tier === "federal-register" ? `<a class="btn btn-accent" href="#/news">Open Newsroom</a>` : ""}
         ${extUrl ? `<a class="btn btn-accent" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Open Official U.S.C. ${icon("external")}</a>` : ""}
         <a class="btn" href="#/library">Browse Library</a>
         <a class="btn" href="#/">Back to Home</a>
@@ -10281,7 +10289,7 @@ async function submitChat() {
 		}
 		chatAbort = null;
 		state.isGenerating = false;
-		dom.chatSend.disabled = false;
+		dom.chatSend.disabled = dom.chatText.value.trim().length === 0;
 	}
 }
 function appendChatMessage(role, content) {
@@ -10298,6 +10306,7 @@ function appendChatMessage(role, content) {
 dom.chatText?.addEventListener("input", () => {
 	dom.chatText.style.height = "auto";
 	dom.chatText.style.height = Math.min(dom.chatText.scrollHeight, 180) + "px";
+	dom.chatSend.disabled = dom.chatText.value.trim().length === 0;
 });
 dom.chatText?.addEventListener("keydown", (e) => {
 	if (e.key === "Enter" && !e.shiftKey) {
@@ -10737,7 +10746,7 @@ function splitClauses(text) {
 	let rest = t.slice(first[0].length);
 	let n = 1;
 	for (;;) {
-		const next = new RegExp(`(?<=[.;:])\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"])`).exec(rest);
+		const next = new RegExp(`(?<=[.;:])\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"\\[])`).exec(rest);
 		if (!next) {
 			out.push({
 				n,
@@ -11442,20 +11451,16 @@ function pageMastheadHtml({ folioLeftHtml, folioRightHtml = "", title, subHtml =
 }
 function switchboardHtml({ id, idPrefix, dataAttr, panelId, label, tabs, active }) {
 	return `
-    <nav class="pg-tabs" id="${escapeHtml(id)}" role="tablist" aria-label="${escapeHtml(label)}" style="--pg-tab-count:${tabs.length}">
+    <nav class="pg-tabs" id="${escapeHtml(id)}" role="tablist" aria-label="${escapeHtml(label)}">
       ${tabs.map((t) => {
 		const on = active === t.id;
 		const tag = t.href ? "a" : "button";
-		return `<${tag} ${t.href ? `href="${escapeHtml(t.href)}"` : "type=\"button\""} class="pg-tab${on ? " is-active" : ""}" id="${escapeHtml(`${idPrefix}-${t.id}`)}" role="tab" aria-selected="${on}" aria-controls="${escapeHtml(panelId)}" tabindex="${on ? "0" : "-1"}" data-${dataAttr}="${escapeHtml(t.id)}"${t.refTier ? ` data-ref-tier="${escapeHtml(t.refTier)}"` : ""}>
-          <span class="pg-tab-top">
-            <span class="pg-tab-abbr">${t.refTier ? "<span class=\"tier-pip\" aria-hidden=\"true\"></span>" : ""}${escapeHtml(t.abbr)}</span>
-            <span class="pg-tab-right">
-              ${t.alert ? `<span class="stat-dot is-stale" title="${escapeHtml(t.alertTitle || "Update or sync due")}" aria-hidden="true"></span>` : ""}
-              ${t.countLabel ? `<span class="pg-tab-count">${escapeHtml(t.countLabel)}</span>` : ""}
-            </span>
+		return `<${tag} ${t.href ? `href="${escapeHtml(t.href)}"` : "type=\"button\""} class="pg-tab${on ? " is-active" : ""}" id="${escapeHtml(`${idPrefix}-${t.id}`)}" role="tab" aria-selected="${on}" aria-controls="${escapeHtml(panelId)}" tabindex="${on ? "0" : "-1"}" data-${dataAttr}="${escapeHtml(t.id)}"${t.refTier ? ` data-ref-tier="${escapeHtml(t.refTier)}"` : ""}${t.sub ? ` title="${escapeHtml(t.sub)}"` : ""}>
+          <span class="pg-tab-label">${t.refTier ? "<span class=\"tier-pip\" aria-hidden=\"true\"></span>" : ""}${escapeHtml(t.label)}</span>
+          <span class="pg-tab-right">
+            ${t.alert ? `<span class="stat-dot is-stale" title="${escapeHtml(t.alertTitle || "Update or sync due")}" aria-hidden="true"></span>` : ""}
+            ${t.countLabel ? `<span class="pg-tab-count">${escapeHtml(t.countLabel)}</span>` : ""}
           </span>
-          <span class="pg-tab-label">${escapeHtml(t.label)}</span>
-          <span class="pg-tab-sub">${escapeHtml(t.sub)}</span>
         </${tag}>`;
 	}).join("")}
     </nav>`;
@@ -15270,6 +15275,20 @@ async function fetchConstitution({ force = false } = {}) {
 			at: Date.now(),
 			data
 		};
+		upsertExtraCorpus({
+			corpus_id: "us:constitution",
+			tier: "federal-constitution",
+			jurisdiction: "US",
+			jurisdiction_label: "Federal",
+			code: "U.S. Const.",
+			name: "Constitution of the United States",
+			desk: "all",
+			agencies: [],
+			edition: data.meta.edition || null,
+			section_count: data.unit_count,
+			installed: Boolean(data.installed),
+			status_label: data.installed ? "Installed" : "Not installed"
+		});
 		return data;
 	} catch {
 		return cache?.data || null;
@@ -18217,11 +18236,21 @@ function renderHomeScreen({ enter = true } = {}) {
 	]);
 	const scrollTop = dom.main.scrollTop;
 	const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : "Local Archive";
+	const fw = state.installedFrameworks;
+	const fwCodes = [
+		fw.constitution ? "Const." : "",
+		fw.usc ? "U.S.C." : "",
+		fw.cfr ? "CFR" : "",
+		fw.plaw ? "Pub. L." : "",
+		fw.fr ? "FR" : "",
+		fw.agenda ? "Agenda" : ""
+	].filter(Boolean);
+	const installedCount = allFrameworks.filter((c) => c.installed !== false).length;
 	dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({
 		folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${SEP}<span>${edText}</span>`,
-		folioRightHtml: `<span>${escapeHtml(plural(allFrameworks.length, "federal framework"))}</span>${SEP}<span>U.S.C. · CFR · FR</span>`,
+		folioRightHtml: `<span>${escapeHtml(plural(installedCount, "federal framework"))}</span>${SEP}<span>${fwCodes.length ? escapeHtml(fwCodes.join(" / ")) : "Nothing installed yet"}</span>`,
 		title: "Home",
 		subHtml: sub,
 		actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} New workspace</button>
@@ -18651,16 +18680,16 @@ function renderHelp(env, opts = {}) {
       <span class="stat-dot is-${chipState}" aria-hidden="true"></span>${escapeHtml(label)}</button>`;
 	const statusStrip = `
     <nav class="help-status" aria-label="Connection status">
-      ${chip("federal-register", syncOn ? "synced" : "stale", syncOn ? "Federal Register · On" : "Federal Register · Sync off")}
-      ${chip("ecfr", "synced", `CFR Library · ${titlesWord}`)}
-      ${chip("dol", dol.configured ? "synced" : "uninstalled", `DOL enforcement · ${dol.configured ? "On" : "Off"}`)}
-      ${chip("anthropic", ant.configured ? "synced" : "uninstalled", `Claude assistant · ${ant.configured ? "On" : "Off"}`)}
+      ${chip("federal-register", syncOn ? "synced" : "stale", syncOn ? "Federal Register — On" : "Federal Register — Sync off")}
+      ${chip("ecfr", titleCount ? "synced" : "uninstalled", `CFR Library — ${titlesWord}`)}
+      ${chip("dol", dol.configured ? "synced" : "uninstalled", `DOL enforcement — ${dol.configured ? "On" : "Off"}`)}
+      ${chip("anthropic", ant.configured ? "synced" : "uninstalled", `Claude assistant — ${ant.configured ? "On" : "Off"}`)}
     </nav>`;
 	const optionalCards = [{
 		id: "dol",
 		logo: HELP_LOGOS.dol,
-		provider: "U.S. Department of Labor · Free key",
-		title: "OSHA Enforcement Data",
+		provider: "U.S. Department of Labor — Free key",
+		title: "DOL Enforcement Data",
 		pill: dol.configured ? statPill("synced", `On (${dol.masked || "key saved"})`) : statPill("uninstalled", "Off"),
 		body: `
         <p><strong>What this key allows:</strong> Unlocks the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
@@ -18671,7 +18700,7 @@ function renderHelp(env, opts = {}) {
 	}, {
 		id: "anthropic",
 		logo: HELP_LOGOS.anthropic,
-		provider: "Anthropic · Paid key",
+		provider: "Anthropic — Paid key",
 		title: "Claude Regulatory Assistant",
 		pill: ant.configured ? statPill("synced", `On (${ant.masked || "key saved"})`) : statPill("uninstalled", "Off"),
 		body: `
@@ -18684,11 +18713,11 @@ function renderHelp(env, opts = {}) {
 	const includedCards = [{
 		id: "federal-register",
 		logo: HELP_LOGOS.fr,
-		provider: "Federal Register · No key needed",
-		title: "OSHA Rulemaking & Official RSS Feeds",
-		pill: syncOn ? statPill("synced", `On · ${retDays}d history`) : statPill("stale", "Sync off"),
+		provider: "Federal Register — No key needed",
+		title: "Federal Register Rulemaking Feeds",
+		pill: syncOn ? statPill("synced", `On — ${retDays}d history`) : statPill("stale", "Sync off"),
 		body: `
-        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with OSHA Final Rules, Proposed Rules, Notices, and Public Inspection filings—automatically, with no key or setup.</p>
+        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with Final Rules, Proposed Rules, Notices, and Public Inspection filings from the agencies in <code>NEWS_AGENCIES</code> (default: OSHA)—automatically, with no key or setup.</p>
         <div class="help-rss-list">${FR_RSS_FEEDS.map((f) => `
           <div class="help-rss-row">
             <div class="help-rss-text"><strong>${escapeHtml(f.label)}</strong><span>${escapeHtml(f.desc)}</span></div>
@@ -18705,9 +18734,9 @@ function renderHelp(env, opts = {}) {
 	}, {
 		id: "ecfr",
 		logo: HELP_LOGOS.ecfr,
-		provider: "eCFR · No key needed",
+		provider: "eCFR — No key needed",
 		title: "Federal Regulations Library (Titles 1–50)",
-		pill: statPill("synced", `On · ${titlesWord} installed`),
+		pill: titleCount ? statPill("synced", `On — ${titlesWord} installed`) : statPill("uninstalled", "Off"),
 		body: `
         <p><strong>What this source allows:</strong> Downloads full Code of Federal Regulations titles, parts, or individual sections directly from <code>ecfr.gov</code> into your local SQLite library for fast offline reading and search.</p>`,
 		actions: `
@@ -20841,7 +20870,7 @@ function newsBreakingHtml(articles) {
 	const ext = pi && href ? " target=\"_blank\" rel=\"noopener\"" : "";
 	if (!href) return "";
 	return `<a class="news-breaking" href="${escapeHtml(href)}"${ext}>
-    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag.toUpperCase())} · ${escapeHtml(fmtDate(hit.published_at))}</span>
+    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate(hit.published_at))}</span>
     <span class="news-breaking-text">${escapeHtml(hit.title)}</span>${icon("chevronRight")}</a>`;
 }
 function newsChipsHtml(a) {
@@ -20890,12 +20919,14 @@ function newsCardHtml(a, { hero = false } = {}) {
 	const actNr = inspectionActivityNr(a);
 	const frDoc = !actNr ? frDocumentNumber(a) : null;
 	const titleHtml = actNr ? `<a href="#/news/inspection/${actNr}">${escapeHtml(a.title)}</a>` : frDoc ? `<a href="#/news/fr/${encodeURIComponent(frDoc)}">${escapeHtml(a.title)}</a>` : extLink(a.link, escapeHtml(a.title));
+	const dek = hero ? a.snippet || (a.takeaways || []).map((t) => t.text).filter(Boolean).join(" ") : "";
 	return `
     <${tag} class="news-card${hero ? " news-hero" : ""}" data-guid="${escapeHtml(a.guid || "")}" data-cat="${escapeHtml(a.category)}">
       <div class="news-card-top"><span class="news-kicker">${escapeHtml(newsKicker(a))}</span>${figure}</div>
       <h3 class="news-card-title">${titleHtml}</h3>
+      ${dek ? `<p class="news-dek">${linkifyNewsText(dek)}</p>` : ""}
       ${newsBylineHtml(a)}
-      ${rows ? `<dl class="news-takeaways">${rows}</dl>` : ""}
+      ${hero ? "" : rows ? `<dl class="news-takeaways">${rows}</dl>` : ""}
       ${newsChipsHtml(a)}
       <div class="news-card-foot">${newsActionsHtml(a)}</div>
     </${tag}>`;
@@ -21184,8 +21215,23 @@ function renderNews(view, data, status, opts = {}) {
 	const articles = data.articles || [];
 	let hero = null;
 	if (articles.length) {
-		const fresh = (a) => (Date.now() - Date.parse(a.published_at + "T00:00:00")) / 864e5 <= 30;
-		hero = (view.cat === "all" ? articles.find((a) => a.category === "rules" && fresh(a)) : null) || articles[0];
+		const daysAgo = (a) => (Date.now() - Date.parse(a.published_at + "T00:00:00")) / 864e5;
+		const weight = {
+			rules: 5,
+			rulemaking: 4,
+			enforcement: 3,
+			public_inspection: 2,
+			notices: 1
+		};
+		const fresh = (a) => daysAgo(a) <= 30;
+		const ranked = [...articles].sort((a, b) => {
+			const wa = (weight[a.category] || 0) + (a.category === "enforcement" && (a.penalty_usd || 0) >= 5e4 ? 1 : 0);
+			const wb = (weight[b.category] || 0) + (b.category === "enforcement" && (b.penalty_usd || 0) >= 5e4 ? 1 : 0);
+			if (wa !== wb) return wb - wa;
+			return Date.parse(b.published_at) - Date.parse(a.published_at);
+		});
+		const pick = view.cat === "all" ? ranked.find((a) => a.category === "rules" && fresh(a)) || ranked[0] : ranked[0];
+		hero = pick.category === "notices" ? null : pick;
 	}
 	const feed = articles.filter((a) => !hero || a.guid !== hero.guid);
 	const more = data.total > articles.length ? `<div class="news-more"><button type="button" class="btn" data-news-act="more">Load more</button></div>` : "";
@@ -21199,7 +21245,7 @@ function renderNews(view, data, status, opts = {}) {
     <div class="news-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · ${escapeHtml(scope.agency)}</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom — ${escapeHtml(scope.agency)}</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
         <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
@@ -23002,7 +23048,11 @@ function setConstActiveCorpus(c) {
 }
 function bodyHtml(u) {
 	const cite = constCitation(u.label);
-	return splitClauses(u.text).map((c) => c.n == null ? `<p class="const-p">${escapeHtml(c.text)}</p>` : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${escapeHtml(c.text)}</p>`).join("");
+	return splitClauses(u.text).map((c) => {
+		if (/^\s*\*[\s*]+\*?$/.test(c.text)) return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
+		const text = escapeHtml(c.text).replace(/(?:\s*\*){2,}/g, (m) => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+		return c.n == null ? `<p class="const-p">${text}</p>` : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${text}</p>`;
+	}).join("");
 }
 function stepHtml$1(u, c) {
 	const byId = new Map(c.outline.map((o) => [o.id, o]));
@@ -24273,7 +24323,7 @@ function commandList() {
 			""
 		],
 		[
-			"Data sources & API keys",
+			"Connections & API keys",
 			"#/help",
 			""
 		],

@@ -41,9 +41,18 @@ function setConstActiveCorpus(c: ConstitutionStatus): void {
 
 function bodyHtml(u: ConstitutionUnitData): string {
   const cite = constCitation(u.label);
-  return splitClauses(u.text).map(c => c.n == null
-    ? `<p class="const-p">${escapeHtml(c.text)}</p>`
-    : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${escapeHtml(c.text)}</p>`).join('');
+  return splitClauses(u.text).map(c => {
+    // GPO prints its elision markers as a bare line of asterisks; render them as the
+    // reader's styled section-break stars instead of a raw "******" paragraph.
+    if (/^\s*\*[\s*]+\*?$/.test(c.text)) {
+      return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
+    }
+    // Mid-sentence asterisk ellipses mark omitted (superseded) text: style them quietly.
+    const text = escapeHtml(c.text).replace(/(?:\s*\*){2,}/g, m => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+    return c.n == null
+      ? `<p class="const-p">${text}</p>`
+      : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${text}</p>`;
+  }).join('');
 }
 
 function stepHtml(u: ConstitutionUnitData, c: ConstitutionStatus): string {

@@ -34,7 +34,7 @@ export const TIER_META: Record<string, TierMeta> = {
     label: 'U.S. Constitution',
     short: 'Const.',
     refTier: 'const',
-    tag: 'CONSTITUTION',
+    tag: 'Constitution',
     subtitle: 'The supreme law',
   },
   'federal-statute': {
@@ -48,21 +48,21 @@ export const TIER_META: Record<string, TierMeta> = {
     label: 'Code of Federal Regulations (CFR)',
     short: 'CFR',
     refTier: 'cfr',
-    tag: 'FEDERAL REG',
+    tag: 'CFR',
     subtitle: 'Codified federal rules',
   },
   'federal-register': {
     label: 'Federal Register (FR)',
     short: 'FR',
     refTier: 'fr',
-    tag: 'FED REGISTER',
+    tag: 'Federal Register',
     subtitle: 'Daily rulemaking & notices',
   },
   'standard': {
     label: 'Incorporated Standards (IBR)',
     short: 'IBR',
     refTier: 'ibr',
-    tag: 'STANDARD',
+    tag: 'IBR',
     subtitle: 'Standards incorporated by reference',
   },
 };
@@ -406,6 +406,13 @@ export function normalizeCorporaList(
     });
   }
   return [...byId.values()];
+}
+
+/** Keep one non-CFR corpus (Constitution, Public Laws, Unified Agenda) in the switcher, sidebar quick-jump and Home shelf. */
+export function upsertExtraCorpus(c: CorpusSummary): void {
+  const i = state.extraCorpora.findIndex(x => x.corpus_id === c.corpus_id);
+  if (i >= 0) state.extraCorpora[i] = c;
+  else state.extraCorpora.push(c);
 }
 
 export function syncCorporaState(): CorpusSummary[] {

@@ -322,7 +322,7 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
   const extUrl = safeHttpUrl(corpus.external_url);
   const dolOn = Boolean(state.navNewsStatus?.dol_configured);
   const frQuick = corpus.tier === 'federal-register' ? `
-    <div class="hm-title-parts" style="margin-top:16px">
+    <div class="hm-title-parts">
       <a class="hm-part-chip" href="#/news?cat=rules"><span class="hm-part-num">Final Rules</span></a>
       <a class="hm-part-chip" href="#/news?cat=rulemaking"><span class="hm-part-num">Proposed Rules</span></a>
       <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
@@ -330,18 +330,18 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
       ${dolOn ? '<a class="hm-part-chip" href="#/news?cat=enforcement"><span class="hm-part-num">Enforcement</span></a>' : ''}
     </div>` : '';
   const linkedChips = linked.length ? `
-    <div class="hm-title-parts" style="margin-top:14px">
+    <div class="hm-title-parts">
       ${linked.map(t => `<a class="citation-chip" data-ref-tier="cfr" href="#/title/${t.title}/">${t.title} CFR · ${escapeHtml(t.name)}</a>`).join('')}
     </div>` : '';
 
   const auth = authorityForCorpus(corpus);
   const authDetailHtml = auth ? `
-    <div class="hm-usc-dossier" style="margin-top:18px">
+    <div class="hm-usc-dossier">
       <div class="hm-usc-sec-lbl">Principal Enacted Acts</div>
       <div class="hm-usc-acts">
         ${auth.acts.map(a => `<span class="hm-usc-act">${escapeHtml(a)}</span>`).join('')}
       </div>
-      <div class="hm-usc-sec-lbl" style="margin-top:14px">Key Enabling Provisions &amp; Implementing CFR Rules</div>
+      <div class="hm-usc-sec-lbl">Key Enabling Provisions &amp; Implementing CFR Rules</div>
       <div class="hm-usc-provs">
         ${auth.provisions.map(p => {
           const isInst = state.installedTitles.some(x => x.title === p.cfrTitle);
@@ -372,7 +372,7 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
       ${linkedChips}
       ${authDetailHtml}
       <div class="resolver-acts">
-        ${corpus.tier === 'federal-register' ? `<a class="btn btn-accent" href="#/news">Open Newsroom ${icon('chevronRight')}</a>` : ''}
+        ${corpus.tier === 'federal-register' ? `<a class="btn btn-accent" href="#/news">Open Newsroom</a>` : ''}
         ${extUrl ? `<a class="btn btn-accent" href="${escapeHtml(extUrl)}" target="_blank" rel="noopener noreferrer">Open Official U.S.C. ${icon('external')}</a>` : ''}
         <a class="btn" href="#/library">Browse Library</a>
         <a class="btn" href="#/">Back to Home</a>

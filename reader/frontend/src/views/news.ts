@@ -474,7 +474,7 @@ export function newsBreakingHtml(articles: NewsArticle[]): string {
   const ext = pi && href ? ' target="_blank" rel="noopener"' : '';
   if (!href) return '';
   return `<a class="news-breaking" href="${escapeHtml(href)}"${ext}>
-    <span class="news-breaking-tag">${icon('activity')} ${escapeHtml(tag.toUpperCase())} · ${escapeHtml(fmtDate(hit.published_at))}</span>
+    <span class="news-breaking-tag">${icon('activity')} ${escapeHtml(tag)} — ${escapeHtml(fmtDate(hit.published_at))}</span>
     <span class="news-breaking-text">${escapeHtml(hit.title)}</span>${icon('chevronRight')}</a>`;
 }
 
@@ -538,12 +538,17 @@ export function newsCardHtml(a: NewsArticle, { hero = false }: { hero?: boolean 
     : frDoc
       ? `<a href="#/news/fr/${encodeURIComponent(frDoc)}">${escapeHtml(a.title)}</a>`
       : extLink(a.link, escapeHtml(a.title));
+  // The lead runs a dek under its headline; the feed keeps the takeaway bullets.
+  const dek = hero
+    ? (a.snippet || (a.takeaways || []).map(t => t.text).filter(Boolean).join(' '))
+    : '';
   return `
     <${tag} class="news-card${hero ? ' news-hero' : ''}" data-guid="${escapeHtml(a.guid || '')}" data-cat="${escapeHtml(a.category)}">
       <div class="news-card-top"><span class="news-kicker">${escapeHtml(newsKicker(a))}</span>${figure}</div>
       <h3 class="news-card-title">${titleHtml}</h3>
+      ${dek ? `<p class="news-dek">${linkifyNewsText(dek)}</p>` : ''}
       ${newsBylineHtml(a)}
-      ${rows ? `<dl class="news-takeaways">${rows}</dl>` : ''}
+      ${hero ? '' : rows ? `<dl class="news-takeaways">${rows}</dl>` : ''}
       ${newsChipsHtml(a)}
       <div class="news-card-foot">${newsActionsHtml(a)}</div>
     </${tag}>`;
@@ -835,11 +840,24 @@ export function renderNews(
   newsState.status = status;
   const scope = newsScope(state.currentTitle);
   const articles = data.articles || [];
-  // The lead hero: the newest Final Rule within 30 days on All, else the tab's newest.
+  // The lead: ranked by editorial weight, not recency. A routine notice only leads
+  // when there is genuinely nothing stronger on the tab.
   let hero: NewsArticle | null = null;
   if (articles.length) {
-    const fresh = (a: NewsArticle) => (Date.now() - Date.parse(a.published_at + 'T00:00:00')) / 86400000 <= 30;
-    hero = (view.cat === 'all' ? articles.find(a => a.category === 'rules' && fresh(a)) : null) || articles[0]!;
+    const daysAgo = (a: NewsArticle) => (Date.now() - Date.parse(a.published_at + 'T00:00:00')) / 86400000;
+    const weight: Record<string, number> = { rules: 5, rulemaking: 4, enforcement: 3, public_inspection: 2, notices: 1 };
+    const fresh = (a: NewsArticle) => daysAgo(a) <= 30;
+    const ranked = [...articles].sort((a, b) => {
+      const wa = (weight[a.category] || 0) + (a.category === 'enforcement' && (a.penalty_usd || 0) >= 50000 ? 1 : 0);
+      const wb = (weight[b.category] || 0) + (b.category === 'enforcement' && (b.penalty_usd || 0) >= 50000 ? 1 : 0);
+      if (wa !== wb) return wb - wa;
+      return Date.parse(b.published_at) - Date.parse(a.published_at);
+    });
+    const pick = view.cat === 'all'
+      ? ranked.find(a => a.category === 'rules' && fresh(a)) || ranked[0]!
+      : ranked[0]!;
+    // Notices never get the big serif lead; they open the grid instead.
+    hero = pick.category === 'notices' ? null : pick;
   }
   const feed = articles.filter(a => !hero || a.guid !== hero.guid);
   const more = data.total > articles.length
@@ -854,7 +872,7 @@ export function renderNews(
     <div class="news-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · ${escapeHtml(scope.agency)}</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom — ${escapeHtml(scope.agency)}</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
         <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>

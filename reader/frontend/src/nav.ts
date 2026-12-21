@@ -9,7 +9,7 @@ import { escapeHtml, icon, lsGet, lsSet, plural } from './dom';
 import { dom } from './state_init';
 
 export type NavPanelKey = 'reader' | 'corpus' | 'projects' | 'library' | 'settings' | 'history';
-export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help';
+export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help' | 'search';
 export type NavMode = 'pinned' | 'flyout';
 
 export const NAV_PANELS: Record<NavPanelKey, string> = {
@@ -112,7 +112,7 @@ export function routeTarget(path = state.activeRoute): NavTarget {
   if (rest.startsWith('/news')) return 'news';
   if (rest.startsWith('/settings')) return 'settings';
   if (rest.startsWith('/help')) return 'help';
-  if (rest.startsWith('/search')) return 'overview';
+  if (rest.startsWith('/search')) return 'search';
   return 'reader';
 }
 
@@ -199,6 +199,8 @@ export function panelMeta(panel: NavPanelKey): string {
   if (panel === 'corpus' && state.activeCorpus) {
     const meta = TIER_META[state.activeCorpus.tier];
     if (state.activeCorpus.tier === 'federal-constitution') return meta?.subtitle || '';
+    if (state.activeCorpus.tier === 'federal-register') return meta?.subtitle || '';
+    if (state.activeCorpus.corpus_id?.startsWith('us:plaw:')) return 'Pub. L.';
     return meta?.short || state.activeCorpus.jurisdiction_label || '';
   }
   if (panel === 'reader') {

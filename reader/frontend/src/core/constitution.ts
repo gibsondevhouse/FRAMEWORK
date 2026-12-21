@@ -1,6 +1,7 @@
 import { ConstitutionStatus, state, TransferJob } from '../state';
 import { getJSON } from '../api/client';
 import { on } from './events';
+import { upsertExtraCorpus } from '../components/corpora';
 
 // --- The U.S. Constitution: shared data, names, links and citations ---
 // One small corpus (`GET /api/constitution`): the Library tab, the reader (#/constitution/…),
@@ -24,6 +25,21 @@ export async function fetchConstitution({ force = false } = {}): Promise<Constit
   try {
     const data = await getJSON<ConstitutionStatus>('/api/constitution');
     cache = { at: Date.now(), data };
+    // Keep the switcher, sidebar quick-jump and Home shelf in sync with the corpus.
+    upsertExtraCorpus({
+      corpus_id: 'us:constitution',
+      tier: 'federal-constitution',
+      jurisdiction: 'US',
+      jurisdiction_label: 'Federal',
+      code: 'U.S. Const.',
+      name: 'Constitution of the United States',
+      desk: 'all',
+      agencies: [],
+      edition: data.meta.edition || null,
+      section_count: data.unit_count,
+      installed: Boolean(data.installed),
+      status_label: data.installed ? 'Installed' : 'Not installed',
+    });
     return data;
   } catch {
     return cache?.data || null;

@@ -331,7 +331,7 @@ export async function submitChat(): Promise<void> {
     }
     chatAbort = null;
     state.isGenerating = false;
-    dom.chatSend.disabled = false;
+    dom.chatSend.disabled = dom.chatText.value.trim().length === 0;
   }
 }
 
@@ -354,6 +354,7 @@ export function appendChatMessage(role: ChatMessage['role'], content: string): H
 dom.chatText?.addEventListener('input', () => {
   dom.chatText.style.height = 'auto';
   dom.chatText.style.height = Math.min(dom.chatText.scrollHeight, 180) + 'px';
+  dom.chatSend.disabled = dom.chatText.value.trim().length === 0;
 });
 
 dom.chatText?.addEventListener('keydown', (e) => {

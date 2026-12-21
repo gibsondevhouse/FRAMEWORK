@@ -65,17 +65,17 @@ export function frDocumentNumber(a: { category?: string; guid?: string } | null 
 }
 
 export function newsKicker(a: { category?: string; state?: string | null; doc_type?: string | null; citation?: string | null }): string {
-  if (a.category === 'enforcement') return ['ENFORCEMENT', a.state].filter(Boolean).join(' · ');
+  if (a.category === 'enforcement') return a.state ? `Enforcement, ${a.state}` : 'Enforcement';
   if (a.category === 'public_inspection') {
-    return ['PUBLIC INSPECTION', (a.doc_type || '').toUpperCase()].filter(Boolean).join(' · ');
+    return ['Public inspection', a.doc_type].filter(Boolean).join(', ');
   }
-  const label = a.category === 'rules' ? 'FINAL RULE' : a.category === 'rulemaking' ? 'PROPOSED RULE' : 'NOTICE';
-  return [label, a.citation].filter(Boolean).join(' · ');
+  const label = a.category === 'rules' ? 'Final rule' : a.category === 'rulemaking' ? 'Proposed rule' : 'Notice';
+  return [label, a.citation].filter(Boolean).join(' — ');
 }
 
 export function newsBylineHtml(a: { published_at: string; source?: string }): string {
   const src = a.source || '';
-  return `<div class="news-byline">${escapeHtml(fmtDate(a.published_at))}<span class="sep" aria-hidden="true">·</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
+  return `<div class="news-byline">${escapeHtml(fmtDate(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
 }
 
 export interface NewsStatusSource {
@@ -104,10 +104,12 @@ export function newsStatusPillHtml(status: NewsStatusPayload | null | undefined)
 }
 
 export function linkifyNewsText(text: string | null | undefined): string {
-  return escapeHtml(text || '').replace(NEWS_CITE_RE, (m: string, a: string, b: string) => {
-    const id = a || b;
-    return `<a class="citation-link" href="${newsSectionHref(29, id)}">${m}</a>`;
-  });
+  return escapeHtml(text || '')
+    .replace(/\x02/g, '<mark>').replace(/\x03/g, '</mark>')
+    .replace(NEWS_CITE_RE, (m: string, a: string, b: string) => {
+      const id = a || b;
+      return `<a class="citation-link" href="${newsSectionHref(29, id)}">${m}</a>`;
+    });
 }
 
 /** One injured person on an accident report (FT-28), as `news.accident_injury` shapes it. */

@@ -2385,11 +2385,21 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
 
   const scrollTop = dom.main.scrollTop;
   const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : 'Local Archive';
+  const fw = state.installedFrameworks;
+  const fwCodes = [
+    fw.constitution ? 'Const.' : '',
+    fw.usc ? 'U.S.C.' : '',
+    fw.cfr ? 'CFR' : '',
+    fw.plaw ? 'Pub. L.' : '',
+    fw.fr ? 'FR' : '',
+    fw.agenda ? 'Agenda' : '',
+  ].filter(Boolean);
+  const installedCount = allFrameworks.filter(c => c.installed !== false).length;
   dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({
         folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${SEP}<span>${edText}</span>`,
-        folioRightHtml: `<span>${escapeHtml(plural(allFrameworks.length, 'federal framework'))}</span>${SEP}<span>U.S.C. · CFR · FR</span>`,
+        folioRightHtml: `<span>${escapeHtml(plural(installedCount, 'federal framework'))}</span>${SEP}<span>${fwCodes.length ? escapeHtml(fwCodes.join(' / ')) : 'Nothing installed yet'}</span>`,
         title: 'Home',
         subHtml: sub,
         actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} New workspace</button>

@@ -136,7 +136,7 @@ export function splitClauses(text: string): Array<{ n: number | null; text: stri
   let rest = t.slice(first[0].length);
   let n = 1;
   for (;;) {
-    const next = new RegExp(`(?<=[.;:])\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"])`).exec(rest);
+    const next = new RegExp(`(?<=[.;:])\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"\\[])`).exec(rest);
     if (!next) { out.push({ n, text: rest.trim() }); break; }
     out.push({ n, text: rest.slice(0, next.index).trim() });
     rest = rest.slice(next.index + next[0].length);

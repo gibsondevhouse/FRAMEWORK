@@ -97,18 +97,18 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
       <span class="stat-dot is-${chipState}" aria-hidden="true"></span>${escapeHtml(label)}</button>`;
   const statusStrip = `
     <nav class="help-status" aria-label="Connection status">
-      ${chip('federal-register', syncOn ? 'synced' : 'stale', syncOn ? 'Federal Register · On' : 'Federal Register · Sync off')}
-      ${chip('ecfr', 'synced', `CFR Library · ${titlesWord}`)}
-      ${chip('dol', dol.configured ? 'synced' : 'uninstalled', `DOL enforcement · ${dol.configured ? 'On' : 'Off'}`)}
-      ${chip('anthropic', ant.configured ? 'synced' : 'uninstalled', `Claude assistant · ${ant.configured ? 'On' : 'Off'}`)}
+      ${chip('federal-register', syncOn ? 'synced' : 'stale', syncOn ? 'Federal Register — On' : 'Federal Register — Sync off')}
+      ${chip('ecfr', titleCount ? 'synced' : 'uninstalled', `CFR Library — ${titlesWord}`)}
+      ${chip('dol', dol.configured ? 'synced' : 'uninstalled', `DOL enforcement — ${dol.configured ? 'On' : 'Off'}`)}
+      ${chip('anthropic', ant.configured ? 'synced' : 'uninstalled', `Claude assistant — ${ant.configured ? 'On' : 'Off'}`)}
     </nav>`;
 
   const optionalCards: HelpCardSpec[] = [
     {
       id: 'dol',
       logo: HELP_LOGOS.dol,
-      provider: 'U.S. Department of Labor · Free key',
-      title: 'OSHA Enforcement Data',
+      provider: 'U.S. Department of Labor — Free key',
+      title: 'DOL Enforcement Data',
       pill: dol.configured ? statPill('synced', `On (${dol.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
       body: `
         <p><strong>What this key allows:</strong> Unlocks the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
@@ -120,7 +120,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     {
       id: 'anthropic',
       logo: HELP_LOGOS.anthropic,
-      provider: 'Anthropic · Paid key',
+      provider: 'Anthropic — Paid key',
       title: 'Claude Regulatory Assistant',
       pill: ant.configured ? statPill('synced', `On (${ant.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
       body: `
@@ -136,11 +136,11 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     {
       id: 'federal-register',
       logo: HELP_LOGOS.fr,
-      provider: 'Federal Register · No key needed',
-      title: 'OSHA Rulemaking & Official RSS Feeds',
-      pill: syncOn ? statPill('synced', `On · ${retDays}d history`) : statPill('stale', 'Sync off'),
+      provider: 'Federal Register — No key needed',
+      title: 'Federal Register Rulemaking Feeds',
+      pill: syncOn ? statPill('synced', `On — ${retDays}d history`) : statPill('stale', 'Sync off'),
       body: `
-        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with OSHA Final Rules, Proposed Rules, Notices, and Public Inspection filings—automatically, with no key or setup.</p>
+        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with Final Rules, Proposed Rules, Notices, and Public Inspection filings from the agencies in <code>NEWS_AGENCIES</code> (default: OSHA)—automatically, with no key or setup.</p>
         <div class="help-rss-list">${FR_RSS_FEEDS.map(f => `
           <div class="help-rss-row">
             <div class="help-rss-text"><strong>${escapeHtml(f.label)}</strong><span>${escapeHtml(f.desc)}</span></div>
@@ -158,9 +158,9 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     {
       id: 'ecfr',
       logo: HELP_LOGOS.ecfr,
-      provider: 'eCFR · No key needed',
+      provider: 'eCFR — No key needed',
       title: 'Federal Regulations Library (Titles 1–50)',
-      pill: statPill('synced', `On · ${titlesWord} installed`),
+      pill: titleCount ? statPill('synced', `On — ${titlesWord} installed`) : statPill('uninstalled', 'Off'),
       body: `
         <p><strong>What this source allows:</strong> Downloads full Code of Federal Regulations titles, parts, or individual sections directly from <code>ecfr.gov</code> into your local SQLite library for fast offline reading and search.</p>`,
       actions: `

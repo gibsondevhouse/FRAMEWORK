@@ -63,21 +63,17 @@ export interface SwitchboardOptions {
 
 export function switchboardHtml({ id, idPrefix, dataAttr, panelId, label, tabs, active }: SwitchboardOptions): string {
   return `
-    <nav class="pg-tabs" id="${escapeHtml(id)}" role="tablist" aria-label="${escapeHtml(label)}" style="--pg-tab-count:${tabs.length}">
+    <nav class="pg-tabs" id="${escapeHtml(id)}" role="tablist" aria-label="${escapeHtml(label)}">
       ${tabs.map(t => {
         const on = active === t.id;
         const tag = t.href ? 'a' : 'button';
         const attrs = t.href ? `href="${escapeHtml(t.href)}"` : 'type="button"';
-        return `<${tag} ${attrs} class="pg-tab${on ? ' is-active' : ''}" id="${escapeHtml(`${idPrefix}-${t.id}`)}" role="tab" aria-selected="${on}" aria-controls="${escapeHtml(panelId)}" tabindex="${on ? '0' : '-1'}" data-${dataAttr}="${escapeHtml(t.id)}"${t.refTier ? ` data-ref-tier="${escapeHtml(t.refTier)}"` : ''}>
-          <span class="pg-tab-top">
-            <span class="pg-tab-abbr">${t.refTier ? '<span class="tier-pip" aria-hidden="true"></span>' : ''}${escapeHtml(t.abbr)}</span>
-            <span class="pg-tab-right">
-              ${t.alert ? `<span class="stat-dot is-stale" title="${escapeHtml(t.alertTitle || 'Update or sync due')}" aria-hidden="true"></span>` : ''}
-              ${t.countLabel ? `<span class="pg-tab-count">${escapeHtml(t.countLabel)}</span>` : ''}
-            </span>
+        return `<${tag} ${attrs} class="pg-tab${on ? ' is-active' : ''}" id="${escapeHtml(`${idPrefix}-${t.id}`)}" role="tab" aria-selected="${on}" aria-controls="${escapeHtml(panelId)}" tabindex="${on ? '0' : '-1'}" data-${dataAttr}="${escapeHtml(t.id)}"${t.refTier ? ` data-ref-tier="${escapeHtml(t.refTier)}"` : ''}${t.sub ? ` title="${escapeHtml(t.sub)}"` : ''}>
+          <span class="pg-tab-label">${t.refTier ? '<span class="tier-pip" aria-hidden="true"></span>' : ''}${escapeHtml(t.label)}</span>
+          <span class="pg-tab-right">
+            ${t.alert ? `<span class="stat-dot is-stale" title="${escapeHtml(t.alertTitle || 'Update or sync due')}" aria-hidden="true"></span>` : ''}
+            ${t.countLabel ? `<span class="pg-tab-count">${escapeHtml(t.countLabel)}</span>` : ''}
           </span>
-          <span class="pg-tab-label">${escapeHtml(t.label)}</span>
-          <span class="pg-tab-sub">${escapeHtml(t.sub)}</span>
         </${tag}>`;
       }).join('')}
     </nav>`;
