@@ -42,7 +42,7 @@ Eliminate every `FAIL`, `REFLEX`, and `WARN` in `02_base.css` and `02b_primitive
 
 ## Evidence
 
-- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `01_tokens.css` 0 findings, `02_base.css` 0 findings, `02b_primitives.css` 0 findings (0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`). `.btn-accent` now uses `--shadow-btn`; `.title-select-num` tracking removed; all base/primitive spacing uses `--space-1..12`; `dock-slide` animates `transform: translateX(-100% → 286%)`; `.dock-card`/`.dock-mini` rely on `--shadow-pop` elevation (border removed); shared recipes differentiated by role (`.inline-link`, `.ui-input`, `.tm-search`, `.lib-seg` group, `.surface-card`, `.metric-card`, `.citation-chip`, `kbd`, `.title-select`, `.skel-card`).
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `01_tokens.css` 0 findings, `02_base.css` 0 findings, `02b_primitives.css` 0 findings (0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`). `.btn-accent` now uses `--shadow-btn`; `.title-select-num` tracking removed; all base/primitive spacing uses `--space-1..12`; `dock-slide` animates `transform: translateX(-100% → 286%)`; `.dock-card`/`.dock-mini` rely on `--shadow-pop` elevation (border removed); shared recipes differentiated by role (`.inline-link`, `.ui-input`, `.tm-search`, canonical `.seg`, `.surface-card`, `.metric-card`, `.citation-chip`, `kbd`, `.title-select`, `.skel-card`); every segmented-control template emits `.seg` alongside the legacy `.lib-seg` / `.search-scope` / `.search-view-toggle` layout hooks.
 - `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors across 78 files; 27/27 frontend tests pass.
 
 ## Risks and rollback

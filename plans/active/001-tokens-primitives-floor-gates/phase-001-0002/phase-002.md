@@ -43,7 +43,7 @@ Eliminate `grid-template-columns` transitions (`FAIL 10a`) and raw/off-scale spa
 
 ## Evidence
 
-- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `03_layout.css` and `09_responsive.css` report 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`; `09_responsive.css` keeps only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink`). `.layout` and `.main-stage` no longer transition `grid-template-columns`; `.main` margin-left transition and wide-shadow hairline borders on `.search-dropdown`/`.ar-btn::after`/flyout `.sidebar` resolved.
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `03_layout.css` and `09_responsive.css` report 0 `FAIL`, 0 `REFLEX 24b`, 0 `WARN`; `09_responsive.css` keeps only the 3 expected `REFLEX 7b` print-token hits (`--print-bg`/`--print-ink`). `.layout` and `.main-stage` no longer transition `grid-template-columns`; `.main` margin-left transition and wide-shadow hairline borders on `.search-dropdown`/`.ar-btn::after`/flyout `.sidebar` resolved; `#search` keeps its original 44px right hint clearance via `calc(var(--space-8) + var(--space-1))`.
 - `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass; Vite rebuilt `reader/static/dist/` (`app.css`, `app.js`, `build-stamp.json`).
 - Python: `tests/test_build_stamp.py` 2 passed; `tests/test_dependency_locks.py` 13 passed; fast pytest run 711 passed, 5 skipped, 558 subtests passed, 1 pre-existing Windows-only failure in `tests/test_backup.py` (`PermissionError` on `os.replace`, reproduced on unchanged `HEAD`).
 
