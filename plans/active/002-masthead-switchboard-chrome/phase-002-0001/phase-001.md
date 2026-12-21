@@ -42,7 +42,7 @@ Clear every `FAIL`, `REFLEX`, and `WARN` in `04_sidebar.css` and `05a_page_syste
 
 ## Evidence
 
-- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `04_sidebar.css` 0 findings (untracked 12px sentence-case `.side-nav-tab`; `box-shadow: none` differentiates its recipe from the icon-button group; `#tree-filter` radius `--r-8` and `--space-2` padding leaves the shared field recipe; all spacing on `--space-*`); `05a_page_system.css` 0 findings (all spacing on `--space-*`).
+- `node .agents/skills/hallmark/scripts/sloplint.mjs --genre editorial --scope app reader/frontend`: `04_sidebar.css` 0 findings (untracked 12px sentence-case `.side-nav-tab`; tray/tabs use concentric capsule radii `--r-10`/`--r-8`; `#tree-filter` radius `--r-8` and `--space-2` padding leaves the shared field recipe; all spacing on `--space-*`); `05a_page_system.css` 0 findings (all spacing on `--space-*`).
 - `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test`: `tsc` exit 0; `oxlint` 0 warnings / 0 errors; 27/27 tests pass. `page_shell.ts` header comment updated to single-line underline tabs and hairline tab lead.
 
 ## Risks and rollback
