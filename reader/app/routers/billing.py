@@ -11,7 +11,7 @@ import json
 
 from fastapi import APIRouter, HTTPException, Request, Response
 
-from .. import accounts, billing, config, hosted
+from .. import accounts, alerts, billing, config, hosted
 
 billing_router = APIRouter(prefix="/api/billing")
 NO_STORE = {"Cache-Control": "no-store"}
@@ -84,6 +84,7 @@ async def billing_webhook(request: Request) -> dict:
     payload = await request.body()
     signature = request.headers.get("stripe-signature")
     if not billing.verify_signature(payload, signature, secret):
+        alerts.notify("stripe_webhook_error", "A webhook with an invalid Stripe signature was refused.")
         raise HTTPException(400, "Invalid Stripe signature.")
     try:
         event = json.loads(payload.decode("utf-8"))
@@ -101,5 +102,6 @@ async def billing_webhook(request: Request) -> dict:
         outcome = billing.handle_event(event)
     except Exception as exc:
         accounts.delete_billing_event(event_id)
+        alerts.notify("stripe_webhook_error", f"Processing event {event_id} ({etype}) failed: {type(exc).__name__}")
         raise HTTPException(500, "Webhook handling failed.") from exc
     return {"received": True, "outcome": outcome}

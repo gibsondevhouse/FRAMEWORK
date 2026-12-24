@@ -20,7 +20,7 @@ import secrets
 from logging.handlers import RotatingFileHandler
 from pathlib import Path
 
-from . import __version__, config
+from . import __version__, alerts, config
 
 logger = logging.getLogger("framework.server")
 
@@ -85,16 +85,21 @@ def build_info() -> dict | None:
 
 def health() -> dict:
     """What `/healthz` reports: liveness, version, installed titles, data folder and build.
-    In hosted mode it leaves out paths on disk (data dir, log file)."""
+    In hosted mode it leaves out paths on disk (data dir, log file) and adds the public
+    disk figures, with `status: degraded` under `ALERT_DISK_MIN_FREE_MB`."""
     data_dir = config.DATA_DIR
     log_file = log_file_path()
     if config.hosted_mode():
-        return {
+        payload = {
             "status": "ok",
             "version": __version__,
             "installed_titles": config.installed_titles(),
             "build": build_info(),
+            **alerts.disk_report(),
         }
+        if alerts.disk_degraded():
+            payload["status"] = "degraded"
+        return payload
     return {
         "status": "ok",
         "version": __version__,
@@ -133,4 +138,6 @@ class RequestLogMiddleware:
         except Exception:
             logger.exception("unhandled error on %s %s (request_id=%s)",
                              scope.get("method"), scope.get("path"), request_id)
+            alerts.notify("server_error",
+                          f"{scope.get('method')} {scope.get('path')} (request_id={request_id})")
             raise

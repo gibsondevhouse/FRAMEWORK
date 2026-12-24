@@ -148,6 +148,26 @@ def public_base_url() -> str:
     return raw or "http://localhost:8000"
 
 
+def alert_webhook_url() -> str:
+    """Where `app/alerts.py` posts {event, detail, at}; unset = alerting is off."""
+    return os.getenv("ALERT_WEBHOOK_URL", "").strip()
+
+
+def alert_disk_min_free_mb() -> int:
+    """Free-megabyte floor on the data disk: below it, /healthz reports `degraded` and the
+    worker raises `disk_low`. 0 disables the check; unset defaults to 1024."""
+    raw = os.getenv("ALERT_DISK_MIN_FREE_MB", "1024").strip()
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 0
+
+
+def heartbeat_url() -> str:
+    """A dead-man switch (healthchecks.io-style) pinged by the news worker each wake."""
+    return os.getenv("HEARTBEAT_URL", "").strip()
+
+
 def public_host() -> str:
     """The host name of `PUBLIC_BASE_URL`; the trust guard answers to it in hosted mode."""
     try:

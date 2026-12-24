@@ -152,6 +152,11 @@ def _loop(stop_event: threading.Event | None = None) -> None:
             jobs.maybe_queue_cfr_updates()
         except Exception as e:
             build.log(f"CFR edition check failed: {e}")
+        try:                                 # dead-man heartbeat and low-disk alert (app/alerts.py)
+            from . import alerts
+            alerts.worker_tick()
+        except Exception as e:
+            build.log(f"Heartbeat/disk check failed: {e}")
         delay = CHECK_INTERVAL_SEC
 
 
