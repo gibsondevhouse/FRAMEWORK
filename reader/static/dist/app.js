@@ -5878,6 +5878,14 @@ var uscTitleLabel = (title) => isUscAppendix(title) ? `${title - 100}a` : String
 var uscCite = (title) => isUscAppendix(title) ? `${title - 100} U.S.C. App.` : `${title} U.S.C.`;
 // src/core/projects_store.ts
 var PROJECTS_KEY = "framework_projects_v1";
+/** The localStorage key for `base`, scoped to the signed-in hosted account when there is one.
+*  Workspaces and tombstones both go through this, so every read/write is account-safe. In
+*  hosted mode even a signed-out session never touches the legacy origin-wide key. */
+function storageKey(base) {
+	const sid = state.hostedSession;
+	if (sid?.hosted) return sid.user ? `${base}:acct:${sid.user.id}` : `${base}:signed-out`;
+	return base;
+}
 var PROJECT_HUES = [
 	"--accent",
 	"--ok",
@@ -5924,14 +5932,14 @@ function mergeWorkspaceRecords(local, incoming) {
 }
 function loadProjects() {
 	try {
-		const v = JSON.parse(lsGet("framework_projects_v1") || "[]");
+		const v = JSON.parse(lsGet(storageKey("framework_projects_v1")) || "[]");
 		return Array.isArray(v) ? v.filter(validProject).map(normalizeWorkspace) : [];
 	} catch {
 		return [];
 	}
 }
 function saveProjects(list, { quiet = false } = {}) {
-	lsSet(PROJECTS_KEY, JSON.stringify(list));
+	lsSet(storageKey(PROJECTS_KEY), JSON.stringify(list));
 	emit("projects:changed", { quiet });
 	scheduleWorkspaceSync();
 }
@@ -6155,14 +6163,14 @@ var TOMBS_KEY = "wsTombstones:v1";
 var wsSyncTimer = null;
 function loadTombstones() {
 	try {
-		const v = JSON.parse(lsGet(TOMBS_KEY) || "[]");
+		const v = JSON.parse(lsGet(storageKey(TOMBS_KEY)) || "[]");
 		return Array.isArray(v) ? v.filter((t) => t && typeof t.id === "string") : [];
 	} catch {
 		return [];
 	}
 }
 function saveTombstones(list) {
-	lsSet(TOMBS_KEY, JSON.stringify(list));
+	lsSet(storageKey(TOMBS_KEY), JSON.stringify(list));
 }
 function rememberDeleted(id) {
 	const ts = loadTombstones().filter((t) => t.id !== id);

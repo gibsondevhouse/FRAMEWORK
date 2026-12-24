@@ -4,8 +4,22 @@ import { lsGet, lsSet, showToast } from '../dom';
 import { uscCite } from './usc_label';
 
 // Workspace persistence and mutation engine (`localStorage` `framework_projects_v1`).
+// In hosted mode the storage keys are namespaced per signed-in account (`…:acct:<id>`), so
+// one browser shared by several accounts can never expose or upload another account's
+// workspaces or tombstones; local mode keeps the legacy origin-wide key untouched.
 
 export const PROJECTS_KEY = 'framework_projects_v1';
+
+/** The localStorage key for `base`, scoped to the signed-in hosted account when there is one.
+ *  Workspaces and tombstones both go through this, so every read/write is account-safe. In
+ *  hosted mode even a signed-out session never touches the legacy origin-wide key. */
+export function storageKey(base: string): string {
+  const sid = state.hostedSession;
+  if (sid?.hosted) {
+    return sid.user ? `${base}:acct:${sid.user.id}` : `${base}:signed-out`;
+  }
+  return base;
+}
 
 export const PROJECT_HUES = ['--accent', '--ok', '--warn', '--partial', '--blue', '--ref-cross'];
 
@@ -102,7 +116,7 @@ export function mergeWorkspaceRecords(local: WorkspaceRecord, incoming: Workspac
 
 export function loadProjects(): WorkspaceRecord[] {
   try {
-    const v = JSON.parse(lsGet(PROJECTS_KEY) || '[]');
+    const v = JSON.parse(lsGet(storageKey(PROJECTS_KEY)) || '[]');
     return Array.isArray(v) ? v.filter(validProject).map(normalizeWorkspace) : [];
   } catch {
     return [];
@@ -110,7 +124,7 @@ export function loadProjects(): WorkspaceRecord[] {
 }
 
 export function saveProjects(list: WorkspaceRecord[], { quiet = false } = {}): void {
-  lsSet(PROJECTS_KEY, JSON.stringify(list));
+  lsSet(storageKey(PROJECTS_KEY), JSON.stringify(list));
   emit('projects:changed', { quiet });
   scheduleWorkspaceSync();
 }
@@ -376,7 +390,7 @@ let wsSyncTimer: number | null = null;
 
 function loadTombstones(): { id: string; deleted_at: string }[] {
   try {
-    const v = JSON.parse(lsGet(TOMBS_KEY) || '[]');
+    const v = JSON.parse(lsGet(storageKey(TOMBS_KEY)) || '[]');
     return Array.isArray(v) ? v.filter(t => t && typeof t.id === 'string') : [];
   } catch {
     return [];
@@ -384,7 +398,7 @@ function loadTombstones(): { id: string; deleted_at: string }[] {
 }
 
 function saveTombstones(list: { id: string; deleted_at: string }[]): void {
-  lsSet(TOMBS_KEY, JSON.stringify(list));
+  lsSet(storageKey(TOMBS_KEY), JSON.stringify(list));
 }
 
 export function rememberDeleted(id: string): void {

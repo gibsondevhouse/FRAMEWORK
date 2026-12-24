@@ -342,6 +342,40 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertEqual(saved["status"], 200, saved)
         self.assert_no_external_requests()
 
+    def test_workspace_storage_is_scoped_per_account(self):
+        # Account A leaves private data in this browser: its own account-scoped key, plus the
+        # legacy origin-wide key from a pre-scoping session.
+        page = self.open_page("/login", "form[data-hosted-form='login']")
+        self.login_via_ui(page, ADMIN_EMAIL)
+        aid = int(self.api_status(page, "/api/auth/session")["json"]["user"]["id"])
+        ws = ('{"id":"proj_leak_a","name":"ACCOUNT A PRIVATE","tags":[],"sections":[],'
+              '"created_at":"2026-01-01T00:00:00Z","updated_at":"2026-01-01T00:00:00Z"}')
+        page.evaluate(f"localStorage.setItem('framework_projects_v1:acct:{aid}', JSON.stringify([{ws}]))")
+        page.evaluate("localStorage.setItem('framework_projects_v1', JSON.stringify("
+                      "[{\"id\":\"proj_legacy\",\"name\":\"PRE-FIX SHARED\",\"tags\":[],"
+                      "\"sections\":[],\"created_at\":\"2026-01-01T00:00:00Z\","
+                      "\"updated_at\":\"2026-01-01T00:00:00Z\"}]))")
+        page.goto(f"{ENV.base_url}/#/account")
+        page.wait_for_selector("[data-hosted-act='signout']", timeout=15000)
+        page.click("[data-hosted-act='signout']")
+        page.wait_for_selector("form[data-hosted-form='login']", timeout=15000)
+        # Account B signs up in the same browser and reaches the app (webhook entitlement).
+        self.signup_via_ui(page, "leak-b@example.com")
+        self.verify_via_link(page)
+        page.wait_for_url("**/#/account**", timeout=15000)
+        member_id = int(self.api_status(page, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(page, member_id)
+        page.reload()
+        page.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector("#view .hm", timeout=15000)
+        # Nothing of A's made it into B's server-side store: neither the account-scoped key
+        # nor the legacy origin-wide one is read under B's session.
+        self.assertEqual(self.api_status(page, "/api/workspaces")["json"]["count"], 0)
+        # B's session did not touch A's storage.
+        a_key = page.evaluate(f"localStorage.getItem('framework_projects_v1:acct:{aid}')")
+        self.assertIn("ACCOUNT A PRIVATE", a_key or "")
+
     def test_checkout_webhook_unlock_and_portal(self):
         page = self.open_page("/signup", "form[data-hosted-form='signup']")
         self.signup_via_ui(page, "member@example.com")
