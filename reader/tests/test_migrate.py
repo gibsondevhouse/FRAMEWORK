@@ -224,9 +224,9 @@ class AdoptionTests(MigrateTestCase):
         self.assertEqual(len(before), 11)
         by_state = {r["file"]: r["state"] for r in before}
         for name in ("title-40.sqlite3", "usc-4.sqlite3", "usc-105.sqlite3", "constitution.sqlite3",
-                     "plaw.sqlite3", "agenda.sqlite3", "workspaces.sqlite3"):
+                     "plaw.sqlite3", "agenda.sqlite3", "workspaces.sqlite3", "accounts.sqlite3"):
             self.assertEqual(by_state[name], "behind", name)       # version 0 or a pending migration
-        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3", "accounts.sqlite3"):
+        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3"):
             self.assertEqual(by_state[name], "current", name)      # they already carried a number
         self.assertTrue(all(r["version"] is not None for r in before))
 

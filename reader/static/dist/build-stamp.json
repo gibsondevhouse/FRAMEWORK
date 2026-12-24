@@ -1,5 +1,5 @@
 {
-  "sha256": "219c828a4a0bcbf7b88700ae6d1fbf82fb235735f2cb69a6f5f15709d9339b51",
+  "sha256": "e48a3aeac19e0453b1aa72a33db0074c032146811b2176b4a8f76fcaa793818b",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -10,6 +10,7 @@
     "src/components/chat.ts",
     "src/components/corpora.ts",
     "src/components/env_modal.ts",
+    "src/components/legal_notice.ts",
     "src/components/news_activity.ts",
     "src/components/page_shell.ts",
     "src/components/palette.ts",
@@ -79,6 +80,7 @@
     "src/views/home.ts",
     "src/views/hosted.ts",
     "src/views/integrity.ts",
+    "src/views/legal.ts",
     "src/views/library.ts",
     "src/views/library_constitution.ts",
     "src/views/library_plaw.ts",

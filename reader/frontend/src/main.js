@@ -16,6 +16,7 @@ import './views/ref_almanac';
 import './views/core';
 import './usage';
 import './views/hosted';
+import './views/legal';
 import './views/home';
 import './views/welcome';
 import './views/library';

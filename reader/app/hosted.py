@@ -49,6 +49,8 @@ PUBLIC_API_PATHS = frozenset({
     "/api/auth/request-reset",
     "/api/auth/reset",
     "/api/billing/webhook",
+    "/api/legal/terms",
+    "/api/legal/privacy",
 })
 
 # FastAPI's interactive docs read from a CDN and show the whole schema; admins only in hosted mode.
@@ -86,7 +88,8 @@ def is_admin_path(method: str, path: str) -> bool:
 def _unentitled_allowed(path: str) -> bool:
     """Routes an authenticated but not-yet-entitled account may still use."""
     return (path.startswith("/api/auth/") or path.startswith("/api/billing/")
-            or path == "/api/account" or path.startswith("/api/account/"))
+            or path == "/api/account" or path.startswith("/api/account/")
+            or path.startswith("/api/legal/"))
 
 
 # --- Cookies and request helpers ------------------------------------------------------------
@@ -164,10 +167,21 @@ def billing_payload(user: dict | None) -> dict:
         "mail_configured": config.mail_configured(),
         "trial_days": config.hosted_trial_days(),
         "first_user": accounts.user_count() == 0,
+        "legal": _legal_payload(),
     }
     if user is not None:
         payload["portal_available"] = bool(user.get("stripe_customer_id"))
     return payload
+
+
+def _legal_payload() -> dict:
+    """Which operator-supplied legal pages exist (the admin console warns on the missing)."""
+    return {
+        "terms": config.legal_path("TERMS_PATH") is not None
+        and config.legal_path("TERMS_PATH").is_file(),
+        "privacy": config.legal_path("PRIVACY_PATH") is not None
+        and config.legal_path("PRIVACY_PATH").is_file(),
+    }
 
 
 def session_snapshot(user: dict | None, csrf: str | None) -> dict:

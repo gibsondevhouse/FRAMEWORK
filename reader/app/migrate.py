@@ -171,6 +171,10 @@ def _migrate_workspaces_v3(con: sqlite3.Connection) -> None:
     workspaces_store.migrate_v3(con)
 
 
+def _migrate_accounts_v2(con: sqlite3.Connection) -> None:
+    script(con, "ALTER TABLE users ADD COLUMN accepted_terms_at TEXT NOT NULL DEFAULT ''")
+
+
 def _adopt_workspaces(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.LEGACY_V1_SCHEMA)
@@ -227,7 +231,8 @@ MIGRATIONS: dict[str, list[Migration]] = {
                              _migrate_workspaces_v2),
                    Migration(3, "Per-account workspace ownership", _migrate_workspaces_v3)],
     "accounts": [Migration(1, "Baseline (accounts, sessions, invites, usage and billing events)",
-                           _adopt_with_schema("accounts"))],
+                           _adopt_with_schema("accounts")),
+                 Migration(2, "accepted_terms_at on users (legal pages)", _migrate_accounts_v2)],
 }
 
 

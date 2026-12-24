@@ -628,6 +628,7 @@ export interface HostedBilling {
   trial_days: number;
   first_user: boolean;
   portal_available?: boolean;
+  legal?: { terms: boolean; privacy: boolean };
 }
 
 export interface HostedEntitlement {

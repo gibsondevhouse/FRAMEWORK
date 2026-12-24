@@ -32,6 +32,8 @@
   "GET /api/admin/invites",
   "POST /api/admin/invites",
   "DELETE /api/admin/invites/{invite_id}",
+  "GET /api/legal/terms",
+  "GET /api/legal/privacy",
   "GET /api/library",
   "GET /api/library/jobs",
   "POST /api/library/jobs/{job_id}/cancel",

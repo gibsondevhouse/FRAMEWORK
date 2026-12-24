@@ -23,6 +23,7 @@ import { onView } from '../core/view_dispatch';
 import { emit } from '../core/events';
 import { isHostedAdmin } from '../core/hosted';
 import { escapeHtml, icon, showToast, enterView } from '../dom';
+import { legalNoticeHtml } from '../components/legal_notice';
 import { dom } from '../state_init';
 import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
@@ -85,12 +86,14 @@ function loginCard(): string {
     </form>`;
 }
 
-function signupCard(billingRequired: boolean, billingEnabled: boolean, firstUser: boolean): string {
+function signupCard(billingRequired: boolean, billingEnabled: boolean, firstUser: boolean,
+  termsConfigured: boolean): string {
   const needInvite = billingRequired && !firstUser;
   const notes: string[] = [];
   if (firstUser) notes.push('This is the first account on this server, so it will be the administrator.');
   if (needInvite) notes.push('An invitation code is required to create an account on this server.');
   if (billingEnabled) notes.push('After creating your account you will choose a subscription plan.');
+  notes.push(legalNoticeHtml('hg-hint'));
   return `<form class="hg-form" data-hosted-form="signup" novalidate>
       <label class="hg-field"><span>Email</span><input type="email" name="email" autocomplete="email" required autofocus></label>
       <label class="hg-field"><span>Password <span class="hg-hint">at least 10 characters</span></span>
@@ -99,8 +102,10 @@ function signupCard(billingRequired: boolean, billingEnabled: boolean, firstUser
         <input type="text" name="invite_code" autocomplete="off" spellcheck="false" required></label>` : ''}
       <p class="hg-error" role="alert" hidden></p>
       <div class="hg-note">
-        ${notes.map(n => `<p class="hg-hint">${escapeHtml(n)}</p>`).join('')}
+        ${notes.map(n => `<p class="hg-hint">${n}</p>`).join('')}
       </div>
+      ${termsConfigured ? `<label class="hg-field hg-check"><input type="checkbox" name="accept_terms" required>
+        <span>I agree to the <a href="#/terms">Terms of Service</a> and <a href="#/privacy">Privacy Policy</a></span></label>` : ''}
       <button type="submit" class="btn btn-accent hg-submit">${icon('arrowRight')} Create account</button>
     </form>`;
 }
@@ -157,25 +162,27 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
   const clean = (path || '/login').replace(/\/+$/, '') || '/login';
   const session = state.hostedSession;
   const billing = session?.billing;
+  const legalLinks = '<a href="#/terms">Terms of Service</a><a href="#/privacy">Privacy Policy</a>';
   let html = '';
   if (clean === '/signup') {
     document.title = 'Create account · FRAMEWORK';
     html = gateHtml('Create your account', 'One account for this FRAMEWORK server.',
-      signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled), Boolean(billing?.first_user)),
-      '<a href="#/login">Already have an account? Sign in</a>');
+      signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled),
+                 Boolean(billing?.first_user), Boolean(billing?.legal?.terms)),
+      `<a href="#/login">Already have an account? Sign in</a>${legalLinks}`);
   } else if (clean === '/forgot') {
     document.title = 'Reset password · FRAMEWORK';
     html = gateHtml('Reset your password', 'We will email you a link to choose a new password.',
-      forgotCard(), '<a href="#/login">Back to sign in</a>');
+      forgotCard(), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/reset') {
     document.title = 'Choose a new password · FRAMEWORK';
     html = gateHtml('Choose a new password', 'Your new password should be at least 10 characters.',
-      resetCard(params.get('token') || ''), '<a href="#/login">Back to sign in</a>');
+      resetCard(params.get('token') || ''), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/verify') {
     document.title = 'Verify email · FRAMEWORK';
     const token = params.get('token') || '';
     html = gateHtml('Verify your email', 'Confirming the email address on your account.',
-      verifyCard(token), '');
+      verifyCard(token), legalLinks);
     dom.view.innerHTML = html;
     if (token) {
       void (async () => {
@@ -193,7 +200,7 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
   } else {
     document.title = 'Sign in · FRAMEWORK';
     html = gateHtml('Sign in', 'Sign in with the email and password for your FRAMEWORK account.',
-      loginCard(), '<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>');
+      loginCard(), `<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>${legalLinks}`);
   }
   dom.view.innerHTML = html;
   enterView();
@@ -376,6 +383,8 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
         </form>
       </section>
       ${adminCard}
+      <div class="hg-links"><a href="#/terms">Terms of Service</a><a href="#/privacy">Privacy Policy</a></div>
+      ${legalNoticeHtml('legal-note')}
     </div>
   </div>`;
   enterView();
@@ -498,7 +507,13 @@ export async function renderHostedAdmin(): Promise<void> {
     return;
   }
   if (state.activeRoute !== '/admin' && state.activeRoute !== '/admin/') return;
-  dom.view.innerHTML = adminHtml(usersRes, invitesRes.invites);
+  const legal = state.hostedSession?.billing?.legal;
+  const missingLegal = !legal?.terms || !legal?.privacy;
+  const legalWarning = missingLegal
+    ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
+         <p class="hg-error" role="alert">${legal?.terms ? '' : 'TERMS_PATH'}${!legal?.terms && !legal?.privacy ? ' and ' : ''}${legal?.privacy ? '' : 'PRIVACY_PATH'} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
+       </div>` : '';
+  dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
   enterView();
   emit('route:changed', { path: '/admin' });
 }
@@ -532,10 +547,11 @@ function handleHostedSubmit(ev: Event): void {
     const email = fieldVal(form, 'email').trim();
     const password = fieldVal(form, 'password');
     const invite = fieldVal(form, 'invite_code').trim();
+    const acceptTerms = (form.querySelector<HTMLInputElement>('input[name="accept_terms"]')?.checked) ?? false;
     setFormBusy(form, true);
     void (async () => {
       try {
-        const res = await hostedSignup(email, password, invite || undefined);
+        const res = await hostedSignup(email, password, invite || undefined, acceptTerms);
         window.location.hash = res.authenticated && res.entitlement?.entitled ? '#/' : '#/account';
         window.location.reload();
       } catch (err) {

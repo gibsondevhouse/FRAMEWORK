@@ -17,7 +17,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Unified Agenda](#unified-agenda-agendasqlite3) | `agenda.sqlite3` | 1 | `meta`, `entries`, `editions`, `build_chunks`, `entries_fts` |
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
 | [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
-| [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 1 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
+| [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 2 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -879,9 +879,10 @@ Hosted mode (`FRAMEWORK_HOSTED=1`): subscriber accounts, password hashes, sessio
 
 - **Built by:** Created on the first account write (signup, admin CLI, invite); sessions and usage are added as accounts sign in and use the assistant.
 - **Written:** Also written between builds: a migration runs in one transaction on the live file.
-- **Schema version:** 1 (`migrate.latest("accounts")`)
+- **Schema version:** 2 (`migrate.latest("accounts")`)
 - **Migrations:**
   - Version 1: Baseline (accounts, sessions, invites, usage and billing events)
+  - Version 2: accepted_terms_at on users (legal pages)
 
 ### `users`
 
@@ -901,6 +902,7 @@ One row per subscriber account: email, scrypt password hash, role (`subscriber`/
 | `subscription_status` | TEXT | required, default `''` |  |
 | `subscription_current_period_end` | TEXT | required, default `''` |  |
 | `trial_ends_at` | TEXT | required, default `''` |  |
+| `accepted_terms_at` | TEXT | required, default `''` |  |
 | `created_at` | TEXT | required, default `''` |  |
 | `updated_at` | TEXT | required, default `''` |  |
 | `last_login_at` | TEXT | required, default `''` |  |

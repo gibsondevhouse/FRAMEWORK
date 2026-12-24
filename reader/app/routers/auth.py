@@ -23,6 +23,7 @@ class SignupRequest(BaseModel):
     email: str = Field(max_length=254)
     password: str = Field(max_length=200)
     invite_code: str | None = Field(default=None, max_length=200)
+    accept_terms: bool = False
 
 
 class LoginRequest(BaseModel):
@@ -130,9 +131,15 @@ def signup(req: SignupRequest, request: Request, response: Response) -> dict:
     role = "admin" if (first or (admin_email and email == admin_email)) else "subscriber"
     trial = accounts.future_iso(days=config.hosted_trial_days()) if (
         config.stripe_enabled() and config.hosted_trial_days() > 0) else ""
+    # When the operator supplied terms, accepting them is part of signup and the timestamp
+    # is recorded on the account; without a document there is nothing to require.
+    terms_required = config.legal_path("TERMS_PATH") is not None
+    if terms_required and not req.accept_terms:
+        raise HTTPException(400, "Accept the terms of service to create an account.")
     try:
         user = accounts.create_user(email, req.password, role=role, email_verified=first,
-                                    trial_ends_at=trial)
+                                    trial_ends_at=trial,
+                                    accepted_terms_at=accounts.now_iso() if req.accept_terms else "")
     except accounts.DuplicateEmail as exc:
         raise HTTPException(409, str(exc)) from exc
     if invite is not None and not accounts.mark_invite_used(str(invite["id"]), int(user["id"])):

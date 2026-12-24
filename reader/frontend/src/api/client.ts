@@ -355,9 +355,13 @@ export function fetchHostedSession(opts?: RequestInit): Promise<HostedSession> {
   return getJSON<HostedSession>('/api/auth/session', opts);
 }
 
-export function hostedSignup(email: string, password: string, inviteCode?: string): Promise<HostedSession> {
-  const body: { email: string; password: string; invite_code?: string } = { email, password };
+export function hostedSignup(email: string, password: string, inviteCode?: string,
+  acceptTerms = false): Promise<HostedSession> {
+  const body: { email: string; password: string; invite_code?: string; accept_terms?: boolean } = {
+    email, password,
+  };
   if (inviteCode) body.invite_code = inviteCode;
+  if (acceptTerms) body.accept_terms = true;
   return postBody<HostedSession>('/api/auth/signup', body);
 }
 

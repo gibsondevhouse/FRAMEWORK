@@ -38,7 +38,7 @@ the app yet gets `402` with a `code`: `verify_email` (email not verified), `subs
 
 ### `GET /api/auth/session`
 Returns the session snapshot. Local mode: `{"hosted": false, "authenticated": false, "user": null, "csrf": null, …}`.
-Hosted mode: `{"hosted": true, "authenticated": bool, "user": {id, email, role, status, email_verified, comp_access, created_at, last_login_at, subscription_status, current_period_end, trial_ends_at} | null, "csrf": "…" | null, "entitlement": {entitled, code, reason} | null, "usage": {month, input_tokens, output_tokens, total_tokens, requests, cap, remaining} | null, "billing": {billing_enabled, invite_required, mail_configured, trial_days, first_user, portal_available?}}`.
+Hosted mode: `{"hosted": true, "authenticated": bool, "user": {id, email, role, status, email_verified, comp_access, created_at, last_login_at, subscription_status, current_period_end, trial_ends_at} | null, "csrf": "…" | null, "entitlement": {entitled, code, reason} | null, "usage": {month, input_tokens, output_tokens, total_tokens, requests, cap, remaining} | null, "billing": {billing_enabled, invite_required, mail_configured, trial_days, first_user, portal_available?, legal: {terms, privacy}}}`.
 
 ### `POST /api/auth/signup`
 `{email, password, invite_code?}` → `201` with the session snapshot plus `verification_sent` and `message`.
@@ -101,7 +101,16 @@ Stripe's endpoint. No session cookie; requires a valid `Stripe-Signature` HMAC-S
 (300 s timestamp tolerance; `400` otherwise). Event ids are recorded in `billing_events` and duplicates
 return `{"received": true, "duplicate": true}`. Handles `checkout.session.completed`,
 `customer.subscription.created|updated|deleted` and `invoice.payment_failed`; updates the account's
-Stripe ids and `subscription_status`.
+Stripe ids and `subscription_status`. Signature and processing failures raise a rate-limited
+`stripe_webhook_error` alert (`ALERT_WEBHOOK_URL`, see `docs/operations.md`).
+
+### `GET /api/legal/terms` · `GET /api/legal/privacy`
+Public in hosted mode (no session needed). Serves the operator-supplied Markdown at `TERMS_PATH` /
+`PRIVACY_PATH` (paths on the data volume, see `hosted.env.example`) as `{"markdown": "…"}`; `404` when
+unset or unreadable. The SPA renders the pages at `#/terms` and `#/privacy`. Signup requires an
+`accept_terms: true` field only when `TERMS_PATH` is configured; the acceptance timestamp is stored on
+the account (`accepted_terms_at`). The shipped `hosted/legal/*.example.md` files are clearly-marked
+placeholders, not legal text.
 
 ### `GET /api/admin/users`
 Administrator only. `{month, users: [{…account fields…, usage, stripe_customer_id}], count, cap,

@@ -5,6 +5,7 @@ import { escapeHtml, icon, renderMarkdown, showToast } from '../dom';
 import { anyFrameworkInstalled } from '../core/search_frameworks';
 import { applyNav } from '../nav';
 import { dom } from '../state_init';
+import { legalNoticeHtml } from './legal_notice';
 
 // --- Claude Chat Assistant ---
 let chatAbort: AbortController | null = null;
@@ -283,7 +284,7 @@ export async function submitChat(): Promise<void> {
         const body = open
           ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
           : 'No section or document was included as context for this turn.';
-        audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${body}</div>`;
+        audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${body}${legalNoticeHtml('chat-legal')}</div>`;
         assistantMsgEl.prepend(audit);
       } else if (ev.type === 'tool') {
         if (!toolsEl) {
@@ -389,6 +390,18 @@ dom.chatNew?.addEventListener('click', () => {
 
 dom.chatToggle?.addEventListener('click', toggleChat);
 dom.chatClose?.addEventListener('click', closeChat);
+
+// The not-legal-advice disclaimer lives in the panel header (local mode included) and is
+// repeated in each turn's context audit.
+if (typeof document !== 'undefined') {
+  const chatHead = document.querySelector('#chat .chat-head');
+  if (chatHead) {
+    const note = document.createElement('p');
+    note.className = 'chat-legal';
+    note.innerHTML = legalNoticeHtml('chat-legal');
+    chatHead.after(note);
+  }
+}
 
 on('models:updated', () => {
   if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();

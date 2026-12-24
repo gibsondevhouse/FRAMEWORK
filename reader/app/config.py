@@ -168,6 +168,20 @@ def heartbeat_url() -> str:
     return os.getenv("HEARTBEAT_URL", "").strip()
 
 
+def legal_path(kind: str) -> Path | None:
+    """The operator-supplied Markdown file for a legal page (`TERMS_PATH` / `PRIVACY_PATH`).
+    Relative paths resolve against the data folder; None when the variable is unset. Whether
+    the file currently exists is the caller's business (missing = the page 404s, the app
+    refuses nothing)."""
+    raw = os.getenv(kind, "").strip()
+    if not raw:
+        return None
+    path = Path(raw)
+    if not path.is_absolute():
+        path = DATA_DIR / path
+    return path
+
+
 def public_host() -> str:
     """The host name of `PUBLIC_BASE_URL`; the trust guard answers to it in hosted mode."""
     try:

@@ -389,6 +389,41 @@ class SecurityTests(HostedCase):
         self.assertEqual(res.status_code, 302)
 
 
+class LegalTests(HostedCase):
+    def test_legal_routes_are_public_and_serve_the_operator_markdown(self):
+        terms = self.tmp / "legal-terms.md"
+        terms.write_text("# Terms\n\nOperator text.", encoding="utf-8")
+        os.environ["TERMS_PATH"] = str(terms)
+        client = self.client()
+        res = client.get("/api/legal/terms")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.json(), {"markdown": "# Terms\n\nOperator text."})
+        self.assertEqual(client.get("/api/legal/privacy").status_code, 404)   # unset -> nothing
+        snap = client.get("/api/auth/session").json()
+        self.assertEqual(snap["billing"]["legal"], {"terms": True, "privacy": False})
+
+    def test_signup_requires_terms_acceptance_when_configured_and_records_it(self):
+        terms = self.tmp / "legal-terms.md"
+        terms.write_text("# Terms", encoding="utf-8")
+        os.environ["TERMS_PATH"] = str(terms)
+        client = self.client()
+        refused = client.post("/api/auth/signup", json={"email": "terms@example.com", "password": PASSWORD})
+        self.assertEqual(refused.status_code, 400)
+        self.assertIn("terms", refused.json()["detail"].lower())
+        ok = client.post("/api/auth/signup", json={"email": "terms@example.com", "password": PASSWORD,
+                                                   "accept_terms": True})
+        self.assertEqual(ok.status_code, 201, ok.text)
+        user = accounts.get_user(accounts.user_by_email("terms@example.com")["id"])
+        self.assertTrue(user["accepted_terms_at"])
+
+    def test_signup_without_a_terms_file_needs_no_acceptance(self):
+        client = self.client()
+        ok = self.signup(client, "noterms@example.com")
+        self.assertEqual(ok.status_code, 201, ok.text)
+        user = accounts.get_user(accounts.user_by_email("noterms@example.com")["id"])
+        self.assertEqual(user["accepted_terms_at"], "")
+
+
 class AdminTests(HostedCase):
     def test_subscribers_list_and_patch(self):
         admin = self.admin_client()

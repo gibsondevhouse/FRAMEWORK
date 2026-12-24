@@ -5546,12 +5546,13 @@ function postBody(url, payload, method = "POST") {
 function fetchHostedSession(opts) {
 	return getJSON("/api/auth/session", opts);
 }
-function hostedSignup(email, password, inviteCode) {
+function hostedSignup(email, password, inviteCode, acceptTerms = false) {
 	const body = {
 		email,
 		password
 	};
 	if (inviteCode) body.invite_code = inviteCode;
+	if (acceptTerms) body.accept_terms = true;
 	return postBody("/api/auth/signup", body);
 }
 function hostedLogin(email, password) {
@@ -10291,6 +10292,11 @@ function openItemFromHash(hash) {
 	}
 	return null;
 }
+// src/components/legal_notice.ts
+var NOT_LEGAL_ADVICE = "Not legal advice — verify against the official editions before relying on it.";
+function legalNoticeHtml(cls = "legal-note") {
+	return `<p class="${cls}">${icon("book")} <span>${NOT_LEGAL_ADVICE}</span></p>`;
+}
 // src/components/chat.ts
 var chatAbort = null;
 var chatGenSeq = 0;
@@ -10521,7 +10527,7 @@ async function submitChat() {
 				const audit = document.createElement("details");
 				audit.className = "chat-audit";
 				const open = ev.open;
-				audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}</div>`;
+				audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
 				assistantMsgEl.prepend(audit);
 			} else if (ev.type === "tool") {
 				if (!toolsEl) {
@@ -10616,6 +10622,15 @@ dom.chatNew?.addEventListener("click", () => {
 });
 dom.chatToggle?.addEventListener("click", toggleChat);
 dom.chatClose?.addEventListener("click", closeChat);
+if (typeof document !== "undefined") {
+	const chatHead = document.querySelector("#chat .chat-head");
+	if (chatHead) {
+		const note = document.createElement("p");
+		note.className = "chat-legal";
+		note.innerHTML = legalNoticeHtml("chat-legal");
+		chatHead.after(note);
+	}
+}
 on$1("models:updated", () => {
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
@@ -12937,12 +12952,13 @@ function loginCard() {
       <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Sign in</button>
     </form>`;
 }
-function signupCard(billingRequired, billingEnabled, firstUser) {
+function signupCard(billingRequired, billingEnabled, firstUser, termsConfigured) {
 	const needInvite = billingRequired && !firstUser;
 	const notes = [];
 	if (firstUser) notes.push("This is the first account on this server, so it will be the administrator.");
 	if (needInvite) notes.push("An invitation code is required to create an account on this server.");
 	if (billingEnabled) notes.push("After creating your account you will choose a subscription plan.");
+	notes.push(legalNoticeHtml("hg-hint"));
 	return `<form class="hg-form" data-hosted-form="signup" novalidate>
       <label class="hg-field"><span>Email</span><input type="email" name="email" autocomplete="email" required autofocus></label>
       <label class="hg-field"><span>Password <span class="hg-hint">at least 10 characters</span></span>
@@ -12951,8 +12967,10 @@ function signupCard(billingRequired, billingEnabled, firstUser) {
         <input type="text" name="invite_code" autocomplete="off" spellcheck="false" required></label>` : ""}
       <p class="hg-error" role="alert" hidden></p>
       <div class="hg-note">
-        ${notes.map((n) => `<p class="hg-hint">${escapeHtml(n)}</p>`).join("")}
+        ${notes.map((n) => `<p class="hg-hint">${n}</p>`).join("")}
       </div>
+      ${termsConfigured ? `<label class="hg-field hg-check"><input type="checkbox" name="accept_terms" required>
+        <span>I agree to the <a href="#/terms">Terms of Service</a> and <a href="#/privacy">Privacy Policy</a></span></label>` : ""}
       <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Create account</button>
     </form>`;
 }
@@ -12997,20 +13015,21 @@ function renderAuthPage(path, params) {
 	state.currentConstUnit = null;
 	const clean = (path || "/login").replace(/\/+$/, "") || "/login";
 	const billing = state.hostedSession?.billing;
+	const legalLinks = "<a href=\"#/terms\">Terms of Service</a><a href=\"#/privacy\">Privacy Policy</a>";
 	let html = "";
 	if (clean === "/signup") {
 		document.title = "Create account · FRAMEWORK";
-		html = gateHtml("Create your account", "One account for this FRAMEWORK server.", signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled), Boolean(billing?.first_user)), "<a href=\"#/login\">Already have an account? Sign in</a>");
+		html = gateHtml("Create your account", "One account for this FRAMEWORK server.", signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled), Boolean(billing?.first_user), Boolean(billing?.legal?.terms)), `<a href="#/login">Already have an account? Sign in</a>${legalLinks}`);
 	} else if (clean === "/forgot") {
 		document.title = "Reset password · FRAMEWORK";
-		html = gateHtml("Reset your password", "We will email you a link to choose a new password.", forgotCard(), "<a href=\"#/login\">Back to sign in</a>");
+		html = gateHtml("Reset your password", "We will email you a link to choose a new password.", forgotCard(), `<a href="#/login">Back to sign in</a>${legalLinks}`);
 	} else if (clean === "/reset") {
 		document.title = "Choose a new password · FRAMEWORK";
-		html = gateHtml("Choose a new password", "Your new password should be at least 10 characters.", resetCard(params.get("token") || ""), "<a href=\"#/login\">Back to sign in</a>");
+		html = gateHtml("Choose a new password", "Your new password should be at least 10 characters.", resetCard(params.get("token") || ""), `<a href="#/login">Back to sign in</a>${legalLinks}`);
 	} else if (clean === "/verify") {
 		document.title = "Verify email · FRAMEWORK";
 		const token = params.get("token") || "";
-		html = gateHtml("Verify your email", "Confirming the email address on your account.", verifyCard(token), "");
+		html = gateHtml("Verify your email", "Confirming the email address on your account.", verifyCard(token), legalLinks);
 		dom.view.innerHTML = html;
 		if (token) (async () => {
 			try {
@@ -13025,7 +13044,7 @@ function renderAuthPage(path, params) {
 		return;
 	} else {
 		document.title = "Sign in · FRAMEWORK";
-		html = gateHtml("Sign in", "Sign in with the email and password for your FRAMEWORK account.", loginCard(), "<a href=\"#/signup\">Create an account</a><a href=\"#/forgot\">Forgot password?</a>");
+		html = gateHtml("Sign in", "Sign in with the email and password for your FRAMEWORK account.", loginCard(), `<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>${legalLinks}`);
 	}
 	dom.view.innerHTML = html;
 	enterView();
@@ -13173,6 +13192,8 @@ async function renderHostedAccount(params) {
         </form>
       </section>
       ${adminCard}
+      <div class="hg-links"><a href="#/terms">Terms of Service</a><a href="#/privacy">Privacy Policy</a></div>
+      ${legalNoticeHtml("legal-note")}
     </div>
   </div>`;
 	enterView();
@@ -13288,7 +13309,11 @@ async function renderHostedAdmin() {
 		return;
 	}
 	if (state.activeRoute !== "/admin" && state.activeRoute !== "/admin/") return;
-	dom.view.innerHTML = adminHtml(usersRes, invitesRes.invites);
+	const legal = state.hostedSession?.billing?.legal;
+	const legalWarning = !legal?.terms || !legal?.privacy ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
+         <p class="hg-error" role="alert">${legal?.terms ? "" : "TERMS_PATH"}${!legal?.terms && !legal?.privacy ? " and " : ""}${legal?.privacy ? "" : "PRIVACY_PATH"} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
+       </div>` : "";
+	dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
 	enterView();
 	emit("route:changed", { path: "/admin" });
 }
@@ -13319,10 +13344,11 @@ function handleHostedSubmit(ev) {
 		const email = fieldVal(form, "email").trim();
 		const password = fieldVal(form, "password");
 		const invite = fieldVal(form, "invite_code").trim();
+		const acceptTerms = form.querySelector("input[name=\"accept_terms\"]")?.checked ?? false;
 		setFormBusy(form, true);
 		(async () => {
 			try {
-				const res = await hostedSignup(email, password, invite || void 0);
+				const res = await hostedSignup(email, password, invite || void 0, acceptTerms);
 				window.location.hash = res.authenticated && res.entitlement?.entitled ? "#/" : "#/account";
 				window.location.reload();
 			} catch (err) {
@@ -13516,6 +13542,37 @@ function handleHostedClick(ev) {
 }
 onView("submit", handleHostedSubmit);
 onView("click", handleHostedClick);
+// src/views/legal.ts
+var TITLES = {
+	terms: "Terms of Service",
+	privacy: "Privacy Policy"
+};
+async function renderLegalPage(kind) {
+	if (typeof document === "undefined") return;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	document.title = `${TITLES[kind]} · FRAMEWORK`;
+	dom.view.innerHTML = "<div class=\"legal pg\"><div class=\"loading\">Loading…</div></div>";
+	try {
+		const res = await getJSON(`/api/legal/${kind}`);
+		const md = typeof res?.markdown === "string" ? res.markdown : "";
+		dom.view.innerHTML = `
+      <div class="legal pg">
+        <div class="pg-masthead"><h1 class="pg-title">${escapeHtml(TITLES[kind])}</h1></div>
+        <div class="md legal-body">${renderMarkdown(md)}</div>
+        ${legalNoticeHtml("legal-note")}
+      </div>`;
+	} catch {
+		dom.view.innerHTML = `
+      <div class="legal pg">
+        <div class="pg-masthead"><h1 class="pg-title">${escapeHtml(TITLES[kind])}</h1></div>
+        <p class="hg-error" role="alert">No ${escapeHtml(TITLES[kind])} document is configured on this server.</p>
+        <p><a href="#/login">Back to sign in</a></p>
+      </div>`;
+	}
+}
 // src/views/ref_almanac.ts
 var REF_CATS = [
 	["all", "All Web"],
@@ -25280,11 +25337,13 @@ async function handleRoute() {
 	syncNavToRoute(path);
 	const hostedSession = state.hostedSession;
 	if (hostedSession?.hosted) {
-		const authPath = /^\/(login|signup|forgot|reset|verify)\/?$/.test(path);
+		const authPath = /^\/(login|signup|forgot|reset|verify|terms|privacy)\/?$/.test(path);
 		const root = document.documentElement;
+		const legalKind = path === "/terms" ? "terms" : path === "/privacy" ? "privacy" : null;
 		if (!hostedSession.authenticated) {
 			root.classList.add("hosted-auth");
-			if (!authPath) {
+			if (legalKind) renderLegalPage(legalKind);
+			else if (!authPath) {
 				history.replaceState(null, "", "#/login");
 				renderAuthPage("/login", params);
 			} else renderAuthPage(path, params);
@@ -25292,6 +25351,11 @@ async function handleRoute() {
 			return;
 		}
 		if (authPath) {
+			if (legalKind) {
+				renderLegalPage(legalKind);
+				applyNav();
+				return;
+			}
 			if (/^\/(verify|reset)\/?$/.test(path)) {
 				renderAuthPage(path, params);
 				applyNav();
@@ -25304,6 +25368,11 @@ async function handleRoute() {
 		if (!hostedSession.entitlement?.entitled) {
 			root.classList.add("hosted-auth");
 			const onAccount = path === "/account" || path === "/account/";
+			if (legalKind) {
+				renderLegalPage(legalKind);
+				applyNav();
+				return;
+			}
 			if (!onAccount) {
 				history.replaceState(null, "", "#/account");
 				state.activeRoute = "/account";
@@ -25313,6 +25382,11 @@ async function handleRoute() {
 			return;
 		}
 		root.classList.remove("hosted-auth");
+		if (legalKind) {
+			renderLegalPage(legalKind);
+			applyNav();
+			return;
+		}
 		if (path === "/account" || path === "/account/") {
 			await renderHostedAccount(params);
 			applyNav();

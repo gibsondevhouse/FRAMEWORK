@@ -282,3 +282,12 @@ html.hosted-auth .main { padding: 0; }
   .hg-grid { grid-template-columns: minmax(0, 1fr); }
   .hg-form-inline { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 }
+
+/* Operator-supplied legal pages (#/terms, #/privacy) and the shared disclaimer. */
+.legal .pg-masthead { margin-bottom: var(--space-4); }
+.legal-body { max-width: 66ch; font-size: 15px; line-height: 1.65; color: var(--fg-2); }
+.legal-note { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-4) 0 0; max-width: 66ch; font-size: 12px; color: var(--fg-4); }
+.legal-note svg { flex: 0 0 auto; margin-top: 2px; }
+.hg-check { display: flex; gap: var(--space-2); align-items: flex-start; cursor: pointer; }
+.hg-check input { margin-top: 3px; }
+.hg-check a { color: var(--fg-2); }

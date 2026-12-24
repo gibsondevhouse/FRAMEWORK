@@ -11,6 +11,7 @@ import { renderDataSourcesPage, renderIntegrityPage, renderSettingsPage } from '
 import { isHostedAdmin } from './core/hosted';
 import { dom } from './state_init';
 import { renderAuthPage, renderHostedAccount, renderHostedAdmin } from './views/hosted';
+import { renderLegalPage } from './views/legal';
 import { renderHome } from './views/core';
 import { renderHomeScreen } from './views/home';
 import { loadHelp } from './views/help';
@@ -50,11 +51,14 @@ export async function handleRoute(): Promise<void> {
   // needs email verification or a subscription only reaches its account / billing page.
   const hostedSession = state.hostedSession;
   if (hostedSession?.hosted) {
-    const authPath = /^\/(login|signup|forgot|reset|verify)\/?$/.test(path);
+    const authPath = /^\/(login|signup|forgot|reset|verify|terms|privacy)\/?$/.test(path);
     const root = document.documentElement;
+    const legalKind = path === '/terms' ? 'terms' : path === '/privacy' ? 'privacy' : null;
     if (!hostedSession.authenticated) {
       root.classList.add('hosted-auth');
-      if (!authPath) {
+      if (legalKind) {
+        void renderLegalPage(legalKind);
+      } else if (!authPath) {
         history.replaceState(null, '', '#/login');
         renderAuthPage('/login', params);
       } else {
@@ -65,7 +69,13 @@ export async function handleRoute(): Promise<void> {
     }
     if (authPath) {
       // Clicking a verification or reset link while already signed in must still show that
-      // page (signup auto-signs-in, so the verify link arrives with a session cookie).
+      // page (signup auto-signs-in, so the verify link arrives with a session cookie); the
+      // legal pages stay reachable for signed-in accounts too.
+      if (legalKind) {
+        void renderLegalPage(legalKind);
+        applyNav();
+        return;
+      }
       if (/^\/(verify|reset)\/?$/.test(path)) {
         renderAuthPage(path, params);
         applyNav();
@@ -78,6 +88,11 @@ export async function handleRoute(): Promise<void> {
     if (!hostedSession.entitlement?.entitled) {
       root.classList.add('hosted-auth');
       const onAccount = path === '/account' || path === '/account/';
+      if (legalKind) {
+        void renderLegalPage(legalKind);
+        applyNav();
+        return;
+      }
       if (!onAccount) {
         history.replaceState(null, '', '#/account');
         state.activeRoute = '/account';
@@ -87,6 +102,11 @@ export async function handleRoute(): Promise<void> {
       return;
     }
     root.classList.remove('hosted-auth');
+    if (legalKind) {
+      void renderLegalPage(legalKind);
+      applyNav();
+      return;
+    }
     if (path === '/account' || path === '/account/') {
       await renderHostedAccount(params);
       applyNav();

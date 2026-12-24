@@ -23,6 +23,7 @@ from .routers import billing as billing_routes
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
+from .routers import legal as legal_routes
 from .routers import integrity as integrity_routes
 from .routers import library as library_routes
 from .routers import reader as reader_routes
@@ -115,6 +116,7 @@ app.include_router(auth_routes.auth_router)
 app.include_router(auth_routes.account_router)
 app.include_router(billing_routes.billing_router)
 app.include_router(admin_routes.admin_router)
+app.include_router(legal_routes.legal_router)
 app.include_router(library_routes.router)
 app.include_router(reader_routes.search_router)
 # /api/news/... MUST be registered before the /api/{title} routers, or

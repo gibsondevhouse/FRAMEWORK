@@ -4236,6 +4236,11 @@ mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0
   animation: toast-in .2s var(--ease-out);
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }
+
+/* The not-legal-advice disclaimer in the chat panel and each turn's context audit. */
+.chat-legal { display: flex; align-items: flex-start; gap: var(--space-1); margin: 0 0 var(--space-2); padding: 0 var(--space-1); font-size: 11px; line-height: 1.4; color: var(--fg-4); }
+.chat-legal svg { flex: 0 0 auto; margin-top: 2px; }
+.chat-audit-body .chat-legal { margin: var(--space-1) 0 0; padding: 0; }
 /* ---------- Responsive ---------- */
 @media (max-width: 1200px) {
   .edition { display: none; }
@@ -5361,3 +5366,12 @@ html.hosted-auth .main { padding: 0; }
   .hg-grid { grid-template-columns: minmax(0, 1fr); }
   .hg-form-inline { grid-template-columns: minmax(0, 1fr); align-items: stretch; }
 }
+
+/* Operator-supplied legal pages (#/terms, #/privacy) and the shared disclaimer. */
+.legal .pg-masthead { margin-bottom: var(--space-4); }
+.legal-body { max-width: 66ch; font-size: 15px; line-height: 1.65; color: var(--fg-2); }
+.legal-note { display: flex; align-items: flex-start; gap: var(--space-2); margin: var(--space-4) 0 0; max-width: 66ch; font-size: 12px; color: var(--fg-4); }
+.legal-note svg { flex: 0 0 auto; margin-top: 2px; }
+.hg-check { display: flex; gap: var(--space-2); align-items: flex-start; cursor: pointer; }
+.hg-check input { margin-top: 3px; }
+.hg-check a { color: var(--fg-2); }

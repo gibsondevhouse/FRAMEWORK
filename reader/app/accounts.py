@@ -44,7 +44,7 @@ from pathlib import Path
 
 from . import config, migrate
 
-SCHEMA_VERSION = 1
+SCHEMA_VERSION = 2
 WRITE_LOCK = threading.RLock()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -60,6 +60,7 @@ CREATE TABLE IF NOT EXISTS users (
     subscription_status TEXT NOT NULL DEFAULT '',
     subscription_current_period_end TEXT NOT NULL DEFAULT '',
     trial_ends_at TEXT NOT NULL DEFAULT '',
+    accepted_terms_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT '',
     last_login_at TEXT NOT NULL DEFAULT ''
@@ -301,7 +302,7 @@ def admin_count() -> int:
 
 
 def create_user(email: str, password: str, *, role: str = "subscriber", email_verified: bool = False,
-                comp_access: bool = False, trial_ends_at: str = "") -> dict:
+                comp_access: bool = False, trial_ends_at: str = "", accepted_terms_at: str = "") -> dict:
     norm = normalize_email(email)
     pw = validate_password(password)
     if role not in _ROLES:
@@ -313,9 +314,9 @@ def create_user(email: str, password: str, *, role: str = "subscriber", email_ve
         with WRITE_LOCK, closing(_connect()) as con:
             cur = con.execute(
                 "INSERT INTO users (email, password_hash, role, status, email_verified, comp_access, "
-                "trial_ends_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?)",
+                "trial_ends_at, accepted_terms_at, created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?)",
                 (norm, hash_password(pw), role, "active", 1 if email_verified else 0,
-                 1 if comp_access else 0, trial_ends_at, now, now),
+                 1 if comp_access else 0, trial_ends_at, accepted_terms_at, now, now),
             )
             con.commit()
             user_id = int(cur.lastrowid or 0)
