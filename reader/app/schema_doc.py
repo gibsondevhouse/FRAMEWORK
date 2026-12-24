@@ -77,7 +77,9 @@ STORES: dict[str, dict[str, str]] = {
     "workspaces": {
         "about": "The reader's Workspaces: pinned sections, notes and versioned clips, kept in SQLite so they "
                  "survive a port change, a browser-profile reset and a corpus re-download.",
-        "built": "Created on the first save; `/api/workspaces` reads and replaces the whole list.",
+        "built": "Created on the first save; `PUT /api/workspaces` merges per record (newest `updated_at` wins) "
+                 "with explicit tombstones, so a stale full-list save cannot clobber a newer edit or "
+                 "resurrect a deleted workspace.",
     },
 }
 
@@ -147,9 +149,14 @@ TABLES: dict[str, dict[str, str]] = {
     },
     "workspaces": {
         "workspaces": "One row per workspace, with its tags, case clips, action projects and tab groups as JSON.",
-        "sections": "One pinned section per (workspace, title, id), with its free-form note.",
-        "clips": "One versioned clip per row: the exact citation, excerpt, footnotes, edition and fetch time it "
-                 "was cut from, so a clip reopens showing the edition it was clipped from.",
+        "sections": "One pinned section per (workspace, tier, title, id) — tier separates CFR and U.S.C. titles "
+                    "that share a number — with its note and reader provenance (`edition`, `fetched_at`, "
+                    "`source_status`, `ecfr_url`).",
+        "clips": "One versioned clip per (workspace, id): the exact citation, excerpt, footnotes, edition and "
+                 "fetch time it was cut from, so a clip reopens showing the edition it was clipped from.",
+        "tombstones": "A workspace id deleted through the merge API, with when. A later save carrying the "
+                      "workspace is ignored unless its `updated_at` is newer, so deletions win over stale "
+                      "full-list saves from other tabs or devices.",
     },
 }
 

@@ -1,17 +1,21 @@
 """`/api/workspaces`: the reader's Workspaces, persisted server-side (Phase 1).
 
 The frontend keeps workspaces as one list (`framework_projects_v1`); the same list shape is
-read and replaced here, so user notes, pins and versioned clips survive a port change, a
+read and merged here, so user notes, pins and versioned clips survive a port change, a
 browser-profile reset and a corpus re-download, and are included in `app.backup`. Reads never
 create the store; the first `PUT` does.
 
     GET    /api/workspaces   -> {"workspaces": [...], "count": N}
-    PUT    /api/workspaces   body: a JSON array of workspace records -> {"saved": N, "count": N}
+    PUT    /api/workspaces   body: a JSON array of workspace records, or
+                              {"items": [...], "deleted": [id, ...]} (explicit deletes)
+                              -> {"saved": N, "count": N}
     DELETE /api/workspaces   -> {"count": 0}
 
 The body is validated and sanitized by `app.workspaces_store` (unknown shapes and oversized
 fields are dropped or truncated, never stored verbatim); clips are kept as structured,
 versioned objects (`urri`, `cite`, `excerpt`, `footnotes[]`, `edition`, `fetched_at`, …).
+`PUT` merges per record by `updated_at` and honours `deleted` as tombstones, so two tabs or
+devices saving their own edits cannot silently overwrite each other or resurrect a delete.
 """
 from __future__ import annotations
 
@@ -29,12 +33,21 @@ def list_workspaces(response: Response) -> dict:
 
 
 @router.put("/api/workspaces")
-def replace_workspaces(records: list[dict] = Body(...)) -> dict:
+def sync_workspaces(body: list | dict = Body(...)) -> dict:
     try:
-        saved = workspaces_store.replace(records)
+        if isinstance(body, list):
+            items, deleted = body, []
+        elif isinstance(body, dict):
+            items = body.get("items", [])
+            deleted = body.get("deleted", [])
+            if not isinstance(items, list) or not isinstance(deleted, list):
+                raise ValueError("items and deleted must be lists")
+        else:
+            raise ValueError("workspaces must be a list or {items, deleted}")
+        saved, count = workspaces_store.merge(items, deleted)
     except ValueError as exc:
         raise HTTPException(422, str(exc)) from exc
-    return {"saved": saved, "count": saved}
+    return {"saved": saved, "count": count}
 
 
 @router.delete("/api/workspaces")

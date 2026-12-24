@@ -222,9 +222,9 @@ class AdoptionTests(MigrateTestCase):
         self.assertEqual(len(before), 10)
         by_state = {r["file"]: r["state"] for r in before}
         for name in ("title-40.sqlite3", "usc-4.sqlite3", "usc-105.sqlite3", "constitution.sqlite3",
-                     "plaw.sqlite3", "agenda.sqlite3"):
-            self.assertEqual(by_state[name], "behind", name)       # version 0: never versioned
-        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3", "workspaces.sqlite3"):
+                     "plaw.sqlite3", "agenda.sqlite3", "workspaces.sqlite3"):
+            self.assertEqual(by_state[name], "behind", name)       # version 0 or a pending migration
+        for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3"):
             self.assertEqual(by_state[name], "current", name)      # they already carried a number
         self.assertTrue(all(r["version"] is not None for r in before))
 
@@ -314,7 +314,7 @@ class PipelineStampTests(MigrateTestCase):
         fr_store.connect().close()
         news_store.init_db()
         sources_db.set_setting("selection", {"version": 1})
-        workspaces_store.replace([])
+        workspaces_store.merge([])
         rows = migrate.status()
         self.assertEqual({r["corpus"] for r in rows}, set(migrate.KINDS) - {"cfr"})
         for r in rows:

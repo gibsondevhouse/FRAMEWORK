@@ -16,7 +16,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Public Laws](#public-laws-plawsqlite3) | `plaw.sqlite3` | 1 | `meta`, `laws`, `law_usc`, `build_chunks`, `laws_fts` |
 | [Unified Agenda](#unified-agenda-agendasqlite3) | `agenda.sqlite3` | 1 | `meta`, `entries`, `editions`, `build_chunks`, `entries_fts` |
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
-| [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 1 | `workspaces`, `sections`, `clips` |
+| [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 2 | `workspaces`, `sections`, `clips`, `tombstones` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -790,11 +790,12 @@ The reader's saved selection templates.
 
 The reader's Workspaces: pinned sections, notes and versioned clips, kept in SQLite so they survive a port change, a browser-profile reset and a corpus re-download.
 
-- **Built by:** Created on the first save; `/api/workspaces` reads and replaces the whole list.
+- **Built by:** Created on the first save; `PUT /api/workspaces` merges per record (newest `updated_at` wins) with explicit tombstones, so a stale full-list save cannot clobber a newer edit or resurrect a deleted workspace.
 - **Written:** Also written between builds: a migration runs in one transaction on the live file.
-- **Schema version:** 1 (`migrate.latest("workspaces")`)
+- **Schema version:** 2 (`migrate.latest("workspaces")`)
 - **Migrations:**
   - Version 1: Baseline (the store has carried version 1 since it was introduced)
+  - Version 2: Tier-scoped keys, per-workspace clip ids, section provenance, tombstones
 
 ### `workspaces`
 
@@ -814,29 +815,34 @@ One row per workspace, with its tags, case clips, action projects and tab groups
 
 ### `sections`
 
-One pinned section per (workspace, title, id), with its free-form note.
+One pinned section per (workspace, tier, title, id) — tier separates CFR and U.S.C. titles that share a number — with its note and reader provenance (`edition`, `fetched_at`, `source_status`, `ecfr_url`).
 
 | Column | Type | Rules | Notes |
 | -- | -- | -- | -- |
-| `workspace_id` | TEXT | primary key, part 1 of 3, required, references `workspaces.id` (on delete cascade) |  |
-| `title` | INTEGER | primary key, part 2 of 3, required |  |
-| `id` | TEXT | primary key, part 3 of 3, required |  |
+| `workspace_id` | TEXT | primary key, part 1 of 4, required, references `workspaces.id` (on delete cascade) |  |
+| `tier` | TEXT | primary key, part 2 of 4, required, default `''` |  |
+| `title` | INTEGER | primary key, part 3 of 4, required |  |
+| `id` | TEXT | primary key, part 4 of 4, required |  |
 | `label` | TEXT | required, default `''` |  |
 | `heading` | TEXT | required, default `''` |  |
 | `part` | TEXT | required, default `''` |  |
-| `tier` | TEXT | required, default `''` |  |
 | `jurisdiction` | TEXT | required, default `''` |  |
 | `pinned_at` | TEXT | required, default `''` |  |
 | `note` | TEXT | required, default `''` |  |
+| `edition` | TEXT | required, default `''` |  |
+| `fetched_at` | TEXT | required, default `''` |  |
+| `source_status` | TEXT | required, default `''` |  |
+| `ecfr_url` | TEXT | required, default `''` |  |
 
 ### `clips`
 
-One versioned clip per row: the exact citation, excerpt, footnotes, edition and fetch time it was cut from, so a clip reopens showing the edition it was clipped from.
+One versioned clip per (workspace, id): the exact citation, excerpt, footnotes, edition and fetch time it was cut from, so a clip reopens showing the edition it was clipped from.
 
 | Column | Type | Rules | Notes |
 | -- | -- | -- | -- |
-| `id` | TEXT | primary key |  |
-| `workspace_id` | TEXT | required, references `workspaces.id` (on delete cascade) |  |
+| `id` | TEXT | primary key, part 2 of 2, required |  |
+| `workspace_id` | TEXT | primary key, part 1 of 2, required, references `workspaces.id` (on delete cascade) |  |
+| `tier` | TEXT | required, default `''` |  |
 | `title` | INTEGER | required |  |
 | `section_id` | TEXT | required |  |
 | `urri` | TEXT | required, default `''` |  |
@@ -848,4 +854,13 @@ One versioned clip per row: the exact citation, excerpt, footnotes, edition and 
 | `source_url` | TEXT | required, default `''` |  |
 | `clipped_at` | TEXT | required, default `''` |  |
 
-- **Index** `idx_clips_ws`: workspace_id, title, section_id
+- **Index** `idx_clips_ws`: workspace_id, tier, title, section_id
+
+### `tombstones`
+
+A workspace id deleted through the merge API, with when. A later save carrying the workspace is ignored unless its `updated_at` is newer, so deletions win over stale full-list saves from other tabs or devices.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key |  |
+| `deleted_at` | TEXT | required, default `''` |  |

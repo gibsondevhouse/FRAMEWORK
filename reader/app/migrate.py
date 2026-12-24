@@ -156,6 +156,11 @@ def _workspaces_schema() -> str:
     return workspaces_store.SCHEMA
 
 
+def _migrate_workspaces_v2(con: sqlite3.Connection) -> None:
+    from . import workspaces_store
+    script(con, workspaces_store.MIGRATION_2_SQL)
+
+
 KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("cfr", "CFR title", "title-{N}.sqlite3", "swap", _cfr_schema),
     StoreKind("usc", "U.S. Code title", "usc-{N}.sqlite3", "swap", _usc_schema),
@@ -201,7 +206,9 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "sources": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
                           _adopt_with_schema("sources"))],
     "workspaces": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
-                             _adopt_with_schema("workspaces"))],
+                             _adopt_with_schema("workspaces")),
+                    Migration(2, "Tier-scoped keys, per-workspace clip ids, section provenance, tombstones",
+                              _migrate_workspaces_v2)],
 }
 
 

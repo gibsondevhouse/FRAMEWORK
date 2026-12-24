@@ -38,7 +38,7 @@ class ProofOfTruthSliceTests(HermeticTestCase):
         self.assertEqual(r["edition"], "2026-01-02")
 
         # 3. Clip a clause, with a footnote, into a versioned workspace clip (v1 edition).
-        workspaces_store.replace([{
+        workspaces_store.merge([{
             "id": "ws1", "name": "OSHA", "description": "", "tags": [], "cases": [],
             "projects": [], "tab_groups": [], "created_at": "", "updated_at": "",
             "sections": [{
