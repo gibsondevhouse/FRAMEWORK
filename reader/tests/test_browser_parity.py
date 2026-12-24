@@ -46,6 +46,7 @@ from app.routers import news as news_api
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import TRACKED_KEYS, watch_policy_violations
+from tests.news_fixtures import FR_DOC_NOTICE, FR_DOC_RULE
 from tests.test_api_snapshots import seed_news
 
 BASELINE_ROOT = Path(__file__).resolve().parent / "baselines"
@@ -901,6 +902,60 @@ class BehaviorTests(BrowserCase):
         page.keyboard.press("Escape")
         page.wait_for_selector('#env-modal[hidden]', timeout=5000, state="attached")
         self.assert_no_external_requests()
+
+    def test_offline_reading_figures_cache_marks_and_preamble_marks(self):
+        """Network-blocked after installation: remote figures are clearly marked as not cached,
+        a cached preamble reads fully offline, and an uncached preamble is marked as such with
+        an official-source link rather than a generic failure."""
+        # A cached FR body (the second open would be offline) is seeded directly.
+        doc_cached = FR_DOC_RULE["document_number"]
+        with closing(news_store.connect()) as con:
+            news_store.save_fr_body(con, doc_cached, "<p>Offline cached preamble body.</p>", FROZEN)
+            con.commit()
+        page = self.open_page(f"/news/fr/{doc_cached}", ".fr-doc-body")
+        self.assertIn("Offline cached preamble body.", page.inner_text(".fr-doc-body"))
+        self.assertIn("Cached copy", page.inner_text(".fr-cache-note"))
+        self.assert_no_external_requests()
+        page.close()
+
+        # An uncached preamble with metadata already synced: the server reports it as not cached.
+        doc_uncached = FR_DOC_NOTICE["document_number"]
+        with mock.patch.object(news_api.news, "fetch_fr_body",
+                               side_effect=news_api.news.SourceUnavailable("offline")):
+            page = self.open_page(f"/news/fr/{doc_uncached}", ".fr-doc-page")
+            self.assertIn("Preamble not cached offline", page.inner_text(".fr-doc-page"))
+            self.assertIn("FederalRegister.gov", page.inner_text(".fr-doc-page"))
+            self.assert_no_external_requests()
+            page.close()
+
+        # A remote figure in a full section degrades to an eCFR link with a visible "not cached"
+        # note; the only external request attempted is the image host (blocked by this suite).
+        page = self.open_page("/section/1910.1200/full", ".reg-figure")
+        self.assertIn("not cached offline", page.inner_text(".reg-figure-note").lower())
+        fig = page.locator(".reg-figure").first
+        fig.scroll_into_view_if_needed()
+        page.wait_for_selector(".reg-figure:not(:has(img))", timeout=10000, state="attached")
+        self.assertIn("not cached offline", page.inner_text(".reg-figure").lower())
+        self.assertTrue(all(u.startswith("https://img.federalregister.gov/") for u in self.external), self.external)
+        page.close()
+
+    def test_search_coverage_and_resolver_in_search_bar(self):
+        page = self.open_page("/search?q=hazard&scope=all", ".search-page")
+        page.wait_for_selector(".search-coverage .search-coverage-scope", timeout=10000)
+        cov_text = page.inner_text(".search-coverage")
+        self.assertIn("Searched:", cov_text)
+        self.assertIn("CFR Title", cov_text)
+        self.assertIn("eCFR", cov_text)
+        self.assertGreaterEqual(page.locator(".search-coverage-sources a").count(), 1)
+        self.assert_no_external_requests()
+        # Typing a citation resolves it in the dropdown and Enter opens it in the reader.
+        page.fill("#search", "29 CFR 1910.1200")
+        page.wait_for_selector("#search-dropdown .sd-resolved", timeout=10000)
+        self.assertIn("1910.1200", page.inner_text("#search-dropdown .sd-resolved"))
+        page.press("#search", "Enter")
+        page.wait_for_function("() => location.hash.startsWith('#/title/29/section/1910.1200')", timeout=10000)
+        self.assert_no_external_requests()
+        page.close()
 
     def test_newsroom_filters_setup_notice_and_activity_popover(self):
         import json as _json

@@ -629,7 +629,7 @@ Shows the exact downloads, removals, estimates, and retained data before applyin
 
 ### Update Everything
 Refreshes all eligible installed corpora or the complete active source selection through a single action.
-**Where it lives:** the Library screen's "Update everything" and Home.
+**Where it lives:** the Library screen's "Update CFR & U.S.C." and Home.
 **What it does:** `outdated()` compares installed CFR editions with eCFR's latest, and `update_all()` queues update jobs for only the outdated titles.
 **What could break:** Only outdated installed titles queue; current and reserved titles are skipped, and there is no single route that refreshes every framework at once.
 **Tests:** `test_library_suites.py` `BatchTests`, the `post_library_update_all` snapshot, and `test_usc_corpus.py` staleness/queue tests.

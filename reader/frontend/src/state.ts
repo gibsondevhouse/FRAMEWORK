@@ -214,12 +214,22 @@ export interface ConstSearchHit { id: string; label?: string | null; snippet?: s
 export interface PlawSearchHit { id: string; congress: number; law_type: 'public' | 'private'; number: number; statute?: string | null; title?: string | null; approved_date?: string | null; snippet?: string | null }
 export interface AgendaSearchHit { rin: string; edition: string; title?: string | null; stage?: string | null; parent_acronym?: string | null; snippet?: string }
 
+export interface SearchCoverage {
+  searched: string[];
+  installed: Record<string, boolean>;
+  cfr_titles: number[];
+  editions: Record<string, string | null>;
+  notes: string[];
+  official_sources: Array<{ label: string; url: string }>;
+}
+
 export interface SearchResponse {
   query: string;
   title: number | string;
   total: number;
   results: SearchResultItem[];
   ms: number;
+  coverage?: SearchCoverage;
   usc?: SearchBlock<UscSearchHit>;
   fr?: SearchBlock<FrSearchHit>;
   constitution?: SearchBlock<ConstSearchHit>;
@@ -277,6 +287,7 @@ export interface FrBodyResponse {
   body_html: string | null;
   fetched_at: string | null;
   cached: boolean;
+  offline?: boolean;
 }
 
 export interface EnforcementParaHotspot {

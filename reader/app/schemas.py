@@ -43,7 +43,9 @@ class SearchResponse(BaseModel):
 
     With `include=fr,usc,…` the response also carries one block per corpus (`fr`, `usc`,
     `constitution`, `plaw`, `agenda`), each with its own result shape; those blocks pass
-    through as additional properties and are documented in API.md.
+    through as additional properties and are documented in API.md. `coverage` describes
+    what was searched (installed titles, editions, omitted corpora) and links official
+    sources for material outside the local copy.
     """
     model_config = ConfigDict(extra="allow")
 
@@ -52,6 +54,7 @@ class SearchResponse(BaseModel):
     total: int
     ms: int
     results: list[SearchHit]
+    coverage: dict | None = None
 
 
 class OutlineUnit(BaseModel):

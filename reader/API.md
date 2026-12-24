@@ -223,7 +223,7 @@ The title's navigation tree, served verbatim from `data/tree-{title}.json`. Node
 | `part` | string | Restrict to one part, e.g. `1910`. |
 | `limit` | int | Max results (default 30). |
 
-An exact section-number match is returned first with `exact: true`; the rest are FTS5 matches ranked by BM25 (weighted toward label and heading). With `title=all`, results from every title are merged, exact matches first.
+An exact section-number match is returned first with `exact: true`; the rest are FTS5 matches ranked by BM25 (weighted toward label and heading). With `title=all`, results from every title are merged, exact matches first. Both routes also return a `coverage` object describing what was actually searched: `searched` (corpus keys), `installed` (corpus flags), `cfr_titles` and `editions` (the installed eCFR editions), `notes` (omitted corpora and coverage limits such as Public Laws starting with the 113th Congress), and `official_sources` (`[{label, url}]`, e.g. eCFR, OLRC, GovInfo, FederalRegister.gov, reginfo.gov) for material outside the local copy. The frontend renders it on the search page and uses `/api/resolve` from the search bar for citation lookups.
 
 ```json
 {

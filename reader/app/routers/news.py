@@ -482,16 +482,17 @@ def get_fr_document(document_number: str) -> dict:
         with news.client() as c:
             fetched = news.fetch_fr_body(c, doc_num, archived["body_html_url"] if archived else None)
     except news.SourceUnavailable as e:
-        if archived is None:
+        if archived is None and article is None:
             raise HTTPException(503, f"Federal Register unavailable ({e}).") from None
-        # Offline with an archived record: its metadata, plus the stored XML's plain text if any.
-        text = archived["text"]
+        # Offline: keep the metadata we have and mark the preamble as not cached here.
+        text = archived["text"] if archived else None
         return {
             "document_number": doc_num,
             "article": article,
             "body_html": f"<p>{html.escape(text)}</p>" if text else None,
-            "fetched_at": archived["fetched_at"],
+            "fetched_at": archived["fetched_at"] if archived else None,
             "cached": bool(text),
+            "offline": True,
         }
     if fetched is None:
         if article is None:

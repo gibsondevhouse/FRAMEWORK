@@ -1,4 +1,32 @@
 {
+  "coverage": {
+    "cfr_titles": [
+      29,
+      40,
+      49
+    ],
+    "editions": {
+      "29": "2026-01-02",
+      "40": "2026-01-02",
+      "49": "2026-01-02"
+    },
+    "installed": {
+      "cfr": true
+    },
+    "notes": [
+      "Searched 3 installed CFR titles.",
+      "CFR titles that are not installed on this computer were not searched."
+    ],
+    "official_sources": [
+      {
+        "label": "eCFR",
+        "url": "https://www.ecfr.gov/"
+      }
+    ],
+    "searched": [
+      "cfr"
+    ]
+  },
   "ms": "«int»",
   "query": "waste",
   "results": [

@@ -59,9 +59,16 @@ export function renderFrDocument(data: FrBodyResponse): void {
     pdf ? `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="${escapeHtml(pdf)}">${icon('external')} PDF</a>` : '',
   ].filter(Boolean).join('');
 
+  const cacheNote = data.body_html
+    ? (data.cached
+      ? `<p class="fr-cache-note">Cached copy — readable offline.</p>`
+      : `<p class="fr-cache-note">Fetched live from Federal Register — now cached on this computer for offline reading.</p>`)
+    : '';
   const bodySection = data.body_html
-    ? `<div class="fr-doc-body reg-prose">${sanitizeHtml(data.body_html)}</div>`
-    : `<div class="empty-state"><h2>Full preamble unavailable</h2><p>The Federal Register did not provide inline HTML for document <code>${escapeHtml(docNum)}</code>.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ''}</p></div>`;
+    ? `${cacheNote}<div class="fr-doc-body reg-prose">${sanitizeHtml(data.body_html)}</div>`
+    : `<div class="empty-state"><h2>${data.offline ? 'Preamble not cached offline' : 'Full preamble unavailable'}</h2><p>${data.offline
+      ? `This preamble is not stored on this computer yet. Connect to the internet and open it again to fetch and cache it from FederalRegister.gov.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ''}`
+      : `The Federal Register did not provide inline HTML for document <code>${escapeHtml(docNum)}</code>.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ''}`}</p></div>`;
 
   dom.view.innerHTML = `<div class="fr-doc-page">
     <header class="fr-doc-head">

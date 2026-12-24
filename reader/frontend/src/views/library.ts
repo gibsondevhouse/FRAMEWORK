@@ -358,7 +358,7 @@ export function libMetrics(d: LibraryCatalogData): string {
         labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Editions',
         valueHtml: `${stale.length} outdated`,
         subHtml: updating ? statPill('busy', 'Updating', { bare: true })
-          : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon('chevronRight')}</button>` : ''),
+          : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update CFR ${icon('chevronRight')}</button>` : ''),
         alert: true,
       }
       : {
@@ -639,7 +639,7 @@ function overviewHtml(d: LibraryCatalogData, cat: UscCatalog | null): string {
     due
       ? {
         labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Updates', valueHtml: `${due} due`, alert: true,
-        subHtml: updating ? statPill('busy', 'Updating', { bare: true }) : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon('chevronRight')}</button>` : ''),
+        subHtml: updating ? statPill('busy', 'Updating', { bare: true }) : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update CFR &amp; U.S.C. ${icon('chevronRight')}</button>` : ''),
       }
       : { labelHtml: 'Updates', valueHtml: inst.length + u.inst.length ? 'All current' : '—', subHtml: cat?.release || !u.inst.length ? 'Against eCFR and the OLRC' : 'U.S. Code not checked yet' },
   ];
@@ -705,7 +705,7 @@ export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib
       plural(inst.length + u.inst.length, 'title') + ' installed',
       due ? `${plural(due, 'update')} due` : '',
     ]),
-    actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update all</button>` : '')
+    actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update CFR &amp; U.S.C.</button>` : '')
       + `<a class="btn btn-sm" href="#/news">${icon('news')} Federal Register in the Newsroom</a>`,
     tabsHtml: libTabsHtml(d, cat, tab),
   });
@@ -1074,7 +1074,7 @@ onView('click', async (e) => {
       const queued = [...(cfr.queued || []), ...(usc.queued || [])];
       for (const j of queued) state.jobsSeenActive.add(j.id);
       if (!queued.length) {
-        showToast('Everything installed is already current');
+        showToast('CFR and U.S.C. are already current');
         btn.disabled = false;
       }
       await pollJobs();

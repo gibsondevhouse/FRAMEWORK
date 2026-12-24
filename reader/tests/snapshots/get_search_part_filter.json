@@ -1,4 +1,27 @@
 {
+  "coverage": {
+    "cfr_titles": [
+      29
+    ],
+    "editions": {
+      "29": "2026-01-02"
+    },
+    "installed": {
+      "cfr": true
+    },
+    "notes": [
+      "Searched CFR Title 29 only."
+    ],
+    "official_sources": [
+      {
+        "label": "eCFR",
+        "url": "https://www.ecfr.gov/"
+      }
+    ],
+    "searched": [
+      "cfr"
+    ]
+  },
   "ms": "«int»",
   "query": "protection",
   "results": [

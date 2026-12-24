@@ -123,7 +123,7 @@ function splitHeaderHtml({
 }: { splitTier?: string; kickerHtml: string; titleText: string; hasBack?: boolean; isLoading?: boolean }): string {
   const acts = isLoading
     ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`
-    : `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon('stack')}</button>
+    : `${state.currentSection || state.currentPart ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon('stack')}</button>` : ''}
        <button type="button" class="icon-btn${state.splitWide ? ' is-active' : ''}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon('expand')}</button>
        <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon('plus')} Main tab</button>
        <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
@@ -232,13 +232,12 @@ function activeSplitSectionRef(): WorkspaceSectionRef | null {
 
 function swapSplitWithMain(): void {
   if (!state.splitState) return;
-  const splitHref = buildSplitHash(state.splitState);
   const mainSec = currentSectionRef();
   const mainPart = !mainSec && state.currentPart ? { kind: 'part' as const, title: state.currentTitle, partId: state.currentPart } : null;
-  if (!mainSec && !mainPart) {
-    promoteSplitToMain();
-    return;
-  }
+  // A U.S.C. / Constitution / Public Law main view has no CFR section to move into the split
+  // pane; leave it in place (Open still promotes the split document to main).
+  if (!mainSec && !mainPart) return;
+  const splitHref = buildSplitHash(state.splitState);
   const nextSplit: OpenSplitOptions = mainSec
     ? { kind: 'section', title: mainSec.title, sectionId: mainSec.id, unit: state.currentSection?.unit || null, label: `${mainSec.title} CFR ${mainSec.label}`, heading: mainSec.heading }
     : { kind: 'part', title: mainPart!.title, partId: mainPart!.partId, label: `${mainPart!.title} CFR Part ${mainPart!.partId}` };

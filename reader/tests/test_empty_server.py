@@ -56,6 +56,11 @@ class EmptyServerTests(HermeticTestCase):
             everywhere = client.get("/api/search", params={"q": "safety"}).json()
             self.assertEqual(everywhere["title"], "all")
             self.assertEqual(everywhere["results"], [])
+            cov = everywhere["coverage"]
+            self.assertEqual(cov["searched"], [])
+            self.assertEqual(cov["cfr_titles"], [])
+            self.assertTrue(any("No CFR titles are installed" in n for n in cov["notes"]))
+            self.assertEqual(cov["official_sources"][0]["url"], "https://www.ecfr.gov/")
             # The picker's data needs no title and no network.
             self.assertTrue(client.get("/api/profiles").json()["profiles"])
             fw = client.get("/api/frameworks")

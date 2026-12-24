@@ -1,8 +1,8 @@
 import { state } from '../state';
-import { fetchSearchResults } from '../api/client';
+import { fetchSearchResults, resolveCitation, ResolveResult } from '../api/client';
 import { toggleChat } from '../components/chat';
 import { commandItemsHtml, runCommand } from '../components/palette';
-import { escapeHtml } from '../dom';
+import { escapeHtml, safeHttpUrl } from '../dom';
 import { FRAMEWORK_ORDER, frameworkGroups, SEARCH_INCLUDE } from '../core/search_frameworks';
 import type { SearchResponse } from '../state';
 import { dom } from '../state_init';
@@ -12,6 +12,57 @@ import { dom } from '../state_init';
 const TYPEAHEAD_ROWS = 6;
 const dolModeFor = (term: string): 'standard' | 'naics' | 'employer' =>
   /^\d{4}\.\d+/.test(term) ? 'standard' : /^\d{2,6}$/.test(term) ? 'naics' : 'employer';
+
+/** Whether a query looks like a citation the strict resolver can answer directly. */
+export function looksLikeCitation(q: string): boolean {
+  return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
+}
+
+/** A resolver row for the live search dropdown: open locally, pick a candidate, or official source. */
+export function resolveHintHtml(res: ResolveResult | null, q: string): string {
+  if (!res) return '';
+  if (res.outcome === 'resolved' && res.route) {
+    const citation = res.citation || q;
+    const edition = res.edition ? ` · ${escapeHtml(String(res.edition))}` : '';
+    const local = res.fetched_at ? ` · local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ''}` : '';
+    return `<a class="sd-item sd-resolved" href="${escapeHtml(res.route)}">
+        <div class="sd-item-top">
+          <span class="sd-label">Resolved</span>
+          <span class="sd-item-title">${escapeHtml(citation)}</span>
+          <span class="ref-badge">Open</span>
+        </div>
+        <span class="sd-snippet">Open in the reader${edition}${local}</span>
+      </a>`;
+  }
+  if (res.outcome === 'ambiguous' && res.candidates?.length) {
+    return res.candidates.slice(0, 3).map(c => {
+      const href = c.route || `#/search?q=${encodeURIComponent(q)}`;
+      return `<a class="sd-item sd-resolved" href="${escapeHtml(href)}">
+          <div class="sd-item-top">
+            <span class="sd-label">Multiple matches</span>
+            <span class="sd-item-title">${escapeHtml(c.citation || c.urri || q)}</span>
+            ${c.part ? `<span class="ref-badge">Part ${escapeHtml(String(c.part))}</span>` : ''}
+          </div>
+          <span class="sd-snippet">Pick this provision</span>
+        </a>`;
+    }).join('');
+  }
+  if (res.outcome === 'not_installed') {
+    const citation = escapeHtml(res.citation || q);
+    const url = safeHttpUrl(res.url || '');
+    const href = url || '#/library';
+    const attrs = url ? ' target="_blank" rel="noopener noreferrer"' : '';
+    return `<a class="sd-item sd-resolved sd-external" href="${escapeHtml(href)}"${attrs}>
+        <div class="sd-item-top">
+          <span class="sd-label">Not installed</span>
+          <span class="sd-item-title">${citation}</span>
+          <span class="ref-badge">${url ? 'Official source' : 'Library'}</span>
+        </div>
+        <span class="sd-snippet">${url ? 'Not in the local copy — open at the official source' : 'Not installed — open the Library to download it'}</span>
+      </a>`;
+  }
+  return '';
+}
 export function frameworkTypeaheadHtml(data: SearchResponse): string {
   const groups = frameworkGroups(data);
   const total = groups.reduce((n, g) => n + g.total, 0);
@@ -102,17 +153,25 @@ dom.search.addEventListener('input', () => {
     searchAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
     const ctrl = searchAbort;
     try {
+      const citeLike = looksLikeCitation(q);
+      const resolvedPromise = citeLike
+        ? resolveCitation(q, state.currentTitle, { signal: ctrl?.signal }).catch(() => null)
+        : Promise.resolve(null);
       if (state.noTitles) {
         const data = await fetchSearchResults('all', q, TYPEAHEAD_ROWS, { signal: ctrl?.signal }, SEARCH_INCLUDE);
         if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
-        dom.searchDropdown.innerHTML = frameworkTypeaheadHtml(data);
+        const resolved = await resolvedPromise;
+        if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
+        dom.searchDropdown.innerHTML = resolveHintHtml(resolved, q) + frameworkTypeaheadHtml(data);
         setDropdownOpen(true);
         return;
       }
       const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
+      const resolved = await resolvedPromise;
       if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
+      const hint = resolveHintHtml(resolved, q);
       if (!data.results || data.results.length === 0) {
-        dom.searchDropdown.innerHTML = `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
+        dom.searchDropdown.innerHTML = hint || `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
       } else {
         const items = data.results.map((r, i) => {
           const snip = (r.snippet || '').replace(/[\x02\x03]/g, '');
@@ -128,7 +187,7 @@ dom.search.addEventListener('input', () => {
             </a>
           `;
         }).join('');
-        dom.searchDropdown.innerHTML = items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+        dom.searchDropdown.innerHTML = hint + items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
       }
       setDropdownOpen(true);
     } catch (e) {
@@ -166,7 +225,20 @@ dom.search.addEventListener('keydown', (e) => {
       }
       return;
     }
-    if (q && !q.startsWith('>')) window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    if (q && !q.startsWith('>')) {
+      if (looksLikeCitation(q)) {
+        dom.search.blur();
+        setDropdownOpen(false);
+        void resolveCitation(q, state.currentTitle).then(res => {
+          if (res?.outcome === 'resolved' && res.route) window.location.hash = res.route;
+          else window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+        }).catch(() => {
+          window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+        });
+        return;
+      }
+      window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    }
   } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
     if (!dom.searchDropdown.hidden) {
       e.preventDefault();

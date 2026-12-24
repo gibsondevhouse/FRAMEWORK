@@ -287,7 +287,8 @@ class Renderer:
             show, full = urls
             return (f'<a class="reg-figure" href="{html.escape(full)}" target="_blank" rel="noopener noreferrer"'
                     f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
-                    f' alt="Figure" src="{html.escape(show)}"></a>')
+                    f' alt="Figure" src="{html.escape(show)}"></a>'
+                    f'<span class="reg-figure-note">Figure hosted at FederalRegister.gov — not cached offline</span>')
         if tag == "MATH":
             return f'<div class="reg-math">{self.children(el)}</div>'
         if tag == "STARS":

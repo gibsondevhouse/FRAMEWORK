@@ -454,8 +454,8 @@ export function bindBrokenImageFallback(root: Element | null | undefined, getEcf
     fig.classList.add('is-broken');
     const url = safeHttpUrl(getEcfrUrl?.() || '');
     if (url) fig.href = url;
-    fig.title = 'This figure is only available on eCFR';
-    fig.innerHTML = `${icon('external')}<span>Figure — view on eCFR</span>`;
+    fig.title = 'Figure not cached offline — open the official source';
+    fig.innerHTML = `${icon('external')}<span>Figure — not cached offline; view on eCFR</span>`;
   }, true);
 }
 
@@ -517,6 +517,19 @@ export function createParaToolsController({
       }
     });
     root.addEventListener('mouseleave', hide);
+    // Keyboard path for Cite/Clip: tabbing into a citation link inside a paragraph reveals the
+    // same paragraph tools (the bar's buttons follow in the tab order).
+    root.addEventListener('focusin', (e) => {
+      if (!isActive()) return;
+      const t = e.target as Element | null;
+      if (bar && t && bar.contains(t)) return;
+      const p = t?.closest<HTMLElement>(paraSelector);
+      if (p && p.querySelector('.pmark')) show(p);
+    });
+    root.addEventListener('focusout', (e) => {
+      const next = (e as FocusEvent).relatedTarget as Element | null;
+      if (!next || !next.closest?.(paraSelector)) hide();
+    });
   }
 
   const handleClick = async (e: Event): Promise<boolean> => {

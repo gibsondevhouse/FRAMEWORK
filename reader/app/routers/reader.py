@@ -139,6 +139,95 @@ def list_profiles() -> dict:
 
 _INCLUDE = "fr|usc|constitution|plaw|agenda"
 
+_COVERAGE_LABELS = {
+    "cfr": "CFR", "usc": "United States Code", "constitution": "Constitution",
+    "plaw": "Public Laws", "fr": "Federal Register", "agenda": "Unified Agenda",
+}
+_OFFICIAL_SOURCES = {
+    "cfr": {"label": "eCFR", "url": "https://www.ecfr.gov/"},
+    "usc": {"label": "U.S. Code (OLRC)", "url": "https://uscode.house.gov/"},
+    "constitution": {"label": "GovInfo", "url": "https://www.govinfo.gov/"},
+    "plaw": {"label": "GovInfo", "url": "https://www.govinfo.gov/"},
+    "fr": {"label": "Federal Register", "url": "https://www.federalregister.gov/"},
+    "agenda": {"label": "RegInfo", "url": "https://www.reginfo.gov/"},
+}
+
+
+def _corpus_installed(key: str) -> bool:
+    try:
+        if key == "cfr":
+            return bool(config.installed_titles())
+        if key == "usc":
+            return bool(usc_store.installed_titles())
+        if key == "constitution":
+            return constitution.exists()
+        if key == "plaw":
+            return plaw.exists()
+        if key == "fr":
+            return fr_store.exists()
+        if key == "agenda":
+            return agenda.exists()
+    except (OSError, sqlite3.Error, ValueError, TypeError):
+        return False
+    return False
+
+
+def _search_coverage(target_title: int | str, extra: set[str]) -> dict:
+    """What a search actually looked at: installed editions, omitted corpora, official links."""
+    installed_cfr = config.installed_titles()
+    if target_title == "all":
+        searched_cfr = list(installed_cfr)
+    else:
+        try:
+            t = int(target_title)
+        except (TypeError, ValueError):
+            t = -1
+        searched_cfr = [t] if t in installed_cfr else []
+    editions: dict[str, str | None] = {}
+    for t in searched_cfr:
+        try:
+            m = store.meta(t)
+            editions[str(t)] = m.get("edition") or None
+        except (OSError, sqlite3.Error):
+            editions[str(t)] = None
+    searched: list[str] = ["cfr"] if searched_cfr else []
+    installed: dict[str, bool] = {"cfr": bool(installed_cfr)}
+    notes: list[str] = []
+    if not installed_cfr:
+        notes.append("No CFR titles are installed, so CFR text was not searched.")
+    elif target_title == "all":
+        notes.append(f"Searched {len(searched_cfr)} installed CFR title{'s' if len(searched_cfr) != 1 else ''}.")
+        if len(installed_cfr) < 49:
+            notes.append("CFR titles that are not installed on this computer were not searched.")
+    else:
+        only = str(searched_cfr[0]) if searched_cfr else str(target_title)
+        notes.append(f"Searched CFR Title {only} only.")
+    for key in ("usc", "constitution", "plaw", "fr", "agenda"):
+        if key not in extra:
+            continue
+        ok = _corpus_installed(key)
+        installed[key] = ok
+        if ok:
+            searched.append(key)
+        else:
+            notes.append(f"{_COVERAGE_LABELS[key]} is not installed, so it was not searched.")
+    if "plaw" in searched:
+        notes.append("Public Laws coverage starts with the 113th Congress (2013).")
+    if "fr" in searched:
+        notes.append("Federal Register coverage is the local FR archive; uncached preambles fetch from FederalRegister.gov.")
+    if "agenda" in searched:
+        notes.append("Unified Agenda coverage is the downloaded reginfo.gov editions only.")
+    keys = ["cfr"] + [k for k in ("usc", "constitution", "plaw", "fr", "agenda") if k in extra]
+    official: list[dict] = []
+    seen_urls: set[str] = set()
+    for key in keys:
+        src = _OFFICIAL_SOURCES.get(key)
+        if src and src["url"] not in seen_urls:
+            seen_urls.add(src["url"])
+            official.append(dict(src))
+    return {"searched": searched, "installed": installed, "cfr_titles": searched_cfr,
+            "editions": editions, "notes": notes, "official_sources": official}
+
 
 @search_router.get("/api/search", response_model=schemas.SearchResponse)
 async def search_global(
@@ -174,6 +263,7 @@ async def search_global(
         res["plaw"] = await asyncio.to_thread(plaw.search, q, min(limit, 20))
     if "agenda" in extra:
         res["agenda"] = await asyncio.to_thread(agenda.search, q, min(limit, 20))
+    res["coverage"] = await asyncio.to_thread(_search_coverage, target_title, extra)
     return res
 
 
@@ -257,7 +347,9 @@ async def search_title(
     title: int = Depends(deps.valid_installed_title),
 ) -> dict:
     try:
-        return await asyncio.to_thread(store.search, q, part=part, limit=limit, title=title)
+        res = await asyncio.to_thread(store.search, q, part=part, limit=limit, title=title)
+        res["coverage"] = await asyncio.to_thread(_search_coverage, title, set())
+        return res
     except FileNotFoundError:
         raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
     except sqlite3.Error:

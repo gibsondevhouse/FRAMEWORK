@@ -4,7 +4,7 @@ import { onView } from '../core/view_dispatch';
 import { updateChatContext } from '../components/chat';
 import { clearTreeSelection } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
-import { enterView, escapeHtml, icon, lsGet, lsSet, skeletonHtml } from '../dom';
+import { enterView, escapeHtml, icon, lsGet, lsSet, safeHttpUrl, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { emptyStateHtml } from '../components/ui';
 import { renderViewError } from './doc_utils';
@@ -139,6 +139,46 @@ function frameworkRowHtml(r: FrameworkRow): string {
 
 const nResults = (n: number): string => `${n.toLocaleString()} ${n === 1 ? 'result' : 'results'}`;
 
+const COVERAGE_LABELS: Record<string, string> = {
+  cfr: 'CFR', usc: 'U.S. Code', constitution: 'Constitution', plaw: 'Public Laws',
+  fr: 'Federal Register archive', agenda: 'Unified Agenda',
+};
+
+/** What the search actually looked at (scope, editions, omitted corpora) plus official links. */
+export function searchCoverageHtml(
+  cov: import('../state').SearchCoverage | undefined,
+): string {
+  if (!cov) return '';
+  const parts: string[] = [];
+  for (const key of cov.searched) {
+    if (key === 'cfr') {
+      const names = cov.cfr_titles.map(t => {
+        const ed = cov.editions[String(t)];
+        return ed ? `Title ${t} (eCFR ${ed})` : `Title ${t}`;
+      });
+      if (names.length) parts.push(`CFR ${names.join(', ')}`);
+    } else {
+      parts.push(COVERAGE_LABELS[key] || key);
+    }
+  }
+  const scope = parts.length
+    ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(' · '))}</span>`
+    : '<span class="search-coverage-scope">Nothing installed to search.</span>';
+  const notes = (cov.notes || []).length
+    ? `<span class="search-coverage-notes">${cov.notes.map(n => escapeHtml(n)).join(' ')}</span>`
+    : '';
+  const sources = (cov.official_sources || [])
+    .map(s => {
+      const url = safeHttpUrl(s.url);
+      return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.label)}</a>` : '';
+    })
+    .filter(Boolean);
+  const srcHtml = sources.length
+    ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(' · ')}</span>`
+    : '';
+  return `${scope}${notes}${srcHtml}`;
+}
+
 /** One framework's block: every row it returned, or a preview with "Show all" on the All view. */
 function frameworkSectionHtml(
   key: SearchFramework, tier: string, total: number, rowsHtml: string[], preview: boolean,
@@ -183,6 +223,9 @@ function patchSearchDynamicSlots(): void {
   const { query, allTitles, data, view, filters, collapsed } = state.searchState;
   const rawResults = data.results || [];
   const total = Number(data.total || 0);
+
+  const coverageSlot = document.getElementById('search-coverage-slot');
+  if (coverageSlot) coverageSlot.innerHTML = searchCoverageHtml(data.coverage);
 
   // Other federal frameworks. With none installed the page is the CFR search it always was;
   // with no CFR title installed it is every other framework, and the CFR has no pill or block.
@@ -335,6 +378,7 @@ export function renderSearchView(): void {
         <span id="search-count-slot" aria-live="polite"></span>
         <div class="search-controls">${viewToggleHtml}${scopeHtml}</div>
       </div>
+      <div class="search-coverage" id="search-coverage-slot"></div>
       <div class="search-fw" id="search-fw-slot" hidden></div>
       <div class="search-filters" id="search-filters-box" role="region" aria-label="Filter search results" hidden>
         <div class="search-filter-row">
