@@ -85,7 +85,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ## Getting started
 
-> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`).
+> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console, plus encrypted off-box backups, operator alerting and Terms/Privacy pages — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`).
 
 ### 1. What you'll need
 - **Python 3.10 or newer** (the code uses `X | None` type annotations). No Node.js is needed to run the app: the frontend ships pre-built in `reader/static/dist/` with self-hosted fonts.

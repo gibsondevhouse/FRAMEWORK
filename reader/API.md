@@ -41,7 +41,9 @@ Returns the session snapshot. Local mode: `{"hosted": false, "authenticated": fa
 Hosted mode: `{"hosted": true, "authenticated": bool, "user": {id, email, role, status, email_verified, comp_access, created_at, last_login_at, subscription_status, current_period_end, trial_ends_at} | null, "csrf": "…" | null, "entitlement": {entitled, code, reason} | null, "usage": {month, input_tokens, output_tokens, total_tokens, requests, cap, remaining} | null, "billing": {billing_enabled, invite_required, mail_configured, trial_days, first_user, portal_available?, legal: {terms, privacy}}}`.
 
 ### `POST /api/auth/signup`
-`{email, password, invite_code?}` → `201` with the session snapshot plus `verification_sent` and `message`.
+`{email, password, invite_code?, accept_terms?}` → `201` with the session snapshot plus `verification_sent` and
+`message`. When `TERMS_PATH` is configured, `accept_terms: true` is required and the timestamp is stored
+on the account.
 The first account is created as a verified administrator; later accounts are subscribers (an
 `HOSTED_ADMIN_EMAIL` match is promoted to administrator). `password` must be 10–200 characters. An
 invitation code is required when `HOSTED_INVITE_ONLY=1` or when Stripe billing is not configured and an

@@ -90,7 +90,7 @@ The **News** page works out of the box for Federal Register rulemaking. To also 
 - **`docs/bugs,quirks/`** — Register of federal ingest quirks (duplicate appendix identifiers in Titles 14 and 47, reserved Title 35, loose subpart nesting, and U.S.C. notes).
 - **`CLAUDE.md`** — Detailed technical notes for anyone working on the code; **`AGENTS.md`** is the short entry point for coding agents and points back to it; **`CONTRIBUTING.md`** covers development setup and the contribution/licensing process; **`CHANGELOG.md`** records releases.
 
-**Hosting for subscribers.** FRAMEWORK runs on your own computer by default. To run one shared server for paying subscribers (accounts, email verification, Stripe subscriptions, per-account usage cap and admin console) use `FRAMEWORK_HOSTED=1` with the included `Dockerfile` + `docker-compose.yml` + Caddy and `hosted.env.example`; see `docs/operations.md`.
+**Hosting for subscribers.** FRAMEWORK runs on your own computer by default. To run one shared server for paying subscribers (accounts, email verification, Stripe subscriptions, per-account usage cap and admin console) use `FRAMEWORK_HOSTED=1` with the included `Dockerfile` + `docker-compose.yml` + Caddy and `hosted.env.example`; the hosted stack also ships encrypted off-box backups, operator alerting, Terms/Privacy pages and a launch checklist — see `docs/operations.md`.
 
 *(Generated GovInfo/eCFR URL inventories like `docs/dev/`, `docs/title-29/`, and `docs/title-29-api/` are gitignored and not part of the repository; FRAMEWORK doesn't use them at runtime.)*
 

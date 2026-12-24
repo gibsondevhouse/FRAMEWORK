@@ -27,9 +27,37 @@ in step.
   with usage meter and password/account controls, administrator Subscribers console, CSRF
   header on every same-origin unsafe API call, and management controls hidden from
   non-administrators.
-- **Deployment**: `Dockerfile`, `docker-compose.yml` (app + Caddy automatic TLS) and
-  `hosted.env.example` for a single Linux VPS; docs updated (`docs/operations.md`,
-  `docs/security-model.md`, `reader/API.md`).
+- **Deployment**: `Dockerfile` (stdlib `HEALTHCHECK` against `/healthz`), `docker-compose.yml`
+  (app + Caddy automatic TLS + a `backup` profile sidecar) and `hosted.env.example` for a single
+  Linux VPS; docs updated (`docs/operations.md`, `docs/security-model.md`, `reader/API.md`).
+
+### Hosted launch readiness
+- **Container & proxy hardening**: log rotation and memory caps in compose, `stop_grace_period`,
+  Caddy waits for the app's health, and HSTS sent only in hosted mode over https (never on local
+  loopback http; `preload` deliberately held out); CI gains a `docker` job that boots the image
+  in hosted mode, probes `/healthz`, and asserts the image excludes tests, `.env` and frontend
+  sources.
+- **Hosted browser E2E** (`tests/test_hosted_browser.py`): the full subscriber journey in
+  Playwright against an in-process hosted server — signup → 402 verify gate → verify link →
+  login, CSRF-gated workspace saves, checkout that never unlocks by itself + signed-webhook
+  entitlement, Customer Portal, admin console, reset flow, zero CSP violations.
+- **Off-box encrypted backups**: `python -m app.backup create --only critical` (accounts,
+  workspaces, sources) plus the `backup` compose sidecar (`ops/backup-once.sh`): age-encrypted
+  `rclone` uploads with retention pruning and success/failure webhook pings; `ops/restore-drill.sh`
+  rehearses a restore into a throwaway container without touching the live deployment.
+- **Monitoring**: `app/alerts.py` posts rate-limited, secret-redacted alerts to
+  `ALERT_WEBHOOK_URL` (unhandled 5xx, Stripe webhook failures, low disk); `HEARTBEAT_URL`
+  dead-man pings from the news worker; `/healthz` reports disk figures and `status: degraded`
+  under `ALERT_DISK_MIN_FREE_MB`.
+- **Legal surface**: `GET /api/legal/terms|privacy` serve operator-supplied Markdown
+  (`TERMS_PATH`/`PRIVACY_PATH`, `#/terms`/`#/privacy`, clearly-marked placeholder templates in
+  `hosted/legal/`); signup requires terms acceptance when configured (stored as
+  `accepted_terms_at`, accounts migration 2); a shared "Not legal advice — verify against
+  official editions" notice across signup, account, chat panel and context audits; the admin
+  console warns while the operator's files are missing.
+- **Operations**: `python -m app.accounts doctor` checks the hosted configuration without
+  printing secrets, and `docs/operations.md` gains the staging & launch checklist (Stripe
+  test-mode lifecycle via `stripe trigger`, SPF/DKIM/DMARC, restore drill, alert test).
 
 ## [1.0.0] — 2026-12-20
 
