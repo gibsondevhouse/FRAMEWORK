@@ -357,6 +357,14 @@ summarizes the configuration checks below without printing any secret values.
 9. **HSTS.** Sent by the app (hosted + https only) and by Caddy. `preload` is deliberately
    not set: it is irreversible and an operator choice — add it to the Caddyfile and submit
    to hstspreload.org only once the domain is permanent.
+10. **Preview QA & stress.** Run `python ops/qa_smoke.py https://<host> --requests 400
+    --concurrency 16` (on the server or a laptop): it verifies `/healthz`, the SPA shell and
+    its security headers, the public session shape, the signed-out `402` subscription gate,
+    the legal routes, webhook-signature refusal and admin-route refusal, then bursts the
+    representative mix and reports error counts and latency percentiles; a non-zero exit is
+    a failed gate. Walk the five hosted journeys in `tests/test_hosted_browser.py` by hand on
+    the staging site before the first real subscriber. Record the smoke output in the launch
+    note — that is the QA/stress evidence for promotion.
 
 ## 9. Known gaps
 
