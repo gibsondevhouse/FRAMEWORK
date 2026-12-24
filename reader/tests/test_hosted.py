@@ -768,6 +768,58 @@ class BillingTests(HostedCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual(buyer.get("/api/profiles").status_code, 200)
 
+    def test_out_of_order_events_never_move_state_backwards(self):
+        self.admin_client("owner@example.com")
+        buyer, uid = self._verified_member(self.admin_client("second@example.com"), "buyer@example.com")
+        now = int(time.time())
+        obj = {"id": "sub_o", "customer": "cus_o", "metadata": {"user_id": str(uid)}}
+        created = {"id": "evt_new_created", "type": "customer.subscription.updated", "created": now,
+                   "data": {"object": {**obj, "status": "active", "current_period_end": now + 1000}}}
+        self._send_webhook(created)
+        self.assertEqual(accounts.get_user(uid)["subscription_status"], "active")
+        # a NEWER cancel lands
+        canceled = {"id": "evt_new_cancel", "type": "customer.subscription.deleted", "created": now + 100,
+                    "data": {"object": {**obj, "status": "canceled"}}}
+        self._send_webhook(canceled)
+        self.assertEqual(accounts.get_user(uid)["subscription_status"], "canceled")
+        self.assertEqual(buyer.get("/api/profiles").status_code, 402)
+        # an OLDER active event delivered late must not resurrect the subscription
+        stale = {"id": "evt_stale_active", "type": "customer.subscription.updated", "created": now + 1,
+                 "data": {"object": {**obj, "status": "active", "current_period_end": now + 1000}}}
+        res = self._send_webhook(stale)
+        self.assertEqual(res.json()["outcome"], "stale")
+        self.assertEqual(accounts.get_user(uid)["subscription_status"], "canceled")
+        self.assertEqual(buyer.get("/api/profiles").status_code, 402)
+        # a NEWER active event still applies
+        newer = {**stale, "id": "evt_newer_active", "created": now + 200}
+        self._send_webhook(newer)
+        self.assertEqual(accounts.get_user(uid)["subscription_status"], "active")
+        self.assertEqual(buyer.get("/api/profiles").status_code, 200)
+
+    def test_deleting_a_subscriber_cancels_stripe_first(self):
+        self.admin_client("owner@example.com")
+        buyer, uid = self._verified_member(self.admin_client("second@example.com"), "buyer@example.com")
+        accounts.update_user(uid, stripe_subscription_id="sub_x", subscription_status="active",
+                             stripe_customer_id="cus_x")
+        cancelled: list[str] = []
+        with mock.patch.object(billing, "cancel_subscription",
+                               side_effect=lambda sub: cancelled.append(sub) or {"id": sub}):
+            res = buyer.post("/api/account/delete", json={"password": PASSWORD},
+                             headers=self.headers(buyer))
+        self.assertEqual(res.status_code, 200, res.text)
+        self.assertEqual(cancelled, ["sub_x"])
+        self.assertIsNone(accounts.get_user(uid))
+        # When Stripe cannot cancel, nothing is deleted (no billable orphan, retry possible).
+        buyer2, uid2 = self._verified_member(self.admin_client("third@example.com"), "buyer2@example.com")
+        accounts.update_user(uid2, stripe_subscription_id="sub_y", subscription_status="active",
+                             stripe_customer_id="cus_y")
+        with mock.patch.object(billing, "cancel_subscription",
+                               side_effect=billing.StripeError("Stripe refused the request")):
+            res = buyer2.post("/api/account/delete", json={"password": PASSWORD},
+                              headers=self.headers(buyer2))
+        self.assertEqual(res.status_code, 502)
+        self.assertIsNotNone(accounts.get_user(uid2))
+
     def test_webhook_signature_and_configuration(self):
         event = {"id": "evt_x", "type": "ping", "data": {"object": {}}}
         raw = json.dumps(event).encode("utf-8")

@@ -15,7 +15,7 @@ import hashlib
 import hmac
 import time
 from datetime import datetime, timezone
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 
 import httpx
 
@@ -49,15 +49,15 @@ def _client() -> httpx.Client:
     return httpx.Client(timeout=20.0)
 
 
-def _post(path: str, data: dict) -> dict:
+def _request(method: str, path: str, data: dict) -> dict:
     secret = config.stripe_secret_key()
     if not secret:
         raise StripeError("Billing is not configured.")
     try:
         with _client() as client:
-            resp = client.post(f"{STRIPE_API}{path}", content=urlencode(_form(data)),
-                               headers={"Content-Type": "application/x-www-form-urlencoded"},
-                               auth=(secret, ""))
+            resp = client.request(method, f"{STRIPE_API}{path}", content=urlencode(_form(data)),
+                                  headers={"Content-Type": "application/x-www-form-urlencoded"},
+                                  auth=(secret, ""))
     except httpx.HTTPError as exc:
         raise StripeError(f"Stripe could not be reached ({type(exc).__name__}).") from None
     if resp.status_code >= 400:
@@ -73,6 +73,21 @@ def _post(path: str, data: dict) -> dict:
         raise StripeError(f"Stripe refused the request ({resp.status_code}): {detail}")
     body = resp.json()
     return body if isinstance(body, dict) else {}
+
+
+def _post(path: str, data: dict) -> dict:
+    return _request("POST", path, data)
+
+
+def _delete(path: str, data: dict) -> dict:
+    return _request("DELETE", path, data)
+
+
+def cancel_subscription(subscription_id: str) -> dict:
+    """Immediately cancel a Stripe subscription: no further invoices and no proration invoice.
+    Called when the account itself is being deleted, so billing can never outlive it."""
+    return _delete(f"/subscriptions/{quote(str(subscription_id), safe='')}",
+                   {"invoice_now": "false", "prorate": "false"})
 
 
 def create_checkout_session(user: dict, success_url: str, cancel_url: str) -> dict:
@@ -150,12 +165,21 @@ def _period_iso(value) -> str:
 
 
 def handle_event(event: dict) -> str:
-    """Apply one verified Stripe event to the accounts store; returns a short outcome label."""
+    """Apply one verified Stripe event to the accounts store; returns a short outcome label.
+    Webhook delivery order is not guaranteed, so every state-bearing event carries Stripe's
+    `created` timestamp and an account never moves backwards: an event older than the newest
+    one already applied for that account is dropped as `stale` (event-id deduplication alone
+    cannot catch this)."""
     etype = str(event.get("type") or "")
     data = event.get("data")
     obj = data.get("object") if isinstance(data, dict) else None
     if not isinstance(obj, dict):
         return "ignored"
+    created = int(event.get("created") or 0)
+
+    def stale(user: dict) -> bool:
+        last = int(str(user.get("stripe_event_at") or "") or 0)
+        return bool(created and last > created)
 
     if etype == "checkout.session.completed":
         customer = str(obj.get("customer") or "")
@@ -168,12 +192,16 @@ def handle_event(event: dict) -> str:
             user = accounts.user_by_stripe_customer(customer)
         if user is None:
             return "unknown_user"
+        if stale(user):
+            return "stale"
         updates: dict = {}
         if customer:
             updates["stripe_customer_id"] = customer
         if subscription:
             updates["stripe_subscription_id"] = subscription
         if updates:
+            if created:
+                updates["stripe_event_at"] = str(created)
             accounts.update_user(int(user["id"]), **updates)
         return "checkout_completed"
 
@@ -187,6 +215,8 @@ def handle_event(event: dict) -> str:
                 user = accounts.get_user(uid)
         if user is None:
             return "unknown_user"
+        if stale(user):
+            return "stale"
         status = str(obj.get("status") or ("canceled" if etype.endswith("deleted") else ""))
         updates = {
             "stripe_customer_id": customer or user.get("stripe_customer_id", ""),
@@ -195,14 +225,22 @@ def handle_event(event: dict) -> str:
         }
         if status:
             updates["subscription_status"] = status
+        if created:
+            updates["stripe_event_at"] = str(created)
         accounts.update_user(int(user["id"]), **updates)
         return f"subscription:{status or 'updated'}"
 
     if etype in ("invoice.payment_failed", "invoice.payment_action_required"):
         customer = str(obj.get("customer") or "")
         user = accounts.user_by_stripe_customer(customer) if customer else None
-        if user is not None:
-            accounts.update_user(int(user["id"]), subscription_status="past_due")
-        return "payment_failed" if user is not None else "unknown_user"
+        if user is None:
+            return "unknown_user"
+        if stale(user):
+            return "stale"
+        payment_updates: dict = {"subscription_status": "past_due"}
+        if created:
+            payment_updates["stripe_event_at"] = str(created)
+        accounts.update_user(int(user["id"]), **payment_updates)
+        return "payment_failed"
 
     return "ignored"

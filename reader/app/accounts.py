@@ -45,7 +45,7 @@ from pathlib import Path
 
 from . import config, migrate
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 WRITE_LOCK = threading.RLock()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -62,6 +62,7 @@ CREATE TABLE IF NOT EXISTS users (
     subscription_current_period_end TEXT NOT NULL DEFAULT '',
     trial_ends_at TEXT NOT NULL DEFAULT '',
     accepted_terms_at TEXT NOT NULL DEFAULT '',
+    stripe_event_at TEXT NOT NULL DEFAULT '',
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT '',
     last_login_at TEXT NOT NULL DEFAULT ''
@@ -122,7 +123,7 @@ _STATUSES = ("active", "disabled")
 _USER_UPDATE_FIELDS = (
     "email", "password_hash", "role", "status", "email_verified", "comp_access",
     "stripe_customer_id", "stripe_subscription_id", "subscription_status",
-    "subscription_current_period_end", "trial_ends_at", "last_login_at",
+    "subscription_current_period_end", "trial_ends_at", "last_login_at", "stripe_event_at",
 )
 
 _SCRYPT_N = 2 ** 14

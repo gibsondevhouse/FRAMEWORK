@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import accounts, config, hosted, mail, workspaces_store
+from .. import accounts, billing, config, hosted, mail, workspaces_store
 
 auth_router = APIRouter(prefix="/api/auth")
 account_router = APIRouter(prefix="/api/account")
@@ -303,6 +303,17 @@ def delete_account(req: DeleteAccountRequest, request: Request, response: Respon
         raise HTTPException(400, "Password is incorrect.")
     if str(user["role"]) == "admin" and accounts.admin_count() <= 1:
         raise HTTPException(400, "The last administrator account cannot be deleted.")
+    # Deleting the account must end billing first: an active Stripe subscription can never
+    # outlive the account that pays for it. If Stripe cannot cancel it, nothing is deleted so
+    # the administrator can retry instead of silently leaving a billable subscription behind.
+    if (config.stripe_enabled() and user.get("stripe_subscription_id")
+            and user.get("subscription_status") not in ("", "canceled", "incomplete_expired")):
+        try:
+            billing.cancel_subscription(str(user["stripe_subscription_id"]))
+        except billing.StripeError as exc:
+            raise HTTPException(502,
+                                "The account's Stripe subscription could not be cancelled, so no "
+                                f"account data was deleted. {exc}") from None
     uid = int(user["id"])
     workspaces_store.clear(hosted.account_id(request))
     accounts.delete_user(uid)
