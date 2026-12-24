@@ -41,8 +41,9 @@ except ImportError:
 
 import uvicorn
 
-from app import news_store, news_worker
+from app import news_store, news_worker, workspaces_store
 from app.routers import news as news_api
+from app.sources import selection as sources_selection
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import TRACKED_KEYS, watch_policy_violations
@@ -190,6 +191,10 @@ class BrowserCase(unittest.TestCase):
     def setUp(self):
         super().setUp()
         import json as _json
+        workspaces_store.clear()
+        sources_selection.reset()
+        self.addCleanup(workspaces_store.clear)
+        self.addCleanup(sources_selection.reset)
         self.context = ENV.browser.new_context(
             viewport=self.viewport, device_scale_factor=1, reduced_motion="reduce")
         self.addCleanup(self.context.close)
@@ -452,6 +457,80 @@ class BehaviorTests(BrowserCase):
         page.keyboard.press("Enter")
         page.goto(f"{ENV.base_url}/#/projects")
         page.wait_for_selector("text=Helmet audit", timeout=15000)
+        self.assert_no_external_requests()
+
+    def test_workspace_export_import_roundtrip(self):
+        import json as _json
+        import tempfile
+
+        seeded = [{
+            "id": "ws-export-1",
+            "name": "PPE Roundtrip",
+            "description": "Export/import verification workspace",
+            "tags": ["ppe"],
+            "created_at": "2026-09-15T12:00:00Z",
+            "updated_at": "2026-09-15T12:00:00Z",
+            "sections": [{
+                "title": 29,
+                "id": "1910.135",
+                "label": "§ 1910.135",
+                "part": "1910",
+                "tier": "federal-reg",
+                "jurisdiction": "US",
+                "note": "Check ANSI Z89.1 compliance.",
+                "edition": "2026-09-15",
+                "source_status": "installed",
+                "clips": [{
+                    "id": "clip-1",
+                    "urri": "us:cfr:29:1910.135:a",
+                    "cite": "29 C.F.R. § 1910.135(a)",
+                    "excerpt": "Protective helmet requirements.",
+                    "footnotes": ["fn-1"],
+                    "edition": "2026-09-15",
+                    "fetched_at": "2026-09-15T12:00:00Z",
+                    "source_url": "https://www.ecfr.gov/current/title-29/section-1910.135",
+                    "clipped_at": "2026-09-15T12:00:00Z",
+                }],
+            }],
+            "tab_groups": [{
+                "id": "tg1",
+                "name": "PPE Tabs",
+                "tabs": [{"route": "#/title/29/section/1910.135", "label": "§ 1910.135"}],
+            }],
+        }]
+        self.context.add_init_script(
+            f"try{{localStorage.setItem('framework_projects_v1', {_json.dumps(_json.dumps(seeded))})}}catch(e){{}}"
+        )
+        page = self.open_page("/projects/ws-export-1", "[data-proj-act='export-one']")
+        with tempfile.TemporaryDirectory() as tmpdir:
+            dest = Path(tmpdir) / "ppe-roundtrip.json"
+            with page.expect_download() as dl_info:
+                page.click("[data-proj-act='export-one']")
+            dl_info.value.save_as(str(dest))
+
+            workspaces_store.clear()
+            fresh_ctx = ENV.browser.new_context(
+                viewport=DESKTOP, device_scale_factor=1, reduced_motion="reduce")
+            self.addCleanup(fresh_ctx.close)
+            watch_policy_violations(self, fresh_ctx)
+            fresh_ctx.route("**/*", lambda route: route.continue_()
+                            if route.request.url.startswith((ENV.base_url, "data:")) else route.abort())
+            fresh = fresh_ctx.new_page()
+            fresh.clock.set_fixed_time(FROZEN)
+            fresh.goto(f"{ENV.base_url}/#/projects")
+            fresh.wait_for_selector("#projects-import", timeout=15000, state="attached")
+            fresh.locator("#projects-import").set_input_files(str(dest))
+            fresh.wait_for_selector("text=PPE Roundtrip", timeout=15000)
+
+            imported = fresh.evaluate("() => JSON.parse(localStorage.getItem('framework_projects_v1') || '[]')")
+            self.assertEqual(len(imported), 1)
+            ws = imported[0]
+            self.assertEqual(ws["name"], "PPE Roundtrip")
+            self.assertEqual(ws["sections"][0]["note"], "Check ANSI Z89.1 compliance.")
+            self.assertEqual(len(ws["sections"][0]["clips"]), 1)
+            self.assertEqual(ws["sections"][0]["clips"][0]["cite"], "29 C.F.R. § 1910.135(a)")
+            self.assertEqual(ws["sections"][0]["clips"][0]["edition"], "2026-09-15")
+            self.assertEqual(ws["tab_groups"], seeded[0]["tab_groups"])
         self.assert_no_external_requests()
 
     def test_news_page_masthead_and_tabs(self):

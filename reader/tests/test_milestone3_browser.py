@@ -25,8 +25,9 @@ except ImportError:
 
 from contextlib import closing
 
-from app import agenda, constitution, fr_store, gov_http, news_store, news_worker, plaw, store, usc_build, usc_client
+from app import agenda, constitution, fr_store, gov_http, news_store, news_worker, plaw, store, usc_build, usc_client, workspaces_store
 from app.library import client as lib_client
+from app.sources import selection as sources_selection
 from app.main import app
 import fake_titles
 from tests.base import HermeticTestCase, TRACKED_KEYS, watch_policy_violations
@@ -139,6 +140,10 @@ class Milestone3BrowserTests(HermeticTestCase):
 
     def setUp(self):
         super().setUp()
+        workspaces_store.clear()
+        sources_selection.reset()
+        self.addCleanup(workspaces_store.clear)
+        self.addCleanup(sources_selection.reset)
         self.context = self.browser.new_context(viewport={"width": 1280, "height": 800})
         self.addCleanup(self.context.close)
         watch_policy_violations(self, self.context)
