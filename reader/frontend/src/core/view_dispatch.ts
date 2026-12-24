@@ -1,6 +1,6 @@
 import { dom } from '../state_init';
 
-export type ViewEventType = 'click' | 'input' | 'change' | 'keydown' | 'submit';
+export type ViewEventType = 'click' | 'input' | 'change' | 'keydown' | 'submit' | 'focusout';
 export type ViewHandler<E extends Event = Event> = (e: E) => void | Promise<void>;
 
 const handlers: Record<ViewEventType, ViewHandler[]> = {
@@ -9,6 +9,7 @@ const handlers: Record<ViewEventType, ViewHandler[]> = {
   change: [],
   keydown: [],
   submit: [],
+  focusout: [],
 };
 
 let initialized = false;

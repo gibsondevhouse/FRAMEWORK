@@ -205,7 +205,8 @@ var handlers = {
 	input: [],
 	change: [],
 	keydown: [],
-	submit: []
+	submit: [],
+	focusout: []
 };
 var initialized = false;
 function ensureBound() {
@@ -5759,7 +5760,7 @@ var normalizeWorkspace = (p) => ({
 	...p,
 	tags: Array.isArray(p.tags) ? p.tags : [],
 	sections: p.sections.map((s) => ({
-		tier: "federal-reg",
+		tier: DEFAULT_TIER,
 		jurisdiction: "US",
 		...s,
 		clips: Array.isArray(s.clips) ? s.clips : []
@@ -5768,6 +5769,28 @@ var normalizeWorkspace = (p) => ({
 	projects: Array.isArray(p.projects) ? p.projects : [],
 	tab_groups: Array.isArray(p.tab_groups) ? p.tab_groups : []
 });
+/** Merge two copies of one workspace field-by-field: the newer record's scalar fields win,
+*  sections union by (tier, title, id) with the newer copy's section winning on conflict and
+*  clips unioned by id (never `>=`-clobbered by equal timestamps). */
+function mergeWorkspaceRecords(local, incoming) {
+	const base = normalizeWorkspace(incoming);
+	const sections = /* @__PURE__ */ new Map();
+	for (const s of base.sections) sections.set(secKey(s.title, s.id, s.tier), s);
+	for (const s of normalizeWorkspace(local).sections) {
+		const key = secKey(s.title, s.id, s.tier);
+		const mine = sections.get(key);
+		if (!mine) {
+			sections.set(key, s);
+			continue;
+		}
+		const clips = /* @__PURE__ */ new Map();
+		for (const c of mine.clips || []) clips.set(c.id, c);
+		for (const c of s.clips || []) if (!clips.has(c.id)) clips.set(c.id, c);
+		mine.clips = [...clips.values()];
+	}
+	base.sections = [...sections.values()];
+	return base;
+}
 function loadProjects() {
 	try {
 		const v = JSON.parse(lsGet("framework_projects_v1") || "[]");
@@ -5828,16 +5851,34 @@ function projectHue(p) {
 	return PROJECT_HUES[h % PROJECT_HUES.length];
 }
 var projDot = (p) => `<span class="proj-dot" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>`;
-var secKey = (title, id) => `${title}|${id}`;
-var projectsWith = (title, id) => loadProjects().filter((p) => p.sections.some((s) => s.title === title && s.id === id));
+var DEFAULT_TIER = "federal-reg";
+/** CFR and U.S.C. share title numbers (both have a Title 26), so a section's identity is
+*  its tier plus `(title, id)`. The key is `tier|title|id`. */
+var secKey = (title, id, tier) => `${tier || "federal-reg"}|${title}|${id}`;
+var parseSecKey = (key) => {
+	const parts = key.split("|");
+	if (parts.length < 3 || !/^\d+$/.test(parts[1] || "")) return {
+		tier: DEFAULT_TIER,
+		title: 0,
+		id: ""
+	};
+	return {
+		tier: parts[0] || "federal-reg",
+		title: Number(parts[1]),
+		id: parts.slice(2).join("|")
+	};
+};
+var sameSection = (a, b) => a.title === b.title && a.id === b.id && (a.tier || "federal-reg") === (b.tier || "federal-reg");
+var projectsWith = (title, id, tier) => loadProjects().filter((p) => p.sections.some((s) => s.title === title && s.id === id && (!tier || (s.tier || "federal-reg") === tier)));
 function togglePin(projectId, sec) {
 	let pinned = false;
 	const p = updateProject(projectId, (proj) => {
-		const i = proj.sections.findIndex((s) => s.title === sec.title && s.id === sec.id);
+		const i = proj.sections.findIndex((s) => sameSection(s, sec));
 		if (i >= 0) proj.sections.splice(i, 1);
 		else {
 			proj.sections.push({
 				...sec,
+				tier: sec.tier || "federal-reg",
 				pinned_at: nowIso(),
 				note: ""
 			});
@@ -5900,10 +5941,13 @@ function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = nu
 	}
 	if (!targetProj) return null;
 	const cleanQuote = String(quote || "").replace(/\s+/g, " ").trim();
-	const clippedCite = cite || `${sec.title} C.F.R. ${sec.label || "§ " + sec.id}${para || ""}`;
+	const tier = sec.tier || "federal-reg";
+	const citePrefix = tier === "federal-statute" ? `${sec.title} U.S.C.` : tier === "federal-constitution" ? "U.S. Const." : `${sec.title} C.F.R.`;
+	const clippedCite = cite || `${citePrefix} ${sec.label || "§ " + sec.id}${para || ""}`;
+	const urriBase = tier === "federal-statute" ? `reg://federal/usc/${sec.title}/${encodeURIComponent(sec.id)}` : tier === "federal-constitution" ? `reg://federal/constitution/${encodeURIComponent(sec.id)}` : `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`;
 	const clip = {
 		id: `clip_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-		urri: urri || `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`,
+		urri: urri || urriBase,
 		cite: clippedCite,
 		excerpt: cleanQuote,
 		footnotes: Array.isArray(footnotes) ? footnotes : [],
@@ -5913,10 +5957,11 @@ function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = nu
 		clipped_at: nowIso()
 	};
 	updateProject(targetProj.id, (p) => {
-		let item = p.sections.find((s) => s.title === sec.title && s.id === sec.id);
+		let item = p.sections.find((s) => sameSection(s, sec));
 		if (!item) {
 			item = {
 				...sec,
+				tier,
 				pinned_at: nowIso(),
 				note: "",
 				clips: [clip]
@@ -5969,15 +6014,39 @@ var exportProjects = (list, name = "framework-projects.json") => downloadJson(na
 	exported_at: nowIso(),
 	projects: list
 });
+var TOMBS_KEY = "wsTombstones:v1";
 var wsSyncTimer = null;
+function loadTombstones() {
+	try {
+		const v = JSON.parse(lsGet(TOMBS_KEY) || "[]");
+		return Array.isArray(v) ? v.filter((t) => t && typeof t.id === "string") : [];
+	} catch {
+		return [];
+	}
+}
+function saveTombstones(list) {
+	lsSet(TOMBS_KEY, JSON.stringify(list));
+}
+function rememberDeleted(id) {
+	const ts = loadTombstones().filter((t) => t.id !== id);
+	ts.push({
+		id,
+		deleted_at: nowIso()
+	});
+	saveTombstones(ts);
+}
 async function pushWorkspaces() {
 	try {
 		const list = loadProjects();
-		await fetch("/api/workspaces", {
+		const tombstones = loadTombstones();
+		if ((await fetch("/api/workspaces", {
 			method: "PUT",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify(list)
-		});
+			body: JSON.stringify({
+				items: list,
+				deleted: tombstones.map((t) => t.id)
+			})
+		})).ok) saveTombstones([]);
 	} catch {}
 }
 function scheduleWorkspaceSync(delayMs = 400) {
@@ -5986,18 +6055,59 @@ function scheduleWorkspaceSync(delayMs = 400) {
 		pushWorkspaces();
 	}, delayMs);
 }
-/** On load: adopt the server's workspaces when present, otherwise push the browser's up
-*  (the one-time migration from `localStorage['framework_projects_v1']`). */
+/** On load: reconcile the server's workspaces with the browser's per record — the newer
+*  `updated_at` wins, local tombstones win over stale server copies, and any remaining
+*  local-only edits are pushed up (the one-time migration from
+*  `localStorage['framework_projects_v1']` happens on an empty server). */
 async function hydrateWorkspaces() {
 	try {
 		const res = await fetch("/api/workspaces");
 		if (!res.ok) return;
 		const body = await res.json();
-		const remote = Array.isArray(body.workspaces) ? body.workspaces : [];
-		if (remote.length) {
-			lsSet(PROJECTS_KEY, JSON.stringify(remote));
+		const remote = Array.isArray(body.workspaces) ? body.workspaces.map(normalizeWorkspace) : [];
+		const local = loadProjects();
+		const tombstones = loadTombstones();
+		const remoteIds = new Set(remote.map((r) => r.id));
+		const localById = new Map(local.map((p) => [p.id, p]));
+		const tombById = new Map(tombstones.map((t) => [t.id, t.deleted_at]));
+		const merged = [];
+		const seen = /* @__PURE__ */ new Set();
+		let localWins = false;
+		let changed = false;
+		const keepLocal = (p) => {
+			if (!seen.has(p.id)) {
+				seen.add(p.id);
+				merged.push(p);
+			}
+		};
+		const keepRemote = (r) => {
+			if (!seen.has(r.id)) {
+				seen.add(r.id);
+				merged.push(r);
+				changed = true;
+			}
+		};
+		for (const r of remote) {
+			const tomb = tombById.get(r.id);
+			if (tomb && (r.updated_at || "") <= tomb) continue;
+			const l = localById.get(r.id);
+			if (!l) {
+				keepRemote(r);
+				continue;
+			}
+			if ((l.updated_at || "") > (r.updated_at || "")) {
+				keepLocal(l);
+				localWins = true;
+			} else keepRemote(r);
+		}
+		for (const l of local) keepLocal(l);
+		if (changed || localWins) {
+			saveProjects(merged, { quiet: true });
 			emit("projects:changed", { quiet: true });
-		} else if (loadProjects().length) await pushWorkspaces();
+		}
+		const stillNeeded = tombstones.filter((t) => remoteIds.has(t.id) && !seen.has(t.id));
+		saveTombstones(stillNeeded);
+		if (localWins || stillNeeded.length) await pushWorkspaces();
 	} catch {}
 }
 // src/citations.ts
@@ -14075,7 +14185,7 @@ function activePinSection() {
 }
 function pinButtonHtml(secRef = null, id = "btn-pin") {
 	const ref = secRef || currentSectionRef();
-	const n = ref ? projectsWith(ref.title, ref.id).length : 0;
+	const n = ref ? projectsWith(ref.title, ref.id, ref.tier).length : 0;
 	return `<button type="button" class="${id === "btn-pin" ? "btn" : "btn btn-small"}${n ? " is-pinned" : ""}" id="${id}" aria-haspopup="dialog" aria-expanded="false" title="Pin to a workspace (${isMac ? "⌘" : "Ctrl "}D)">${icon(n ? "bookmarkFilled" : "bookmark")} ${n ? "Pinned" : "Pin"}</button>`;
 }
 function updatePinButton() {
@@ -15319,13 +15429,14 @@ importInput.addEventListener("change", async () => {
 	if (!file) return;
 	try {
 		const raw = JSON.parse(await file.text());
-		const incoming = (Array.isArray(raw) ? raw : raw?.projects || []).filter(validProject);
+		const incoming = (Array.isArray(raw) ? raw : raw?.projects || []).filter(validProject).map(normalizeWorkspace);
 		if (!incoming.length) throw new Error("No workspaces in that file");
+		flushProjectEdits();
 		const list = loadProjects();
 		for (const p of incoming) {
 			const i = list.findIndex((x) => x.id === p.id);
 			if (i < 0) list.push(p);
-			else if ((p.updated_at || "") >= (list[i].updated_at || "")) list[i] = p;
+			else if ((p.updated_at || "") > (list[i].updated_at || "")) list[i] = mergeWorkspaceRecords(list[i], p);
 		}
 		saveProjects(list);
 		showToast(`Imported ${plural(incoming.length, "workspace")}`);
@@ -15559,8 +15670,10 @@ function launchWorkspaceChat(p) {
 }
 function onProjectAction(btn) {
 	const act = btn.dataset.projAct;
-	if (act === "export") exportProjects(loadProjects());
-	else if (act === "import") importInput.click();
+	if (act === "export") {
+		flushProjectEdits();
+		exportProjects(loadProjects());
+	} else if (act === "import") importInput.click();
 	else if (act === "new") startNewWorkspace();
 	else if (act === "pin-quick") quickPinFromInput(btn.closest(".proj-detail"));
 	else if (act === "pin-candidate") {
@@ -15582,17 +15695,16 @@ function onProjectAction(btn) {
 		const p = loadProjects().find((x) => x.id === projectRouteId$1());
 		if (p) launchWorkspaceChat(p);
 	} else if (act === "open-split") {
-		const [titleStr, ...rest] = (btn.dataset.sec || "").split("|");
-		const title = Number(titleStr);
-		const sectionId = rest.join("|");
-		if (title && sectionId) openSplitPane({
+		const sec = parseSecKey(btn.dataset.sec || "");
+		if (sec.title && sec.id) openSplitPane({
 			kind: "section",
-			title,
-			sectionId,
+			title: sec.title,
+			sectionId: sec.id,
 			label: btn.dataset.label || "",
 			heading: btn.dataset.heading || ""
 		});
 	} else if (act === "export-one") {
+		flushProjectEdits();
 		const p = loadProjects().find((x) => x.id === btn.dataset.id);
 		if (p) exportProjects([p], `${p.name.replace(/[^\w-]+/g, "-").toLowerCase() || "workspace"}.json`);
 	} else if (act === "delete" || act === "unpin" || act === "tabgroup-delete") {
@@ -15612,12 +15724,13 @@ function onProjectAction(btn) {
 		if (act === "delete") {
 			const list = loadProjects().filter((x) => x.id !== btn.dataset.id);
 			window.location.hash = "#/projects";
+			if (btn.dataset.id) rememberDeleted(btn.dataset.id);
 			saveProjects(list);
 			showToast("Workspace deleted");
 		} else if (act === "unpin") {
-			const [title, ...rest] = (btn.dataset.sec || "").split("|");
+			const sec = parseSecKey(btn.dataset.sec || "");
 			updateProject(projectRouteId$1(), (p) => {
-				p.sections = p.sections.filter((s) => !(s.title === Number(title) && s.id === rest.join("|")));
+				p.sections = p.sections.filter((s) => !(s.title === sec.title && s.id === sec.id && (s.tier || "federal-reg") === sec.tier));
 			});
 		} else if (act === "tabgroup-delete") {
 			const gid = btn.dataset.groupId;
@@ -15625,6 +15738,14 @@ function onProjectAction(btn) {
 				p.tab_groups = (p.tab_groups || []).filter((g) => g.id !== gid);
 			});
 		}
+	} else if (act === "case-open") {
+		const nr = btn.dataset.caseNr;
+		if (nr) window.location.hash = `#/news/inspection/${encodeURIComponent(nr)}`;
+	} else if (act === "case-remove") {
+		const nr = btn.dataset.caseNr;
+		updateProject(projectRouteId$1(), (p) => {
+			p.cases = (p.cases || []).filter((c) => String(c.activity_nr) !== nr);
+		});
 	} else if (act === "tabgroup-restore") {
 		const grp = loadProjects().find((x) => x.id === projectRouteId$1())?.tab_groups?.find((g) => g.id === btn.dataset.groupId);
 		if (grp) restoreTabGroup(grp);
@@ -15734,6 +15855,28 @@ function renderWorkspaceTasksHtml(p) {
       </div>
       ${linkOpts ? `<div class="proj-task-link-row"><label class="proj-task-link-label" for="proj-task-link">Link</label><select id="proj-task-link" class="set-select proj-task-link"><option value="">None</option>${linkOpts}</select></div>` : ""}
       ${rows ? `<div class="proj-task-list">${rows}</div>` : "<p class=\"proj-quiet-empty\">Track checklists and deliverables tied to the authorities above.</p>"}
+    </section>`;
+}
+function renderWorkspaceCasesHtml(p) {
+	const cases = p.cases || [];
+	if (!cases.length) return "";
+	const rows = cases.map((c) => `
+    <article class="proj-case-row">
+      <a class="story-name proj-case-link" href="#/news/inspection/${encodeURIComponent(String(c.activity_nr))}">Inspection ${escapeHtml(String(c.activity_nr))} — ${escapeHtml(c.estab_name || "")}</a>
+      <span class="proj-item-meta">
+        ${c.location ? `<span class="proj-item-date">${escapeHtml(c.location)}</span>` : ""}
+        ${typeof c.penalty_usd === "number" ? `<span class="proj-item-date">Penalty $${escapeHtml(String(c.penalty_usd))}</span>` : ""}
+        <button type="button" class="lib-act" data-proj-act="case-open" data-case-nr="${escapeHtml(String(c.activity_nr))}">Open</button>
+        <button type="button" class="lib-act is-danger" data-proj-act="case-remove" data-case-nr="${escapeHtml(String(c.activity_nr))}">Remove</button>
+      </span>
+    </article>`).join("");
+	return `
+    <section class="lib-desk proj-actions-sec" aria-label="Clipped inspections">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Clipped inspections</h2>
+        <span class="lib-desk-count">${cases.length}</span>
+      </header>
+      <div class="proj-case-list">${rows}</div>
     </section>`;
 }
 function cfrPartsForWorkspace(p) {
@@ -16002,6 +16145,7 @@ function renderProjects(id) {
     <div class="proj-shelf">
       ${renderWorkspaceTabGroupsHtml(p)}
       ${renderWorkspaceTasksHtml(p)}
+      ${renderWorkspaceCasesHtml(p)}
     </div>
     ${frSectionHtml}
   </div>`;
@@ -16015,26 +16159,54 @@ function autosize(t) {
 	t.style.height = `${t.scrollHeight}px`;
 }
 state.projEditT = null;
+function commitProjectEdits(page) {
+	const id = page.dataset.id;
+	if (!id) return;
+	const name = page.querySelector(".proj-name");
+	const desc = page.querySelector(".proj-desc");
+	const tags = page.querySelector(".proj-tags-input");
+	const notes = Array.from(page.querySelectorAll(".proj-note"));
+	if (updateProject(id, (p) => {
+		if (name && name.value.trim() !== p.name) p.name = name.value.trim() || "Untitled workspace";
+		if (desc && desc.value !== (p.description || "")) p.description = desc.value;
+		if (tags) {
+			const next = tags.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12);
+			if (next.join("\0") !== (p.tags || []).join("\0")) p.tags = next;
+		}
+		for (const n of notes) {
+			const sec = parseSecKey(n.dataset.sec || "");
+			const s = p.sections.find((x) => x.title === sec.title && x.id === sec.id && (x.tier || "federal-reg") === sec.tier);
+			if (s && s.note !== n.value) s.note = n.value;
+		}
+	}, { quiet: true })) {
+		const upd = page.querySelector("[data-f=\"updated\"]");
+		if (upd) upd.textContent = "just now";
+		if (name) document.title = `${name.value.trim() || "Untitled workspace"} · Workspaces · FRAMEWORK`;
+	}
+}
+/** Commit any debounced workspace edits right now (navigation, export, blur). */
+function flushProjectEdits() {
+	if (state.projEditT) {
+		clearTimeout(state.projEditT);
+		state.projEditT = null;
+	}
+	const page = dom.view.querySelector(".proj-detail");
+	if (page) commitProjectEdits(page);
+}
+window.addEventListener("hashchange", () => flushProjectEdits());
+onView("focusout", (e) => {
+	const t = e.target;
+	if (t && t.closest(".proj-detail") && t.matches(".proj-name, .proj-desc, .proj-tags-input, .proj-note")) flushProjectEdits();
+});
 onView("input", (e) => {
 	const page = e.target?.closest(".proj-detail");
 	if (!page) return;
-	const id = page.dataset.id;
 	const t = e.target;
 	if (t.matches("textarea")) autosize(t);
 	if (state.projEditT) clearTimeout(state.projEditT);
 	state.projEditT = setTimeout(() => {
-		updateProject(id, (p) => {
-			if (t.matches(".proj-name")) p.name = t.value.trim() || "Untitled workspace";
-			else if (t.matches(".proj-desc")) p.description = t.value;
-			else if (t.matches(".proj-tags-input")) p.tags = t.value.split(",").map((x) => x.trim()).filter(Boolean).slice(0, 12);
-			else if (t.matches(".proj-note")) {
-				const s = p.sections.find((x) => secKey(x.title, x.id) === t.dataset.sec);
-				if (s) s.note = t.value;
-			}
-		}, { quiet: true });
-		const upd = page.querySelector("[data-f=\"updated\"]");
-		if (upd) upd.textContent = "just now";
-		if (t.matches(".proj-name")) document.title = `${t.value.trim() || "Untitled workspace"} · Workspaces · FRAMEWORK`;
+		state.projEditT = null;
+		commitProjectEdits(page);
 	}, 300);
 });
 onView("keydown", (e) => {

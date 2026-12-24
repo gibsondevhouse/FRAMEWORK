@@ -4,7 +4,8 @@ import { onView } from '../core/view_dispatch';
 import {
   PROJECTS_KEY, PROJECT_HUES, validProject, loadProjects, saveProjects, nowIso,
   createProject, addTabGroupToWorkspace, updateProject, projectHue, projDot, secKey,
-  projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
+  parseSecKey, projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
+  mergeWorkspaceRecords, normalizeWorkspace, rememberDeleted,
   WorkspaceRecord, WorkspaceSectionRef,
   USC_TIER, CONST_TIER,
 } from '../core/projects_store';
@@ -28,7 +29,7 @@ import { uscCite } from '../core/usc_label';
 export {
   PROJECTS_KEY, PROJECT_HUES, validProject, loadProjects, saveProjects, nowIso,
   createProject, addTabGroupToWorkspace, updateProject, projectHue, projDot, secKey,
-  projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
+  parseSecKey, projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
 };
 
 const armedTimers = new WeakMap<Element, ReturnType<typeof setTimeout>>();
@@ -47,13 +48,16 @@ importInput.addEventListener('change', async () => {
   try {
     const raw = JSON.parse(await file.text()) as unknown;
     const rawArr = Array.isArray(raw) ? raw : ((raw as { projects?: unknown[] })?.projects || []);
-    const incoming = rawArr.filter(validProject);
+    const incoming = rawArr.filter(validProject).map(normalizeWorkspace);
     if (!incoming.length) throw new Error('No workspaces in that file');
+    flushProjectEdits();
     const list = loadProjects();
     for (const p of incoming) {
       const i = list.findIndex(x => x.id === p.id);
       if (i < 0) list.push(p);
-      else if ((p.updated_at || '') >= (list[i]!.updated_at || '')) list[i] = p;
+      // Strictly newer wins (`>`, never `>=`); equal timestamps keep what is here, and the
+      // merge is field-by-field: sections union by (tier, title, id), clips by id.
+      else if ((p.updated_at || '') > (list[i]!.updated_at || '')) list[i] = mergeWorkspaceRecords(list[i]!, p);
     }
     saveProjects(list);
     showToast(`Imported ${plural(incoming.length, 'workspace')}`);
@@ -288,7 +292,7 @@ function launchWorkspaceChat(p: WorkspaceRecord): void {
 
 export function onProjectAction(btn: HTMLElement): void {
   const act = btn.dataset.projAct;
-  if (act === 'export') exportProjects(loadProjects());
+  if (act === 'export') { flushProjectEdits(); exportProjects(loadProjects()); }
   else if (act === 'import') importInput.click();
   else if (act === 'new') startNewWorkspace();
   else if (act === 'pin-quick') {
@@ -318,13 +322,12 @@ export function onProjectAction(btn: HTMLElement): void {
     const p = loadProjects().find(x => x.id === projectRouteId());
     if (p) launchWorkspaceChat(p);
   } else if (act === 'open-split') {
-    const [titleStr, ...rest] = (btn.dataset.sec || '').split('|');
-    const title = Number(titleStr);
-    const sectionId = rest.join('|');
-    if (title && sectionId) {
-      void openSplitPane({ kind: 'section', title, sectionId, label: btn.dataset.label || '', heading: btn.dataset.heading || '' });
+    const sec = parseSecKey(btn.dataset.sec || '');
+    if (sec.title && sec.id) {
+      void openSplitPane({ kind: 'section', title: sec.title, sectionId: sec.id, label: btn.dataset.label || '', heading: btn.dataset.heading || '' });
     }
   } else if (act === 'export-one') {
+    flushProjectEdits();
     const p = loadProjects().find(x => x.id === btn.dataset.id);
     if (p) exportProjects([p], `${p.name.replace(/[^\w-]+/g, '-').toLowerCase() || 'workspace'}.json`);
   } else if (act === 'delete' || act === 'unpin' || act === 'tabgroup-delete') {
@@ -341,17 +344,29 @@ export function onProjectAction(btn: HTMLElement): void {
     if (act === 'delete') {
       const list = loadProjects().filter(x => x.id !== btn.dataset.id);
       window.location.hash = '#/projects';
+      if (btn.dataset.id) rememberDeleted(btn.dataset.id);   // the server merge needs the tombstone
       saveProjects(list);
       showToast('Workspace deleted');
     } else if (act === 'unpin') {
-      const [title, ...rest] = (btn.dataset.sec || '').split('|');
-      updateProject(projectRouteId(), (p) => { p.sections = p.sections.filter(s => !(s.title === Number(title) && s.id === rest.join('|'))); });
+      const sec = parseSecKey(btn.dataset.sec || '');
+      updateProject(projectRouteId(), (p) => {
+        p.sections = p.sections.filter(s =>
+          !(s.title === sec.title && s.id === sec.id && (s.tier || 'federal-reg') === sec.tier));
+      });
     } else if (act === 'tabgroup-delete') {
       const gid = btn.dataset.groupId;
       updateProject(projectRouteId(), (p) => {
         p.tab_groups = (p.tab_groups || []).filter(g => g.id !== gid);
       });
     }
+  } else if (act === 'case-open') {
+    const nr = btn.dataset.caseNr;
+    if (nr) window.location.hash = `#/news/inspection/${encodeURIComponent(nr)}`;
+  } else if (act === 'case-remove') {
+    const nr = btn.dataset.caseNr;
+    updateProject(projectRouteId(), (p) => {
+      p.cases = (p.cases || []).filter(c => String(c.activity_nr) !== nr);
+    });
   } else if (act === 'tabgroup-restore') {
     const p = loadProjects().find(x => x.id === projectRouteId());
     const grp = p?.tab_groups?.find(g => g.id === btn.dataset.groupId);
@@ -461,6 +476,29 @@ function renderWorkspaceTasksHtml(p: WorkspaceRecord): string {
       </div>
       ${linkOpts ? `<div class="proj-task-link-row"><label class="proj-task-link-label" for="proj-task-link">Link</label><select id="proj-task-link" class="set-select proj-task-link"><option value="">None</option>${linkOpts}</select></div>` : ''}
       ${rows ? `<div class="proj-task-list">${rows}</div>` : '<p class="proj-quiet-empty">Track checklists and deliverables tied to the authorities above.</p>'}
+    </section>`;
+}
+
+function renderWorkspaceCasesHtml(p: WorkspaceRecord): string {
+  const cases = p.cases || [];
+  if (!cases.length) return '';
+  const rows = cases.map(c => `
+    <article class="proj-case-row">
+      <a class="story-name proj-case-link" href="#/news/inspection/${encodeURIComponent(String(c.activity_nr))}">Inspection ${escapeHtml(String(c.activity_nr))} — ${escapeHtml(c.estab_name || '')}</a>
+      <span class="proj-item-meta">
+        ${c.location ? `<span class="proj-item-date">${escapeHtml(c.location)}</span>` : ''}
+        ${typeof c.penalty_usd === 'number' ? `<span class="proj-item-date">Penalty $${escapeHtml(String(c.penalty_usd))}</span>` : ''}
+        <button type="button" class="lib-act" data-proj-act="case-open" data-case-nr="${escapeHtml(String(c.activity_nr))}">Open</button>
+        <button type="button" class="lib-act is-danger" data-proj-act="case-remove" data-case-nr="${escapeHtml(String(c.activity_nr))}">Remove</button>
+      </span>
+    </article>`).join('');
+  return `
+    <section class="lib-desk proj-actions-sec" aria-label="Clipped inspections">
+      <header class="lib-desk-header">
+        <h2 class="lib-desk-name">Clipped inspections</h2>
+        <span class="lib-desk-count">${cases.length}</span>
+      </header>
+      <div class="proj-case-list">${rows}</div>
     </section>`;
 }
 
@@ -743,6 +781,7 @@ export function renderProjects(id: string | null): void {
     <div class="proj-shelf">
       ${renderWorkspaceTabGroupsHtml(p)}
       ${renderWorkspaceTasksHtml(p)}
+      ${renderWorkspaceCasesHtml(p)}
     </div>
     ${frSectionHtml}
   </div>`;
@@ -759,27 +798,57 @@ export function autosize(t: HTMLElement): void {
 
 state.projEditT = null;
 
+function commitProjectEdits(page: HTMLElement): void {
+  const id = page.dataset.id;
+  if (!id) return;
+  const name = page.querySelector<HTMLInputElement>('.proj-name');
+  const desc = page.querySelector<HTMLTextAreaElement>('.proj-desc');
+  const tags = page.querySelector<HTMLInputElement>('.proj-tags-input');
+  const notes = Array.from(page.querySelectorAll<HTMLTextAreaElement>('.proj-note'));
+  const changed = updateProject(id, (p) => {
+    if (name && name.value.trim() !== p.name) p.name = name.value.trim() || 'Untitled workspace';
+    if (desc && desc.value !== (p.description || '')) p.description = desc.value;
+    if (tags) {
+      const next = tags.value.split(',').map(x => x.trim()).filter(Boolean).slice(0, 12);
+      if (next.join('\u0000') !== (p.tags || []).join('\u0000')) p.tags = next;
+    }
+    for (const n of notes) {
+      const sec = parseSecKey(n.dataset.sec || '');
+      const s = p.sections.find(x =>
+        x.title === sec.title && x.id === sec.id && (x.tier || 'federal-reg') === sec.tier);
+      if (s && s.note !== n.value) s.note = n.value;
+    }
+  }, { quiet: true });
+  if (changed) {
+    const upd = page.querySelector('[data-f="updated"]');
+    if (upd) upd.textContent = 'just now';
+    if (name) document.title = `${name.value.trim() || 'Untitled workspace'} · Workspaces · FRAMEWORK`;
+  }
+}
+
+/** Commit any debounced workspace edits right now (navigation, export, blur). */
+export function flushProjectEdits(): void {
+  if (state.projEditT) { clearTimeout(state.projEditT); state.projEditT = null; }
+  const page = dom.view.querySelector<HTMLElement>('.proj-detail');
+  if (page) commitProjectEdits(page);
+}
+
+window.addEventListener('hashchange', () => flushProjectEdits());
+
+onView('focusout', (e) => {
+  const t = e.target as HTMLElement | null;
+  if (t && t.closest('.proj-detail') && t.matches('.proj-name, .proj-desc, .proj-tags-input, .proj-note')) {
+    flushProjectEdits();
+  }
+});
+
 onView('input', (e) => {
   const page = (e.target as Element | null)?.closest<HTMLElement>('.proj-detail');
   if (!page) return;
-  const id = page.dataset.id;
   const t = e.target as HTMLInputElement | HTMLTextAreaElement;
   if (t.matches('textarea')) autosize(t);
   if (state.projEditT) clearTimeout(state.projEditT);
-  state.projEditT = setTimeout(() => {
-    updateProject(id, (p) => {
-      if (t.matches('.proj-name')) p.name = t.value.trim() || 'Untitled workspace';
-      else if (t.matches('.proj-desc')) p.description = t.value;
-      else if (t.matches('.proj-tags-input')) p.tags = t.value.split(',').map(x => x.trim()).filter(Boolean).slice(0, 12);
-      else if (t.matches('.proj-note')) {
-        const s = p.sections.find(x => secKey(x.title, x.id) === t.dataset.sec);
-        if (s) s.note = t.value;
-      }
-    }, { quiet: true });
-    const upd = page.querySelector('[data-f="updated"]');
-    if (upd) upd.textContent = 'just now';
-    if (t.matches('.proj-name')) document.title = `${t.value.trim() || 'Untitled workspace'} · Workspaces · FRAMEWORK`;
-  }, 300);
+  state.projEditT = setTimeout(() => { state.projEditT = null; commitProjectEdits(page); }, 300);
 });
 
 onView('keydown', (e) => {

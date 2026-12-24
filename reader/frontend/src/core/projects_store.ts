@@ -68,11 +68,36 @@ export const validProject = (p: unknown): p is WorkspaceRecord =>
 const normalizeWorkspace = (p: WorkspaceRecord): WorkspaceRecord => ({
   ...p,
   tags: Array.isArray(p.tags) ? p.tags : [],
-  sections: p.sections.map(s => ({ tier: 'federal-reg', jurisdiction: 'US', ...s, clips: Array.isArray(s.clips) ? s.clips : [] })),
+  sections: p.sections.map(s => ({
+    tier: DEFAULT_TIER, jurisdiction: 'US', ...s,
+    clips: Array.isArray(s.clips) ? s.clips : [],
+  })),
   cases: Array.isArray(p.cases) ? p.cases : [],
   projects: Array.isArray(p.projects) ? p.projects : [],
   tab_groups: Array.isArray(p.tab_groups) ? p.tab_groups : [],
 });
+
+export { normalizeWorkspace };
+
+/** Merge two copies of one workspace field-by-field: the newer record's scalar fields win,
+ *  sections union by (tier, title, id) with the newer copy's section winning on conflict and
+ *  clips unioned by id (never `>=`-clobbered by equal timestamps). */
+export function mergeWorkspaceRecords(local: WorkspaceRecord, incoming: WorkspaceRecord): WorkspaceRecord {
+  const base = normalizeWorkspace(incoming);
+  const sections = new Map<string, WorkspaceSectionRef>();
+  for (const s of base.sections) sections.set(secKey(s.title, s.id, s.tier), s);
+  for (const s of normalizeWorkspace(local).sections) {
+    const key = secKey(s.title, s.id, s.tier);
+    const mine = sections.get(key);
+    if (!mine) { sections.set(key, s); continue; }
+    const clips = new Map<string, ClipRecord>();
+    for (const c of mine.clips || []) clips.set(c.id, c);
+    for (const c of s.clips || []) if (!clips.has(c.id)) clips.set(c.id, c);
+    mine.clips = [...clips.values()];
+  }
+  base.sections = [...sections.values()];
+  return base;
+}
 
 export function loadProjects(): WorkspaceRecord[] {
   try {
@@ -150,18 +175,33 @@ export function projectHue(p: { id: string }): string {
 export const projDot = (p: { id: string }): string =>
   `<span class="proj-dot" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>`;
 
-export const secKey = (title: number, id: string): string => `${title}|${id}`;
+export const DEFAULT_TIER = 'federal-reg';
 
-export const projectsWith = (title: number, id: string): WorkspaceRecord[] =>
-  loadProjects().filter(p => p.sections.some(s => s.title === title && s.id === id));
+/** CFR and U.S.C. share title numbers (both have a Title 26), so a section's identity is
+ *  its tier plus `(title, id)`. The key is `tier|title|id`. */
+export const secKey = (title: number, id: string, tier?: string): string =>
+  `${tier || DEFAULT_TIER}|${title}|${id}`;
+
+export const parseSecKey = (key: string): { tier: string; title: number; id: string } => {
+  const parts = key.split('|');
+  if (parts.length < 3 || !/^\d+$/.test(parts[1] || '')) return { tier: DEFAULT_TIER, title: 0, id: '' };
+  return { tier: parts[0] || DEFAULT_TIER, title: Number(parts[1]), id: parts.slice(2).join('|') };
+};
+
+export const sameSection = (a: WorkspaceSectionRef, b: WorkspaceSectionRef): boolean =>
+  a.title === b.title && a.id === b.id && (a.tier || DEFAULT_TIER) === (b.tier || DEFAULT_TIER);
+
+export const projectsWith = (title: number, id: string, tier?: string): WorkspaceRecord[] =>
+  loadProjects().filter(p => p.sections.some(s =>
+    s.title === title && s.id === id && (!tier || (s.tier || DEFAULT_TIER) === tier)));
 
 export function togglePin(projectId: string, sec: WorkspaceSectionRef): boolean {
   let pinned = false;
   const p = updateProject(projectId, (proj) => {
-    const i = proj.sections.findIndex(s => s.title === sec.title && s.id === sec.id);
+    const i = proj.sections.findIndex(s => sameSection(s, sec));
     if (i >= 0) proj.sections.splice(i, 1);
     else {
-      proj.sections.push({ ...sec, pinned_at: nowIso(), note: '' });
+      proj.sections.push({ ...sec, tier: sec.tier || DEFAULT_TIER, pinned_at: nowIso(), note: '' });
       pinned = true;
     }
   });
@@ -234,12 +274,17 @@ export function clipToWorkspace(
   if (!targetProj) return null;
 
   const cleanQuote = String(quote || '').replace(/\s+/g, ' ').trim();
-  const clippedCite = cite || `${sec.title} C.F.R. ${sec.label || '§ ' + sec.id}${para || ''}`;
+  const tier = sec.tier || DEFAULT_TIER;
+  const citePrefix = tier === USC_TIER ? `${sec.title} U.S.C.` : tier === CONST_TIER ? 'U.S. Const.' : `${sec.title} C.F.R.`;
+  const clippedCite = cite || `${citePrefix} ${sec.label || '§ ' + sec.id}${para || ''}`;
+  const urriBase = tier === USC_TIER ? `reg://federal/usc/${sec.title}/${encodeURIComponent(sec.id)}`
+    : tier === CONST_TIER ? `reg://federal/constitution/${encodeURIComponent(sec.id)}`
+      : `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`;
   // A clip is a structured, versioned object — never a `[cite] "quote"` line inside the note —
   // so it reopens showing the exact edition it was cut from even after the corpus updates.
   const clip: ClipRecord = {
     id: `clip_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`,
-    urri: urri || `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`,
+    urri: urri || urriBase,
     cite: clippedCite,
     excerpt: cleanQuote,
     footnotes: Array.isArray(footnotes) ? footnotes : [],
@@ -250,9 +295,9 @@ export function clipToWorkspace(
   };
 
   updateProject(targetProj.id, (p) => {
-    let item = p.sections.find(s => s.title === sec.title && s.id === sec.id);
+    let item = p.sections.find(s => sameSection(s, sec));
     if (!item) {
-      item = { ...sec, pinned_at: nowIso(), note: '', clips: [clip] };
+      item = { ...sec, tier, pinned_at: nowIso(), note: '', clips: [clip] };
       p.sections.push(item);
     } else {
       if (!Array.isArray(item.clips)) item.clips = [];
@@ -303,18 +348,43 @@ export const exportProjects = (list: WorkspaceRecord[], name = 'framework-projec
 
 // --- Server persistence (`GET`/`PUT` /api/workspaces) ---------------------------
 // localStorage remains the offline copy the UI reads synchronously; the server store is the
-// durable copy that survives a port change, a browser reset and a corpus re-download.
+// durable copy that survives a port change, a browser reset and a corpus re-download. The
+// server merges per record by `updated_at`; deletions travel as explicit tombstones so a
+// stale full-list save from another tab or device cannot resurrect them.
+
+const TOMBS_KEY = 'wsTombstones:v1';
 
 let wsSyncTimer: number | null = null;
+
+function loadTombstones(): { id: string; deleted_at: string }[] {
+  try {
+    const v = JSON.parse(lsGet(TOMBS_KEY) || '[]');
+    return Array.isArray(v) ? v.filter(t => t && typeof t.id === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveTombstones(list: { id: string; deleted_at: string }[]): void {
+  lsSet(TOMBS_KEY, JSON.stringify(list));
+}
+
+export function rememberDeleted(id: string): void {
+  const ts = loadTombstones().filter(t => t.id !== id);
+  ts.push({ id, deleted_at: nowIso() });
+  saveTombstones(ts);
+}
 
 export async function pushWorkspaces(): Promise<void> {
   try {
     const list = loadProjects();
-    await fetch('/api/workspaces', {
+    const tombstones = loadTombstones();
+    const res = await fetch('/api/workspaces', {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(list),
+      body: JSON.stringify({ items: list, deleted: tombstones.map(t => t.id) }),
     });
+    if (res.ok) saveTombstones([]);
   } catch {
     /* offline or no server: localStorage remains the local copy */
   }
@@ -325,20 +395,49 @@ export function scheduleWorkspaceSync(delayMs = 400): void {
   wsSyncTimer = window.setTimeout(() => { void pushWorkspaces(); }, delayMs);
 }
 
-/** On load: adopt the server's workspaces when present, otherwise push the browser's up
- *  (the one-time migration from `localStorage['framework_projects_v1']`). */
+/** On load: reconcile the server's workspaces with the browser's per record — the newer
+ *  `updated_at` wins, local tombstones win over stale server copies, and any remaining
+ *  local-only edits are pushed up (the one-time migration from
+ *  `localStorage['framework_projects_v1']` happens on an empty server). */
 export async function hydrateWorkspaces(): Promise<void> {
   try {
     const res = await fetch('/api/workspaces');
     if (!res.ok) return;
     const body = await res.json() as { workspaces?: WorkspaceRecord[]; count?: number };
-    const remote = Array.isArray(body.workspaces) ? body.workspaces : [];
-    if (remote.length) {
-      lsSet(PROJECTS_KEY, JSON.stringify(remote));
-      emit('projects:changed', { quiet: true });
-    } else if (loadProjects().length) {
-      await pushWorkspaces();
+    const remote = Array.isArray(body.workspaces) ? body.workspaces.map(normalizeWorkspace) : [];
+    const local = loadProjects();
+    const tombstones = loadTombstones();
+    const remoteIds = new Set(remote.map(r => r.id));
+    const localById = new Map(local.map(p => [p.id, p]));
+    const tombById = new Map(tombstones.map(t => [t.id, t.deleted_at]));
+    const merged: WorkspaceRecord[] = [];
+    const seen = new Set<string>();
+    let localWins = false;
+    let changed = false;
+    const keepLocal = (p: WorkspaceRecord): void => {
+      if (!seen.has(p.id)) { seen.add(p.id); merged.push(p); }
+    };
+    const keepRemote = (r: WorkspaceRecord): void => {
+      if (!seen.has(r.id)) { seen.add(r.id); merged.push(r); changed = true; }
+    };
+    for (const r of remote) {
+      const tomb = tombById.get(r.id);
+      if (tomb && (r.updated_at || '') <= tomb) continue;          // a local delete beats a stale copy
+      const l = localById.get(r.id);
+      if (!l) { keepRemote(r); continue; }
+      if ((l.updated_at || '') > (r.updated_at || '')) { keepLocal(l); localWins = true; }
+      else keepRemote(r);
     }
+    for (const l of local) keepLocal(l);                            // local-only edits stay and are pushed
+    if (changed || localWins) {
+      saveProjects(merged, { quiet: true });
+      emit('projects:changed', { quiet: true });
+    }
+    // Tombstones are still needed only for records the server still returns and that lost to
+    // the deletion here; push them so the server-side copy goes away too.
+    const stillNeeded = tombstones.filter(t => remoteIds.has(t.id) && !seen.has(t.id));
+    saveTombstones(stillNeeded);
+    if (localWins || stillNeeded.length) await pushWorkspaces();
   } catch {
     /* a failed hydration leaves localStorage untouched */
   }

@@ -514,3 +514,43 @@ test('An incomplete CFR title says how many sections are missing (FT-08)', () =>
     '1 section listed in eCFR’s table of contents had no text in this download (for example §\u00a01910.999), so it isn’t in this copy.');
   assert.match(incompleteTitleNotice({ missing_sections: 12, missing_sample: ['1', '2', '3', '4'] }), /^12 sections .*\(for example §\u00a01, §\u00a02, §\u00a03\), so they aren’t/);
 });
+
+import { DEFAULT_TIER, mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
+
+test('section keys carry the tier so CFR and U.S.C. Title 26 stay apart', () => {
+  assert.equal(secKey(26, '1'), 'federal-reg|26|1');
+  assert.equal(secKey(26, '1', 'federal-statute'), 'federal-statute|26|1');
+  assert.deepEqual(parseSecKey('federal-statute|26|1'), { tier: 'federal-statute', title: 26, id: '1' });
+  assert.deepEqual(parseSecKey('federal-reg|29|1910.134'), { tier: 'federal-reg', title: 29, id: '1910.134' });
+  assert.deepEqual(parseSecKey('garbage'), { tier: DEFAULT_TIER, title: 0, id: '' });
+  assert.equal(sameSection({ title: 26, id: '1', label: 'x', tier: 'federal-reg' }, { title: 26, id: '1', label: 'y', tier: 'federal-statute' }), false);
+  assert.equal(sameSection({ title: 26, id: '1', label: 'x' }, { title: 26, id: '1', label: 'y' }), true);
+});
+
+test('import merge is field-by-field and never >=-clobbers', () => {
+  const local = {
+    id: 'w1', name: 'Old', tags: [], created_at: '', updated_at: '2026-01-04T00:00:00Z',
+    sections: [
+      { title: 29, id: '1910.134', label: '§ 1910.134', tier: 'federal-reg', note: 'local note',
+        clips: [{ id: 'c1', urri: '', cite: '29 CFR 1910.134', excerpt: '', footnotes: [], edition: '', fetched_at: '', source_url: '', clipped_at: '' }] },
+      { title: 29, id: '1910.135', label: '§ 1910.135', tier: 'federal-reg', note: 'only here' },
+    ],
+  };
+  const incoming = {
+    id: 'w1', name: 'New', tags: [], created_at: '', updated_at: '2026-01-05T00:00:00Z',
+    sections: [
+      { title: 29, id: '1910.134', label: '§ 1910.134', tier: 'federal-reg', note: 'incoming note',
+        clips: [{ id: 'c2', urri: '', cite: '29 CFR 1910.134(a)', excerpt: '', footnotes: [], edition: '', fetched_at: '', source_url: '', clipped_at: '' }] },
+    ],
+  };
+  const merged = mergeWorkspaceRecords(local, incoming);
+  assert.equal(merged.name, 'New');
+  assert.equal(merged.updated_at, '2026-01-05T00:00:00Z');
+  assert.equal(merged.sections.length, 2);                     // the local-only pin survives
+  const s134 = merged.sections.find(s => s.id === '1910.134')!;
+  assert.equal(s134.note, 'incoming note');                    // newer section wins
+  assert.equal(s134.clips!.length, 2);                         // clips union by id, no duplicates
+  assert.equal(new Set(s134.clips!.map(c => c.id)).size, 2);
+  const s135 = merged.sections.find(s => s.id === '1910.135')!;
+  assert.equal(s135.note, 'only here');
+});
