@@ -104,6 +104,22 @@ class CheckRequestTests(HermeticTestCase):
         self.assertEqual(check("POST", "/", origin="http://evil.example"), (403, security.CROSS_ORIGIN))
         # A same-origin claim in Sec-Fetch-Site does not outrank a foreign Origin.
         self.assertEqual(check("POST", "/api/chat", origin="http://evil.example", sec_fetch_site="same-origin")[0], 403)
+        # Nor does a cross-scheme Origin that matches by host and port outrank a cross-site label
+        # (an http page posting to the https app: same_origin ignores the default-port scheme).
+        self.assertEqual(
+            security.check_request(
+                "POST", "/api/library/update-all",
+                Headers({"host": HOST, "origin": OWN, "sec-fetch-site": "cross-site"}), "https",
+            ),
+            (403, security.CROSS_ORIGIN),
+        )
+        self.assertEqual(
+            security.check_request(
+                "POST", "/api/library/update-all",
+                Headers({"host": HOST, "origin": OWN, "sec-fetch-site": "same-origin"}), "https",
+            ),
+            None,
+        )
 
     def test_another_origin_cannot_reach_the_api_at_all(self):
         self.assertEqual(check("GET", "/api/news/fr/2026-00001", sec_fetch_site="cross-site")[0], 403)   # <img src>, link click

@@ -44,3 +44,6 @@ Desktop.ini
 
 # macOS
 .DS_Store
+
+# Agent tooling scratch (OpenClaw sandbox TMPDIR, pytest temp dirs)
+.openclaw/

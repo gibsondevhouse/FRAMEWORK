@@ -54,7 +54,9 @@ def db(title: int) -> sqlite3.Connection:
     path = config.db_path(title)
     if not path.exists():
         raise FileNotFoundError(f"Title {title} is not installed (no database at {path})")
-    con = sqlite3.connect(path, timeout=5.0, check_same_thread=False)
+    # Open read-only via the SQLite URI, so a concurrent remove() between the exists() check
+    # and the open can never silently recreate a 0-byte database on disk.
+    con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0, check_same_thread=False)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA busy_timeout = 5000")
     con.execute("PRAGMA query_only = ON")

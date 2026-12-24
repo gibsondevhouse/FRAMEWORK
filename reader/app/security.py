@@ -293,13 +293,14 @@ def check_request(method: str, path: str, headers: Headers, scheme: str = "http"
     guarded = method.upper() in UNSAFE_METHODS or path.startswith(API_PREFIX)
     if guarded:  # pages and static assets may be linked from elsewhere; these may not
         origin = headers.get("origin")
-        if origin is not None:
-            if not same_origin(origin, host, scheme):
-                return 403, CROSS_ORIGIN
-        else:
-            site = headers.get("sec-fetch-site")
-            if site is not None and site.strip().lower() not in SAME_SITE_VALUES:
-                return 403, CROSS_ORIGIN
+        if origin is not None and not same_origin(origin, host, scheme):
+            return 403, CROSS_ORIGIN
+        # Fetch metadata is enforced independently: a cross-scheme `Origin` that matches by
+        # host and port (an http page posting to the https app, say) must not outrank a
+        # `cross-site` label.
+        site = headers.get("sec-fetch-site")
+        if site is not None and site.strip().lower() not in SAME_SITE_VALUES:
+            return 403, CROSS_ORIGIN
     if not is_local_request(headers, client):
         try:
             if not token_matches(headers.get("authorization")):

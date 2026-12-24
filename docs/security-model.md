@@ -19,9 +19,10 @@ Enterprise-wide hosted deployment is explicitly **out of scope for this trust mo
   - A request whose `Host` is not a loopback name (`localhost`, `127.0.0.1`, `[::1]`) or listed
     in `SERVER_ALLOWED_HOSTS` is answered `400`.
   - Any state-changing method (`POST`, `PUT`, `PATCH`, `DELETE`) and every `/api/` request whose
-    `Origin` / `Sec-Fetch-Site` shows another web origin is answered `403`. No CORS headers are
-    ever sent. Clients that send neither header (scripts, CLI, tests) pass — this blocks a web
-    page from driving the API through the user's browser, not a login.
+    `Origin` / `Sec-Fetch-Site` shows another web origin is answered `403` (each signal is
+    enforced independently when present, so a cross-scheme `Origin` cannot hide a `cross-site`
+    fetch). No CORS headers are ever sent. Clients that send neither header (scripts, CLI, tests)
+    pass — this blocks a web page from driving the API through the user's browser, not a login.
 - **Access token.** A request is *local* only when all three hold: loopback `Host`, loopback peer
   address, and no proxy forwarding header. Anything else must carry the access token
   (`Authorization: Bearer <token>` or HTTP Basic with the token as the password) or gets `401`.
