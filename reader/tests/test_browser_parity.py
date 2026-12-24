@@ -9,7 +9,7 @@ seeded news fixtures.
   "now" (news_api.datetime), fixed fixture timestamps, seeded localStorage,
   `device_scale_factor=1`, `reduced_motion="reduce"`, hidden scrollbars, local
   fonts only, and every non-local request aborted (and asserted on).
-- Baselines live in tests/baselines/{darwin,win32}/. Missing baselines FAIL unless
+- Baselines live in tests/baselines/{linux,darwin,win32}/. Missing baselines FAIL unless
   UPDATE_BASELINES=1 records them.
 """
 from __future__ import annotations

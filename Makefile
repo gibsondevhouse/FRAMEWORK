@@ -10,7 +10,7 @@ READER := reader
 FRONTEND := reader/frontend
 FAST_TESTS := --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py
 
-.PHONY: help install run test test-all coverage lint check build sbom
+.PHONY: help install run test test-all coverage lint check build sbom baselines-linux
 
 help:
 	@echo "make install    create .venv, install Python dev lock and frontend deps"
@@ -22,6 +22,7 @@ help:
 	@echo "make check      lint + fast tests"
 	@echo "make build      rebuild reader/static/dist + build-stamp.json (commit the result)"
 	@echo "make sbom       write a CycloneDX SBOM to sbom.cdx.json"
+	@echo "make baselines-linux  record reader/tests/baselines/linux/*.png in Docker"
 
 install:
 	$(PYTHON) -m venv .venv
@@ -53,3 +54,6 @@ build:
 
 sbom:
 	cd $(READER) && $(PY) ../.github/scripts/generate_sbom.py --output ../sbom.cdx.json
+
+baselines-linux:
+	docker run --rm -v "$$(pwd)":/work -w /work python:3.12-slim bash -lc "apt-get update -qq && apt-get install -y -qq --no-install-recommends libatomic1 >/dev/null && pip install --no-cache-dir --require-hashes -r reader/requirements-dev.txt && python -m playwright install --with-deps chromium && cd reader && UPDATE_BASELINES=1 REQUIRE_BROWSER=1 python -m pytest tests/test_browser_parity.py -k 'DarkDesktopScreens or MobileScreens' -q && REQUIRE_BROWSER=1 python -m pytest tests/test_browser_parity.py -k 'DarkDesktopScreens or MobileScreens' -q"
