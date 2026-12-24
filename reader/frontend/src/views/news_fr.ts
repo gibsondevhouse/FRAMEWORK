@@ -100,7 +100,7 @@ export async function loadFrDocument(documentNumber: string): Promise<void> {
     const msg = err instanceof Error ? err.message : 'Could not load Federal Register document.';
     dom.view.innerHTML = emptyStateHtml({
       title: 'Document unavailable',
-      body: msg,
+      body: escapeHtml(msg),
       actionsHtml: '<a class="btn btn-sm" href="#/news">Back to News</a>',
     });
   }

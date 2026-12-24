@@ -481,19 +481,29 @@ def build_system(section_id: str | None, title: int | None = None,
     have_cfr = title is not None and title in config.installed_titles()
     active = ""
     if have_cfr and title is not None:
-        ed = store.edition(title)
-        active = f" The CFR title open in the reader is Title {title} (current as of {ed or 'the installed edition'})."
+        try:
+            ed = store.edition(title)
+        except (FileNotFoundError, sqlite3.Error):
+            have_cfr, ed = False, None
+        if have_cfr:
+            active = f" The CFR title open in the reader is Title {title} (current as of {ed or 'the installed edition'})."
     prompt = SYSTEM_PROMPT.format(installed=retrieval.installed_summary(), active=active)
     blocks: list[dict] = [{"type": "text", "text": prompt}]
     if section_id and have_cfr and title is not None:
-        sec = store.section_text(section_id, title=title)
+        try:
+            sec = store.section_text(section_id, title=title)
+        except (FileNotFoundError, sqlite3.Error):
+            sec = None
         if sec:
             text = sec["text"][:MAX_CONTEXT_CHARS]
             note = ""
             if len(sec["text"]) > MAX_CONTEXT_CHARS:
                 note = (f"\n[Truncated at {MAX_CONTEXT_CHARS} characters; use read_section with "
                         f"offset={MAX_CONTEXT_CHARS} for the rest.]")
-            meta = store.meta(title)
+            try:
+                meta = store.meta(title)
+            except (FileNotFoundError, sqlite3.Error):
+                meta = {}
             prov = ""
             if meta.get("edition"):
                 prov += f' edition="{meta["edition"]}"'
@@ -535,9 +545,15 @@ def _open_provenance(section_id: str | None, title: int | None, open_item: ids.R
     """The open unit's provenance for the per-turn audit inspector: urri, citation, edition and
     fetched_at, so the user can see exactly which version was supplied to Claude."""
     if section_id and title is not None and title in config.installed_titles():
-        sec = store.section_text(section_id, title=title)
+        try:
+            sec = store.section_text(section_id, title=title)
+        except (FileNotFoundError, sqlite3.Error):
+            sec = None
         if sec:
-            meta = store.meta(title)
+            try:
+                meta = store.meta(title)
+            except (FileNotFoundError, sqlite3.Error):
+                meta = {}
             ref = ids.cfr_section(title, sec["id"])
             return {"urri": str(ref), "citation": ids.to_citation(ref),
                     "edition": meta.get("edition") or None, "fetched_at": meta.get("fetched_at") or None}

@@ -347,6 +347,13 @@ class CitationParsingTests(UscTestCase):
         self.assertEqual(usc_citations._cites(text, 16, "1533"), [""])
         self.assertEqual(usc_citations._cites(text, 16, "1534"), [])
 
+    def test_cites_reads_appendix_title_citations(self):
+        text = "Authority: 5 U.S.C. App. 3(a); 5 U.S.C. 3301; 28 U.S.C. App. App-rule1."
+        self.assertEqual(usc_citations._cites(text, 105, "3"), ["(a)"])
+        self.assertEqual(usc_citations._cites(text, 105, "4"), [])
+        self.assertEqual(usc_citations._cites(text, 5, "3"), [])
+        self.assertEqual(usc_citations._cites(text, 128, "App-rule1"), [""])
+
 
 class RenderAndLinkTests(UscTestCase):
     def test_renderer_is_allowlisted(self):
@@ -584,7 +591,18 @@ APPENDIX_XML = """<?xml version="1.0" encoding="UTF-8"?>
 </appendix></uscDoc>"""
 
 
-class AppendixTitleTests(HermeticTestCase):
+APPENDIX_5A_XML = """<?xml version="1.0" encoding="UTF-8"?>
+<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" xmlns:dc="http://purl.org/dc/elements/1.1/" identifier="/us/usc/t5a">
+<meta><dc:title>Title 5 Appendix</dc:title><docNumber>5a</docNumber><docPublicationName>Online@119-142</docPublicationName>
+<property role="is-positive-law">no</property></meta>
+<appendix identifier="/us/usc/t5a"><num value="5a">Title 5—APPENDIX</num><heading>REORGANIZATION PLANS</heading>
+<compiledAct identifier="/us/usc/t5a/pl/95/521"><heading>ETHICS IN GOVERNMENT ACT</heading>
+<section identifier="/us/usc/t5a/pl/95/521/s1"><num value="1">§ 1.</num><heading>Short title</heading><content>Short title.</content></section>
+</compiledAct>
+</appendix></uscDoc>"""
+
+
+class AppendixTitleTests(UscTestCase):
     def test_codes_and_labels(self):
         self.assertEqual(usc_client.title_code("11a"), 111)
         self.assertEqual(usc_client.title_code("05A"), 105)
@@ -596,6 +614,29 @@ class AppendixTitleTests(HermeticTestCase):
         self.assertEqual(usc_build.valid_title(128), 128)
         self.assertTrue(usc_client.zip_url({"congress": 119, "law": "142", "release_point": "119-142",
                                             "titles": {}}, 111).endswith("/xml_usc11a@119-142.zip"))
+
+    def test_cited_by_translates_appendix_title_code(self):
+        """`/api/usc/105/citations/pl95-521-s1`: the appendix title's USLM identifier is
+        `/us/usc/t5a/pl/95/521/s1`, not `/us/usc/t105/s…`, and the citation is 5 U.S.C. App."""
+        xml = APPENDIX_5A_XML
+        linking_t4 = USLM_T4.replace(
+            'as provided in <ref href="/us/usc/t4/s1">',
+            'as provided in <ref href="/us/usc/t5a/pl/95/521/s1">5 U.S.C. App. 1</ref> and '
+            '<ref href="/us/usc/t4/s1">')
+        fake = FakeOLRC(zips={"04": make_zip(linking_t4.replace("{rp}", "119-142")),
+                              "05a": make_zip(xml, name="usc05a.xml")})
+        # FakeOLRC slices the zip name to two characters; map that key to the appendix zip.
+        fake.zips["05"] = fake.zips.pop("05a")
+        with fake.patch():
+            usc_build.build(4, force=True)
+            usc_build.build(105, force=True)
+        data = usc_citations.cited_by(105, "pl95-521-s1")
+        self.assertEqual(data["citation"], "5 U.S.C. App. pl95-521-s1")
+        self.assertEqual([(x["title"], x["id"]) for x in data["usc"]], [(4, "7")])
+        self.assertEqual(data["count"], 1)
+        from app.main import app
+        api = TestClient(app)
+        self.assertEqual(api.get("/api/usc/105/citations/pl95-521-s1").json(), data)
 
     def test_parses_court_rules_and_compiled_acts(self):
         tmp = Path(tempfile.mkdtemp(prefix="usc-appx-"))

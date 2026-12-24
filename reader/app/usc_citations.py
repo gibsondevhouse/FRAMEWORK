@@ -17,30 +17,60 @@ from __future__ import annotations
 import re
 import sqlite3
 
-from . import config, store, usc_store
-from .citations.parser import extract_reference_spans
+from . import config, store, usc_client, usc_store
+from .citations.parser import USC_APPENDIX_RE, extract_reference_spans
 from .render.text import clean_label
 
 MAX_ROWS = 200
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
+def _title_parts(title: int) -> tuple[str, bool]:
+    """The printed U.S.C. title number ('5' for internal code 105) and whether it is an
+    appendix title (5a, 11a, 18a, 28a), whose USLM identifiers are `/us/usc/t5a/…`."""
+    label = usc_client.title_label(title)
+    return (label[:-1], True) if label.endswith("a") else (label, False)
+
+
+def _usc_identifiers(title: int, sid: str) -> list[str]:
+    """The USLM identifiers a reference to `sid` in `title` uses: the section's own
+    `identifier` when the title is installed (appendix compiled acts and court rules do not
+    live at `/us/usc/tN/sID`), else the conventional path from the printed title label."""
+    out: list[str] = []
+    with usc_store.read_con(title) as con:
+        if con is not None:
+            try:
+                r = con.execute(
+                    "SELECT identifier FROM sections WHERE id = ? OR id = ?",
+                    (sid, sid.replace("-", chr(0x2013)))).fetchone()
+            except sqlite3.Error:
+                r = None
+            if r is not None and r["identifier"]:
+                out.append(str(r["identifier"]).rstrip("/"))
+    if not out:
+        base = f"/us/usc/t{usc_client.title_label(title)}/s{sid}"
+        out = [base, base.replace("-", chr(0x2013))]
+    return out
+
+
 def _usc_citers(title: int, sid: str) -> list[dict]:
-    # The stored USLM keeps the OLRC's en-dash spelling; search both it and the hyphen key.
-    target = f"/us/usc/t{title}/s{sid}"
-    target_en = f"/us/usc/t{title}/s{sid.replace('-', chr(0x2013))}"
+    targets = _usc_identifiers(title, sid)
     out: list[dict] = []
     for t in usc_store.installed_titles():
         with usc_store.read_con(t) as con:
             if con is None:
                 continue
+            conds: list[str] = []
+            args: list[str] = []
+            for target in targets:
+                conds += ["xml LIKE ?", "xml LIKE ?"]
+                args += [f'%"{target}"%', f'%"{target}/%']
             try:
                 rows = con.execute(
                     "SELECT id, label, heading FROM sections "
-                    "WHERE (xml LIKE ? OR xml LIKE ? OR xml LIKE ? OR xml LIKE ?) "
+                    "WHERE (" + " OR ".join(conds) + ") "
                     "AND NOT (? = ? AND id = ?) ORDER BY ord LIMIT ?",
-                    (f'%"{target}"%', f'%"{target}/%', f'%"{target_en}"%', f'%"{target_en}/%',
-                     t, title, sid, MAX_ROWS)).fetchall()
+                    (*args, t, title, sid, MAX_ROWS)).fetchall()
             except sqlite3.Error:
                 continue
         out += [{"title": t, "id": r["id"], "label": r["label"], "heading": r["heading"]} for r in rows]
@@ -49,12 +79,25 @@ def _usc_citers(title: int, sid: str) -> list[dict]:
 
 def _cites(text: str, title: int, sid: str) -> list[str]:
     """Paragraphs of `title` U.S.C. `sid` cited in `text` ('' for the whole section)."""
-    return [s.paragraph for s in extract_reference_spans(text, 0)
-            if s.kind == "usc" and s.title == title and s.target == sid]
+    out = [s.paragraph for s in extract_reference_spans(text, 0)
+           if s.kind == "usc" and s.title == title and s.target == sid]
+    if title in usc_client.APPENDIX and "app" in text.lower():
+        # "5 U.S.C. App. 3" is an appendix title (5a = 105); the shared span extractor does
+        # not read it, so match the parser's whole-citation appendix form and translate the
+        # printed title number through `usc_client.title_code` to the internal code.
+        for m in USC_APPENDIX_RE.finditer(text):
+            try:
+                code = usc_client.title_code(f"{int(m.group(1))}a")
+            except ValueError:
+                continue
+            if code == title and usc_store.normalize_section_id(m.group(2)) == sid:
+                out.append(m.group(3))
+    return out
 
 
 def _cfr_citers(title: int, sid: str) -> list[dict]:
-    q = f'"{title} u s c" AND "{sid.lower()}"'
+    num, is_appendix = _title_parts(title)
+    q = f'"{num} u s c" AND "app"' if is_appendix else f'"{num} u s c" AND "{sid.lower()}"'
     out: list[dict] = []
     for t in config.installed_titles():
         try:
@@ -74,7 +117,8 @@ def _cfr_citers(title: int, sid: str) -> list[dict]:
 
 
 def _authority_parts(title: int, sid: str) -> list[dict]:
-    needle = f"{title} U.S.C"
+    num, _ = _title_parts(title)
+    needle = f"{num} U.S.C"
     out: list[dict] = []
     for t in config.installed_titles():
         try:
@@ -95,6 +139,8 @@ def cited_by(title: int, section_id: str) -> dict | None:
     if not usc_store.has_section(title, sid):
         return None
     usc, cfr, authority = _usc_citers(title, sid), _cfr_citers(title, sid), _authority_parts(title, sid)
-    return {"title": title, "section_id": sid, "citation": f"{title} U.S.C. {sid}",
+    num, is_appendix = _title_parts(title)
+    citation = f"{num} U.S.C. App. {sid}" if is_appendix else f"{num} U.S.C. {sid}"
+    return {"title": title, "section_id": sid, "citation": citation,
             "usc": usc, "cfr": cfr, "authority": authority,
             "count": len(usc) + len(cfr) + len(authority)}

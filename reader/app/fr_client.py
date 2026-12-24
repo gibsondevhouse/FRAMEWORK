@@ -144,11 +144,32 @@ def backoff_delay(attempt: int, retry_after: float | None = None) -> float:
     return min(MAX_BACKOFF_SEC, base * random.uniform(0.75, 1.25))
 
 
+def _fr_get(c: httpx.Client, url: str, params=None, headers=None, max_redirects: int = 5) -> httpx.Response:
+    """GET a federalregister.gov URL, following redirects only to federalregister.gov https
+    hosts. Checks the initial URL and the Location of every hop before requesting it."""
+    if not is_fr_host(url):
+        raise SourceUnavailable(f"Refusing non-Federal Register URL: {str(url).split('?')[0]}")
+    cur: str = url
+    for _ in range(max_redirects + 1):
+        r = c.get(cur, params=params, headers=headers, follow_redirects=False)
+        if not r.is_redirect:
+            return r
+        loc = r.headers.get("location") or ""
+        try:
+            nxt = str(httpx.URL(cur).join(loc))
+        except (ValueError, TypeError, httpx.InvalidURL):
+            raise SourceUnavailable(f"{cur.split('?')[0]}: invalid redirect") from None
+        if not is_fr_host(nxt):
+            raise SourceUnavailable(f"{cur.split('?')[0]}: redirect to a non-Federal Register host")
+        cur, params = nxt, None
+    raise SourceUnavailable(f"{url.split('?')[0]}: too many redirects")
+
+
 def _request(c: httpx.Client, url: str, params, retries: int, on_retry=None) -> httpx.Response:
     for attempt in range(retries + 1):
         pace()
         try:
-            r = c.get(url, params=params)
+            r = _fr_get(c, url, params=params)
         except httpx.HTTPError as e:
             if attempt >= retries:
                 raise SourceUnavailable(f"{url.split('?')[0]}: {type(e).__name__}") from None
@@ -168,8 +189,11 @@ def _request(c: httpx.Client, url: str, params, retries: int, on_retry=None) -> 
 
 
 def get_json(c: httpx.Client, url: str, params, retries: int = 0, on_retry=None) -> dict:
-    """GET JSON. `retries` > 0 retries 429/5xx/transport errors with backoff; the newsroom
-    keeps 0 (its worker has its own backoff schedule), the corpus uses MAX_RETRIES."""
+    """GET JSON from federalregister.gov. `retries` > 0 retries 429/5xx/transport errors with
+    backoff; the newsroom keeps 0 (its worker has its own backoff schedule), the corpus uses
+    MAX_RETRIES. Every URL (initial, redirect, `next_page_url`) must be an FR https host."""
+    if not is_fr_host(url):
+        raise SourceUnavailable(f"Refusing non-Federal Register URL: {str(url).split('?')[0]}")
     r = _request(c, url, params, retries, on_retry)
     try:
         return r.json()
@@ -210,13 +234,18 @@ def paginate(
         next_url = page.get("next_page_url")
         if not next_url:
             break
+        if not is_fr_host(str(next_url)):
+            raise SourceUnavailable(f"{url.split('?')[0]}: next_page_url is not a Federal Register URL")
         url, params = next_url, None
     return results, count, urls
 
 
 def is_fr_host(url: str) -> bool:
-    p = urlparse(url or "")
-    return p.scheme == "https" and (p.hostname or "").lower() in FR_HOSTS
+    try:
+        p = urlparse(url or "")
+        return p.scheme == "https" and (p.hostname or "").lower() in FR_HOSTS
+    except ValueError:
+        return False
 
 
 def fetch_bytes(c: httpx.Client, url: str, retries: int = MAX_RETRIES) -> bytes:
@@ -243,6 +272,9 @@ _ALLOWED_TAGS = frozenset({
     "colgroup", "col", "blockquote", "pre", "code", "hr", "br",
 })
 _DROP_CONTENT_TAGS = frozenset({"script", "style", "iframe", "object", "embed", "svg", "math", "noscript"})
+# `<embed>` is an HTML5 void element: it has no `</embed>`, so counting it as an open
+# dropped element would swallow the rest of the document.
+_DROP_VOID_TAGS = frozenset({"embed"})
 _VOID_TAGS = frozenset({"br", "hr", "col"})
 _SAFE_ATTRS = frozenset({"class", "id", "colspan", "rowspan", "scope", "headers"})
 
@@ -251,14 +283,15 @@ class FrSanitizer(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=False)
         self.out: list[str] = []
-        self._drop_depth = 0
+        self._drop_stack: list[str] = []
 
     def handle_starttag(self, tag: str, attrs: list[tuple[str, str | None]]) -> None:
         t = tag.lower()
         if t in _DROP_CONTENT_TAGS:
-            self._drop_depth += 1
+            if t not in _DROP_VOID_TAGS:
+                self._drop_stack.append(t)
             return
-        if self._drop_depth or t not in _ALLOWED_TAGS:
+        if self._drop_stack or t not in _ALLOWED_TAGS:
             return
         kept: list[str] = []
         is_ext_link = False
@@ -270,8 +303,12 @@ class FrSanitizer(HTMLParser):
                 val = v.strip()
                 if val.startswith("/"):
                     val = "https://www.federalregister.gov" + val
-                parsed = urlparse(val)
-                if parsed.scheme in ("http", "https"):
+                parsed = None
+                try:
+                    parsed = urlparse(val)
+                except ValueError:
+                    pass
+                if parsed is not None and parsed.scheme in ("http", "https"):
                     kept.append(f'href="{escape(val, quote=True)}"')
                     is_ext_link = True
                 elif val.startswith("#") and len(val) > 1:
@@ -286,23 +323,25 @@ class FrSanitizer(HTMLParser):
     def handle_endtag(self, tag: str) -> None:
         t = tag.lower()
         if t in _DROP_CONTENT_TAGS:
-            if self._drop_depth:
-                self._drop_depth -= 1
+            if t in self._drop_stack:
+                while self._drop_stack:
+                    if self._drop_stack.pop() == t:
+                        break
             return
-        if self._drop_depth or t not in _ALLOWED_TAGS or t in _VOID_TAGS:
+        if self._drop_stack or t not in _ALLOWED_TAGS or t in _VOID_TAGS:
             return
         self.out.append(f"</{t}>")
 
     def handle_data(self, data: str) -> None:
-        if not self._drop_depth:
+        if not self._drop_stack:
             self.out.append(escape(data, quote=False))
 
     def handle_entityref(self, name: str) -> None:
-        if not self._drop_depth:
+        if not self._drop_stack:
             self.out.append(f"&{name};")
 
     def handle_charref(self, name: str) -> None:
-        if not self._drop_depth:
+        if not self._drop_stack:
             self.out.append(f"&#{name};")
 
 
@@ -332,7 +371,7 @@ def fetch_fr_body(c: httpx.Client, document_number: str, body_html_url: str | No
         return None
     try:
         pace()
-        r = c.get(url)
+        r = _fr_get(c, url)
         r.raise_for_status()
         body_html = sanitize_fr_html(r.text)
     except httpx.HTTPStatusError as e:

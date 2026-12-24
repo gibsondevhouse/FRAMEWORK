@@ -834,7 +834,7 @@ Create or update `reader/.env` and apply the change live (no restart). Body fiel
 ## Claude assistant
 
 ### `GET /api/{title}/models`
-Models the configured key can access.
+Models the configured key can access. `{title}` must be a valid CFR title number (1–50) but does not have to be installed.
 
 ```json
 {"configured": true, "models": [{"id": "…", "name": "…"}], "default": "…"}
@@ -843,7 +843,7 @@ Models the configured key can access.
 With no `ANTHROPIC_API_KEY`: `{"configured": false, "models": [], "default": null}`.
 
 ### `POST /api/{title}/chat`
-Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user. In hosted mode the signed-in subscriber's monthly cap (`HOSTED_MONTHLY_TOKEN_CAP`, input+output tokens per UTC month, `0` unlimited) is checked before streaming and the finished stream's usage is recorded against the account; over the cap the route answers `402`.
+Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user. `{title}` must be a valid CFR title number (1–50) but does not have to be installed: when that CFR title is installed it is the conversation's active title for `section_id` and CFR tools, and when it is not installed the assistant still works over the other frameworks (Constitution, U.S. Code, Public Laws, Federal Register, Unified Agenda). In hosted mode the signed-in subscriber's monthly cap (`HOSTED_MONTHLY_TOKEN_CAP`, input+output tokens per UTC month, `0` unlimited) is checked before streaming and the finished stream's usage is recorded against the account; over the cap the route answers `402`.
 
 Request:
 

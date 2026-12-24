@@ -13,7 +13,7 @@ from unittest import mock
 import httpx
 from fastapi.testclient import TestClient
 
-from app import build, config, fr_build, fr_store, govinfo, integrity, library, usc_build, usc_client, usc_store
+from app import build, config, fr_build, fr_client, fr_store, govinfo, integrity, library, usc_build, usc_client, usc_store
 from tests import fake_titles
 from tests.base import HermeticTestCase
 from tests.test_fr_corpus import HAZCOM, JOINT, RCRA, FakeFR
@@ -263,6 +263,25 @@ class GovInfoTests(IntegrityCase):
         with mock.patch.dict("os.environ", {"GOVINFO_API_KEY": "secret-key"}), \
                 mock.patch.object(govinfo, "client", lambda: httpx.Client(transport=httpx.MockTransport(handler))):
             with self.assertRaises(Exception) as ctx:
+                govinfo.fr_package_documents("2026-11-02")
+        self.assertNotIn("secret-key", str(ctx.exception))
+
+    def test_off_host_next_page_and_redirects_are_refused_without_leaking_the_key(self):
+        def next_page(request):
+            return httpx.Response(200, json={"granules": [], "nextPage": "https://evil.example/page2"},
+                                  request=request)
+        with mock.patch.dict("os.environ", {"GOVINFO_API_KEY": "secret-key"}), \
+                mock.patch.object(govinfo, "client", lambda: httpx.Client(transport=httpx.MockTransport(next_page))):
+            with self.assertRaises(fr_client.SourceUnavailable) as ctx:
+                govinfo.fr_package_documents("2026-11-02")
+        self.assertNotIn("secret-key", str(ctx.exception))
+
+        def redir(request):
+            return httpx.Response(302, headers={"Location": "https://evil.example/x"}, request=request)
+        with mock.patch.dict("os.environ", {"GOVINFO_API_KEY": "secret-key"}), \
+                mock.patch.object(govinfo, "client",
+                                  lambda: httpx.Client(transport=httpx.MockTransport(redir), follow_redirects=True)):
+            with self.assertRaises(fr_client.SourceUnavailable) as ctx:
                 govinfo.fr_package_documents("2026-11-02")
         self.assertNotIn("secret-key", str(ctx.exception))
 

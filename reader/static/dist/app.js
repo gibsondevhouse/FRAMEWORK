@@ -10369,21 +10369,24 @@ function renderChatWelcome() {
 		"Draft an audit and compliance checklist for this rule."
 	];
 	const open = currentOpenItem();
+	const cfrTitle = state.installedTitles.some((t) => t.title === state.currentTitle) ? state.currentTitle : null;
 	if (open) prompts = [
 		"Explain this in plain English.",
 		"Which regulations or statutes connect to this?",
 		"What are the key dates and obligations here?"
 	];
-	else if (!state.currentSection) prompts = HOME_PROMPTS[state.currentTitle] || [
+	else if (!state.currentSection) prompts = (cfrTitle ? HOME_PROMPTS[cfrTitle] : null) || [
 		"What does this title cover, at a high level?",
 		"What are the most important definitions in this title?",
 		"Find the penalty and enforcement provisions in this title."
 	];
-	const titleList = state.installedTitles.map((t) => "Title " + t.title).join(", ") || `Title ${state.currentTitle}`;
+	const titleList = state.installedTitles.map((t) => "Title " + t.title).join(", ");
+	const cfrNote = titleList ? `the CFR (${escapeHtml(titleList)})` : "the CFR (none installed)";
+	const heading = state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : cfrTitle ? "Title " + cfrTitle : "federal law";
 	dom.chatMessages.innerHTML = `
     <div class="chat-empty">
-      <h3>Ask Claude about ${state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : "Title " + state.currentTitle}</h3>
-      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, the CFR (${escapeHtml(titleList)}), the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
+      <h3>Ask Claude about ${heading}</h3>
+      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, ${cfrNote}, the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
       <div class="suggestions">
         ${prompts.map((p) => `<button type="button" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
       </div>
@@ -10754,7 +10757,6 @@ function closeEnvModal(restoreFocus = true) {
 	state.envModalReturnFocus = null;
 }
 async function refreshModelsConfig() {
-	if (state.noTitles) return;
 	try {
 		const cfg = await fetchTitleModels(state.currentTitle);
 		if (!cfg) return;
@@ -17316,7 +17318,7 @@ function collectAttentionItems(titles, status) {
 				name: t.name,
 				detail: "Database unreadable — rebuild required",
 				actionLabel: "Rebuild",
-				act: "update-title",
+				act: "download-title",
 				titleNum: t.title
 			});
 			continue;
@@ -17692,7 +17694,7 @@ function cfrCardHtml(t, staleSet, recent, projects, usage) {
       <div class="hm-title-foot">
         <div class="hm-title-signal-row">
           ${titleLivingSignalHtml(t, recent, projects)}
-          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="update-title" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
+          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="${t.unreadable ? "download-title" : "update-title"}" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
         </div>
         <div class="hm-prog-meta">
           <span>${fmt(read)} of ${fmt(count)} read</span>
@@ -19525,9 +19527,18 @@ onView("click", async (e) => {
 		actEl.disabled = true;
 		try {
 			const attention = collectAttentionItems(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus());
-			const hasCfr = attention.some((a) => a.tier === "cfr");
+			const rebuilds = attention.filter((a) => a.id.startsWith("cfr-rebuild-") && a.titleNum).map((a) => a.titleNum);
 			const hasFr = attention.some((a) => a.tier === "fr");
-			if (hasCfr || act === "update-all") await queueBatch("/api/library/update-all", null, "Every installed title is already current");
+			const hasStaleCfr = attention.some((a) => a.tier === "cfr" && !a.id.startsWith("cfr-rebuild-"));
+			for (const titleNum of rebuilds) await getJSON("/api/library/download", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					title: titleNum,
+					kind: "section"
+				})
+			});
+			if (hasStaleCfr || act === "update-all") await queueBatch("/api/library/update-all", null, "Every installed title is already current");
 			if (hasFr && act === "update-all-attention") await syncFrOnHome(true);
 			refreshHomeIfActive();
 		} catch (err) {
@@ -22536,7 +22547,7 @@ async function loadFrDocument(documentNumber) {
 		const msg = err instanceof Error ? err.message : "Could not load Federal Register document.";
 		dom.view.innerHTML = emptyStateHtml({
 			title: "Document unavailable",
-			body: msg,
+			body: escapeHtml(msg),
 			actionsHtml: "<a class=\"btn btn-sm\" href=\"#/news\">Back to News</a>"
 		});
 	}
@@ -26510,6 +26521,7 @@ async function init() {
 		if (state.noTitles) {
 			setReaderEnabled(false);
 			setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
+			await refreshModelsConfig();
 		} else {
 			const [meta] = await Promise.all([
 				fetchTitleMeta(state.currentTitle).catch(() => null),

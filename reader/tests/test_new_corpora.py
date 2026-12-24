@@ -199,6 +199,32 @@ class GovHttpTests(CorpusTestCase):
                 self.assertRaises(gov_http.SourceUnavailable):
             gov_http.request(c, "https://www.reginfo.gov/x")
 
+    def test_redirects_must_stay_on_allowed_hosts(self):
+        def evil(request):
+            return httpx.Response(302, headers={"Location": "https://evil.example/x"}, request=request)
+        with httpx.Client(transport=httpx.MockTransport(evil), follow_redirects=True) as c:
+            with self.assertRaises(ValueError):
+                gov_http.get_json(c, "https://www.govinfo.gov/x")
+            with self.assertRaises(ValueError):
+                gov_http.download(c, "https://www.govinfo.gov/x.zip", self.tmp / "x.zip")
+        self.assertFalse((self.tmp / "x.zip").exists())
+        seen = []
+
+        def same_host(request):
+            seen.append(str(request.url))
+            if len(seen) == 1:
+                return httpx.Response(302, headers={"Location": "/bulkdata/json/PLAW"}, request=request)
+            return httpx.Response(200, json={"ok": True}, request=request)
+        with httpx.Client(transport=httpx.MockTransport(same_host)) as c:
+            self.assertEqual(gov_http.get_json(c, "https://www.govinfo.gov/start"), {"ok": True})
+        self.assertEqual(seen, ["https://www.govinfo.gov/start", "https://www.govinfo.gov/bulkdata/json/PLAW"])
+
+    def test_retry_after_rejects_negative_and_nonfinite_values(self):
+        req = httpx.Request("GET", "https://www.govinfo.gov/x")
+        self.assertEqual(gov_http._retry_after(httpx.Response(429, headers={"Retry-After": "-5"}, request=req)), 0.0)
+        self.assertIsNone(gov_http._retry_after(httpx.Response(429, headers={"Retry-After": "nan"}, request=req)))
+        self.assertIsNone(gov_http._retry_after(httpx.Response(429, headers={"Retry-After": "inf"}, request=req)))
+
 
 class ConstitutionTests(CorpusTestCase):
     def test_build_reads_and_search(self):
@@ -230,6 +256,16 @@ class ConstitutionTests(CorpusTestCase):
         self.assertEqual(items["database"]["status"], "OK")
         self.assertEqual(items["counts"]["status"], "OK")
         self.assertEqual(items["completeness"]["status"], "FAIL")          # the fixture has 3 articles, 2 amendments
+
+    def test_zip_member_cap_reads_decompressed_bytes_not_the_header(self):
+        with mock.patch.object(zipfile.ZipFile, "read",
+                               side_effect=AssertionError("members must be streamed with a byte cap, not read()")):
+            with self.fake.patch():
+                res = constitution.build(force=True)
+        self.assertEqual(res["meta"]["edition"], "HMAN-117")
+        with mock.patch.object(constitution, "MAX_XML_BYTES", 50), self.fake.patch(), \
+                self.assertRaises(ValueError):
+            constitution.build(force=True)
 
     def test_api(self):
         c = TestClient(app)
@@ -304,6 +340,13 @@ class PublicLawTests(CorpusTestCase):
             res = plaw.build([113, 114])
         self.assertTrue(res["resumed"])
         self.assertFalse(any("PLAW-113" in str(r.url) for r in self.fake.requests))   # 113 was finished
+        self.assertEqual(res["law_count"], 3)
+
+    def test_zip_member_cap_reads_decompressed_bytes_not_the_header(self):
+        with mock.patch.object(zipfile.ZipFile, "read",
+                               side_effect=AssertionError("members must be streamed with a byte cap, not read()")):
+            with self.fake.patch():
+                res = plaw.build([113, 114])
         self.assertEqual(res["law_count"], 3)
 
     def test_scope_and_estimate(self):

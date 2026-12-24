@@ -246,7 +246,10 @@ def _read_cfr(ref: ids.Ref) -> Document | None:
     if title not in config.installed_titles():
         raise NotInstalled(f"CFR Title {title} is not installed")
     if ref.kind == "part":
-        rows = store.part_sections(ref.key, title=title)
+        try:
+            rows = store.part_sections(ref.key, title=title)
+        except (FileNotFoundError, sqlite3.Error):
+            raise NotInstalled(f"CFR Title {title} is not readable") from None
         if not rows:
             return None
         lines, last = [], None
@@ -265,7 +268,10 @@ def _read_cfr(ref: ids.Ref) -> Document | None:
     if not sec:
         return None
     facts = [("Part", str(sec["part"]))]
-    meta = store.meta(title)
+    try:
+        meta = store.meta(title)
+    except (FileNotFoundError, sqlite3.Error):
+        meta = {}
     if meta.get("edition"):
         facts.append(("Edition", meta["edition"]))
     if meta.get("fetched_at"):

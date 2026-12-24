@@ -138,6 +138,7 @@ export function renderChatWelcome(): void {
   ];
 
   const open = currentOpenItem();
+  const cfrTitle = state.installedTitles.some(t => t.title === state.currentTitle) ? state.currentTitle : null;
   if (open) {
     prompts = [
       'Explain this in plain English.',
@@ -145,18 +146,22 @@ export function renderChatWelcome(): void {
       'What are the key dates and obligations here?',
     ];
   } else if (!state.currentSection) {
-    prompts = HOME_PROMPTS[state.currentTitle] || [
+    prompts = (cfrTitle ? HOME_PROMPTS[cfrTitle] : null) || [
       'What does this title cover, at a high level?',
       'What are the most important definitions in this title?',
       'Find the penalty and enforcement provisions in this title.',
     ];
   }
 
-  const titleList = state.installedTitles.map(t => 'Title ' + t.title).join(', ') || `Title ${state.currentTitle}`;
+  const titleList = state.installedTitles.map(t => 'Title ' + t.title).join(', ');
+  const cfrNote = titleList ? `the CFR (${escapeHtml(titleList)})` : 'the CFR (none installed)';
+  const heading = state.currentSection ? escapeHtml(state.currentSection.label)
+    : open ? escapeHtml(open.label)
+      : cfrTitle ? 'Title ' + cfrTitle : 'federal law';
   dom.chatMessages.innerHTML = `
     <div class="chat-empty">
-      <h3>Ask Claude about ${state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : 'Title ' + state.currentTitle}</h3>
-      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, the CFR (${escapeHtml(titleList)}), the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
+      <h3>Ask Claude about ${heading}</h3>
+      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, ${cfrNote}, the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
       <div class="suggestions">
         ${prompts.map(p => `<button type="button" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join('')}
       </div>

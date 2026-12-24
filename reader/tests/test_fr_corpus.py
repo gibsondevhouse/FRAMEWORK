@@ -205,6 +205,39 @@ class PureHelperTests(HermeticTestCase):
         self.assertEqual(a, b)
         self.assertEqual(len(a), 64)
 
+    def test_fr_urls_are_validated_on_initial_redirect_and_pagination(self):
+        def ok(request):
+            return httpx.Response(200, json={"count": 0, "results": [], "next_page_url": None}, request=request)
+
+        with httpx.Client(transport=httpx.MockTransport(ok)) as c:
+            with self.assertRaises(fr_client.SourceUnavailable):
+                fr_client.get_json(c, "https://evil.example/api/v1/documents.json", [])
+
+        def redirect(request):
+            return httpx.Response(302, headers={"Location": "https://evil.example/x"}, request=request)
+
+        with httpx.Client(transport=httpx.MockTransport(redirect), follow_redirects=True) as c:
+            with self.assertRaises(fr_client.SourceUnavailable):
+                fr_client.get_json(c, "https://www.federalregister.gov/api/v1/documents.json", [])
+            with self.assertRaises(fr_client.SourceUnavailable):
+                fr_client.fetch_bytes(c, "https://www.federalregister.gov/doc.xml")
+
+        def next_page(request):
+            return httpx.Response(200, json={"count": 1, "results": [],
+                                             "next_page_url": "https://evil.example/page2"}, request=request)
+
+        with httpx.Client(transport=httpx.MockTransport(next_page)) as c:
+            with self.assertRaises(fr_client.SourceUnavailable):
+                fr_client.paginate(c, [], [], 3)
+
+        def allowed_redirect(request):
+            if request.url.path == "/start":
+                return httpx.Response(302, headers={"Location": "/api/v1/documents.json"}, request=request)
+            return httpx.Response(200, json={"ok": True}, request=request)
+
+        with httpx.Client(transport=httpx.MockTransport(allowed_redirect)) as c:
+            self.assertEqual(fr_client.get_json(c, "https://www.federalregister.gov/start", []), {"ok": True})
+
 
 class BuildTests(FrTestCase):
     def test_build_installs_atomically_with_meta_and_provenance(self):
@@ -410,6 +443,25 @@ class ResumeTests(FrTestCase):
             res = fr_build.build(titles=[40], since="2026-06-01", until="2026-11-18")
         self.assertEqual(res["resumed_chunks"], 0)
         self.assertEqual(fr_store.read_meta()["titles"], "[40]")
+
+    def test_interrupted_build_resumes_when_years_is_passed_again(self):
+        docs = [HAZCOM, RCRA, JOINT]
+        with mock.patch.object(fr_build, "default_window", return_value=("2026-06-01", "2026-11-18")):
+            with FakeFR(docs, fail_months=("2026-09",)).patch(), self.assertRaises(fr_client.SourceUnavailable):
+                fr_build.build(titles=[29], years=1)
+            fake = FakeFR(docs)
+            with fake.patch():
+                res = fr_build.build(titles=[29], years=1)
+        self.assertEqual(res["resumed_chunks"], 3)
+
+    def test_run_job_does_not_force_fr_build(self):
+        calls = []
+        with mock.patch.object(fr_build, "build", lambda **kw: calls.append(kw) or {}):
+            fr_build.run_job({"kind": "fr-build", "target": {"titles": [29], "years": 1, "filters": {}}},
+                             lambda *a, **k: None)
+        self.assertEqual(calls[0]["titles"], [29])
+        self.assertEqual(calls[0]["years"], 1)
+        self.assertNotIn("force", calls[0])
 
     def test_progress_lines_per_chunk(self):
         lines: list[str] = []

@@ -206,9 +206,18 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
             member = next((n for n in zf.namelist() if n.lower().endswith("-constitution.xml")), None)
             if member is None:
                 raise ValueError("The House Manual zip has no Constitution file")
-            if zf.getinfo(member).file_size > MAX_XML_BYTES:
-                raise ValueError("The Constitution file is unexpectedly large")
-            raw = zf.read(member)
+            # Cap the decompressed bytes as they stream out; the ZIP header's `file_size` is
+            # untrusted and a forged one would bypass a header-only check.
+            buf = bytearray()
+            with zf.open(member) as src:
+                while True:
+                    chunk = src.read(1024 * 1024)
+                    if not chunk:
+                        break
+                    buf += chunk
+                    if len(buf) > MAX_XML_BYTES:
+                        raise ValueError("The Constitution file is unexpectedly large")
+            raw = bytes(buf)
         report("Parsing", None, None)
         units = parse(raw)
         db_tmp.unlink(missing_ok=True)

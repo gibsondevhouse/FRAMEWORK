@@ -244,10 +244,23 @@ def _ingest_chunk(con: sqlite3.Connection, c, congress: int, law_type: str, work
             for name in sorted(zf.namelist()):
                 if not name.lower().endswith(".xml"):
                     continue
-                if zf.getinfo(name).file_size > MAX_XML_BYTES:
+                # Stream the member and cap the decompressed bytes; the ZIP header's
+                # `file_size` is untrusted (a forged one would bypass a header-only check).
+                buf = bytearray()
+                oversized = False
+                with zf.open(name) as src:
+                    while True:
+                        chunk = src.read(1024 * 1024)
+                        if not chunk:
+                            break
+                        buf += chunk
+                        if len(buf) > MAX_XML_BYTES:
+                            oversized = True
+                            break
+                if oversized:
                     log(f"skipping oversized {name}")
                     continue
-                raw = zf.read(name)
+                raw = bytes(buf)
                 try:
                     law = parse_law(raw)
                 except ET.ParseError as exc:

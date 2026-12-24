@@ -170,7 +170,6 @@ export function closeEnvModal(restoreFocus = true): void {
 }
 
 export async function refreshModelsConfig(): Promise<void> {
-  if (state.noTitles) return;
   try {
     const cfg = await fetchTitleModels(state.currentTitle);
     if (!cfg) return;

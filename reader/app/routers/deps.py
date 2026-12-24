@@ -46,3 +46,10 @@ def valid_installed_title(title: int = Path(ge=1, le=50)) -> int:
     if title not in config.installed_titles():
         raise HTTPException(404, f"CFR Title {title} is not installed on this server.")
     return title
+
+
+def title_number(title: int = Path(ge=1, le=50)) -> int:
+    """The /api/{title} path segment, validated as a CFR title number without requiring that
+    title to be installed. The chat routes use it so a Constitution/Public Laws install can
+    still ask the assistant; `chat.build_system` uses the title only when it is installed."""
+    return title

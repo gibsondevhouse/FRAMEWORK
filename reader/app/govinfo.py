@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import os
 import re
+from urllib.parse import urlparse
 
 import httpx
 
@@ -27,6 +28,7 @@ from . import fr_client
 BASE = "https://api.govinfo.gov"
 PAGE_SIZE = 1000
 MAX_PAGES = 20
+MAX_REDIRECTS = 5
 _DOC_NUM = re.compile(r"(\d{4}-\d{3,6})$")
 
 
@@ -48,17 +50,44 @@ def granule_document_number(granule: dict) -> str | None:
     return None
 
 
+def _check_url(url: str) -> str:
+    """Only https URLs on api.govinfo.gov, so the API key and request never leave GovInfo."""
+    try:
+        p = urlparse(url)
+        host = p.hostname or ""
+    except ValueError:
+        raise fr_client.SourceUnavailable("GovInfo: invalid URL") from None
+    if p.scheme != "https" or host != "api.govinfo.gov":
+        raise fr_client.SourceUnavailable("GovInfo: refusing a non-GovInfo URL")
+    return url
+
+
 def _get(c: httpx.Client, url: str, key: str, params: dict | None = None) -> dict:
     # httpx replaces a URL's query string when `params` is given, so merge explicitly
     # (GovInfo's `nextPage` carries offsetMark/pageSize in its query).
-    full = httpx.URL(url).copy_merge_params({**(params or {}), "api_key": key})
+    _check_url(url)
     try:
-        r = c.get(full)
+        full = str(httpx.URL(url).copy_merge_params({**(params or {}), "api_key": key}))
+        cur = full
+        r: httpx.Response | None = None
+        for _ in range(MAX_REDIRECTS + 1):
+            r = c.get(cur, follow_redirects=False)
+            if not r.is_redirect:
+                break
+            loc = r.headers.get("location") or ""
+            try:
+                nxt = str(httpx.URL(cur).join(loc))
+            except (ValueError, httpx.InvalidURL):
+                raise fr_client.SourceUnavailable("GovInfo: invalid redirect") from None
+            _check_url(nxt)
+            cur = nxt
+        else:
+            raise fr_client.SourceUnavailable("GovInfo: too many redirects")
         r.raise_for_status()
         return r.json()
     except httpx.HTTPStatusError as e:
         raise fr_client.SourceUnavailable(f"GovInfo: HTTP {e.response.status_code}") from None
-    except (httpx.HTTPError, ValueError) as e:
+    except (httpx.HTTPError, httpx.InvalidURL, ValueError) as e:
         raise fr_client.SourceUnavailable(f"GovInfo: {type(e).__name__}") from None
 
 

@@ -11,6 +11,7 @@ disk with a SHA-256 of the bytes as served. Tests patch `gov_http.client` with a
 from __future__ import annotations
 
 import hashlib
+import math
 import os
 import random
 import threading
@@ -25,6 +26,7 @@ from .fr_client import USER_AGENT, SourceUnavailable  # noqa: F401  (shared erro
 
 ALLOWED_HOSTS = {"www.govinfo.gov", "govinfo.gov", "www.reginfo.gov", "reginfo.gov"}
 MAX_RETRIES = 5
+MAX_REDIRECTS = 5
 MAX_BACKOFF = 120.0
 RETRY_STATUS = {429, 500, 502, 503, 504}
 
@@ -54,10 +56,28 @@ def client() -> httpx.Client:
 
 
 def check_url(url: str) -> str:
-    host = urlparse(url).hostname or ""
-    if urlparse(url).scheme != "https" or host not in ALLOWED_HOSTS:
+    try:
+        p = urlparse(url)
+        host = p.hostname or ""
+    except ValueError:
+        raise ValueError("Refusing request to a malformed URL") from None
+    if p.scheme != "https" or host not in ALLOWED_HOSTS:
         raise ValueError(f"Refusing request to {host or url}")
     return host
+
+
+def _redirect_target(current: str, r: httpx.Response) -> str:
+    """The Location of `r`, resolved against `current`, which must itself be an allowed URL."""
+    loc = r.headers.get("location") or ""
+    try:
+        nxt = str(httpx.URL(current).join(loc))
+        p = urlparse(nxt)
+        host = p.hostname or ""
+    except (ValueError, TypeError, httpx.InvalidURL):
+        raise ValueError("Refusing request to a malformed redirect") from None
+    if p.scheme != "https" or host not in ALLOWED_HOSTS:
+        raise ValueError(f"Refusing redirect to {host or 'a disallowed host'}")
+    return nxt
 
 
 def pace(host: str) -> None:
@@ -74,12 +94,18 @@ def _retry_after(r: httpx.Response) -> float | None:
     if not v:
         return None
     try:
-        return float(v)
+        sec = float(v)
     except ValueError:
         try:
-            return max(0.0, parsedate_to_datetime(v).timestamp() - time.time())
+            date = parsedate_to_datetime(v)
+            sec = date.timestamp() - time.time()
         except (TypeError, ValueError):
             return None
+        if date.tzinfo is None:
+            return None
+    if not math.isfinite(sec):
+        return None
+    return max(0.0, sec)
 
 
 def _backoff(attempt: int, r: httpx.Response | None) -> float:
@@ -90,7 +116,7 @@ def _backoff(attempt: int, r: httpx.Response | None) -> float:
 
 
 def request(c: httpx.Client, url: str, accept: str | None = None, retries: int = MAX_RETRIES) -> httpx.Response:
-    """GET with pacing and retries. Raises SourceUnavailable with a short reason."""
+    """GET with pacing, redirect validation and retries. Raises SourceUnavailable with a short reason."""
     host = check_url(url)
     headers = {"Accept": accept} if accept else None
     last = ""
@@ -98,7 +124,14 @@ def request(c: httpx.Client, url: str, accept: str | None = None, retries: int =
         pace(host)
         r: httpx.Response | None = None
         try:
-            r = c.get(url, headers=headers)
+            cur = url
+            for _ in range(MAX_REDIRECTS + 1):
+                r = c.get(cur, headers=headers, follow_redirects=False)
+                if not r.is_redirect:
+                    break
+                cur = _redirect_target(cur, r)
+            else:
+                raise ValueError(f"{host}: too many redirects")
         except httpx.HTTPError as e:
             last = type(e).__name__
         else:
@@ -131,8 +164,21 @@ def download(c: httpx.Client, url: str, dest: Path, on_bytes=None, retries: int 
         h = hashlib.sha256()
         r_status = None
         try:
-            with c.stream("GET", url) as r:
-                r_status = r
+            cur = url
+            r: httpx.Response | None = None
+            for _ in range(MAX_REDIRECTS + 1):
+                r = c.send(c.build_request("GET", cur), stream=True, follow_redirects=False)
+                if not r.is_redirect:
+                    break
+                nxt = _redirect_target(cur, r)
+                r.close()
+                cur = nxt
+            else:
+                if r is not None:
+                    r.close()
+                raise ValueError(f"{host}: too many redirects")
+            r_status = r
+            try:
                 if r.status_code == 200:
                     got = 0
                     length = r.headers.get("content-length")
@@ -149,6 +195,8 @@ def download(c: httpx.Client, url: str, dest: Path, on_bytes=None, retries: int 
                 last = f"HTTP {r.status_code}"
                 if r.status_code not in RETRY_STATUS:
                     break
+            finally:
+                r.close()
         except httpx.HTTPError as e:
             last, r_status = type(e).__name__, None
         except BaseException:

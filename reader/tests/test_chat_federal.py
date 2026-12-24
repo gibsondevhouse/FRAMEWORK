@@ -329,6 +329,36 @@ class OpenPageContextTests(FederalChatTestCase):
             self.assertEqual(bad.status_code, 422)
 
 
+class ChatWithoutCfrTitleTests(FederalChatTestCase):
+    """A non-CFR install (Constitution, Public Laws, U.S.C. — no CFR title) still gets a working
+    assistant: /api/{title}/chat and /api/{title}/models do not require an installed CFR title."""
+
+    def test_chat_and_models_work_with_no_cfr_title_installed(self):
+        client = TestClient(app)
+        calls = []
+        streams = [_Stream("end_turn", [_Text("ok")], deltas=["ok"])]
+
+        async def fake_models():
+            return [{"id": "m", "name": "Model M"}]
+
+        with mock.patch.object(config, "installed_titles", lambda: []), \
+                mock.patch.object(config, "anthropic_key", lambda: "sk-test"), \
+                mock.patch.object(chat, "list_models", fake_models), \
+                mock.patch.object(chat, "client", lambda: _Fake(calls, streams)):
+            res = client.post("/api/29/chat", json={
+                "messages": [{"role": "user", "content": "What does due process mean?"}], "model": "m"})
+            self.assertEqual(res.status_code, 200)
+            self.assertIn('"type": "done"', res.text)
+            self.assertNotIn("The CFR title open in the reader is Title 29", calls[0]["system"][0]["text"])
+            self.assertIn("U.S. Code titles 42", calls[0]["system"][0]["text"])
+            models = client.get("/api/29/models")
+            self.assertEqual(models.status_code, 200)
+            self.assertEqual(models.json()["models"], [{"id": "m", "name": "Model M"}])
+            self.assertEqual(client.get("/api/29/models").headers.get("cache-control"), None)
+            # Out-of-range title numbers are still rejected by the path validator.
+            self.assertEqual(client.get("/api/99/models").status_code, 422)
+
+
 # ---------------------------------------------------------------------------
 # A scripted Anthropic client that records what each round was sent
 # ---------------------------------------------------------------------------

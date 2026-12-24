@@ -254,8 +254,23 @@ def build(
     pending = None if force else pending_build()
     req_titles = sorted(set(titles or default_titles()))
     req_filters = clean_filters(filters if filters is not None else (None if titles else default_filters()))
-    if pending and req_titles == pending.get("titles") and req_filters == pending.get("filters", {}) \
-            and (since in (None, pending["since"])) and (until in (None, pending["until"])) and years is None:
+
+    def _near(a: str, b: str) -> bool:
+        try:
+            return abs((date.fromisoformat(a) - date.fromisoformat(b)).days) <= 1
+        except (TypeError, ValueError):
+            return a == b
+
+    pending_window_ok = False
+    if pending and req_titles == pending.get("titles") and req_filters == pending.get("filters", {}):
+        if since is None and until is None and years is None:
+            pending_window_ok = True             # no window asked for: reuse the pending window
+        else:
+            d_since, d_until = default_window(years)
+            want_since, want_until = since or d_since, until or d_until
+            pending_window_ok = (_near(want_since, pending.get("since", ""))
+                                 and _near(want_until, pending.get("until", "")))
+    if pending_window_ok and pending:
         titles, since, until = pending["titles"], pending["since"], pending["until"]
         resume = True
     elif fr_store.exists() and not force and not pending:
@@ -453,7 +468,8 @@ def run_job(job: dict, report) -> None:
     target = job.get("target") or {}
     try:
         if job["kind"] == "fr-build":
-            build(titles=target.get("titles"), years=target.get("years"), force=True, progress=report,
+            # No force=True: an interrupted build resumes its staging DB and finished chunks.
+            build(titles=target.get("titles"), years=target.get("years"), progress=report,
                   filters=target.get("filters"))
         elif fr_store.exists():
             update(progress=report)

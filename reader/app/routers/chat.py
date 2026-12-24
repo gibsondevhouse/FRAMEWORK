@@ -18,7 +18,7 @@ legacy_router = APIRouter()
 
 
 @title_router.get("/models")
-async def title_models(_: int = Depends(deps.valid_installed_title)) -> dict:
+async def title_models(_: int = Depends(deps.title_number)) -> dict:
     if not config.anthropic_key():
         return {"configured": False, "models": [], "default": None}
     try:
@@ -48,7 +48,7 @@ def _usage_cap_check(request: Request) -> int | None:
 
 @title_router.post("/chat")
 async def post_title_chat(req: deps.ChatRequest, request: Request,
-                          title: int = Depends(deps.valid_installed_title)) -> StreamingResponse:
+                          title: int = Depends(deps.title_number)) -> StreamingResponse:
     deps.require_key()
     if not req.messages or req.messages[-1].role != "user":
         raise HTTPException(400, "The last message must be from the user.")
@@ -71,9 +71,9 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
 
 @legacy_router.get("/api/models")
 async def models() -> dict:
-    return await title_models(_=deps.valid_installed_title(config.LEGACY_ALIAS_TITLE))
+    return await title_models(_=config.LEGACY_ALIAS_TITLE)
 
 
 @legacy_router.post("/api/chat")
 async def post_chat(req: deps.ChatRequest, request: Request) -> StreamingResponse:
-    return await post_title_chat(req, request, title=deps.valid_installed_title(config.LEGACY_ALIAS_TITLE))
+    return await post_title_chat(req, request, title=config.LEGACY_ALIAS_TITLE)

@@ -299,6 +299,15 @@ class EnrichTests(HermeticTestCase):
         self.assertIn('href="https://www.federalregister.gov/documents/x"', clean)
         self.assertIn("<table><tr><th>Col</th><td>Val</td></tr></table>", clean)
 
+    def test_sanitize_fr_html_keeps_text_after_a_void_embed_and_bad_href(self):
+        clean = news.sanitize_fr_html(
+            '<p>before</p><embed src="https://www.federalregister.gov/x">'
+            '<p><a href="http://[bad">bad link</a> after</p>')
+        self.assertNotIn("<embed", clean)
+        self.assertIn("before", clean)
+        self.assertIn("after", clean)          # `<embed>` has no end tag: the rest is kept
+        self.assertNotIn("href=", clean)       # malformed URL dropped instead of raising
+
 
 if __name__ == "__main__":
     unittest.main()

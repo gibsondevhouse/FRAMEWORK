@@ -109,11 +109,13 @@ export async function init() {
     updateRailBadge();
 
     if (state.noTitles) {
-      // No CFR title: no contents, metadata or models to load. With nothing installed the
+      // No CFR title: no contents or metadata to load. With nothing installed the
       // router shows the profile picker on Home and reader routes; with another framework
-      // installed, Home and search stay open and only the CFR reader routes show it.
+      // installed, Home, search and the assistant stay open and only the CFR reader routes
+      // show the picker.
       setReaderEnabled(false);
       setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));
+      await refreshModelsConfig();
     } else {
       const [meta] = await Promise.all([
         fetchTitleMeta(state.currentTitle).catch(() => null),

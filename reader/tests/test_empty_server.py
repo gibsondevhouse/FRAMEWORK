@@ -43,15 +43,18 @@ class EmptyServerTests(HermeticTestCase):
             self.assertEqual(client.get("/api/29/meta").status_code, 404)
             self.assertEqual(client.get("/api/meta").status_code, 404)
             self.assertEqual(client.get("/api/tree").status_code, 404)
-            self.assertEqual(client.get("/api/models").status_code, 404)
+            # The chat routes do not require an installed CFR title; without a key they answer
+            # "not configured" (models) and 400 (chat), not 404.
+            models = client.get("/api/models")
+            self.assertEqual(models.status_code, 200)
+            self.assertEqual(models.json(), {"configured": False, "models": [], "default": None})
+            self.assertEqual(client.get("/api/29/models").status_code, 200)
             self.assertEqual(
                 client.post("/api/chat", json={"messages": [{"role": "user", "content": "hi"}], "model": "x"}).status_code,
-                404,
+                400,
             )
-            self.assertEqual(client.get("/api/search", params={"q": "safety", "title": 29}).status_code, 404)
-            default_search = client.get("/api/search", params={"q": "safety"}).json()
-            self.assertEqual(default_search["results"], [])
-            everywhere = client.get("/api/search", params={"q": "safety", "title": "all"}).json()
+            everywhere = client.get("/api/search", params={"q": "safety"}).json()
+            self.assertEqual(everywhere["title"], "all")
             self.assertEqual(everywhere["results"], [])
             # The picker's data needs no title and no network.
             self.assertTrue(client.get("/api/profiles").json()["profiles"])

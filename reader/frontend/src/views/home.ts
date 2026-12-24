@@ -73,7 +73,7 @@ interface UpdateAttentionItem {
   name: string;
   detail: string;
   actionLabel: string;
-  act: 'update-title' | 'sync-fr';
+  act: 'update-title' | 'download-title' | 'sync-fr';
   titleNum?: number;
 }
 
@@ -227,7 +227,9 @@ function collectAttentionItems(titles: TitleSnapshotRow[], status: NewsStatusSna
         name: t.name,
         detail: 'Database unreadable — rebuild required',
         actionLabel: 'Rebuild',
-        act: 'update-title',
+        // A corrupt DB is not "installed" to the backend's update job; rebuild it through the
+        // download route, which replaces the database from the current eCFR edition.
+        act: 'download-title',
         titleNum: t.title,
       });
       continue;
@@ -671,7 +673,7 @@ function cfrCardHtml(
         <div class="hm-title-signal-row">
           ${titleLivingSignalHtml(t, recent, projects)}
           ${isTitleStale && !busy && canManage()
-            ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="update-title" data-title="${t.title}">${t.unreadable ? 'Rebuild' : 'Update'}</button>`
+            ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="${t.unreadable ? 'download-title' : 'update-title'}" data-title="${t.title}">${t.unreadable ? 'Rebuild' : 'Update'}</button>`
             : t.partial
               ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>`
               : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon('chevronRight')}</a>`}
@@ -2720,9 +2722,17 @@ onView('click', async (e) => {
     try {
       const titles = state.homeSnapshot?.titles || installedFallbackList();
       const attention = collectAttentionItems(titles, cachedNewsStatus());
-      const hasCfr = attention.some(a => a.tier === 'cfr');
+      const rebuilds = attention.filter(a => a.id.startsWith('cfr-rebuild-') && a.titleNum).map(a => a.titleNum as number);
       const hasFr = attention.some(a => a.tier === 'fr');
-      if (hasCfr || act === 'update-all') {
+      const hasStaleCfr = attention.some(a => a.tier === 'cfr' && !a.id.startsWith('cfr-rebuild-'));
+      for (const titleNum of rebuilds) {
+        await getJSON<TransferJob>('/api/library/download', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title: titleNum, kind: 'section' }),
+        });
+      }
+      if (hasStaleCfr || act === 'update-all') {
         await queueBatch('/api/library/update-all', null, 'Every installed title is already current');
       }
       if (hasFr && act === 'update-all-attention') {
