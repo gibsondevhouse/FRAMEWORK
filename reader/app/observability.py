@@ -84,9 +84,17 @@ def build_info() -> dict | None:
 
 
 def health() -> dict:
-    """What `/healthz` reports: liveness, version, installed titles, data folder and build."""
+    """What `/healthz` reports: liveness, version, installed titles, data folder and build.
+    In hosted mode it leaves out paths on disk (data dir, log file)."""
     data_dir = config.DATA_DIR
     log_file = log_file_path()
+    if config.hosted_mode():
+        return {
+            "status": "ok",
+            "version": __version__,
+            "installed_titles": config.installed_titles(),
+            "build": build_info(),
+        }
     return {
         "status": "ok",
         "version": __version__,

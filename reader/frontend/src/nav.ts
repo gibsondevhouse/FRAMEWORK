@@ -9,7 +9,7 @@ import { escapeHtml, icon, lsGet, lsSet, plural } from './dom';
 import { dom } from './state_init';
 
 export type NavPanelKey = 'reader' | 'corpus' | 'projects' | 'library' | 'settings' | 'history';
-export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help' | 'search';
+export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin';
 export type NavMode = 'pinned' | 'flyout';
 
 export const NAV_PANELS: Record<NavPanelKey, string> = {
@@ -113,6 +113,8 @@ export function routeTarget(path = state.activeRoute): NavTarget {
   if (rest.startsWith('/settings')) return 'settings';
   if (rest.startsWith('/help')) return 'help';
   if (rest.startsWith('/search')) return 'search';
+  if (p === '/account' || p.startsWith('/account/')) return 'account';
+  if (p === '/admin' || p.startsWith('/admin/')) return 'admin';
   return 'reader';
 }
 
@@ -306,6 +308,8 @@ export function goTarget(t: NavTarget): void {
   else if (t === 'library') window.location.hash = '#/library';
   else if (t === 'settings') window.location.hash = '#/settings';
   else if (t === 'help') window.location.hash = '#/help';
+  else if (t === 'account') window.location.hash = '#/account';
+  else if (t === 'admin') window.location.hash = '#/admin';
   else if (t === 'home') window.location.hash = state.noTitles ? '#/library' : `#/title/${state.currentTitle}/`;
   else if (t === 'news') {
     if (routeTarget() === 'news') dom.main.scrollTop = 0;

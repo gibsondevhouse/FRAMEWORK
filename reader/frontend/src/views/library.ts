@@ -17,6 +17,7 @@ import { enterView, escapeHtml, icon, lsGet, lsSet, reduceMotion, showToast, ske
 import { announce } from '../nav';
 import { dom } from '../state_init';
 import { fmt } from '../usage';
+import { canManage } from '../core/hosted';
 import {
   SEP, fmtBytes, fmtDate, fmtMB, fmtSections, joinSep,
   emptyStateHtml, shortDate, statPill,
@@ -246,6 +247,7 @@ export async function refreshLibrary(): Promise<void> {
 // The library page re-renders when jobs start/finish/change state.
 
 export function actBtn(act: string, label: string, attrs: string, cls = ''): string {
+  if (!canManage()) return '';
   return `<button type="button" class="lib-act${cls ? ' ' + cls : ''}" data-act="${act}" ${attrs}>${label}</button>`;
 }
 
@@ -294,11 +296,11 @@ export const LIB_SORTS: Array<[LibSort, string]> = [['desk', 'By desk'], ['numbe
 export function titleActions(t: LibraryTitleRow): string {
   if (t.reserved || jobFor(t.title, 'title')) return '';
   const inst = t.installed;
-  if (!inst) return actBtn('download', `${icon('download')}Download`, `data-title="${t.title}"`, 'is-primary');
+  if (!inst) return canManage() ? actBtn('download', `${icon('download')}Download`, `data-title="${t.title}"`, 'is-primary') : '';
   return `<a class="lib-act" href="#/title/${t.title}/">Open</a>`
-    + (inst.whole ? '' : actBtn('download', 'Download all', `data-title="${t.title}"`))
-    + (isStale(t) ? actBtn('update', 'Update', `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate(t.latest))})"`) : '')
-    + actBtn('remove', 'Remove', `data-title="${t.title}"`, 'is-danger');
+    + (canManage() ? (inst.whole ? '' : actBtn('download', 'Download all', `data-title="${t.title}"`))
+      + (isStale(t) ? actBtn('update', 'Update', `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate(t.latest))})"`) : '')
+      + actBtn('remove', 'Remove', `data-title="${t.title}"`, 'is-danger') : '');
 }
 
 export function libStory(t: LibraryTitleRow): string {
@@ -354,7 +356,7 @@ export function libMetrics(d: LibraryCatalogData): string {
         labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Editions',
         valueHtml: `${stale.length} outdated`,
         subHtml: updating ? statPill('busy', 'Updating', { bare: true })
-          : `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon('chevronRight')}</button>`,
+          : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon('chevronRight')}</button>` : ''),
         alert: true,
       }
       : {
@@ -391,7 +393,7 @@ export function suiteHero(s: LibrarySuite, d: LibraryCatalogData): string {
     </li>`;
   }).join('');
   const action = st.label
-    ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon('download')}${escapeHtml(st.label)}</button>`
+    ? (canManage() ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon('download')}${escapeHtml(st.label)}</button>` : '')
     : st.busy.length ? '' : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ''}/">Open in reader</a>`;
   return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
     <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
@@ -563,7 +565,7 @@ function updateRows(d: LibraryCatalogData, cat: UscCatalog | null): string {
     rows.push(libRow({
       href: uscLibHref(t.title), num: uscCite(t.title), name: t.name,
       status: j ? jobStatus(j) : statPill('stale', `Behind ${cat?.release?.release_point || 'the OLRC'}`, { bare: true }),
-      actions: j ? '' : `<button type="button" class="lib-act" data-act="usc-update" data-usc-title="${t.title}">Update</button>`,
+      actions: j ? '' : (canManage() ? `<button type="button" class="lib-act" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : ''),
     }));
   }
   for (const t of cfrLive(d).filter(isStale)) {
@@ -594,7 +596,7 @@ function bundleCard(s: LibrarySuite, d: LibraryCatalogData, cat: UscCatalog | nu
   else if (installed) pill = statPill('partial', `${installed} of ${total} installed`);
   else pill = statPill('uninstalled', 'Not installed', { bare: true });
   const onlyUpdates = Boolean(st.label.startsWith('Update') || !st.label) && uNeeds.every(t => t.installed);
-  const action = st.label || uNeeds.length
+  const action = (st.label || uNeeds.length) && canManage()
     ? actBtn('download-suite', `${icon('download')}${onlyUpdates ? 'Update bundle' : 'Download bundle'}`, `data-suite="${escapeHtml(s.id)}"`, 'is-primary') : '';
   const cfrInst = installedCfrSet();
   return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
@@ -635,13 +637,13 @@ function overviewHtml(d: LibraryCatalogData, cat: UscCatalog | null): string {
     due
       ? {
         labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Updates', valueHtml: `${due} due`, alert: true,
-        subHtml: updating ? statPill('busy', 'Updating', { bare: true }) : `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon('chevronRight')}</button>`,
+        subHtml: updating ? statPill('busy', 'Updating', { bare: true }) : (canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon('chevronRight')}</button>` : ''),
       }
       : { labelHtml: 'Updates', valueHtml: inst.length + u.inst.length ? 'All current' : '—', subHtml: cat?.release || !u.inst.length ? 'Against eCFR and the OLRC' : 'U.S. Code not checked yet' },
   ];
   const rows = updateRows(d, cat);
   const unchecked = u.inst.length && !cat?.release
-    ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">The OLRC release point hasn’t been checked yet</span></span><span class="lib-status"><button type="button" class="lib-act" data-act="usc-check">Check now</button></span><span class="lib-actions"></span></div>` : '';
+    ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">The OLRC release point hasn’t been checked yet</span></span><span class="lib-status">${canManage() ? `<button type="button" class="lib-act" data-act="usc-check">Check now</button>` : ''}</span><span class="lib-actions"></span></div>` : '';
   const updates = rows || unchecked
     ? `<section class="lib-band" aria-label="Updates due">${flagHtml('Updates due', due ? plural(due, 'title') : '')}<div class="lib-list lib-updates">${rows}${unchecked}</div></section>` : '';
   const suites = Object.values(d.suites || {});
@@ -670,7 +672,7 @@ function cfrTabHtml(d: LibraryCatalogData): string {
       kickerHtml: '<span class="ref-badge" data-ref-tier="cfr">CFR — Regulations</span><span>eCFR Versioner API</span>',
       title: 'Code of Federal Regulations',
       subHtml: 'Download whole titles, single parts or sections. Installed editions are checked against eCFR’s daily updates.',
-      actionsHtml: stale.length && !updating ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon('download')} Update ${plural(stale.length, 'title')}</button>` : '',
+      actionsHtml: stale.length && !updating && canManage() ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon('download')} Update ${plural(stale.length, 'title')}</button>` : '',
     })}
     ${libMetrics(d)}
     <div class="lib-broadsheet${lead ? '' : ' is-wire-only'}">${lead ? suiteHero(lead, d) : ''}${libWire(d)}</div>
@@ -701,7 +703,7 @@ export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib
       plural(inst.length + u.inst.length, 'title') + ' installed',
       due ? `${plural(due, 'update')} due` : '',
     ]),
-    actionsHtml: (due && !anyUpdating() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update all</button>` : '')
+    actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update all</button>` : '')
       + `<a class="btn btn-sm" href="#/news">${icon('news')} Federal Register in the Newsroom</a>`,
     tabsHtml: libTabsHtml(d, cat, tab),
   });
@@ -828,7 +830,7 @@ export function renderLibrary(fresh: boolean): void {
     const j = jobFor(title, 'title');
     head = d.reserved ? '' : j ? `<span class="lib-head-status">${jobStatus(j)}</span>`
       : (inst && inst.whole ? `<a class="btn" href="#/title/${title}/">Open in reader</a>`
-        : `<button type="button" class="btn" data-act="download" data-title="${title}">${icon('download')} Download whole title</button>`);
+        : (canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}">${icon('download')} Download whole title</button>` : ''));
     body = d.groups.map(g => `
       ${g.label ? `<div class="lib-label">${escapeHtml(g.label)}</div>` : ''}
       ${g.parts.map(p => {
@@ -839,7 +841,7 @@ export function renderLibrary(fresh: boolean): void {
           : escapeHtml(fmtSections(p.leaves));
         const acts = p.installed === 'all'
           ? `<a class="lib-act" href="#/title/${title}/part/${encodeURIComponent(p.id)}">Open</a>`
-          : actBtn('download', 'Download part', `data-title="${title}" data-part="${escapeHtml(p.id)}"`);
+          : (canManage() ? actBtn('download', 'Download part', `data-title="${title}" data-part="${escapeHtml(p.id)}"`) : '');
         return libRow({ href: libHref(title, p.id), num: p.id, name: p.d || p.l, status: pj ? jobStatus(pj) : status, actions: pj ? '' : acts, key: `p${p.id}` });
       }).join('')}`).join('');
   } else {
@@ -854,7 +856,7 @@ export function renderLibrary(fresh: boolean): void {
     const j = jobFor(title, 'part', part);
     head = j ? `<span class="lib-head-status">${jobStatus(j)}</span>`
       : d.installed === 'all' ? `<a class="btn" href="#/title/${title}/part/${encodeURIComponent(part)}">Open in reader</a>`
-      : `<button type="button" class="btn" data-act="download" data-title="${title}" data-part="${escapeHtml(part)}">${icon('download')} Download part</button>`;
+      : (canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}" data-part="${escapeHtml(part)}">${icon('download')} Download part</button>` : '');
     body = d.groups.map(g => `
       ${g.label ? `<div class="lib-label">${escapeHtml(g.label)}</div>` : ''}
       ${g.sections.map(s => {

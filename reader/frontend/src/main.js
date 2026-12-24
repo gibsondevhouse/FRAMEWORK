@@ -4,6 +4,7 @@ import './core/view_dispatch';
 import './data/home_content';
 import './dom';
 import './api/client';
+import './api/hosted_fetch';
 import './core/library_meta';
 import { hydrateWorkspaces } from './core/projects_store';
 import './core/news_format';
@@ -14,6 +15,7 @@ import './router';
 import './views/ref_almanac';
 import './views/core';
 import './usage';
+import './views/hosted';
 import './views/home';
 import './views/welcome';
 import './views/library';
@@ -52,7 +54,8 @@ import './components/split_pane';
 import './components/cfr_resolver';
 import './components/peek';
 import { state } from './state';
-import { fetchInstalledFrameworks, fetchInstalledTitles, fetchInstalledUscTitles, fetchTitleMeta, getJSON } from './api/client';
+import { fetchInstalledFrameworks, fetchHostedSession, fetchInstalledTitles, fetchInstalledUscTitles, fetchTitleMeta, getJSON } from './api/client';
+import { syncHostedChrome } from './core/hosted';
 import { mergeFrameworks, otherFrameworkInstalled } from './core/search_frameworks';
 import { pollJobsIfActive, setJobs } from './api/jobs';
 import { refreshModelsConfig } from './components/env_modal';
@@ -75,6 +78,15 @@ if (chatKbd) chatKbd.textContent = isMac ? '⌘J' : 'Ctrl J';
 // --- Init ---
 export async function init() {
   try {
+    // Hosted accounts: resolve the session first. A signed-out or not-yet-entitled visitor gets
+    // the sign-in / account screen from the router, and no corpus requests are made.
+    state.hostedSession = await fetchHostedSession().catch(() => null);
+    syncHostedChrome();
+    const hosted = state.hostedSession?.hosted === true;
+    if (hosted && !(state.hostedSession?.authenticated && state.hostedSession?.entitlement?.entitled)) {
+      await handleRoute();
+      return;
+    }
     // Adopt the server's workspaces (or push the browser's up on first run) without blocking.
     void hydrateWorkspaces();
     const [cfrTitles, uscTitles, frameworks] = await Promise.all([

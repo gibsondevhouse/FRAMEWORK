@@ -156,9 +156,24 @@ def _workspaces_schema() -> str:
     return workspaces_store.SCHEMA
 
 
+def _accounts_schema() -> str:
+    from . import accounts
+    return accounts.SCHEMA
+
+
 def _migrate_workspaces_v2(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.MIGRATION_2_SQL)
+
+
+def _migrate_workspaces_v3(con: sqlite3.Connection) -> None:
+    from . import workspaces_store
+    workspaces_store.migrate_v3(con)
+
+
+def _adopt_workspaces(con: sqlite3.Connection) -> None:
+    from . import workspaces_store
+    script(con, workspaces_store.LEGACY_V1_SCHEMA)
 
 
 KINDS: dict[str, StoreKind] = {k.name: k for k in (
@@ -174,6 +189,7 @@ KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("agenda", "Unified Agenda", "agenda.sqlite3", "inplace", _agenda_schema),
     StoreKind("sources", "Source selection", "sources.sqlite3", "inplace", _sources_schema),
     StoreKind("workspaces", "Workspaces & clips", "workspaces.sqlite3", "inplace", _workspaces_schema),
+    StoreKind("accounts", "Accounts & sessions", "accounts.sqlite3", "inplace", _accounts_schema),
 )}
 
 
@@ -206,9 +222,12 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "sources": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
                           _adopt_with_schema("sources"))],
     "workspaces": [Migration(1, "Baseline (the store has carried version 1 since it was introduced)",
-                             _adopt_with_schema("workspaces")),
-                    Migration(2, "Tier-scoped keys, per-workspace clip ids, section provenance, tombstones",
-                              _migrate_workspaces_v2)],
+                             _adopt_workspaces),
+                   Migration(2, "Tier-scoped keys, per-workspace clip ids, section provenance, tombstones",
+                             _migrate_workspaces_v2),
+                   Migration(3, "Per-account workspace ownership", _migrate_workspaces_v3)],
+    "accounts": [Migration(1, "Baseline (accounts, sessions, invites, usage and billing events)",
+                           _adopt_with_schema("accounts"))],
 }
 
 
@@ -379,6 +398,10 @@ def _write_guard(kind: str) -> Iterator[None]:
     elif kind == "sources":
         from .sources import db
         with db.WRITE_LOCK:
+            yield
+    elif kind == "accounts":
+        from . import accounts
+        with accounts.WRITE_LOCK:
             yield
     else:
         yield

@@ -7,8 +7,8 @@ Welcome to the HTTP and streaming API behind **FRAMEWORK**, a local-first, feder
 
 ## A few conventions
 
-- **Who may call it.** The server has no login and is meant for one person on their own machine. It answers only under a loopback name (`localhost`, `127.0.0.1`, `[::1]`); any other `Host` gets `400` unless you list it in `SERVER_ALLOWED_HOSTS` in `reader/.env`. A browser page on another origin gets `403` on every `/api/` route and on every `POST`, `PUT`, `PATCH` or `DELETE`, and no CORS headers are sent. Scripts and tools such as `curl` are unaffected.
-- **Access token.** A request that is not made on the server's own computer (a non-loopback `Host`, a non-loopback client address, or a proxy forwarding header) gets `401` unless it carries the access token: `Authorization: Bearer <token>`, or HTTP Basic with any user name and the token as the password (`curl -u :TOKEN`; a browser shows its sign-in prompt). `python -m app.security` prints the token, `--rotate` replaces it. Requests made on the computer itself need no token. A reverse proxy on that same computer must add `X-Forwarded-For` (or another forwarding header) to what it relays, or the owner sets `SERVER_REQUIRE_TOKEN=1`, which asks every request for the token.
+- **Who may call it.** By default the server has no login and is meant for one person on their own machine. It answers only under a loopback name (`localhost`, `127.0.0.1`, `[::1]`); any other `Host` gets `400` unless you list it in `SERVER_ALLOWED_HOSTS` in `reader/.env`. A browser page on another origin gets `403` on every `/api/` route and on every `POST`, `PUT`, `PATCH` or `DELETE`, and no CORS headers are sent. Scripts and tools such as `curl` are unaffected. With **hosted mode** (`FRAMEWORK_HOSTED=1`, see **Hosted accounts, billing and administration** below), every `/api/` route except the public auth routes and Stripe webhook needs a signed-in session cookie; administrators additionally manage the shared corpora and subscribers.
+- **Access token (local mode only).** A request that is not made on the server's own computer (a non-loopback `Host`, a non-loopback client address, or a proxy forwarding header) gets `401` unless it carries the access token: `Authorization: Bearer <token>`, or HTTP Basic with any user name and the token as the password (`curl -u :TOKEN`; a browser shows its sign-in prompt). `python -m app.security` prints the token, `--rotate` replaces it. Requests made on the computer itself need no token. A reverse proxy on that same computer must add `X-Forwarded-For` (or another forwarding header) to what it relays, or the owner sets `SERVER_REQUIRE_TOKEN=1`, which asks every request for the token. Hosted mode replaces the access token with accounts and sessions.
 - **Security headers.** Every response carries `Content-Security-Policy`, `X-Content-Type-Options: nosniff`, `X-Frame-Options: DENY` and `Referrer-Policy: same-origin`. The policy lets a page of this app load scripts, styles and fonts only from the app itself and images only from the app, `data:` and `img.federalregister.gov`, and call only this API. The interactive docs pages (`/docs`, `/redoc`) load their UI from a CDN and are exempt from the loading rules.
 - **Title scoping.** Most routes live under `/api/{title}/…`, where `{title}` is a CFR title number (1–50) installed on your machine. Asking for a title that isn't installed returns `404`. Routes without the prefix (`/api/meta`, `/api/section/{id}`, …) are kept as friendly aliases for **Title 29**.
 - **Section IDs** are flexible: `541.100`, `§ 541.100`, `29 CFR 541.100`, and `541.100(a)(1)` all normalize cleanly to `541.100`.
@@ -19,10 +19,110 @@ Welcome to the HTTP and streaming API behind **FRAMEWORK**, a local-first, feder
 
 ---
 
+## Hosted accounts, billing and administration
+
+Hosted mode is enabled by `FRAMEWORK_HOSTED=1` (see `docs/operations.md` and `hosted.env.example`). In
+local mode these routes answer `404` (except `GET /api/auth/session`, which reports `{"hosted": false}`).
+Every response below is `Cache-Control: no-store`.
+
+**Session and CSRF.** Sign-in creates an HTTP-only `fw_session` cookie (`SameSite=Lax`; `Secure` when
+`PUBLIC_BASE_URL` is https). Every unsafe (`POST`/`PUT`/`PATCH`/`DELETE`) `/api/` call from a signed-in
+account must carry the session's CSRF token in the `X-CSRF-Token` header or gets `403`; the token comes
+from `GET /api/auth/session`, login, signup and reset responses. Unauthenticated `/api/` calls get
+`401` (except the public auth routes and the Stripe webhook). An authenticated account that cannot use
+the app yet gets `402` with a `code`: `verify_email` (email not verified), `subscription_required`
+(billing is configured and there is no active/trialing subscription, comp access or running trial), or
+`account_disabled`; only the auth, billing and account routes stay reachable. Shared data management
+(unsafe `/api/` routes other than auth/billing/account/workspaces/chat and the FR document-body cache,
+`GET /api/settings/env`, `GET /api/integrity`, `/api/admin/*`, API docs) is administrator-only (`403`).
+
+### `GET /api/auth/session`
+Returns the session snapshot. Local mode: `{"hosted": false, "authenticated": false, "user": null, "csrf": null, …}`.
+Hosted mode: `{"hosted": true, "authenticated": bool, "user": {id, email, role, status, email_verified, comp_access, created_at, last_login_at, subscription_status, current_period_end, trial_ends_at} | null, "csrf": "…" | null, "entitlement": {entitled, code, reason} | null, "usage": {month, input_tokens, output_tokens, total_tokens, requests, cap, remaining} | null, "billing": {billing_enabled, invite_required, mail_configured, trial_days, first_user, portal_available?}}`.
+
+### `POST /api/auth/signup`
+`{email, password, invite_code?}` → `201` with the session snapshot plus `verification_sent` and `message`.
+The first account is created as a verified administrator; later accounts are subscribers (an
+`HOSTED_ADMIN_EMAIL` match is promoted to administrator). `password` must be 10–200 characters. An
+invitation code is required when `HOSTED_INVITE_ONLY=1` or when Stripe billing is not configured and an
+account already exists (`400`/`409` otherwise). A verification email is sent when `SMTP_HOST` is set.
+Throttled per client IP (`429` with `Retry-After`).
+
+### `POST /api/auth/login`
+`{email, password}` → session snapshot and `Set-Cookie`. Wrong credentials are `401` (with dummy-hash
+timing for unknown emails); a disabled account is `403`; too many failures from one email+IP are `429`
+with `Retry-After` (10 failures per 15 minutes).
+
+### `POST /api/auth/logout`
+Deletes the session and clears the cookie; returns `{"ok": true}`.
+
+### `POST /api/auth/verify`
+`{token}` → `{"ok": true, "verified": true}`; invalid/expired or reused links are `400`. Marks the
+email verified.
+
+### `POST /api/auth/resend-verification`
+Signed in; sends a new verification link. `{sent, message}`.
+
+### `POST /api/auth/request-reset`
+`{email}` → always `{"ok": true, "message": "If that email has an account, a reset link is on its way."}`
+(no account enumeration); emails a one-hour reset link when SMTP is configured.
+
+### `POST /api/auth/reset`
+`{token, new_password}` → verifies the single-use token, sets the password, marks the email verified,
+signs out every existing session, starts a fresh session and returns its snapshot; invalid/expired or
+reused tokens are `400`.
+
+### `POST /api/auth/change-password`
+Signed in; `{current_password, new_password}` → `{ok, message}`; other sessions are signed out, the
+current one stays valid.
+
+### `GET /api/account`
+The signed-in account's session snapshot (same shape as `GET /api/auth/session`). Allowed while
+unverified/without a subscription so the account page can show the gate and billing controls.
+
+### `POST /api/account/delete`
+`{password}` → deletes the account, its sessions and its workspaces; the last administrator cannot be
+deleted (`400`).
+
+### `GET /api/billing/status`
+Signed-in; `{billing, entitlement, usage, user}`.
+
+### `POST /api/billing/checkout`
+Signed-in; creates a Stripe Checkout Session for `STRIPE_PRICE_ID` (trial days from
+`HOSTED_TRIAL_DAYS` on a first subscription) and returns `{url, id}`; **the browser redirect is not
+trusted for entitlement**. Without Stripe configured: `400`.
+
+### `POST /api/billing/portal`
+Signed-in; returns `{url}` for the Stripe Customer Portal; needs a Stripe customer id (`400` before the
+first subscription).
+
+### `POST /api/billing/webhook`
+Stripe's endpoint. No session cookie; requires a valid `Stripe-Signature` HMAC-SHA256 over the raw body
+(300 s timestamp tolerance; `400` otherwise). Event ids are recorded in `billing_events` and duplicates
+return `{"received": true, "duplicate": true}`. Handles `checkout.session.completed`,
+`customer.subscription.created|updated|deleted` and `invoice.payment_failed`; updates the account's
+Stripe ids and `subscription_status`.
+
+### `GET /api/admin/users`
+Administrator only. `{month, users: [{…account fields…, usage, stripe_customer_id}], count, cap,
+billing_enabled, invite_required}` for the current UTC month.
+
+### `PATCH /api/admin/users/{id}`
+Administrator only. Body fields any of `role` (`subscriber`|`admin`), `status` (`active`|`disabled`,
+disabling also signs the account out), `email_verified` (bool), `comp_access` (bool). Cannot demote or
+disable yourself (`400`). Returns `{user}`.
+
+### `GET /api/admin/invites` · `POST /api/admin/invites` · `DELETE /api/admin/invites/{id}`
+Administrator only. List invitations (codes are stored hashed; only metadata is returned); create one
+with `{email?, note?, days?}` → `201 {invite, code}` (the raw code is shown once); revoke one by its id
+(hash).
+
+---
+
 ## Titles and metadata
 
 ### `GET /healthz`
-Lightweight server liveness and diagnostics check returning `{"status": "ok", "version": "1.0.0", "installed_titles": [29, ...], "data_dir": "/…/reader/data", "data_dir_exists": true, "build": {"sha256": "…", "source_files": 123}, "log_level": "INFO", "log_file": null}`. `build` is read from the committed bundle's `build-stamp.json` (`null` if it is missing); `log_file` is set when `FRAMEWORK_LOG_FILE` is configured.
+Lightweight server liveness and diagnostics check returning `{"status": "ok", "version": "1.1.0", "installed_titles": [29, ...], "data_dir": "/…/reader/data", "data_dir_exists": true, "build": {"sha256": "…", "source_files": 123}, "log_level": "INFO", "log_file": null}`. `build` is read from the committed bundle's `build-stamp.json` (`null` if it is missing); `log_file` is set when `FRAMEWORK_LOG_FILE` is configured. In hosted mode the payload is reduced to `status`, `version`, `installed_titles` and `build`.
 
 ### `GET /api/titles`
 Every installed title.
@@ -445,7 +545,7 @@ Params: `corpus` (`cfr` | `fr` | `usc` | `constitution` | `plaw` | `agenda`), `t
 
 ## Sources (registry, selection, templates)
 
-The federal source registry (`app/sources/`) is what a Settings checklist drives: every source the reader can collect, its plain-English filters, schedules and status, the active selection, built-in presets and the user's saved templates. One person per install: the selection and templates live in `data/sources.sqlite3` and travel only as an export file. Every response is `Cache-Control: no-store`; GETs and `preview` never write and never touch the network.
+The federal source registry (`app/sources/`) is what a Settings checklist drives: every source the reader can collect, its plain-English filters, schedules and status, the active selection, built-in presets and the user's saved templates. One selection per install: the selection and templates live in `data/sources.sqlite3` and travel only as an export file. In hosted mode the selection is shared and only administrators may change it (subscribers can read the catalog). Every response is `Cache-Control: no-store`; GETs and `preview` never write and never touch the network.
 
 ### Source declaration (`GET /api/sources` → `sources[]`)
 
@@ -724,10 +824,10 @@ backed by a 10-minute server TTL cache (`cached: true`).
 ## Settings (reader/.env)
 
 ### `GET /api/settings/env`
-Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"DOL_API_KEY": {"configured", "masked"}, "ANTHROPIC_API_KEY": {…}}, …}`. Masked previews show only the key's tail (e.g. `sk-ant-••••1234`). `Cache-Control: no-store`.
+Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"DOL_API_KEY": {"configured", "masked"}, "ANTHROPIC_API_KEY": {…}}, …}`. Masked previews show only the key's tail (e.g. `sk-ant-••••1234`). `Cache-Control: no-store`. In hosted mode this route is administrator-only.
 
 ### `POST /api/settings/env`
-Create or update `reader/.env` and apply the change live (no restart). Body fields, all optional: `dol_api_key`, `clear_dol_api_key`, `anthropic_api_key`, `clear_anthropic_api_key`, `anthropic_model`, `news_sync` (bool), `news_retention_days` (1–3650). Values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — setting a DOL key queues a news sync when one isn't already running.
+Create or update `reader/.env` and apply the change live (no restart). Body fields, all optional: `dol_api_key`, `clear_dol_api_key`, `anthropic_api_key`, `clear_anthropic_api_key`, `anthropic_model`, `news_sync` (bool), `news_retention_days` (1–3650). Values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — setting a DOL key queues a news sync when one isn't already running. In hosted mode this route answers `403`: configuration comes from the deployment's environment (`hosted.env`), not the UI.
 
 ---
 
@@ -743,7 +843,7 @@ Models the configured key can access.
 With no `ANTHROPIC_API_KEY`: `{"configured": false, "models": [], "default": null}`.
 
 ### `POST /api/{title}/chat`
-Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user.
+Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user. In hosted mode the signed-in subscriber's monthly cap (`HOSTED_MONTHLY_TOKEN_CAP`, input+output tokens per UTC month, `0` unlimited) is checked before streaming and the finished stream's usage is recorded against the account; over the cap the route answers `402`.
 
 Request:
 
@@ -774,10 +874,12 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 The reader's Workspaces (pinned sections, notes and versioned clips) live in `data/workspaces.sqlite3`
 and are included in `python -m app.backup`; the frontend mirrors the same list into
 `localStorage['framework_projects_v1']` for offline use and syncs it here. Reads never create the store.
+In hosted mode every workspace and tombstone is owned by the session's account id, so two accounts
+never see or overwrite each other's workspaces (local mode uses owner `local`).
 
 ### `GET /api/workspaces`
 
-`{workspaces: [...], count: N}` — the full list, each record the frontend's shape:
+`{workspaces: [...], count: N}` — the full list for the caller, each record the frontend's shape:
 `{id, name, description, tags[], created_at, updated_at, sections[], cases[], projects[], tab_groups[]}`.
 A pinned section carries `{title, id, label, heading, part, tier, jurisdiction, pinned_at, note, clips[]}`,
 and each clip is a structured, versioned object — `{id, urri, cite, excerpt, footnotes[], edition,
@@ -785,13 +887,15 @@ fetched_at, source_url, clipped_at}` — so a clip reopens showing the exact edi
 
 ### `PUT /api/workspaces`
 
-Body: a JSON array of workspace records (the same shape as `GET`). Replaces the whole store atomically
-and returns `{saved: N, count: N}`. The store validates and sanitizes: records without a string `id` and
-`name` are dropped, and every string field is length-capped. `422` for a non-array body.
+Body: a JSON array of workspace records (the same shape as `GET`) or `{"items": [...], "deleted": [id, ...]}`.
+Merges per record by `updated_at` (a strictly newer edit wins; equal timestamps never clobber), honors
+`deleted` as tombstones and returns `{saved: N, count: N}`. The store validates and sanitizes: records
+without a string `id` and `name` are dropped, every string field is length-capped, and a workspace id
+owned by another account is never touched. `422` for a non-list body.
 
 ### `DELETE /api/workspaces`
 
-Removes every workspace and clip; returns `{count: 0}`.
+Removes every workspace and clip owned by the caller; returns `{count: 0}`.
 
 ---
 

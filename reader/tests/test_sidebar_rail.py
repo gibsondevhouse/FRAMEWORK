@@ -34,7 +34,8 @@ class RailMarkupTests(HermeticTestCase):
 
     def test_rail_targets_cover_every_vertical(self):
         targets = re.findall(r'class="ar-btn[^"]*"[^>]*data-target="(\w+)"', self.html)
-        self.assertEqual(targets, ["overview", "projects", "news", "library", "home", "reader", "settings", "help"])
+        self.assertEqual(targets, ["overview", "projects", "news", "library", "home", "reader",
+                                   "account", "admin", "settings", "help"])
 
     def test_route_targets_are_links_and_panels_are_buttons(self):
         for t in ("overview", "projects", "news", "library", "home", "settings", "help"):

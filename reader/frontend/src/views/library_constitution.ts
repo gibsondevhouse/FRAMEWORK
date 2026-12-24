@@ -6,6 +6,7 @@ import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { fmt } from '../usage';
 import { fmtBytes, shortDate, statPill } from '../components/ui';
 import { escapeHtml, icon } from '../dom';
+import { canManage } from '../core/hosted';
 
 // --- Library → Constitution tab (#/library/constitution) ---
 // Not installed: what it is, where it comes from, one Download button and a preview of the
@@ -83,7 +84,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
         title: 'The Constitution of the United States',
         subHtml: 'The full text of the Preamble, the seven articles and all 27 amendments, with the House Parliamentarian’s annotations kept apart from the text. It is a small download (well under 1 MB) and needs no key.',
         actionsHtml: job ? constStatusPill(c)
-          : `<button type="button" class="btn btn-accent" data-act="const-download">${icon('download')} Download the Constitution</button>`,
+          : (canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon('download')} Download the Constitution</button>` : ''),
       })}
       ${previewHtml()}`;
   }
@@ -95,8 +96,10 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
   const bytes = Number(c.meta.xml_bytes || 0);
   const actions = job ? constStatusPill(c)
     : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon('book')} Open in reader</a>`
-      + `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for a new edition</button>`
-      + '<button type="button" class="btn" data-act="const-remove">Remove</button>';
+      + (canManage()
+        ? `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for a new edition</button>`
+          + '<button type="button" class="btn" data-act="const-remove">Remove</button>'
+        : '');
   return `
     ${tabLeadHtml({
       refTier: 'const',

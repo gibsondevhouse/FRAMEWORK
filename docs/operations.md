@@ -86,6 +86,69 @@ framework.example.internal {
 Never expose the server directly on `0.0.0.0` without a proxy that sets those headers; see
 `docs/security-model.md` for why.
 
+### Hosting FRAMEWORK for subscribers (`FRAMEWORK_HOSTED=1`)
+
+Hosted mode turns one shared server into a multi-subscriber service: accounts with email +
+password sessions, email verification and password reset, optional Stripe subscriptions (Checkout,
+Customer Portal and signed webhooks), a per-account monthly assistant token cap, per-account
+Workspaces and an administrator Subscribers console (`#/admin`). Local mode is unchanged when
+`FRAMEWORK_HOSTED` is unset.
+
+The repository ships a single-VPS deployment: `Dockerfile` (one uvicorn process, Python 3.12,
+the committed frontend bundle) and `docker-compose.yml` with Caddy for automatic TLS.
+
+1. On a Linux host with Docker Compose, copy `hosted.env.example` to `hosted.env` (gitignored)
+   and fill it in. At minimum set `PUBLIC_BASE_URL`, `FRAMEWORK_DOMAIN` (same host), and
+   `ANTHROPIC_API_KEY` if subscribers should have the assistant; `HOSTED_INVITE_ONLY=1` keeps
+   signups invitation-only.
+2. Start it:
+
+   ```bash
+   docker compose up -d --build
+   ```
+
+   Caddy obtains a certificate for `FRAMEWORK_DOMAIN` and proxies to the app on port 8000.
+   State lives in the `framework-data` named volume (`/data` inside the container).
+3. Open `https://<FRAMEWORK_DOMAIN>`. The **first account created is the administrator**
+   (or set `HOSTED_ADMIN_EMAIL` to promote a specific address). Create invitation codes under
+   `#/admin` → Create an invitation, and send them to subscribers.
+4. Optional billing: set `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID` and `STRIPE_WEBHOOK_SECRET` in
+   `hosted.env`, then add a Stripe webhook endpoint at
+   `https://<domain>/api/billing/webhook` subscribed to `checkout.session.completed`,
+   `customer.subscription.created`, `customer.subscription.updated`,
+   `customer.subscription.deleted` and `invoice.payment_failed`. Without Stripe, verified
+   invite-only accounts are entitled; administrators can grant comp access per account.
+5. Optional email: set `SMTP_HOST`/`SMTP_USER`/`SMTP_PASSWORD`/`MAIL_FROM` so verification and
+   reset links are emailed. Without SMTP, signup still works but accounts must be verified by an
+   administrator (`#/admin` → Verify, or the CLI below).
+
+Run **one** uvicorn worker only (the compose command does): SQLite stores, the download queue
+and the news worker are in-process. `POST /api/settings/env` is disabled in hosted mode; edit
+`hosted.env` and `docker compose up -d` to apply configuration changes. Only administrators can
+download/update/remove corpora, change source selection or view the integrity report; subscribers
+read the shared corpora.
+
+Operator CLI inside the container:
+
+```bash
+docker compose exec app python -m app.accounts list
+docker compose exec app python -m app.accounts create-invite --email user@example.com --days 14
+docker compose exec app python -m app.accounts verify user@example.com
+docker compose exec app python -m app.accounts disable user@example.com
+docker compose exec app python -m app.accounts set-password user@example.com
+docker compose exec app python -m app.accounts create-admin owner@example.com
+```
+
+Backups in hosted mode (write inside the data volume, then copy it out):
+
+```bash
+docker compose exec app sh -c 'python -m app.backup create --out /data/backups/framework-$(date +%Y%m%d).zip'
+docker compose cp app:/data/backups/framework-$(date +%Y%m%d).zip .
+```
+
+The backup includes `accounts.sqlite3` and per-account workspaces; `hosted.env` is not in the
+data folder and must be backed up separately.
+
 ## 3. Configuration
 
 Settings live in `reader/.env` (edit it in the app's Settings screen or by hand; see
@@ -104,6 +167,15 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `NEWS_AGENCIES`, `NEWS_SYNC`, `NEWS_RETENTION_DAYS` | OSHA slug, `1`, `365` | Newsroom scope, background sync switch and retention. |
 | `FR_CORPUS_TITLES`, `FR_CORPUS_YEARS` | installed titles, `5` | Federal Register corpus scope. |
 | `FR_MIN_INTERVAL`, `GOV_MIN_INTERVAL` | client defaults | Minimum seconds between upstream requests; raise if you see HTTP 429. |
+| `FRAMEWORK_HOSTED` | unset | `1` enables hosted multi-subscriber mode (accounts, sessions, optional billing). See `hosted.env.example`. |
+| `PUBLIC_BASE_URL` | `http://localhost:8000` | Hosted mode: public origin for emailed links, Stripe return URLs and the allowed Host name. |
+| `HOSTED_ADMIN_EMAIL` | unset | Hosted mode: e-mail address promoted to administrator at signup (the first account is always admin). |
+| `HOSTED_INVITE_ONLY` | unset | Hosted mode: `1` requires an invitation code for every signup; without Stripe, invitations are required after the first account anyway. |
+| `HOSTED_TRIAL_DAYS` | `0` | Hosted billing: trial days for a new subscriber's first Checkout. |
+| `HOSTED_MONTHLY_TOKEN_CAP` | `1500000` | Hosted mode: assistant input+output token cap per subscriber per UTC month; `0` = unlimited. |
+| `HOSTED_SESSION_DAYS` | `30` | Hosted mode: session cookie lifetime. |
+| `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` | unset | Hosted billing with Stripe (omit all three for invite/comp mode). |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_SSL`, `MAIL_FROM` | unset / `587` / `1` / unset | Hosted account email delivery (verification and password reset links). Without `SMTP_HOST`, no email is sent. |
 
 Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
 (mode `0600` where the OS supports it) and the access token in `<data dir>/access-token`
@@ -113,9 +185,10 @@ Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `r
 
 `<data dir>` holds one SQLite database per installed corpus (`title-{N}.sqlite3`,
 `usc-{N}.sqlite3`, `fr.sqlite3`, `osha_news.sqlite3`, `constitution.sqlite3`, `plaw.sqlite3`,
-`agenda.sqlite3`, `sources.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
-and `access-token`. Workspaces and reading history live in the browser's `localStorage`, not on
-disk.
+`agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3` and, in hosted mode,
+`accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
+and `access-token` (local mode). Reading history lives in the browser's `localStorage`; hosted
+workspaces and accounts live in their stores.
 
 ### Backups
 
@@ -200,13 +273,14 @@ corpus is involved. Never include `.env`, access tokens or personal data.
 
 ## 8. Known gaps
 
-The following are tracked as remaining work before a fully supported enterprise release and are
-not handled by the procedures above:
+The following are tracked as remaining work and are not handled by the procedures above:
 
 - Signed platform installers (Windows MSI / macOS PKG), packaged Python runtime, and automatic
   updates.
-- SSO/RBAC and per-user audit trails (the app is single-user by design; see
-  `docs/security-model.md`).
+- SSO/SAML/OIDC, MFA, role-based access control beyond `admin`/`subscriber`, and per-user audit
+  trails (hosted mode has accounts and sessions; see `docs/security-model.md` §8).
+- Multi-process / multi-node scaling (hosted mode runs one uvicorn worker with SQLite).
 - Windows and Linux test matrix in CI (Windows CI is temporarily disabled; Linux runs only lint).
 - Automated accessibility conformance tests and a VPAT/WCAG statement.
-- Built-in TLS (TLS is terminated by a reverse proxy).
+- Built-in TLS (TLS is terminated by Caddy or another reverse proxy; `docker-compose.yml`
+  includes Caddy).

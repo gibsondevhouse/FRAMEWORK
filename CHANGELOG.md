@@ -9,6 +9,28 @@ The application version lives in `reader/app/__init__.py` (reported by `python -
 and `GET /healthz`). `reader/frontend/package.json` carries the same version; a test keeps them
 in step.
 
+## [1.1.0] — 2026-12-24
+
+### Hosted subscribers
+- **Hosted mode (`FRAMEWORK_HOSTED=1`).** One shared multi-subscriber server: subscriber
+  accounts, email verification, password reset, HTTP-only session cookies and per-session
+  CSRF tokens; optional Stripe subscriptions (Checkout, Customer Portal, signature-verified
+  webhooks) with comp access and trials; per-account monthly assistant token metering and a
+  configurable cap; per-account Workspaces (schema migration 3); admin-only management of the
+  shared corpora, settings and subscribers; an administrator console (`#/admin`) for accounts,
+  usage and invitation codes. Local single-user mode is unchanged when hosted mode is off.
+- **Accounts store (`data/accounts.sqlite3`)** with users, sessions, one-time tokens, invites,
+  usage and processed Stripe webhook ids; scrypt password hashing; `python -m app.accounts`
+  CLI for operators (`create-admin`, `create-invite`, `verify`, `disable`, `enable`,
+  `set-password`, `list`).
+- **Frontend**: sign-in / sign-up / forgot / reset / verify screens, Account & billing page
+  with usage meter and password/account controls, administrator Subscribers console, CSRF
+  header on every same-origin unsafe API call, and management controls hidden from
+  non-administrators.
+- **Deployment**: `Dockerfile`, `docker-compose.yml` (app + Caddy automatic TLS) and
+  `hosted.env.example` for a single Linux VPS; docs updated (`docs/operations.md`,
+  `docs/security-model.md`, `reader/API.md`).
+
 ## [1.0.0] — 2026-12-20
 
 First release.

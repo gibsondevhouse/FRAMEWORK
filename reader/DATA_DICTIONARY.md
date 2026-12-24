@@ -16,7 +16,8 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Public Laws](#public-laws-plawsqlite3) | `plaw.sqlite3` | 1 | `meta`, `laws`, `law_usc`, `build_chunks`, `laws_fts` |
 | [Unified Agenda](#unified-agenda-agendasqlite3) | `agenda.sqlite3` | 1 | `meta`, `entries`, `editions`, `build_chunks`, `entries_fts` |
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
-| [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 2 | `workspaces`, `sections`, `clips`, `tombstones` |
+| [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
+| [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 1 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -790,12 +791,13 @@ The reader's saved selection templates.
 
 The reader's Workspaces: pinned sections, notes and versioned clips, kept in SQLite so they survive a port change, a browser-profile reset and a corpus re-download.
 
-- **Built by:** Created on the first save; `PUT /api/workspaces` merges per record (newest `updated_at` wins) with explicit tombstones, so a stale full-list save cannot clobber a newer edit or resurrect a deleted workspace.
+- **Built by:** Created on the first save; `PUT /api/workspaces` merges per record (newest `updated_at` wins) with explicit tombstones, so a stale full-list save cannot clobber a newer edit or resurrect a deleted workspace. In hosted mode rows are owned by the account id (`local` in local mode).
 - **Written:** Also written between builds: a migration runs in one transaction on the live file.
-- **Schema version:** 2 (`migrate.latest("workspaces")`)
+- **Schema version:** 3 (`migrate.latest("workspaces")`)
 - **Migrations:**
   - Version 1: Baseline (the store has carried version 1 since it was introduced)
   - Version 2: Tier-scoped keys, per-workspace clip ids, section provenance, tombstones
+  - Version 3: Per-account workspace ownership
 
 ### `workspaces`
 
@@ -804,6 +806,7 @@ One row per workspace, with its tags, case clips, action projects and tab groups
 | Column | Type | Rules | Notes |
 | -- | -- | -- | -- |
 | `id` | TEXT | primary key |  |
+| `user_id` | TEXT | required, default `'local'` |  |
 | `name` | TEXT | required |  |
 | `description` | TEXT | required, default `''` |  |
 | `tags` | TEXT | required, default `'[]'` |  |
@@ -812,6 +815,8 @@ One row per workspace, with its tags, case clips, action projects and tab groups
 | `tab_groups` | TEXT | required, default `'[]'` |  |
 | `created_at` | TEXT | required, default `''` |  |
 | `updated_at` | TEXT | required, default `''` |  |
+
+- **Index** `idx_workspaces_user`: user_id
 
 ### `sections`
 
@@ -858,9 +863,117 @@ One versioned clip per (workspace, id): the exact citation, excerpt, footnotes, 
 
 ### `tombstones`
 
-A workspace id deleted through the merge API, with when. A later save carrying the workspace is ignored unless its `updated_at` is newer, so deletions win over stale full-list saves from other tabs or devices.
+A workspace id deleted through the merge API, with when. A later save carrying the workspace is ignored unless its `updated_at` is newer, so deletions win over stale full-list saves from other tabs or devices. `user_id` scopes the tombstone to its account (`local` in local mode).
 
 | Column | Type | Rules | Notes |
 | -- | -- | -- | -- |
 | `id` | TEXT | primary key |  |
+| `user_id` | TEXT | required, default `'local'` |  |
 | `deleted_at` | TEXT | required, default `''` |  |
+
+- **Index** `idx_tombstones_user`: user_id
+
+## Accounts & sessions: `accounts.sqlite3`
+
+Hosted mode (`FRAMEWORK_HOSTED=1`): subscriber accounts, password hashes, sessions, one-time verification/reset tokens, invitations, per-month assistant usage and processed Stripe webhook ids. Absent in local mode.
+
+- **Built by:** Created on the first account write (signup, admin CLI, invite); sessions and usage are added as accounts sign in and use the assistant.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("accounts")`)
+- **Migrations:**
+  - Version 1: Baseline (accounts, sessions, invites, usage and billing events)
+
+### `users`
+
+One row per subscriber account: email, scrypt password hash, role (`subscriber`/`admin`), status, email-verified and comp-access flags, Stripe customer/subscription ids and subscription status, trial end, timestamps.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | INTEGER | primary key |  |
+| `email` | TEXT | required |  |
+| `password_hash` | TEXT | required |  |
+| `role` | TEXT | required, default `'subscriber'` |  |
+| `status` | TEXT | required, default `'active'` |  |
+| `email_verified` | INTEGER | required, default `0` |  |
+| `comp_access` | INTEGER | required, default `0` |  |
+| `stripe_customer_id` | TEXT | required, default `''` |  |
+| `stripe_subscription_id` | TEXT | required, default `''` |  |
+| `subscription_status` | TEXT | required, default `''` |  |
+| `subscription_current_period_end` | TEXT | required, default `''` |  |
+| `trial_ends_at` | TEXT | required, default `''` |  |
+| `created_at` | TEXT | required, default `''` |  |
+| `updated_at` | TEXT | required, default `''` |  |
+| `last_login_at` | TEXT | required, default `''` |  |
+
+- **Index** `idx_users_stripe_customer`: stripe_customer_id
+
+### `sessions`
+
+Live sign-in sessions keyed by the SHA-256 of the cookie token, with the per-session CSRF token, expiry, last-seen time and a short user-agent/IP record.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `token_hash` | TEXT | primary key |  |
+| `user_id` | INTEGER | required, references `users.id` (on delete cascade) |  |
+| `csrf` | TEXT | required |  |
+| `created_at` | TEXT | required |  |
+| `expires_at` | TEXT | required |  |
+| `last_seen_at` | TEXT | required, default `''` |  |
+| `user_agent` | TEXT | required, default `''` |  |
+| `ip` | TEXT | required, default `''` |  |
+
+- **Index** `idx_sessions_user`: user_id
+
+### `auth_tokens`
+
+Single-use email-verification and password-reset tokens (SHA-256 only), with purpose and expiry.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `token_hash` | TEXT | primary key |  |
+| `user_id` | INTEGER | required, references `users.id` (on delete cascade) |  |
+| `purpose` | TEXT | required |  |
+| `created_at` | TEXT | required |  |
+| `expires_at` | TEXT | required |  |
+| `used_at` | TEXT | required, default `''` |  |
+
+- **Index** `idx_tokens_user`: user_id, purpose
+
+### `invites`
+
+Invitation codes (SHA-256 only), optionally bound to an email, with expiry, creator, redeemer and revoked flag.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `code_hash` | TEXT | primary key |  |
+| `email` | TEXT | required, default `''` |  |
+| `note` | TEXT | required, default `''` |  |
+| `created_at` | TEXT | required |  |
+| `created_by` | INTEGER | required, default `0` |  |
+| `used_by` | INTEGER | required, default `0` |  |
+| `used_at` | TEXT | required, default `''` |  |
+| `expires_at` | TEXT | required, default `''` |  |
+| `revoked` | INTEGER | required, default `0` |  |
+
+### `usage`
+
+Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens and request count.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | INTEGER | primary key, part 1 of 2, required, references `users.id` (on delete cascade) |  |
+| `month` | TEXT | primary key, part 2 of 2, required |  |
+| `input_tokens` | INTEGER | required, default `0` |  |
+| `output_tokens` | INTEGER | required, default `0` |  |
+| `requests` | INTEGER | required, default `0` |  |
+| `updated_at` | TEXT | required, default `''` |  |
+
+### `billing_events`
+
+Stripe webhook event ids already processed, so a retried delivery is ignored.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key |  |
+| `type` | TEXT | required, default `''` |  |
+| `received_at` | TEXT | required |  |

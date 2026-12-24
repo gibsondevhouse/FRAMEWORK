@@ -16,6 +16,7 @@ import { SEP, fmtBytes, segmentedHtml } from '../components/ui';
 import { bindSwitchboardKeys, pageMastheadHtml, switchboardHtml } from '../components/page_shell';
 import { dataSourcesHtml, loadDataSources } from '../views/data_sources';
 import { integrityHtml, loadIntegrity } from '../views/integrity';
+import { canManage, isHosted, isHostedAdmin } from '../core/hosted';
 
 // --- Settings panel ---
 state.navStorage = null;
@@ -23,6 +24,10 @@ state.navNewsStatus = null;
 state.navEnvStatus = null;
 
 export async function loadEnvStatus(): Promise<void> {
+  if (isHosted() && !isHostedAdmin()) {
+    state.navEnvStatus = null;
+    return;
+  }
   try { state.navEnvStatus = await getJSON<EnvStatusSnapshot>('/api/settings/env'); } catch { state.navEnvStatus = null; }
   if (state.navEnvStatus) refreshSettingsViews();
 }
@@ -51,7 +56,9 @@ export function newsSettingsHtml(): string {
   return `
     <div class="dr-row is-static"><span class="dr-name">Federal Register</span><span class="dr-time">on</span></div>
     <div class="dr-row is-static"><span class="dr-name">DOL enforcement</span><span class="dr-time">${ns.dol_configured ? 'on' : 'off'}</span></div>
-    ${ns.dol_configured ? '' : '<p class="dr-note">Enforcement requires a free <code>DOL_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="dol_api_key">enter key</button>.</p>'}
+    ${ns.dol_configured ? '' : (isHosted()
+      ? '<p class="dr-note">Enforcement needs a <code>DOL_API_KEY</code> configured on the server by the administrator.</p>'
+      : '<p class="dr-note">Enforcement requires a free <code>DOL_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="dol_api_key">enter key</button>.</p>')}
     <p class="dr-note">${when}</p>`;
 }
 
@@ -69,10 +76,14 @@ export const settingSeg = (name: string, value: string, opts: Array<[string, str
 });
 
 export function settingsClaudeHtml(): string {
-  return state.chatConfig.configured && state.chatConfig.models.length
-    ? `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map(m =>
-        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>`
-    : '<p class="dr-note">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
+  if (state.chatConfig.configured && state.chatConfig.models.length) {
+    return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map(m =>
+        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>`;
+  }
+  if (isHosted()) {
+    return '<p class="dr-note">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>';
+  }
+  return '<p class="dr-note">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
 }
 
 export function settingsStorageHtml(): string {
@@ -87,7 +98,7 @@ export function settingsStorageHtml(): string {
     ${st.legacy_bytes ? `<div class="dr-row is-static"><span class="dr-num"></span><span class="dr-name">Title 29 legacy copy</span><span class="dr-time">${fmtBytes(st.legacy_bytes)}</span></div>` : ''}
     <div class="set-row">
       <span class="set-name">Temporary files<span class="set-sub">${st.temp_files ? `${plural(st.temp_files, 'file')} from unfinished downloads` : 'None left over'}</span></span>
-      <button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? '' : ' disabled'}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : 'Clean'}</button>
+      ${canManage() ? `<button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? '' : ' disabled'}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : 'Clean'}</button>` : ''}
     </div>`;
 }
 
@@ -124,29 +135,31 @@ export function renderSettingsPanel() {
     </section>
     <section class="dr-sec">${drLabel('Quick actions')}
       <div class="set-quick-acts">
-        <button type="button" class="dr-act" data-open-env="">${icon('key')} Edit API keys</button>
-        <button type="button" class="dr-act" data-set-act="news-refresh">${icon('news')} Check for news</button>
+        ${isHosted() ? '' : `<button type="button" class="dr-act" data-open-env="">${icon('key')} Edit API keys</button>`}
+        ${canManage() ? `<button type="button" class="dr-act" data-set-act="news-refresh">${icon('news')} Check for news</button>` : ''}
         <a class="dr-act" href="#/help">${icon('external')} Connections &amp; API keys</a>
       </div>
     </section>
     <a class="dr-cta" href="#/settings">
       <span class="dr-cta-text"><span class="dr-cta-title">Open settings</span><span class="dr-cta-meta">${escapeHtml(settingsMeta)}</span></span>${icon('chevronRight')}
     </a>`);
-  if (!state.navEnvStatus) loadEnvStatus();
+  if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
 }
 
 export type SettingsTab = 'general' | 'sources' | 'integrity';
 let settingsTab: SettingsTab = 'general';
 
 function settingsTabsHtml(): string {
+  const allTabs = [
+    { id: 'general', label: 'General', abbr: 'General', sub: 'Appearance, Claude, news, storage, keys', href: '#/settings' },
+    { id: 'sources', label: 'Data sources', abbr: 'Data', sub: 'What to download and keep up to date', href: '#/settings/sources' },
+    { id: 'integrity', label: 'Data integrity', abbr: 'Check', sub: 'Where each store came from, and whether it is intact', href: '#/settings/integrity' },
+  ];
+  const tabs = isHosted() && !isHostedAdmin() ? allTabs.slice(0, 1) : allTabs;
   return switchboardHtml({
     id: 'set-tabs', idPrefix: 'set-tab', dataAttr: 'set-tab', panelId: 'set-tab-body', label: 'Settings sections',
     active: settingsTab,
-    tabs: [
-      { id: 'general', label: 'General', abbr: 'General', sub: 'Appearance, Claude, news, storage, keys', href: '#/settings' },
-      { id: 'sources', label: 'Data sources', abbr: 'Data', sub: 'What to download and keep up to date', href: '#/settings/sources' },
-      { id: 'integrity', label: 'Data integrity', abbr: 'Check', sub: 'Where each store came from, and whether it is intact', href: '#/settings/integrity' },
-    ],
+    tabs,
   });
 }
 
@@ -226,7 +239,7 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
         folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
         title: 'Settings',
         subHtml: 'Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href="#/settings/sources">Data sources</a>.',
-        actionsHtml: `<button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>`,
+        actionsHtml: isHosted() ? '' : `<button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>`,
         tabsHtml: settingsTabsHtml(),
       })}
       <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-general">
@@ -265,7 +278,7 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
   else dom.main.scrollTop = top;
   if (!state.navStorage) loadStorage();
   if (!state.navNewsStatus) loadNewsSettings();
-  if (!state.navEnvStatus) loadEnvStatus();
+  if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
 }
 
 export const onSettingsPage = () => state.activeRoute === '/settings' || state.activeRoute === '/settings/';

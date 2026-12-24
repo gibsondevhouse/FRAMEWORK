@@ -16,7 +16,10 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, config, library, news_store, news_worker, observability, security, store
+from . import __version__, config, hosted, library, news_store, news_worker, observability, security, store
+from .routers import admin as admin_routes
+from .routers import auth as auth_routes
+from .routers import billing as billing_routes
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
@@ -77,6 +80,9 @@ class RevalidatedStaticFiles(StaticFiles):
 
 app = FastAPI(title="FRAMEWORK: CFR Reader & Assistant", lifespan=lifespan)
 app.add_middleware(GZipMiddleware, minimum_size=2048)
+# Hosted mode (FRAMEWORK_HOSTED=1): session auth, CSRF, entitlement and administrator-only
+# routes for /api/; a no-op in local mode. Inside the security headers so refusals carry them.
+app.add_middleware(hosted.HostedAuthMiddleware)
 # Every response carries the browser security headers (content security policy, nosniff, no
 # framing, referrer policy); the guard below adds them to its own refusals.
 app.add_middleware(security.SecurityHeadersMiddleware)
@@ -104,6 +110,11 @@ def healthz() -> dict:
 
 app.include_router(reader_routes.titles_router)
 app.include_router(settings_routes.router)
+# Hosted accounts, billing and administration (fixed prefixes, before /api/{title}).
+app.include_router(auth_routes.auth_router)
+app.include_router(auth_routes.account_router)
+app.include_router(billing_routes.billing_router)
+app.include_router(admin_routes.admin_router)
 app.include_router(library_routes.router)
 app.include_router(reader_routes.search_router)
 # /api/news/... MUST be registered before the /api/{title} routers, or

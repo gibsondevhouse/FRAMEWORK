@@ -106,5 +106,19 @@
    "CREATE TABLE clips (\n    id TEXT PRIMARY KEY,\n    workspace_id TEXT NOT NULL,\n    title INTEGER NOT NULL,\n    section_id TEXT NOT NULL,\n    urri TEXT NOT NULL DEFAULT '',\n    cite TEXT NOT NULL DEFAULT '',\n    excerpt TEXT NOT NULL DEFAULT '',\n    footnotes TEXT NOT NULL DEFAULT '[]',\n    edition TEXT NOT NULL DEFAULT '',\n    fetched_at TEXT NOT NULL DEFAULT '',\n    source_url TEXT NOT NULL DEFAULT '',\n    clipped_at TEXT NOT NULL DEFAULT ''\n)",
    "CREATE INDEX idx_clips_ws ON clips(workspace_id, title, section_id)"
   ]
+ },
+ "accounts": {
+  "version": 1,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS users (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    email TEXT NOT NULL UNIQUE,\n    password_hash TEXT NOT NULL,\n    role TEXT NOT NULL DEFAULT 'subscriber',\n    status TEXT NOT NULL DEFAULT 'active',\n    email_verified INTEGER NOT NULL DEFAULT 0,\n    comp_access INTEGER NOT NULL DEFAULT 0,\n    stripe_customer_id TEXT NOT NULL DEFAULT '',\n    stripe_subscription_id TEXT NOT NULL DEFAULT '',\n    subscription_status TEXT NOT NULL DEFAULT '',\n    subscription_current_period_end TEXT NOT NULL DEFAULT '',\n    trial_ends_at TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL DEFAULT '',\n    updated_at TEXT NOT NULL DEFAULT '',\n    last_login_at TEXT NOT NULL DEFAULT ''\n);",
+   "CREATE INDEX IF NOT EXISTS idx_users_stripe_customer ON users(stripe_customer_id);",
+   "CREATE TABLE IF NOT EXISTS sessions (\n    token_hash TEXT PRIMARY KEY,\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    csrf TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    expires_at TEXT NOT NULL,\n    last_seen_at TEXT NOT NULL DEFAULT '',\n    user_agent TEXT NOT NULL DEFAULT '',\n    ip TEXT NOT NULL DEFAULT ''\n);",
+   "CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);",
+   "CREATE TABLE IF NOT EXISTS auth_tokens (\n    token_hash TEXT PRIMARY KEY,\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    purpose TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    expires_at TEXT NOT NULL,\n    used_at TEXT NOT NULL DEFAULT ''\n);",
+   "CREATE INDEX IF NOT EXISTS idx_tokens_user ON auth_tokens(user_id, purpose);",
+   "CREATE TABLE IF NOT EXISTS invites (\n    code_hash TEXT PRIMARY KEY,\n    email TEXT NOT NULL DEFAULT '',\n    note TEXT NOT NULL DEFAULT '',\n    created_at TEXT NOT NULL,\n    created_by INTEGER NOT NULL DEFAULT 0,\n    used_by INTEGER NOT NULL DEFAULT 0,\n    used_at TEXT NOT NULL DEFAULT '',\n    expires_at TEXT NOT NULL DEFAULT '',\n    revoked INTEGER NOT NULL DEFAULT 0\n);",
+   "CREATE TABLE IF NOT EXISTS usage (\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    month TEXT NOT NULL,\n    input_tokens INTEGER NOT NULL DEFAULT 0,\n    output_tokens INTEGER NOT NULL DEFAULT 0,\n    requests INTEGER NOT NULL DEFAULT 0,\n    updated_at TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (user_id, month)\n);",
+   "CREATE TABLE IF NOT EXISTS billing_events (\n    id TEXT PRIMARY KEY,\n    type TEXT NOT NULL DEFAULT '',\n    received_at TEXT NOT NULL\n);"
+  ]
  }
 }

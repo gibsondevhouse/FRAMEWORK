@@ -79,7 +79,15 @@ STORES: dict[str, dict[str, str]] = {
                  "survive a port change, a browser-profile reset and a corpus re-download.",
         "built": "Created on the first save; `PUT /api/workspaces` merges per record (newest `updated_at` wins) "
                  "with explicit tombstones, so a stale full-list save cannot clobber a newer edit or "
-                 "resurrect a deleted workspace.",
+                 "resurrect a deleted workspace. In hosted mode rows are owned by the account id "
+                 "(`local` in local mode).",
+    },
+    "accounts": {
+        "about": "Hosted mode (`FRAMEWORK_HOSTED=1`): subscriber accounts, password hashes, sessions, "
+                 "one-time verification/reset tokens, invitations, per-month assistant usage and "
+                 "processed Stripe webhook ids. Absent in local mode.",
+        "built": "Created on the first account write (signup, admin CLI, invite); sessions and usage are "
+                 "added as accounts sign in and use the assistant.",
     },
 }
 
@@ -156,7 +164,22 @@ TABLES: dict[str, dict[str, str]] = {
                  "fetch time it was cut from, so a clip reopens showing the edition it was clipped from.",
         "tombstones": "A workspace id deleted through the merge API, with when. A later save carrying the "
                       "workspace is ignored unless its `updated_at` is newer, so deletions win over stale "
-                      "full-list saves from other tabs or devices.",
+                      "full-list saves from other tabs or devices. `user_id` scopes the tombstone to its "
+                      "account (`local` in local mode).",
+    },
+    "accounts": {
+        "users": "One row per subscriber account: email, scrypt password hash, role (`subscriber`/`admin`), "
+                 "status, email-verified and comp-access flags, Stripe customer/subscription ids and "
+                 "subscription status, trial end, timestamps.",
+        "sessions": "Live sign-in sessions keyed by the SHA-256 of the cookie token, with the per-session "
+                    "CSRF token, expiry, last-seen time and a short user-agent/IP record.",
+        "auth_tokens": "Single-use email-verification and password-reset tokens (SHA-256 only), with purpose "
+                       "and expiry.",
+        "invites": "Invitation codes (SHA-256 only), optionally bound to an email, with expiry, creator, "
+                   "redeemer and revoked flag.",
+        "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens "
+                 "and request count.",
+        "billing_events": "Stripe webhook event ids already processed, so a retried delivery is ignored.",
     },
 }
 

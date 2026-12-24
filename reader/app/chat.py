@@ -4,14 +4,17 @@ from __future__ import annotations
 import asyncio
 import inspect
 import json
+import logging
 import re
 import sqlite3
 import time
-from typing import Any, AsyncIterator, cast
+from typing import Any, AsyncIterator, Callable, cast
 
 import anthropic
 
 from . import config, ids, news_store, retrieval, store
+
+logger = logging.getLogger("framework.chat")
 
 MAX_TOOL_ROUNDS = 10
 MAX_CONTEXT_CHARS = 120_000   # roughly 30k tokens of the open section
@@ -557,9 +560,12 @@ async def stream_chat(
     model: str,
     title: int | None = None,
     open_item: dict | None = None,
+    on_usage: Callable[[int, int], None] | None = None,
 ) -> AsyncIterator[str]:
     convo = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")]
     api = None
+    total_in = 0
+    total_out = 0
     try:
         open_ref_item = open_ref(open_item)
         system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref_item)
@@ -579,6 +585,9 @@ async def stream_chat(
                         yield sse({"type": "text", "text": event.delta.text})
                 final = await stream.get_final_message()
 
+            usage = final.usage
+            total_in += int(getattr(usage, "input_tokens", 0) or 0)
+            total_out += int(getattr(usage, "output_tokens", 0) or 0)
             if final.stop_reason != "tool_use":
                 if final.stop_reason == "max_tokens":
                     yield sse({"type": "text", "text": "\n\n*(Reply cut off at length limit. Ask me to continue.)*"})
@@ -606,6 +615,11 @@ async def stream_chat(
     except Exception as exc:
         yield sse({"type": "error", "message": friendly_error(exc)})
     finally:
+        if on_usage is not None and (total_in or total_out):
+            try:
+                on_usage(total_in, total_out)
+            except Exception as exc:  # metering must never break the stream
+                logger.warning("chat usage metering failed: %s", type(exc).__name__)
         if api is not None:
             await _close_client(api)
 

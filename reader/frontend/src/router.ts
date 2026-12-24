@@ -8,7 +8,9 @@ import { hideMainTabs } from './components/reader_tabs';
 import { setViewHead } from './components/view_head';
 import { applyNav, renderCorpusDrawer, syncNavToRoute } from './nav';
 import { renderDataSourcesPage, renderIntegrityPage, renderSettingsPage } from './panels/settings_panel';
+import { isHostedAdmin } from './core/hosted';
 import { dom } from './state_init';
+import { renderAuthPage, renderHostedAccount, renderHostedAdmin } from './views/hosted';
 import { renderHome } from './views/core';
 import { renderHomeScreen } from './views/home';
 import { loadHelp } from './views/help';
@@ -42,6 +44,73 @@ export async function handleRoute(): Promise<void> {
   state.routeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
 
   syncNavToRoute(path);
+
+  // Hosted multi-subscriber mode: authenticated + entitled accounts use the app as usual;
+  // signed-out visitors get the sign-in screens, and an authenticated account that still
+  // needs email verification or a subscription only reaches its account / billing page.
+  const hostedSession = state.hostedSession;
+  if (hostedSession?.hosted) {
+    const authPath = /^\/(login|signup|forgot|reset|verify)\/?$/.test(path);
+    const root = document.documentElement;
+    if (!hostedSession.authenticated) {
+      root.classList.add('hosted-auth');
+      if (!authPath) {
+        history.replaceState(null, '', '#/login');
+        renderAuthPage('/login', params);
+      } else {
+        renderAuthPage(path, params);
+      }
+      applyNav();
+      return;
+    }
+    if (authPath) {
+      // Clicking a verification or reset link while already signed in must still show that
+      // page (signup auto-signs-in, so the verify link arrives with a session cookie).
+      if (/^\/(verify|reset)\/?$/.test(path)) {
+        renderAuthPage(path, params);
+        applyNav();
+        return;
+      }
+      history.replaceState(null, '', '#/');
+      await handleRoute();
+      return;
+    }
+    if (!hostedSession.entitlement?.entitled) {
+      root.classList.add('hosted-auth');
+      const onAccount = path === '/account' || path === '/account/';
+      if (!onAccount) {
+        history.replaceState(null, '', '#/account');
+        state.activeRoute = '/account';
+      }
+      await renderHostedAccount(onAccount ? params : new URLSearchParams());
+      applyNav();
+      return;
+    }
+    root.classList.remove('hosted-auth');
+    if (path === '/account' || path === '/account/') {
+      await renderHostedAccount(params);
+      applyNav();
+      return;
+    }
+    if (path === '/admin' || path === '/admin/') {
+      if (isHostedAdmin()) await renderHostedAdmin();
+      else {
+        hideMainTabs();
+        setViewHead('');
+        renderNotFound();
+      }
+      applyNav();
+      return;
+    }
+    if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
+      history.replaceState(null, '', '#/settings');
+      state.activeRoute = '/settings';
+      emit('route:changed', { path: '/settings' });
+      renderSettingsPage({ enter: true });
+      applyNav();
+      return;
+    }
+  }
 
   // No CFR title: cross-framework pages always open. With another framework installed, Home
   // and search do too, and only the CFR reader routes show the profile picker; with nothing

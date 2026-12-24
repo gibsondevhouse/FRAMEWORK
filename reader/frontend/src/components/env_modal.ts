@@ -4,6 +4,7 @@ import { emit, on } from '../core/events';
 import { statPill } from './ui';
 import { escapeHtml, icon, reduceMotion, setModalBackgroundInert, showToast, trapFocusKeydown } from '../dom';
 import { dom } from '../state_init';
+import { isHosted } from '../core/hosted';
 
 // --- .env Editor Modal ---
 export const envModalEl = typeof document !== 'undefined' ? (document.getElementById('env-modal') as HTMLElement | null) : null;
@@ -137,6 +138,10 @@ export function renderEnvModal(env: EnvStatusSnapshot | null | undefined, focusK
 }
 
 export async function openEnvModal(focusKey = ''): Promise<void> {
+  if (isHosted()) {
+    showToast('Hosted mode reads configuration from the deployment environment.');
+    return;
+  }
   if (!envModalEl || !envModalDialog) return;
   state.envModalReturnFocus = document.activeElement;
   envModalDialog.innerHTML = `<div class="modal-head"><h2 id="env-modal-title" class="modal-title">Configure reader/.env</h2>

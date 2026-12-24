@@ -47,6 +47,23 @@ TRACKED_KEYS = (
     "FRAMEWORK_LOG_LEVEL",
     "FRAMEWORK_LOG_FILE",
     "FRAMEWORK_DATA_DIR",
+    "FRAMEWORK_HOSTED",
+    "PUBLIC_BASE_URL",
+    "HOSTED_INVITE_ONLY",
+    "HOSTED_ADMIN_EMAIL",
+    "HOSTED_TRIAL_DAYS",
+    "HOSTED_MONTHLY_TOKEN_CAP",
+    "HOSTED_SESSION_DAYS",
+    "STRIPE_SECRET_KEY",
+    "STRIPE_PRICE_ID",
+    "STRIPE_WEBHOOK_SECRET",
+    "SMTP_HOST",
+    "SMTP_PORT",
+    "SMTP_USER",
+    "SMTP_PASSWORD",
+    "SMTP_STARTTLS",
+    "SMTP_SSL",
+    "MAIL_FROM",
 )
 
 # Starlette's TestClient sends `Host: testserver`. The local trust guard (app/security.py)

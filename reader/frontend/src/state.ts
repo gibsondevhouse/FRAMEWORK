@@ -583,6 +583,83 @@ export interface UscCitedBy {
   count: number;
 }
 
+export interface HostedUser {
+  id: number;
+  email: string;
+  role: 'admin' | 'subscriber';
+  status: string;
+  email_verified: boolean;
+  comp_access: boolean;
+  created_at: string;
+  last_login_at: string;
+  subscription_status: string;
+  current_period_end: string | null;
+  trial_ends_at: string | null;
+}
+
+export interface HostedUsage {
+  month: string;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+  requests: number;
+  cap: number;
+  remaining: number | null;
+}
+
+export interface HostedBilling {
+  billing_enabled: boolean;
+  invite_required: boolean;
+  mail_configured: boolean;
+  trial_days: number;
+  first_user: boolean;
+  portal_available?: boolean;
+}
+
+export interface HostedEntitlement {
+  entitled: boolean;
+  code: string;
+  reason: string;
+}
+
+export interface HostedSession {
+  hosted: boolean;
+  authenticated: boolean;
+  user: HostedUser | null;
+  csrf: string | null;
+  entitlement: HostedEntitlement | null;
+  usage: HostedUsage | null;
+  billing: HostedBilling | null;
+  verification_sent?: boolean;
+  message?: string;
+}
+
+export interface HostedAdminUser extends HostedUser {
+  usage: HostedUsage;
+  stripe_customer_id: string | null;
+}
+
+export interface HostedAdminUsersResponse {
+  month: string;
+  users: HostedAdminUser[];
+  count: number;
+  cap: number;
+  billing_enabled: boolean;
+  invite_required: boolean;
+}
+
+export interface HostedInvite {
+  id: string;
+  email: string;
+  note: string;
+  created_at: string;
+  created_by: number;
+  used_by: number;
+  used_at: string;
+  expires_at: string;
+  revoked: boolean;
+}
+
 export interface AppState {
   currentTitle: number;
   activeCorpusId: string;
@@ -668,6 +745,10 @@ export interface AppState {
   peekCache: Map<string, SectionDocData>;
   graphCache: Map<string, SectionGraphData>;
   refsCache: Map<number, ReferencesResponse>;
+  /** Hosted mode (FRAMEWORK_HOSTED=1) session snapshot; null until fetched, hosted=false locally. */
+  hostedSession: HostedSession | null;
+  /** The invitation code just created on the admin page, shown once until dismissed. */
+  hostedInviteCode: string | null;
 }
 
 export const state: AppState = {
@@ -753,4 +834,6 @@ export const state: AppState = {
   peekCache: new Map(),
   graphCache: new Map(),
   refsCache: new Map(),
+  hostedSession: null,
+  hostedInviteCode: null,
 };

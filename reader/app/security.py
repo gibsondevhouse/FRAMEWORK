@@ -108,8 +108,11 @@ TOKEN_UNAVAILABLE = ("The access token could not be read or created on the serve
 
 
 def allowed_hosts() -> frozenset[str]:
-    """Loopback names plus `SERVER_ALLOWED_HOSTS` (comma-separated, read at call time)."""
+    """Loopback names plus `SERVER_ALLOWED_HOSTS` (comma-separated, read at call time). In
+    hosted mode the public host from `PUBLIC_BASE_URL` is allowed too."""
     extra = {h.strip().lower().rstrip(".") for h in os.environ.get("SERVER_ALLOWED_HOSTS", "").split(",")}
+    if config.hosted_mode() and config.public_host():
+        extra.add(config.public_host())
     return LOOPBACK_HOSTS | (extra - {""}) | EXTRA_ALLOWED_HOSTS
 
 
@@ -301,7 +304,10 @@ def check_request(method: str, path: str, headers: Headers, scheme: str = "http"
         site = headers.get("sec-fetch-site")
         if site is not None and site.strip().lower() not in SAME_SITE_VALUES:
             return 403, CROSS_ORIGIN
-    if not is_local_request(headers, client):
+    # Hosted mode (FRAMEWORK_HOSTED=1) replaces the single access token with per-subscriber
+    # accounts and sessions, enforced by app/hosted.py. The Host and same-origin checks above
+    # still apply.
+    if not config.hosted_mode() and not is_local_request(headers, client):
         try:
             if not token_matches(headers.get("authorization")):
                 return 401, NEED_TOKEN

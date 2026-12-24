@@ -1,0 +1,34 @@
+# Hosted FRAMEWORK: app behind Caddy (automatic TLS). Copy hosted.env.example to hosted.env,
+# fill it in, then:  docker compose up -d --build
+services:
+  app:
+    build: .
+    restart: unless-stopped
+    env_file:
+      - hosted.env
+    environment:
+      FRAMEWORK_DATA_DIR: /data
+    volumes:
+      - framework-data:/data
+    expose:
+      - "8000"
+
+  caddy:
+    image: caddy:2.10-alpine
+    restart: unless-stopped
+    depends_on:
+      - app
+    env_file:
+      - hosted.env
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+
+volumes:
+  framework-data:
+  caddy-data:
+  caddy-config:

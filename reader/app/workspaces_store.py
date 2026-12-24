@@ -28,11 +28,13 @@ from pathlib import Path
 
 from . import config, migrate
 
-SCHEMA_VERSION = 2
+SCHEMA_VERSION = 3
 WRITE_LOCK = threading.RLock()
+LOCAL_USER = "local"
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS workspaces (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'local',
     name TEXT NOT NULL,
     description TEXT NOT NULL DEFAULT '',
     tags TEXT NOT NULL DEFAULT '[]',
@@ -42,6 +44,7 @@ CREATE TABLE IF NOT EXISTS workspaces (
     created_at TEXT NOT NULL DEFAULT '',
     updated_at TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS idx_workspaces_user ON workspaces(user_id);
 CREATE TABLE IF NOT EXISTS sections (
     workspace_id TEXT NOT NULL REFERENCES workspaces(id) ON DELETE CASCADE,
     tier TEXT NOT NULL DEFAULT '',
@@ -78,8 +81,10 @@ CREATE TABLE IF NOT EXISTS clips (
 CREATE INDEX IF NOT EXISTS idx_clips_ws ON clips(workspace_id, tier, title, section_id);
 CREATE TABLE IF NOT EXISTS tombstones (
     id TEXT PRIMARY KEY,
+    user_id TEXT NOT NULL DEFAULT 'local',
     deleted_at TEXT NOT NULL DEFAULT ''
 );
+CREATE INDEX IF NOT EXISTS idx_tombstones_user ON tombstones(user_id);
 """
 
 # What migration 2 (in app/migrate.py) runs on a version-1 store: the same tables a fresh
@@ -142,6 +147,69 @@ CREATE TABLE IF NOT EXISTS tombstones (
 
 def db_path() -> Path:
     return config.DATA_DIR / "workspaces.sqlite3"
+
+
+# The pre-DM-001 table layout (schema version 1), used only by migration 1 to adopt a store
+# that never carried a version before later migrations rebuild or alter it.
+LEGACY_V1_SCHEMA = """
+CREATE TABLE IF NOT EXISTS workspaces (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    description TEXT NOT NULL DEFAULT '',
+    tags TEXT NOT NULL DEFAULT '[]',
+    cases TEXT NOT NULL DEFAULT '[]',
+    projects TEXT NOT NULL DEFAULT '[]',
+    tab_groups TEXT NOT NULL DEFAULT '[]',
+    created_at TEXT NOT NULL DEFAULT '',
+    updated_at TEXT NOT NULL DEFAULT ''
+);
+CREATE TABLE IF NOT EXISTS sections (
+    workspace_id TEXT NOT NULL,
+    tier TEXT NOT NULL DEFAULT '',
+    title INTEGER NOT NULL,
+    id TEXT NOT NULL,
+    label TEXT NOT NULL DEFAULT '',
+    heading TEXT NOT NULL DEFAULT '',
+    part TEXT NOT NULL DEFAULT '',
+    jurisdiction TEXT NOT NULL DEFAULT '',
+    pinned_at TEXT NOT NULL DEFAULT '',
+    note TEXT NOT NULL DEFAULT '',
+    PRIMARY KEY (workspace_id, title, id)
+);
+CREATE TABLE IF NOT EXISTS clips (
+    id TEXT PRIMARY KEY,
+    workspace_id TEXT NOT NULL,
+    title INTEGER NOT NULL,
+    section_id TEXT NOT NULL,
+    urri TEXT NOT NULL DEFAULT '',
+    cite TEXT NOT NULL DEFAULT '',
+    excerpt TEXT NOT NULL DEFAULT '',
+    footnotes TEXT NOT NULL DEFAULT '[]',
+    edition TEXT NOT NULL DEFAULT '',
+    fetched_at TEXT NOT NULL DEFAULT '',
+    source_url TEXT NOT NULL DEFAULT '',
+    clipped_at TEXT NOT NULL DEFAULT ''
+);
+CREATE INDEX IF NOT EXISTS idx_clips_ws ON clips(workspace_id, title, section_id);
+CREATE TABLE IF NOT EXISTS tombstones (
+    id TEXT PRIMARY KEY,
+    deleted_at TEXT NOT NULL DEFAULT ''
+);
+"""
+
+
+def migrate_v3(con: sqlite3.Connection) -> None:
+    """Migration 3: per-account ownership columns (`user_id`), idempotent for the migration
+    runner. Existing single-user rows become `local`."""
+    def columns(table: str) -> set[str]:
+        return {str(r[1]) for r in con.execute(f"PRAGMA table_info({table})").fetchall()}
+
+    if "user_id" not in columns("workspaces"):
+        con.execute("ALTER TABLE workspaces ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local'")
+    if "user_id" not in columns("tombstones"):
+        con.execute("ALTER TABLE tombstones ADD COLUMN user_id TEXT NOT NULL DEFAULT 'local'")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_workspaces_user ON workspaces(user_id)")
+    con.execute("CREATE INDEX IF NOT EXISTS idx_tombstones_user ON tombstones(user_id)")
 
 
 def _connect() -> sqlite3.Connection:
@@ -271,15 +339,17 @@ def _parse_list(value: str) -> list:
 # Read / write
 # ---------------------------------------------------------------------------
 
-def load() -> list[dict]:
-    """Every workspace, denormalized into the frontend's record shape (clips attached to
-    their sections). Empty list when the store does not exist or cannot be read."""
+def load(user_id: str = LOCAL_USER) -> list[dict]:
+    """Every workspace owned by `user_id`, denormalized into the frontend's record shape (clips
+    attached to their sections). Empty list when the store does not exist or cannot be read."""
+    owner = str(user_id or LOCAL_USER)
     con = _read()
     if con is None:
         return []
     with closing(con):
         try:
-            workspaces = [dict(r) for r in con.execute("SELECT * FROM workspaces ORDER BY rowid")]
+            workspaces = [dict(r) for r in con.execute(
+                "SELECT * FROM workspaces WHERE user_id = ? ORDER BY rowid", (owner,))]
             sections = [dict(r) for r in con.execute("SELECT * FROM sections ORDER BY rowid")]
             clips = [dict(r) for r in con.execute("SELECT * FROM clips ORDER BY rowid")]
         except sqlite3.Error:
@@ -320,14 +390,16 @@ def load() -> list[dict]:
     return out
 
 
-def merge(records, deleted: list | None = None) -> tuple[int, int]:
+def merge(records, deleted: list | None = None, user_id: str = LOCAL_USER) -> tuple[int, int]:
     """Per-record merge of `records` (a list of workspace dicts) with explicit tombstones
-    from `deleted` (a list of workspace ids). An incoming workspace is stored only when it is
-    newer than the stored row and than any tombstone (both by `updated_at`/`deleted_at`), so
-    a stale PUT from another tab or device can neither clobber a newer edit nor resurrect a
-    deleted workspace. Returns `(saved, count)` — accepted workspaces, then the total."""
+    from `deleted` (a list of workspace ids), scoped to `user_id`. An incoming workspace is
+    stored only when it is newer than the stored row and than any tombstone (both by
+    `updated_at`/`deleted_at`), so a stale PUT from another tab or device can neither clobber
+    a newer edit nor resurrect a deleted workspace. A workspace id owned by another account is
+    never touched. Returns `(saved, count)` — accepted workspaces, then that account's total."""
     if not isinstance(records, list):
         raise ValueError("workspaces must be a list")
+    owner = str(user_id or LOCAL_USER)
     items: dict[str, dict] = {}
     for raw in records:
         w = _record(raw)
@@ -339,17 +411,27 @@ def merge(records, deleted: list | None = None) -> tuple[int, int]:
     saved = 0
     with WRITE_LOCK, closing(_connect()) as con:
         for wid in tombstones:
+            existing_ws = con.execute("SELECT user_id FROM workspaces WHERE id = ?", (wid,)).fetchone()
+            existing_tomb = con.execute("SELECT user_id FROM tombstones WHERE id = ?", (wid,)).fetchone()
+            if existing_ws is not None and existing_ws["user_id"] != owner:
+                continue                                    # another account's workspace
+            if existing_tomb is not None and existing_tomb["user_id"] != owner:
+                continue                                    # another account's tombstone
             con.execute("DELETE FROM clips WHERE workspace_id = ?", (wid,))
             con.execute("DELETE FROM sections WHERE workspace_id = ?", (wid,))
-            con.execute("DELETE FROM workspaces WHERE id = ?", (wid,))
+            con.execute("DELETE FROM workspaces WHERE id = ? AND user_id = ?", (wid, owner))
             con.execute(
-                "INSERT INTO tombstones (id, deleted_at) VALUES (?, ?) "
-                "ON CONFLICT(id) DO UPDATE SET deleted_at = excluded.deleted_at",
-                (wid, now),
+                "INSERT INTO tombstones (id, user_id, deleted_at) VALUES (?,?,?) "
+                "ON CONFLICT(id) DO UPDATE SET user_id = excluded.user_id, deleted_at = excluded.deleted_at",
+                (wid, owner, now),
             )
         for wid, w in items.items():
-            row = con.execute("SELECT created_at, updated_at FROM workspaces WHERE id = ?", (wid,)).fetchone()
-            tomb = con.execute("SELECT deleted_at FROM tombstones WHERE id = ?", (wid,)).fetchone()
+            row = con.execute("SELECT user_id, created_at, updated_at FROM workspaces WHERE id = ?", (wid,)).fetchone()
+            tomb = con.execute("SELECT user_id, deleted_at FROM tombstones WHERE id = ?", (wid,)).fetchone()
+            if row is not None and row["user_id"] != owner:
+                continue                                    # never overwrite another account's workspace
+            if tomb is not None and tomb["user_id"] != owner:
+                continue
             if tomb is not None and w["updated_at"] <= tomb["deleted_at"]:
                 continue                                    # a stale PUT must not resurrect a delete
             if row is not None and w["updated_at"] <= row["updated_at"]:
@@ -357,12 +439,12 @@ def merge(records, deleted: list | None = None) -> tuple[int, int]:
             con.execute("DELETE FROM clips WHERE workspace_id = ?", (wid,))
             con.execute("DELETE FROM sections WHERE workspace_id = ?", (wid,))
             con.execute(
-                "INSERT INTO workspaces (id, name, description, tags, cases, projects, tab_groups, "
-                "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?) "
+                "INSERT INTO workspaces (id, user_id, name, description, tags, cases, projects, tab_groups, "
+                "created_at, updated_at) VALUES (?,?,?,?,?,?,?,?,?,?) "
                 "ON CONFLICT(id) DO UPDATE SET name = excluded.name, description = excluded.description, "
                 "tags = excluded.tags, cases = excluded.cases, projects = excluded.projects, "
                 "tab_groups = excluded.tab_groups, updated_at = excluded.updated_at",
-                (wid, w["name"], w["description"], w["tags"], w["cases"], w["projects"],
+                (wid, owner, w["name"], w["description"], w["tags"], w["cases"], w["projects"],
                  w["tab_groups"], w["created_at"], w["updated_at"]),
             )
             seen_sections: set[tuple[str, int, str]] = set()
@@ -392,10 +474,10 @@ def merge(records, deleted: list | None = None) -> tuple[int, int]:
                          c["cite"], c["excerpt"], c["footnotes"], c["edition"], c["fetched_at"],
                          c["source_url"], c["clipped_at"]),
                     )
-            con.execute("DELETE FROM tombstones WHERE id = ?", (wid,))   # live again: tombstone cleared
+            con.execute("DELETE FROM tombstones WHERE id = ? AND user_id = ?", (wid, owner))  # live again
             saved += 1
         con.commit()
-        total = int(con.execute("SELECT count(*) FROM workspaces").fetchone()[0])
+        total = int(con.execute("SELECT count(*) FROM workspaces WHERE user_id = ?", (owner,)).fetchone()[0])
     return saved, total
 
 
@@ -404,25 +486,29 @@ def _now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def clear() -> int:
-    """Remove every workspace and clip (used by DELETE /api/workspaces)."""
+def clear(user_id: str = LOCAL_USER) -> int:
+    """Remove every workspace and clip owned by `user_id`."""
     if not db_path().exists():
         return 0
+    owner = str(user_id or LOCAL_USER)
     with WRITE_LOCK, closing(_connect()) as con:
-        con.execute("DELETE FROM clips")
-        con.execute("DELETE FROM sections")
-        con.execute("DELETE FROM workspaces")
-        con.execute("DELETE FROM tombstones")
+        con.execute("DELETE FROM clips WHERE workspace_id IN (SELECT id FROM workspaces WHERE user_id = ?)",
+                    (owner,))
+        con.execute("DELETE FROM sections WHERE workspace_id IN (SELECT id FROM workspaces WHERE user_id = ?)",
+                    (owner,))
+        con.execute("DELETE FROM workspaces WHERE user_id = ?", (owner,))
+        con.execute("DELETE FROM tombstones WHERE user_id = ?", (owner,))
         con.commit()
     return 0
 
 
-def count() -> int:
+def count(user_id: str = LOCAL_USER) -> int:
     con = _read()
     if con is None:
         return 0
     with closing(con):
         try:
-            return int(con.execute("SELECT count(*) FROM workspaces").fetchone()[0])
+            return int(con.execute("SELECT count(*) FROM workspaces WHERE user_id = ?",
+                                   (str(user_id or LOCAL_USER),)).fetchone()[0])
         except sqlite3.Error:
             return 0

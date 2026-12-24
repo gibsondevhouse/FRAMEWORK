@@ -6,6 +6,7 @@ import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { shortDate, statPill } from '../components/ui';
 import { fmt } from '../usage';
 import { escapeHtml, icon } from '../dom';
+import { canManage } from '../core/hosted';
 
 // --- Library → Public Laws tab (#/library/plaw[/{congress}]) ---
 // Before install: what Public Laws are and two downloads (this Congress, or every Congress
@@ -71,8 +72,8 @@ export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws
         kickerHtml: kicker,
         title: 'Public Laws',
         subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
-        actionsHtml: job || `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon('download')} Download the ${ordinal(st.current_congress)} Congress</button>`
-          + `<button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>`,
+        actionsHtml: job || (canManage() ? `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon('download')} Download the ${ordinal(st.current_congress)} Congress</button>`
+          + `<button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>` : ''),
       })}
       <div class="plaw-explain">
         <p><strong>What you get.</strong> Every public law: its title, the bill it came from, the date it was signed, its Statutes at Large page and the full text, read a section at a time.</p>
@@ -92,8 +93,8 @@ export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws
     subHtml: escapeHtml([`${fmt(st.law_count)} laws`, `${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`,
       scope?.follow ? 'new Congresses added automatically' : '', newest ? `updated ${newest}` : ''].filter(Boolean).join(' · '))
       + '. Open a law to read it a section at a time and see where it went in the U.S. Code.',
-    actionsHtml: job || `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for new laws</button>`
-      + '<button type="button" class="btn" data-act="plaw-remove">Remove</button>',
+    actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for new laws</button>`
+      + '<button type="button" class="btn" data-act="plaw-remove">Remove</button>' : ''),
   });
   const kpis = kpiStripHtml([
     { labelHtml: 'Laws', valueHtml: escapeHtml(fmt(st.law_count)), subHtml: pvt ? `Including ${fmt(pvt)} private ${pvt === 1 ? 'law' : 'laws'}` : 'Public laws installed' },
@@ -103,8 +104,10 @@ export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws
   ], { label: 'Public Laws at a glance', refTier: 'usc' });
   const body = missing
     ? `<div class="empty-state"><h2>The ${ordinal(sel)} Congress isn’t downloaded</h2>
-        <p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
-        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon('download')} Add the ${ordinal(sel)} Congress</button></p>`}</div>`
+        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
+        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon('download')} Add the ${ordinal(sel)} Congress</button></p>`}`
+        : '<p>An administrator has not installed this Congress on this server.</p>'}
+      </div>`
     : `<div class="lib-tools">
         <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter laws by title, number or bill…" aria-label="Filter laws" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
       </div>

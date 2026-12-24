@@ -1,11 +1,16 @@
 """Chat routers: model listing and the streaming Claude chat, both title-scoped
-(/api/{title}/models, /api/{title}/chat) and legacy (/api/models, /api/chat)."""
+(/api/{title}/models, /api/{title}/chat) and legacy (/api/models, /api/chat).
+
+In hosted mode a subscriber's assistant tokens (input + output) are metered per UTC month and
+capped by `HOSTED_MONTHLY_TOKEN_CAP`; the cap is checked before the request and the usage from
+the finished stream is recorded against the signed-in account.
+"""
 from __future__ import annotations
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from .. import chat, config
+from .. import accounts, chat, config, hosted
 from . import deps
 
 title_router = APIRouter(prefix="/api/{title}")
@@ -23,17 +28,43 @@ async def title_models(_: int = Depends(deps.valid_installed_title)) -> dict:
     return {"configured": True, "models": available, "default": chat.pick_default_model(available)}
 
 
+def _usage_cap_check(request: Request) -> int | None:
+    """The signed-in account id in hosted mode, after refusing a request over the monthly cap."""
+    account = hosted.current_account(request)
+    if account is None:
+        return None
+    user_id = int(account["id"])
+    cap = config.hosted_monthly_token_cap()
+    if cap > 0:
+        used = accounts.usage_for(user_id)
+        if used["total_tokens"] >= cap:
+            raise HTTPException(
+                402,
+                f"Monthly assistant usage limit reached ({cap:,} tokens). "
+                "It resets on the 1st (UTC), or your administrator can raise it.",
+            )
+    return user_id
+
+
 @title_router.post("/chat")
-async def post_title_chat(req: deps.ChatRequest, title: int = Depends(deps.valid_installed_title)) -> StreamingResponse:
+async def post_title_chat(req: deps.ChatRequest, request: Request,
+                          title: int = Depends(deps.valid_installed_title)) -> StreamingResponse:
     deps.require_key()
     if not req.messages or req.messages[-1].role != "user":
         raise HTTPException(400, "The last message must be from the user.")
+    user_id = _usage_cap_check(request)
+
+    def on_usage(input_tokens: int, output_tokens: int) -> None:
+        if user_id is not None:
+            accounts.record_usage(user_id, input_tokens, output_tokens)
+
     stream = chat.stream_chat(
         [m.model_dump() for m in req.messages],
         req.section_id,
         req.model,
         title=title,
         open_item=req.open.model_dump() if req.open else None,
+        on_usage=on_usage if user_id is not None else None,
     )
     return StreamingResponse(stream, media_type="text/event-stream", headers=deps.STREAM_HEADERS)
 
@@ -44,5 +75,5 @@ async def models() -> dict:
 
 
 @legacy_router.post("/api/chat")
-async def post_chat(req: deps.ChatRequest) -> StreamingResponse:
-    return await post_title_chat(req, title=deps.valid_installed_title(config.LEGACY_ALIAS_TITLE))
+async def post_chat(req: deps.ChatRequest, request: Request) -> StreamingResponse:
+    return await post_title_chat(req, request, title=deps.valid_installed_title(config.LEGACY_ALIAS_TITLE))

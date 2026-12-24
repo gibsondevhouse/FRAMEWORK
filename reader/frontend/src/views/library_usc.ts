@@ -6,6 +6,7 @@ import { plural } from '../components/sidebar';
 import { SEP, fmtBytes, fmtSections, joinSep, statPill, StatPillState } from '../components/ui';
 import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
+import { canManage } from '../core/hosted';
 
 // --- The U.S. Code side of the Library (#/library/usc, #/library/usc/{n}) ---
 // `GET /api/usc/catalog` lists all 54 titles offline (static names, desks and implementing
@@ -78,6 +79,7 @@ export function uscStatusPill(t: UscCatalogTitle, bare = false): string {
 }
 
 function uscAct(act: string, label: string, title: number, cls = ''): string {
+  if (!canManage()) return '';
   return `<button type="button" class="lib-act${cls ? ' ' + cls : ''}" data-act="${act}" data-usc-title="${title}">${label}</button>`;
 }
 
@@ -176,7 +178,7 @@ export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr:
     return `<div class="empty-state"><h2>The U.S. Code catalog didn’t load</h2><p>Reload the page to try again.</p></div>`;
   }
   const s = uscStats(cat);
-  const updateAll = s.stale.length && !uscCheckBusy()
+  const updateAll = s.stale.length && !uscCheckBusy() && canManage()
     ? `<button type="button" class="btn btn-accent" data-act="usc-update-all">${icon('download')} Update ${plural(s.stale.length, 'title')}</button>` : '';
   return `
     ${tabLeadHtml({
@@ -184,7 +186,7 @@ export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr:
       kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
       title: 'United States Code',
       subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
-      actionsHtml: `<button type="button" class="btn" data-act="usc-check">${icon('refresh')} Check for updates</button>${updateAll}`,
+      actionsHtml: canManage() ? `<button type="button" class="btn" data-act="usc-check">${icon('refresh')} Check for updates</button>${updateAll}` : '',
     })}
     ${kpiStripHtml([
       { labelHtml: 'Installed', valueHtml: `${s.inst.length} <span class="pg-kpi-of">of ${s.main.length}</span>`, subHtml: s.bytes ? `${escapeHtml(fmtBytes(s.bytes))} on disk` : 'No titles yet' },
@@ -243,8 +245,8 @@ export function uscDetailBodyHtml(t: UscCatalogTitle, tree: UscTreeNode | null, 
   if (!inst) {
     return `${implemented}
       <div class="empty-state"><h2>${escapeHtml(`${uscCite(t.title)} isn’t installed`)}</h2>
-        <p>Download the whole title from the Office of the Law Revision Counsel to see its chapters and read its sections offline.</p>
-        ${t.reserved || uscJobFor(t.title) ? '' : `<p><button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon('download')} Download Title ${uscTitleLabel(t.title)}</button></p>`}
+        <p>${canManage() ? 'Download the whole title from the Office of the Law Revision Counsel to see its chapters and read its sections offline.' : 'An administrator has not installed this title on this server.'}</p>
+        ${t.reserved || uscJobFor(t.title) || !canManage() ? '' : `<p><button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon('download')} Download Title ${uscTitleLabel(t.title)}</button></p>`}
       </div>`;
   }
   return `${implemented}
@@ -269,10 +271,16 @@ export function uscDetailActions(t: UscCatalogTitle, tree: UscTreeNode | null): 
   const j = uscJobFor(t.title);
   if (j) return uscStatusPill(t);
   if (t.reserved) return '';
-  if (!t.installed) return `<button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon('download')} Download title</button>`;
+  if (!t.installed) {
+    return canManage()
+      ? `<button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon('download')} Download title</button>`
+      : '';
+  }
   const first = tree ? leafStats(tree).first : null;
   return `<a class="btn btn-accent" href="#/usc/${t.title}/">${icon('book')} Open in reader</a>`
     + (first ? `<a class="btn" href="${uscSectionHref(t.title, first)}">First section</a>` : '')
-    + (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : '')
-    + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>`;
+    + (canManage()
+      ? (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : '')
+        + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>`
+      : '');
 }

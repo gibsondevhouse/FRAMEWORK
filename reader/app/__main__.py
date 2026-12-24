@@ -1,6 +1,6 @@
 """Entry point for `python -m app`: version and build identity.
 
-    python -m app --version     # FRAMEWORK 1.0.0 (build <sha256|unknown>)
+    python -m app --version     # FRAMEWORK 1.1.0 (build <sha256|unknown>)
     python -m app               # this help
 
 Every other `python -m app.<module>` command stays on its own module (build, migrate, backup,

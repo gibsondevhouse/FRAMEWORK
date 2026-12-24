@@ -3,6 +3,10 @@ import type {
   ChatConfig,
   EnvStatusSnapshot,
   HomeSnapshot,
+  HostedAdminUser,
+  HostedAdminUsersResponse,
+  HostedInvite,
+  HostedSession,
   InstalledFrameworks,
   InstalledTitleMeta,
   JobsSnapshot,
@@ -84,16 +88,30 @@ export function invalidateTitleCaches(titles?: Iterable<number>): void {
   }
 }
 
+export class ApiError extends Error {
+  status: number;
+  code: string | undefined;
+
+  constructor(message: string, status: number, code?: string) {
+    super(message);
+    this.name = 'ApiError';
+    this.status = status;
+    this.code = code;
+  }
+}
+
 export async function getJSON<T = unknown>(url: string, opts?: RequestInit): Promise<T> {
   const res = await fetch(url, opts);
-  let body: { detail?: string } | null = null;
+  let body: { detail?: unknown; code?: unknown } | null = null;
   try {
-    body = await res.json() as { detail?: string };
+    body = await res.json() as { detail?: unknown; code?: unknown };
   } catch {
     /* empty or non-JSON body */
   }
   if (!res.ok) {
-    throw new Error((body && body.detail) || `Request failed (${res.status})`);
+    const detail = body && typeof body.detail === 'string' ? body.detail : '';
+    const code = body && typeof body.code === 'string' ? body.code : undefined;
+    throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
   }
   return body as T;
 }
@@ -320,4 +338,91 @@ export async function fetchFrByCfrPart(
     `/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`,
     opts,
   );
+}
+
+// --- Hosted accounts, billing and administration ---------------------------------
+
+function postBody<T>(url: string, payload?: unknown, method: 'POST' | 'PATCH' | 'PUT' | 'DELETE' = 'POST'): Promise<T> {
+  const init: RequestInit = { method };
+  if (payload !== undefined) {
+    init.headers = { 'Content-Type': 'application/json' };
+    init.body = JSON.stringify(payload);
+  }
+  return getJSON<T>(url, init);
+}
+
+export function fetchHostedSession(opts?: RequestInit): Promise<HostedSession> {
+  return getJSON<HostedSession>('/api/auth/session', opts);
+}
+
+export function hostedSignup(email: string, password: string, inviteCode?: string): Promise<HostedSession> {
+  const body: { email: string; password: string; invite_code?: string } = { email, password };
+  if (inviteCode) body.invite_code = inviteCode;
+  return postBody<HostedSession>('/api/auth/signup', body);
+}
+
+export function hostedLogin(email: string, password: string): Promise<HostedSession> {
+  return postBody<HostedSession>('/api/auth/login', { email, password });
+}
+
+export function hostedLogout(): Promise<{ ok: boolean }> {
+  return postBody<{ ok: boolean }>('/api/auth/logout');
+}
+
+export function hostedVerify(token: string): Promise<{ ok: boolean; verified: boolean }> {
+  return postBody<{ ok: boolean; verified: boolean }>('/api/auth/verify', { token });
+}
+
+export function hostedResendVerification(): Promise<{ sent: boolean; message: string }> {
+  return postBody<{ sent: boolean; message: string }>('/api/auth/resend-verification');
+}
+
+export function hostedRequestReset(email: string): Promise<{ ok: boolean; message: string }> {
+  return postBody<{ ok: boolean; message: string }>('/api/auth/request-reset', { email });
+}
+
+export function hostedReset(token: string, newPassword: string): Promise<HostedSession> {
+  return postBody<HostedSession>('/api/auth/reset', { token, new_password: newPassword });
+}
+
+export function hostedChangePassword(currentPassword: string, newPassword: string): Promise<{ ok: boolean; message: string }> {
+  return postBody<{ ok: boolean; message: string }>('/api/auth/change-password', {
+    current_password: currentPassword,
+    new_password: newPassword,
+  });
+}
+
+export function hostedDeleteAccount(password: string): Promise<{ ok: boolean }> {
+  return postBody<{ ok: boolean }>('/api/account/delete', { password });
+}
+
+export function startCheckout(): Promise<{ url: string; id?: string }> {
+  return postBody<{ url: string; id?: string }>('/api/billing/checkout');
+}
+
+export function openBillingPortal(): Promise<{ url: string }> {
+  return postBody<{ url: string }>('/api/billing/portal');
+}
+
+export function fetchAdminUsers(): Promise<HostedAdminUsersResponse> {
+  return getJSON<HostedAdminUsersResponse>('/api/admin/users');
+}
+
+export function patchAdminUser(
+  id: number,
+  patch: { role?: string; status?: string; email_verified?: boolean; comp_access?: boolean },
+): Promise<{ user: HostedAdminUser }> {
+  return postBody<{ user: HostedAdminUser }>(`/api/admin/users/${id}`, patch, 'PATCH');
+}
+
+export function fetchAdminInvites(): Promise<{ invites: HostedInvite[] }> {
+  return getJSON<{ invites: HostedInvite[] }>('/api/admin/invites');
+}
+
+export function createAdminInvite(body: { email?: string; note?: string; days?: number }): Promise<{ invite: HostedInvite; code: string }> {
+  return postBody<{ invite: HostedInvite; code: string }>('/api/admin/invites', body);
+}
+
+export function revokeAdminInvite(id: string): Promise<{ revoked: string }> {
+  return postBody<{ revoked: string }>(`/api/admin/invites/${encodeURIComponent(id)}`, undefined, 'DELETE');
 }

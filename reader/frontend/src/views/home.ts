@@ -22,6 +22,7 @@ import {
 } from '../dom';
 import { routeTarget, updateRailBadge } from '../nav';
 import { ensureNavLibrary } from '../panels/library_panel';
+import { canManage } from '../core/hosted';
 import { dom } from '../state_init';
 import { fmt, loadUsage, timeAgo, titleHref, UsageSectionEntry, UsageStore, visitedCountFor } from '../usage';
 import {
@@ -331,8 +332,8 @@ function updatesBannerHtml(attention: UpdateAttentionItem[], titles: TitleSnapsh
             <span class="hm-upd-sub">Keep offline editions and Federal Register filings current</span>
           </div>
           <div class="hm-upd-head-acts">
-            ${attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
-            <button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon('refresh')} Recheck</button>
+            ${canManage() && attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon('refresh')} Recheck</button>` : ''}
           </div>
         </div>
         <div class="hm-upd-list">
@@ -342,7 +343,7 @@ function updatesBannerHtml(attention: UpdateAttentionItem[], titles: TitleSnapsh
               <span class="hm-upd-code">${escapeHtml(item.code)}</span>
               <span class="hm-upd-name">${escapeHtml(item.name)}</span>
               <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-              <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>
+              ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon('chevronRight')}</a>`}
             </div>`).join('')}
         </div>
       </section>`;
@@ -364,7 +365,7 @@ function updatesBannerHtml(attention: UpdateAttentionItem[], titles: TitleSnapsh
           <span class="hm-upd-calm-meta">${escapeHtml(verifiedText)}</span>
         </div>
         <div class="hm-upd-calm-acts">
-          <button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon('refresh')} Check for updates</button>
+          ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon('refresh')} Check for updates</button>` : ''}
           <a class="hm-inline-link" href="#/library">Browse library ${icon('chevronRight')}</a>
         </div>
       </div>
@@ -669,7 +670,7 @@ function cfrCardHtml(
       <div class="hm-title-foot">
         <div class="hm-title-signal-row">
           ${titleLivingSignalHtml(t, recent, projects)}
-          ${isTitleStale && !busy
+          ${isTitleStale && !busy && canManage()
             ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="update-title" data-title="${t.title}">${t.unreadable ? 'Rebuild' : 'Update'}</button>`
             : t.partial
               ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>`
@@ -721,7 +722,9 @@ function extraFrameworkCardHtml(
     footRight = frSyncing
       ? '<span class="hm-signal-muted">Syncing…</span>'
       : frReason
-        ? '<button type="button" class="hm-inline-link is-warn" data-hm-act="sync-fr">Sync now</button>'
+        ? (canManage()
+          ? '<button type="button" class="hm-inline-link is-warn" data-hm-act="sync-fr">Sync now</button>'
+          : `<a class="hm-inline-link" href="#/news">Newsroom ${icon('chevronRight')}</a>`)
         : `<a class="hm-inline-link" href="#/news">Newsroom ${icon('chevronRight')}</a>`;
   } else {
     statusPill = isInstalled
@@ -915,7 +918,7 @@ function newsSectionHtml(
   const limit = opts.limit || 3;
   const heading = opts.heading || 'Federal Register Pulse';
   if (!articles.length) {
-    const canSync = status?.sync_enabled !== false;
+    const canSync = status?.sync_enabled !== false && canManage();
     const syncing = Boolean(status?.syncing);
     return `
       <div class="hm-news-quiet">
@@ -1184,7 +1187,7 @@ function cfrCatalogDiscoveryHtml(titles: TitleSnapshotRow[]): string {
                 <span class="hm-signal-muted">${joinSep([c.sections ? fmtSections(c.sections) : '', c.size_mb ? fmtMB(c.size_mb) : ''])}</span>
                 <div class="hm-catalog-acts">
                   <a class="hm-inline-link" href="#/library/${c.title}">Parts</a>
-                  <button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? ' disabled' : ''}>${icon('download')} ${busy ? 'Queued' : 'Install'}</button>
+                  ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? ' disabled' : ''}>${icon('download')} ${busy ? 'Queued' : 'Install'}</button>` : ''}
                 </div>
               </div>
             </article>`;
@@ -1317,8 +1320,8 @@ function renderCfrTabHtml(
         <p class="pg-lead-sub">Locally indexed eCFR editions with clause-by-clause unit reading, Part TOC Atlases, deterministic cross-reference graphs, and incorporation-by-reference (IBR) standards.</p>
       </div>
       <div class="pg-lead-acts">
-        <button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon('refresh')} Check eCFR</button>
-        <a class="btn btn-sm btn-accent" href="#/library">${icon('download')} Manage Library ${icon('chevronRight')}</a>
+        ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon('refresh')} Check eCFR</button>` : ''}
+        <a class="btn btn-sm btn-accent" href="#/library">${icon('download')} ${canManage() ? 'Manage Library' : 'Browse Library'} ${icon('chevronRight')}</a>
       </div>
     </div>
     <div class="pg-kpi-strip" data-ref-tier="cfr" aria-label="CFR archive telemetry">
@@ -1530,7 +1533,7 @@ function renderFrTabHtml(
       </div>
       <div class="pg-lead-acts">
         <span id="hm-news-pill">${pill}</span>
-        ${status?.sync_enabled !== false
+        ${status?.sync_enabled !== false && canManage()
           ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>${icon('refresh')} ${frSyncing ? 'Syncing…' : 'Sync now'}</button>`
           : ''}
         <a class="btn btn-sm" href="#/news">Open Newsroom ${icon('chevronRight')}</a>
@@ -1757,7 +1760,7 @@ function buildSystemSlides(
         footer = 'Install any title 1–50 from Library';
         rows = [{ tag: 'eCFR', text: 'Browse all 50 federal regulatory titles to build an offline archive', meta: 'Library', href: '#/library' }];
       }
-      actionsHtml = cfrStaleCount > 0
+      actionsHtml = cfrStaleCount > 0 && canManage()
         ? `
           <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
           <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>`
@@ -1802,7 +1805,7 @@ function buildSystemSlides(
         rows = [{ tag: 'Feed', text: 'Final rules, proposed rules, notices, and public inspection filings appear here after sync', meta: 'Ready', href: '#/news' }];
         actionsHtml = `
           <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>Sync feed</button>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>Sync feed</button>` : ''}
           <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
       }
       stats = [
@@ -1859,7 +1862,7 @@ function buildSystemSlides(
     footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : 'Federal Register Pulse',
     actionsHtml: `
       <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-      <button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? ' disabled' : ''}>Sync feed</button>
+      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? ' disabled' : ''}>Sync feed</button>` : ''}
       ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ''}`,
     stats: [
       { val: String(frRules), label: frRules === 1 ? 'Final rule' : 'Final rules' },
@@ -2133,8 +2136,8 @@ function tickerHeroHtml(
         ${dotsHtml}
         ${pauseBtnHtml}
         ${resumeLinkHtml}
-        ${attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
-        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>
+        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ''}
         <a class="hm-inline-link" href="#/library">Browse library</a>
       </div>`
     : `
@@ -2147,7 +2150,7 @@ function tickerHeroHtml(
         ${dotsHtml}
         ${pauseBtnHtml}
         ${resumeLinkHtml}
-        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ''}
         <a class="hm-inline-link" href="#/library">Browse library</a>
       </div>`;
 
@@ -2160,7 +2163,7 @@ function tickerHeroHtml(
             <span class="hm-upd-code">${escapeHtml(item.code)}</span>
             <span class="hm-upd-name">${escapeHtml(item.name)}</span>
             <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-            <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>` : ''}
           </div>`).join('')}
       </div>`
     : '';

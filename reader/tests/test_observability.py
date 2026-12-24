@@ -52,8 +52,9 @@ class HealthzTests(HermeticTestCase):
             r = client.get("/healthz")
         self.assertEqual(r.status_code, 200)
         body = r.json()
+        from app import __version__ as app_version
         self.assertEqual(body["status"], "ok")
-        self.assertEqual(body["version"], "1.0.0")
+        self.assertEqual(body["version"], app_version)
         self.assertEqual(body["installed_titles"], [])
         self.assertEqual(body["data_dir"], str(self.tmp / "data"))
         self.assertTrue(body["data_dir_exists"])
@@ -92,11 +93,12 @@ class HealthzTests(HermeticTestCase):
         self.assertEqual(config._resolve_data_dir(), config.ROOT_DIR / "data")
 
     def test_python_m_app_version_prints_version_and_build(self):
+        from app import __version__ as app_version
         from app.__main__ import main as app_main
         out = io.StringIO()
         with redirect_stdout(out):
             self.assertEqual(app_main(["--version"]), 0)
-        self.assertIn("FRAMEWORK 1.0.0 (build ", out.getvalue())
+        self.assertIn(f"FRAMEWORK {app_version} (build ", out.getvalue())
 
     def test_app_version_matches_the_frontend_package_version(self):
         from app import __version__

@@ -28,7 +28,11 @@ def get_settings_env(response: Response) -> dict:
 
 @router.post("/env")
 def update_settings_env(req: EnvUpdateRequest, response: Response) -> dict:
-    """Create or update reader/.env and apply changes live without requiring a restart."""
+    """Create or update reader/.env and apply changes live without requiring a restart.
+    In hosted mode configuration comes from the deployment environment, never from the UI."""
+    if config.hosted_mode():
+        raise HTTPException(403, "Hosted mode reads configuration from the deployment environment. "
+                                 "Edit the deployment's environment file and restart the service.")
     response.headers["Cache-Control"] = "no-store"
     prev_sync = config.news_sync_enabled()
     updates: dict[str, str | None] = {}

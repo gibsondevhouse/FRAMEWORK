@@ -96,7 +96,9 @@ var state = {
 	pendingDownloads: /* @__PURE__ */ new Map(),
 	peekCache: /* @__PURE__ */ new Map(),
 	graphCache: /* @__PURE__ */ new Map(),
-	refsCache: /* @__PURE__ */ new Map()
+	refsCache: /* @__PURE__ */ new Map(),
+	hostedSession: null,
+	hostedInviteCode: null
 };
 // src/state_init.ts
 state.currentTitle = 0;
@@ -5404,13 +5406,27 @@ function invalidateTitleCaches(titles) {
 		titleTreeCache.delete(t);
 	}
 }
+var ApiError = class extends Error {
+	status;
+	code;
+	constructor(message, status, code) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.code = code;
+	}
+};
 async function getJSON(url, opts) {
 	const res = await fetch(url, opts);
 	let body = null;
 	try {
 		body = await res.json();
 	} catch {}
-	if (!res.ok) throw new Error(body && body.detail || `Request failed (${res.status})`);
+	if (!res.ok) {
+		const detail = body && typeof body.detail === "string" ? body.detail : "";
+		const code = body && typeof body.code === "string" ? body.code : void 0;
+		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
+	}
 	return body;
 }
 async function tryGetJSON(url, opts) {
@@ -5519,6 +5535,115 @@ async function resolveCitation(q, defaultTitle, opts) {
 async function fetchFrByCfrPart(title, part, limit = 4, opts) {
 	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
 }
+function postBody(url, payload, method = "POST") {
+	const init = { method };
+	if (payload !== void 0) {
+		init.headers = { "Content-Type": "application/json" };
+		init.body = JSON.stringify(payload);
+	}
+	return getJSON(url, init);
+}
+function fetchHostedSession(opts) {
+	return getJSON("/api/auth/session", opts);
+}
+function hostedSignup(email, password, inviteCode) {
+	const body = {
+		email,
+		password
+	};
+	if (inviteCode) body.invite_code = inviteCode;
+	return postBody("/api/auth/signup", body);
+}
+function hostedLogin(email, password) {
+	return postBody("/api/auth/login", {
+		email,
+		password
+	});
+}
+function hostedLogout() {
+	return postBody("/api/auth/logout");
+}
+function hostedVerify(token) {
+	return postBody("/api/auth/verify", { token });
+}
+function hostedResendVerification() {
+	return postBody("/api/auth/resend-verification");
+}
+function hostedRequestReset(email) {
+	return postBody("/api/auth/request-reset", { email });
+}
+function hostedReset(token, newPassword) {
+	return postBody("/api/auth/reset", {
+		token,
+		new_password: newPassword
+	});
+}
+function hostedChangePassword(currentPassword, newPassword) {
+	return postBody("/api/auth/change-password", {
+		current_password: currentPassword,
+		new_password: newPassword
+	});
+}
+function hostedDeleteAccount(password) {
+	return postBody("/api/account/delete", { password });
+}
+function startCheckout() {
+	return postBody("/api/billing/checkout");
+}
+function openBillingPortal() {
+	return postBody("/api/billing/portal");
+}
+function fetchAdminUsers() {
+	return getJSON("/api/admin/users");
+}
+function patchAdminUser(id, patch) {
+	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
+}
+function fetchAdminInvites() {
+	return getJSON("/api/admin/invites");
+}
+function createAdminInvite(body) {
+	return postBody("/api/admin/invites", body);
+}
+function revokeAdminInvite(id) {
+	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
+}
+// src/api/hosted_fetch.ts
+var nativeFetch = typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : null;
+function requestUrl(input) {
+	if (typeof input === "string") return input;
+	if (input instanceof URL) return input.href;
+	return input.url;
+}
+function requestMethod(input, init) {
+	if (init?.method) return init.method.toUpperCase();
+	if (typeof input !== "string" && !(input instanceof URL)) return input.method.toUpperCase();
+	return "GET";
+}
+if (nativeFetch) window.fetch = (input, init) => {
+	const method = requestMethod(input, init);
+	const url = requestUrl(input);
+	const origin = window.location.origin;
+	const sameOrigin = url.startsWith("/") || url.startsWith(origin);
+	let nextInit = init;
+	if (sameOrigin && url.includes("/api/") && method !== "GET" && method !== "HEAD" && method !== "OPTIONS") {
+		const csrf = state.hostedSession?.csrf;
+		if (csrf) {
+			const baseHeaders = nextInit?.headers ?? (typeof input !== "string" && !(input instanceof URL) ? input.headers : void 0);
+			const headers = new Headers(baseHeaders);
+			if (!headers.has("X-CSRF-Token")) headers.set("X-CSRF-Token", csrf);
+			nextInit = {
+				...nextInit,
+				headers
+			};
+		}
+	}
+	if (sameOrigin && nextInit && nextInit.credentials === void 0) nextInit = {
+		...nextInit,
+		credentials: "same-origin"
+	};
+	return nativeFetch(input, nextInit);
+};
 // src/usage.ts
 var USAGE_KEY = "usage";
 function loadUsage() {
@@ -5611,7 +5736,7 @@ var titleHref = (t, rest) => `#/title/${t}/${rest || ""}`;
 // src/components/ui.ts
 var SEP = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
 var joinSep = (xs) => xs.filter(Boolean).join(SEP);
-var fmtDate = (iso) => {
+var fmtDate$1 = (iso) => {
 	if (!iso) return "";
 	const d = /* @__PURE__ */ new Date(iso + "T00:00:00");
 	return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(void 0, {
@@ -5688,7 +5813,7 @@ function titleStatus(t) {
 	if (isStale(t)) return {
 		state: "stale",
 		text: "Update available",
-		title: `eCFR has a newer edition (${fmtDate(t.latest)})`
+		title: `eCFR has a newer edition (${fmtDate$1(t.latest)})`
 	};
 	if (!inst.whole) {
 		const what = [inst.parts ? pluralWord(inst.parts, "part") : "", inst.sections ? pluralWord(inst.sections, "section") : ""].filter(Boolean).join(", ");
@@ -5701,7 +5826,7 @@ function titleStatus(t) {
 	return {
 		state: "synced",
 		text: "Installed",
-		title: `Edition ${fmtDate(inst.edition)}`
+		title: `Edition ${fmtDate$1(inst.edition)}`
 	};
 }
 function amendedWeek(d) {
@@ -6244,7 +6369,7 @@ function newsKicker(a) {
 }
 function newsBylineHtml(a) {
 	const src = a.source || "";
-	return `<div class="news-byline">${escapeHtml(fmtDate(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
+	return `<div class="news-byline">${escapeHtml(fmtDate$1(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
 }
 function newsStatusPillHtml(status) {
 	if (!status) return "";
@@ -6253,7 +6378,7 @@ function newsStatusPillHtml(status) {
 	const enabled = Object.values(status.sources || {}).filter((s) => s.enabled);
 	const lastOk = enabled.map((s) => s.last_ok_at).filter(Boolean).sort().pop();
 	const failed = enabled.find((s) => s.last_error);
-	if (failed && lastOk) return statPill("stale", `Last update failed · showing data from ${fmtDate(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
+	if (failed && lastOk) return statPill("stale", `Last update failed · showing data from ${fmtDate$1(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
 function linkifyNewsText(text) {
@@ -7479,6 +7604,8 @@ function routeTarget(path = state.activeRoute) {
 	if (rest.startsWith("/settings")) return "settings";
 	if (rest.startsWith("/help")) return "help";
 	if (rest.startsWith("/search")) return "search";
+	if (p === "/account" || p.startsWith("/account/")) return "account";
+	if (p === "/admin" || p.startsWith("/admin/")) return "admin";
 	return "reader";
 }
 function announce(text) {
@@ -7645,6 +7772,8 @@ function goTarget(t) {
 	else if (t === "library") window.location.hash = "#/library";
 	else if (t === "settings") window.location.hash = "#/settings";
 	else if (t === "help") window.location.hash = "#/help";
+	else if (t === "account") window.location.hash = "#/account";
+	else if (t === "admin") window.location.hash = "#/admin";
 	else if (t === "home") window.location.hash = state.noTitles ? "#/library" : `#/title/${state.currentTitle}/`;
 	else if (t === "news") {
 		if (routeTarget() === "news") dom.main.scrollTop = 0;
@@ -9010,7 +9139,7 @@ function resolverBodyHtml(target, { info = null, error = null, loading = false, 
 	const job = activeJobForTarget(target);
 	const reserved = Boolean(info && info.reserved);
 	const titleName = info && info.name || installedMeta && installedMeta.name || `Title ${titleNum}`;
-	const edition = info && info.latest ? ` · Edition ${fmtDate(info.latest)}` : "";
+	const edition = info && info.latest ? ` · Edition ${fmtDate$1(info.latest)}` : "";
 	const statusMsg = reserved ? `Title ${titleNum} is reserved on eCFR and contains no regulatory text.` : installedMeta?.partial ? `Title ${titleNum} is partially installed — this ${target.section ? "section" : "part"} hasn’t been downloaded yet.` : `Title ${titleNum} is not installed in the local reader.`;
 	let jobHtml = "";
 	if (job) {
@@ -10445,6 +10574,36 @@ dom.chatClose?.addEventListener("click", closeChat);
 on$1("models:updated", () => {
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
+// src/core/hosted.ts
+function isHosted() {
+	return Boolean(state.hostedSession?.hosted);
+}
+function hostedUser() {
+	return state.hostedSession?.user ?? null;
+}
+function isHostedAdmin() {
+	return isHosted() && hostedUser()?.role === "admin";
+}
+/** True when the UI may show global data management (library downloads, sources, jobs). */
+function canManage() {
+	return !isHosted() || isHostedAdmin();
+}
+/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
+function syncHostedChrome() {
+	if (typeof document === "undefined") return;
+	const account = document.getElementById("ar-account");
+	const admin = document.getElementById("ar-admin");
+	const user = hostedUser();
+	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
+	if (account) {
+		account.hidden = !signedIn;
+		if (signedIn && user) {
+			account.setAttribute("data-tip", `Account · ${user.email}`);
+			account.setAttribute("aria-label", `Account: ${user.email}`);
+		}
+	}
+	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
+}
 // src/components/env_modal.ts
 var envModalEl = typeof document !== "undefined" ? document.getElementById("env-modal") : null;
 var envModalDialog = envModalEl ? envModalEl.querySelector(".modal-dialog") : null;
@@ -10563,6 +10722,10 @@ function renderEnvModal(env, focusKey = "") {
 	});
 }
 async function openEnvModal(focusKey = "") {
+	if (isHosted()) {
+		showToast("Hosted mode reads configuration from the deployment environment.");
+		return;
+	}
 	if (!envModalEl || !envModalDialog) return;
 	state.envModalReturnFocus = document.activeElement;
 	envModalDialog.innerHTML = `<div class="modal-head"><h2 id="env-modal-title" class="modal-title">Configure reader/.env</h2>
@@ -12295,6 +12458,10 @@ state.navStorage = null;
 state.navNewsStatus = null;
 state.navEnvStatus = null;
 async function loadEnvStatus() {
+	if (isHosted() && !isHostedAdmin()) {
+		state.navEnvStatus = null;
+		return;
+	}
 	try {
 		state.navEnvStatus = await getJSON("/api/settings/env");
 	} catch {
@@ -12323,7 +12490,7 @@ function newsSettingsHtml() {
 	return `
     <div class="dr-row is-static"><span class="dr-name">Federal Register</span><span class="dr-time">on</span></div>
     <div class="dr-row is-static"><span class="dr-name">DOL enforcement</span><span class="dr-time">${ns.dol_configured ? "on" : "off"}</span></div>
-    ${ns.dol_configured ? "" : "<p class=\"dr-note\">Enforcement requires a free <code>DOL_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"dol_api_key\">enter key</button>.</p>"}
+    ${ns.dol_configured ? "" : isHosted() ? "<p class=\"dr-note\">Enforcement needs a <code>DOL_API_KEY</code> configured on the server by the administrator.</p>" : "<p class=\"dr-note\">Enforcement requires a free <code>DOL_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"dol_api_key\">enter key</button>.</p>"}
     <p class="dr-note">${when}</p>`;
 }
 async function loadNewsSettings() {
@@ -12350,7 +12517,9 @@ var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
 	}))
 });
 function settingsClaudeHtml() {
-	return state.chatConfig.configured && state.chatConfig.models.length ? `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>` : "<p class=\"dr-note\">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
+	if (state.chatConfig.configured && state.chatConfig.models.length) return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>`;
+	if (isHosted()) return "<p class=\"dr-note\">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>";
+	return "<p class=\"dr-note\">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
 }
 function settingsStorageHtml() {
 	const st = state.navStorage;
@@ -12364,7 +12533,7 @@ function settingsStorageHtml() {
     ${st.legacy_bytes ? `<div class="dr-row is-static"><span class="dr-num"></span><span class="dr-name">Title 29 legacy copy</span><span class="dr-time">${fmtBytes(st.legacy_bytes)}</span></div>` : ""}
     <div class="set-row">
       <span class="set-name">Temporary files<span class="set-sub">${st.temp_files ? `${plural(st.temp_files, "file")} from unfinished downloads` : "None left over"}</span></span>
-      <button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? "" : " disabled"}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : "Clean"}</button>
+      ${canManage() ? `<button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? "" : " disabled"}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : "Clean"}</button>` : ""}
     </div>`;
 }
 function settingsKeysHtml() {
@@ -12409,18 +12578,42 @@ function renderSettingsPanel() {
     </section>
     <section class="dr-sec">${drLabel("Quick actions")}
       <div class="set-quick-acts">
-        <button type="button" class="dr-act" data-open-env="">${icon("key")} Edit API keys</button>
-        <button type="button" class="dr-act" data-set-act="news-refresh">${icon("news")} Check for news</button>
+        ${isHosted() ? "" : `<button type="button" class="dr-act" data-open-env="">${icon("key")} Edit API keys</button>`}
+        ${canManage() ? `<button type="button" class="dr-act" data-set-act="news-refresh">${icon("news")} Check for news</button>` : ""}
         <a class="dr-act" href="#/help">${icon("external")} Connections &amp; API keys</a>
       </div>
     </section>
     <a class="dr-cta" href="#/settings">
       <span class="dr-cta-text"><span class="dr-cta-title">Open settings</span><span class="dr-cta-meta">${escapeHtml(settingsMeta)}</span></span>${icon("chevronRight")}
     </a>`);
-	if (!state.navEnvStatus) loadEnvStatus();
+	if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
 }
 var settingsTab = "general";
 function settingsTabsHtml() {
+	const allTabs = [
+		{
+			id: "general",
+			label: "General",
+			abbr: "General",
+			sub: "Appearance, Claude, news, storage, keys",
+			href: "#/settings"
+		},
+		{
+			id: "sources",
+			label: "Data sources",
+			abbr: "Data",
+			sub: "What to download and keep up to date",
+			href: "#/settings/sources"
+		},
+		{
+			id: "integrity",
+			label: "Data integrity",
+			abbr: "Check",
+			sub: "Where each store came from, and whether it is intact",
+			href: "#/settings/integrity"
+		}
+	];
+	const tabs = isHosted() && !isHostedAdmin() ? allTabs.slice(0, 1) : allTabs;
 	return switchboardHtml({
 		id: "set-tabs",
 		idPrefix: "set-tab",
@@ -12428,29 +12621,7 @@ function settingsTabsHtml() {
 		panelId: "set-tab-body",
 		label: "Settings sections",
 		active: settingsTab,
-		tabs: [
-			{
-				id: "general",
-				label: "General",
-				abbr: "General",
-				sub: "Appearance, Claude, news, storage, keys",
-				href: "#/settings"
-			},
-			{
-				id: "sources",
-				label: "Data sources",
-				abbr: "Data",
-				sub: "What to download and keep up to date",
-				href: "#/settings/sources"
-			},
-			{
-				id: "integrity",
-				label: "Data integrity",
-				abbr: "Check",
-				sub: "Where each store came from, and whether it is intact",
-				href: "#/settings/integrity"
-			}
-		]
+		tabs
 	});
 }
 async function renderDataSourcesPage(opts = {}) {
@@ -12527,7 +12698,7 @@ function renderSettingsPage(opts = {}) {
 		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
 		title: "Settings",
 		subHtml: "Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
-		actionsHtml: `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
+		actionsHtml: isHosted() ? "" : `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
 		tabsHtml: settingsTabsHtml()
 	})}
       <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-general">
@@ -12570,7 +12741,7 @@ function renderSettingsPage(opts = {}) {
 	else dom.main.scrollTop = top;
 	if (!state.navStorage) loadStorage();
 	if (!state.navNewsStatus) loadNewsSettings();
-	if (!state.navEnvStatus) loadEnvStatus();
+	if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
 }
 var onSettingsPage = () => state.activeRoute === "/settings" || state.activeRoute === "/settings/";
 var onDataSourcesPage = () => /^\/settings\/sources\/?$/.test(state.activeRoute);
@@ -12652,6 +12823,634 @@ on$1("env:saved", () => refreshSettingsViews());
 on$1("jobs:finished", () => {
 	if (drawerShown() || onSettingsPage()) refreshSettingsViews();
 });
+// src/views/hosted.ts
+function errText(err) {
+	return err instanceof Error ? err.message : "Something went wrong.";
+}
+function fmtInt(n) {
+	return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("en-US");
+}
+function fmtDate(iso) {
+	if (!iso) return "";
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return iso;
+	return d.toLocaleDateString(void 0, {
+		year: "numeric",
+		month: "short",
+		day: "numeric"
+	});
+}
+function fieldVal(form, name) {
+	const el = form.elements.namedItem(name);
+	return el instanceof HTMLInputElement ? el.value : "";
+}
+function setFormMessage(form, kind, message) {
+	const slot = form.querySelector(kind === "error" ? ".hg-error" : ".hg-ok");
+	if (!slot) return;
+	slot.textContent = message;
+	slot.hidden = !message;
+}
+function setFormBusy(form, busy) {
+	const btn = form.querySelector("button[type=\"submit\"]");
+	if (btn) btn.disabled = busy;
+	form.classList.toggle("is-busy", busy);
+}
+function gateHtml(title, sub, card, links = "") {
+	return `<div class="hosted-gate pg">
+    <div class="hg-brand" aria-hidden="true">FRAMEWORK</div>
+    <h1 class="hg-title">${escapeHtml(title)}</h1>
+    <p class="hg-sub">${escapeHtml(sub)}</p>
+    <div class="hg-card">${card}</div>
+    ${links ? `<div class="hg-links">${links}</div>` : ""}
+  </div>`;
+}
+function loginCard() {
+	return `<form class="hg-form" data-hosted-form="login" novalidate>
+      <label class="hg-field"><span>Email</span><input type="email" name="email" autocomplete="email" required autofocus></label>
+      <label class="hg-field"><span>Password</span><input type="password" name="password" autocomplete="current-password" required></label>
+      <p class="hg-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Sign in</button>
+    </form>`;
+}
+function signupCard(billingRequired, billingEnabled, firstUser) {
+	const needInvite = billingRequired && !firstUser;
+	const notes = [];
+	if (firstUser) notes.push("This is the first account on this server, so it will be the administrator.");
+	if (needInvite) notes.push("An invitation code is required to create an account on this server.");
+	if (billingEnabled) notes.push("After creating your account you will choose a subscription plan.");
+	return `<form class="hg-form" data-hosted-form="signup" novalidate>
+      <label class="hg-field"><span>Email</span><input type="email" name="email" autocomplete="email" required autofocus></label>
+      <label class="hg-field"><span>Password <span class="hg-hint">at least 10 characters</span></span>
+        <input type="password" name="password" autocomplete="new-password" minlength="10" required></label>
+      ${needInvite ? `<label class="hg-field"><span>Invitation code</span>
+        <input type="text" name="invite_code" autocomplete="off" spellcheck="false" required></label>` : ""}
+      <p class="hg-error" role="alert" hidden></p>
+      <div class="hg-note">
+        ${notes.map((n) => `<p class="hg-hint">${escapeHtml(n)}</p>`).join("")}
+      </div>
+      <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Create account</button>
+    </form>`;
+}
+function forgotCard() {
+	return `<form class="hg-form" data-hosted-form="forgot" novalidate>
+      <label class="hg-field"><span>Email</span><input type="email" name="email" autocomplete="email" required autofocus></label>
+      <p class="hg-error" role="alert" hidden></p>
+      <p class="hg-ok" role="status" hidden></p>
+      <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Send reset link</button>
+    </form>`;
+}
+function resetCard(token) {
+	if (!token) return `<p class="hg-error" role="alert">This reset link is missing its token.</p>
+      <p><a href="#/forgot">Request a new reset link</a></p>`;
+	return `<form class="hg-form" data-hosted-form="reset" novalidate>
+      <input type="hidden" name="token" value="${escapeHtml(token)}">
+      <label class="hg-field"><span>New password <span class="hg-hint">at least 10 characters</span></span>
+        <input type="password" name="new_password" autocomplete="new-password" minlength="10" required autofocus></label>
+      <p class="hg-error" role="alert" hidden></p>
+      <button type="submit" class="btn btn-accent hg-submit">${icon("arrowRight")} Set new password</button>
+    </form>`;
+}
+function verifyCard(token) {
+	if (!token) return `<p class="hg-error" role="alert">This verification link is missing its token.</p>`;
+	return `<div id="hosted-verify-slot"><div class="loading">Verifying your email address…</div></div>`;
+}
+function paintVerifyResult(ok, message) {
+	const slot = document.getElementById("hosted-verify-slot");
+	if (!slot) return;
+	slot.innerHTML = ok ? `<p class="hg-ok" role="status">Your email address is verified. You can continue to FRAMEWORK.</p>
+       <div class="hg-actions"><button type="button" class="btn btn-accent" data-hosted-act="continue-app">${icon("arrowRight")} Continue</button></div>` : `<p class="hg-error" role="alert">${escapeHtml(message)}</p>
+       <div class="hg-actions"><a class="btn btn-sm" href="#/login">Back to sign in</a></div>`;
+}
+function renderAuthPage(path, params) {
+	if (typeof document === "undefined") return;
+	document.documentElement.classList.add("hosted-auth");
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	const clean = (path || "/login").replace(/\/+$/, "") || "/login";
+	const billing = state.hostedSession?.billing;
+	let html = "";
+	if (clean === "/signup") {
+		document.title = "Create account · FRAMEWORK";
+		html = gateHtml("Create your account", "One account for this FRAMEWORK server.", signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled), Boolean(billing?.first_user)), "<a href=\"#/login\">Already have an account? Sign in</a>");
+	} else if (clean === "/forgot") {
+		document.title = "Reset password · FRAMEWORK";
+		html = gateHtml("Reset your password", "We will email you a link to choose a new password.", forgotCard(), "<a href=\"#/login\">Back to sign in</a>");
+	} else if (clean === "/reset") {
+		document.title = "Choose a new password · FRAMEWORK";
+		html = gateHtml("Choose a new password", "Your new password should be at least 10 characters.", resetCard(params.get("token") || ""), "<a href=\"#/login\">Back to sign in</a>");
+	} else if (clean === "/verify") {
+		document.title = "Verify email · FRAMEWORK";
+		const token = params.get("token") || "";
+		html = gateHtml("Verify your email", "Confirming the email address on your account.", verifyCard(token), "");
+		dom.view.innerHTML = html;
+		if (token) (async () => {
+			try {
+				await hostedVerify(token);
+				paintVerifyResult(true, "");
+			} catch (err) {
+				paintVerifyResult(false, errText(err));
+			}
+		})();
+		enterView();
+		emit("route:changed", { path });
+		return;
+	} else {
+		document.title = "Sign in · FRAMEWORK";
+		html = gateHtml("Sign in", "Sign in with the email and password for your FRAMEWORK account.", loginCard(), "<a href=\"#/signup\">Create an account</a><a href=\"#/forgot\">Forgot password?</a>");
+	}
+	dom.view.innerHTML = html;
+	enterView();
+	emit("route:changed", { path });
+}
+function subscriptionLabel(status) {
+	switch (status) {
+		case "active": return "Active";
+		case "trialing": return "Trialing";
+		case "past_due": return "Payment past due";
+		case "canceled": return "Canceled";
+		case "unpaid": return "Unpaid";
+		case "incomplete": return "Incomplete";
+		case "incomplete_expired": return "Expired";
+		case "paused": return "Paused";
+		default: return "No subscription";
+	}
+}
+function bannerHtml(kind, title, bodyHtml) {
+	return `<div class="hg-banner is-${kind}" role="note">
+      <div class="hg-banner-title">${escapeHtml(title)}</div>
+      <div class="hg-banner-body">${bodyHtml}</div>
+    </div>`;
+}
+function usageCard(usage) {
+	if (!usage) return "<section class=\"hg-card\"><h2 class=\"hg-card-label\">Assistant usage</h2><p class=\"hg-hint\">No usage recorded.</p></section>";
+	const capped = usage.cap > 0;
+	const pct = capped ? Math.min(100, Math.round(usage.total_tokens / usage.cap * 100)) : 0;
+	return `<section class="hg-card">
+    <h2 class="hg-card-label">Assistant usage · ${escapeHtml(usage.month)}</h2>
+    <div class="hg-usage-head">
+      <span class="hg-usage-total">${fmtInt(usage.total_tokens)}<span class="hg-usage-cap">${capped ? ` / ${fmtInt(usage.cap)} tokens` : " tokens"}</span></span>
+      <span class="hg-hint">${capped ? `${pct}% used` : "Unlimited"}</span>
+    </div>
+    <div class="hg-usage-bar" role="img" aria-label="${capped ? `${pct}% of the monthly assistant limit used` : "No monthly limit"}">
+      <div class="hg-usage-fill" style="width:${capped ? pct : 100}%"></div>
+    </div>
+    <dl class="hg-dl">
+      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in · ${fmtInt(usage.output_tokens)} out</dd>
+      <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
+      <dt>Resets</dt><dd>1st of each month (UTC)</dd>
+    </dl>
+  </section>`;
+}
+function planCard(session, user) {
+	const billing = session.billing;
+	const ent = session.entitlement;
+	const status = subscriptionLabel(user.subscription_status);
+	const activeSub = user.subscription_status === "active" || user.subscription_status === "trialing";
+	const parts = [];
+	if (!billing?.billing_enabled) parts.push("<p class=\"hg-hint\">Online billing is not configured on this server. Access is managed by the administrator.</p>");
+	else parts.push(`<dl class="hg-dl">
+        <dt>Subscription</dt><dd>${escapeHtml(status)}</dd>
+        ${user.current_period_end ? `<dt>Renews / ends</dt><dd>${escapeHtml(fmtDate(user.current_period_end))}</dd>` : ""}
+        ${user.trial_ends_at ? `<dt>Trial ends</dt><dd>${escapeHtml(fmtDate(user.trial_ends_at))}</dd>` : ""}
+        <dt>This month's chat usage</dt><dd>${session.usage ? `${fmtInt(session.usage.total_tokens)} tokens` : "—"}</dd>
+      </dl>`);
+	if (user.comp_access) parts.push("<p class=\"hg-hint\">Complimentary access has been granted to this account.</p>");
+	if (user.trial_ends_at && !activeSub && user.trial_ends_at > (/* @__PURE__ */ new Date()).toISOString()) parts.push(`<p class="hg-hint">Your trial is active until ${escapeHtml(fmtDate(user.trial_ends_at))}.</p>`);
+	const actions = [];
+	if (billing?.billing_enabled) {
+		if (billing.portal_available) actions.push(`<button type="button" class="btn" data-hosted-act="portal">${icon("external")} Manage billing</button>`);
+		if (!activeSub) actions.push(`<button type="button" class="btn btn-accent" data-hosted-act="checkout">${icon("arrowRight")} Subscribe</button>`);
+	}
+	if (ent && !ent.entitled && ent.code === "subscription_required" && actions.length === 0) actions.push("<span class=\"hg-hint\">Ask the administrator to enable your account.</span>");
+	return `<section class="hg-card">
+    <h2 class="hg-card-label">Plan</h2>
+    ${parts.join("")}
+    ${actions.length ? `<div class="hg-actions">${actions.join("")}</div>` : ""}
+  </section>`;
+}
+async function renderHostedAccount(params) {
+	if (typeof document === "undefined") return;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	document.title = "Account · FRAMEWORK";
+	dom.view.innerHTML = "<div class=\"hosted-gate is-account pg\"><div class=\"loading\">Loading your account…</div></div>";
+	try {
+		state.hostedSession = await getJSON("/api/account");
+	} catch {}
+	if (state.activeRoute !== "/account" && state.activeRoute !== "/account/") return;
+	const session = state.hostedSession;
+	const user = session?.user;
+	if (!session || !user) {
+		renderAuthPage("/login", new URLSearchParams());
+		return;
+	}
+	const ent = session.entitlement;
+	const billing = session.billing;
+	const banners = [];
+	if (ent && !ent.entitled) {
+		if (ent.code === "verify_email") {
+			const mailNote = billing?.mail_configured ? "Open the link in the email we sent you." : "Email delivery is not configured on this server; ask the administrator to verify your account.";
+			banners.push(bannerHtml("warn", "Verify your email address", `<p>${escapeHtml(mailNote)}</p>
+         <div class="hg-actions">
+           ${billing?.mail_configured ? `<button type="button" class="btn btn-sm" data-hosted-act="resend-verify">${icon("refresh")} Resend verification email</button>` : ""}
+         </div>`));
+		} else if (ent.code === "subscription_required") banners.push(bannerHtml("warn", "Subscription required", `<p>Choose a subscription below to unlock the reader, search and assistant.</p>
+         ${billing?.billing_enabled ? `<div class="hg-actions"><button type="button" class="btn btn-accent btn-sm" data-hosted-act="checkout">${icon("arrowRight")} Subscribe</button></div>` : ""}`));
+		else if (ent.code === "account_disabled") banners.push(bannerHtml("danger", "Account disabled", "<p>This account has been disabled. Contact the administrator.</p>"));
+	} else if (ent?.entitled && session.billing?.billing_enabled && user.subscription_status === "none" && user.comp_access) banners.push(bannerHtml("info", "Complimentary access", "<p>Your account has full access without a subscription.</p>"));
+	const checkout = params?.get("checkout") || "";
+	if (checkout === "success" && ent && !ent.entitled) banners.push(bannerHtml("info", "Payment received", "<p>Your subscription is being activated. Use Refresh in a moment if the plan still shows as inactive.</p>"));
+	else if (checkout === "cancel") banners.push(bannerHtml("info", "Checkout canceled", "<p>No changes were made to your subscription.</p>"));
+	const headerActions = `<button type="button" class="btn" data-hosted-act="refresh">${icon("refresh")} Refresh</button>
+    <button type="button" class="btn" data-hosted-act="signout">${icon("external")} Sign out</button>`;
+	const adminCard = isHostedAdmin() ? `<section class="hg-card"><h2 class="hg-card-label">Administration</h2>
+        <p class="hg-hint">Manage subscribers, invitations and usage for this server.</p>
+        <div class="hg-actions"><a class="btn" href="#/admin">${icon("folder")} Subscribers</a></div></section>` : "";
+	const planBanner = !ent?.entitled && user.role === "admin" ? "" : "";
+	dom.view.innerHTML = `<div class="hosted-gate is-account pg">
+    ${pageMastheadHtml({
+		folioLeftHtml: `<a href="#/">${escapeHtml("Home")}</a>${SEP}<span>Account</span>`,
+		folioRightHtml: escapeHtml(user.email),
+		title: "Account",
+		subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> · ${escapeHtml(user.role === "admin" ? "Administrator" : "Subscriber")}`,
+		actionsHtml: headerActions
+	})}
+    ${banners.join("")}
+    ${planBanner}
+    <div class="hg-grid">
+      ${planCard(session, user)}
+      ${usageCard(session.usage)}
+      <section class="hg-card">
+        <h2 class="hg-card-label">Change password</h2>
+        <form class="hg-form" data-hosted-form="change-password" novalidate>
+          <label class="hg-field"><span>Current password</span><input type="password" name="current_password" autocomplete="current-password" required></label>
+          <label class="hg-field"><span>New password <span class="hg-hint">at least 10 characters</span></span><input type="password" name="new_password" autocomplete="new-password" minlength="10" required></label>
+          <p class="hg-error" role="alert" hidden></p>
+          <p class="hg-ok" role="status" hidden></p>
+          <div class="hg-actions"><button type="submit" class="btn btn-sm">Update password</button></div>
+        </form>
+      </section>
+      <section class="hg-card">
+        <h2 class="hg-card-label">Delete account</h2>
+        <p class="hg-hint">Deletes your account, active sessions and workspaces on this server. This cannot be undone.</p>
+        <form class="hg-form" data-hosted-form="delete-account" novalidate>
+          <label class="hg-field"><span>Confirm your password</span><input type="password" name="password" autocomplete="current-password" required></label>
+          <p class="hg-error" role="alert" hidden></p>
+          <div class="hg-actions"><button type="submit" class="btn btn-sm is-danger">${icon("close")} Delete account</button></div>
+        </form>
+      </section>
+      ${adminCard}
+    </div>
+  </div>`;
+	enterView();
+	emit("route:changed", { path: "/account" });
+}
+function inviteStatus(invite) {
+	if (invite.revoked) return "Revoked";
+	if (invite.used_at) return "Used";
+	if (invite.expires_at && invite.expires_at <= (/* @__PURE__ */ new Date()).toISOString()) return "Expired";
+	return "Active";
+}
+function adminUserRow(u) {
+	const usage = u.usage;
+	const capText = usage.cap > 0 ? fmtInt(usage.cap) : "Unlimited";
+	const roleNext = u.role === "admin" ? "subscriber" : "admin";
+	const statusNext = u.status === "active" ? "disabled" : "active";
+	return `<tr data-user-row="${u.id}">
+    <td><span class="hg-email">${escapeHtml(u.email)}</span>${u.comp_access ? " <span class=\"hg-pill\">comp</span>" : ""}</td>
+    <td>${escapeHtml(u.role)}</td>
+    <td><span class="hg-pill${u.status === "active" ? "" : " is-danger"}">${escapeHtml(u.status)}</span></td>
+    <td>${u.email_verified ? "Yes" : "No"}</td>
+    <td>${escapeHtml(subscriptionLabel(u.subscription_status))}</td>
+    <td class="hg-num">${fmtInt(usage.total_tokens)} / ${capText}</td>
+    <td>
+      <div class="hg-row-acts">
+        <button type="button" class="btn btn-sm" data-hosted-act="admin-user" data-user-id="${u.id}" data-field="role" data-next="${roleNext}">${u.role === "admin" ? "Make subscriber" : "Make admin"}</button>
+        <button type="button" class="btn btn-sm" data-hosted-act="admin-user" data-user-id="${u.id}" data-field="status" data-next="${statusNext}">${u.status === "active" ? "Disable" : "Enable"}</button>
+        <button type="button" class="btn btn-sm" data-hosted-act="admin-user" data-user-id="${u.id}" data-field="email_verified" data-next="${u.email_verified ? "0" : "1"}">${u.email_verified ? "Unverify" : "Verify"}</button>
+        <button type="button" class="btn btn-sm" data-hosted-act="admin-user" data-user-id="${u.id}" data-field="comp_access" data-next="${u.comp_access ? "0" : "1"}">${u.comp_access ? "Remove comp" : "Grant comp"}</button>
+      </div>
+    </td>
+  </tr>`;
+}
+function adminInviteRow(invite) {
+	const status = inviteStatus(invite);
+	const active = status === "Active";
+	return `<tr>
+    <td>${escapeHtml(invite.email || "Any email")}</td>
+    <td>${escapeHtml(invite.note || "—")}</td>
+    <td>${escapeHtml(fmtDate(invite.created_at))}</td>
+    <td>${escapeHtml(fmtDate(invite.expires_at))}</td>
+    <td><span class="hg-pill${active ? "" : " is-danger"}">${status}</span></td>
+    <td>${active ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="admin-revoke" data-invite-id="${escapeHtml(invite.id)}">Revoke</button>` : ""}</td>
+  </tr>`;
+}
+function adminHtml(users, invites) {
+	const code = state.hostedInviteCode;
+	return `<div class="hosted-gate is-account pg">
+    ${pageMastheadHtml({
+		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Administrator</span>`,
+		folioRightHtml: `${users.count} account${users.count === 1 ? "" : "s"} · ${escapeHtml(users.month)}`,
+		title: "Subscribers",
+		subHtml: `Usage month ${escapeHtml(users.month)} · per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + " tokens" : "unlimited"} · billing ${users.billing_enabled ? "on" : "off"} · invitations ${users.invite_required ? "required" : "optional"}.`,
+		actionsHtml: `<a class="btn" href="#/account">${icon("external")} My account</a>
+        <button type="button" class="btn" data-hosted-act="refresh">${icon("refresh")} Refresh</button>`
+	})}
+    <section class="hg-card">
+      <h2 class="hg-card-label">Create an invitation</h2>
+      <form class="hg-form hg-form-inline" data-hosted-form="admin-invite" novalidate>
+        <label class="hg-field"><span>Email (optional)</span><input type="email" name="email" autocomplete="off" placeholder="any email address"></label>
+        <label class="hg-field"><span>Note (optional)</span><input type="text" name="note" autocomplete="off" placeholder="e.g. pilot reviewer"></label>
+        <label class="hg-field"><span>Expires in</span>
+          <select name="days"><option value="7">7 days</option><option value="14" selected>14 days</option><option value="30">30 days</option><option value="90">90 days</option></select>
+        </label>
+        <p class="hg-error" role="alert" hidden></p>
+        <div class="hg-actions"><button type="submit" class="btn btn-sm">${icon("plus")} Create invite</button></div>
+      </form>
+      ${code ? `<div class="hg-codebox">
+          <p class="hg-hint">Invitation code (shown once):</p>
+          <p class="hg-code" id="hosted-invite-code">${escapeHtml(code)}</p>
+          <div class="hg-actions">
+            <button type="button" class="btn btn-sm" data-hosted-act="admin-copy-code">${icon("copy")} Copy code</button>
+            <button type="button" class="btn btn-sm" data-hosted-act="admin-dismiss-code">Dismiss</button>
+          </div>
+        </div>` : ""}
+    </section>
+    <section class="hg-card">
+      <h2 class="hg-card-label">Accounts</h2>
+      <div class="hg-table-wrap">
+        <table class="hg-table">
+          <thead><tr><th>Email</th><th>Role</th><th>Status</th><th>Verified</th><th>Subscription</th><th>Assistant usage</th><th>Actions</th></tr></thead>
+          <tbody>${users.users.map(adminUserRow).join("")}</tbody>
+        </table>
+      </div>
+    </section>
+    <section class="hg-card">
+      <h2 class="hg-card-label">Invitations</h2>
+      ${invites.length ? `<div class="hg-table-wrap"><table class="hg-table">
+          <thead><tr><th>Email</th><th>Note</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+          <tbody>${invites.map(adminInviteRow).join("")}</tbody>
+        </table></div>` : "<p class=\"hg-hint\">No invitations yet.</p>"}
+    </section>
+  </div>`;
+}
+async function renderHostedAdmin() {
+	if (typeof document === "undefined" || !isHostedAdmin()) return;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	document.title = "Subscribers · FRAMEWORK";
+	dom.view.innerHTML = "<div class=\"hosted-gate is-account pg\"><div class=\"loading\">Loading subscribers…</div></div>";
+	let usersRes;
+	let invitesRes;
+	try {
+		[usersRes, invitesRes] = await Promise.all([fetchAdminUsers(), fetchAdminInvites()]);
+	} catch (err) {
+		dom.view.innerHTML = `<div class="hosted-gate is-account pg"><div class="hg-card">
+      <h2 class="hg-card-label">Could not load accounts</h2>
+      <p class="hg-error" role="alert">${escapeHtml(errText(err))}</p>
+      <div class="hg-actions"><button type="button" class="btn btn-sm" data-hosted-act="refresh">${icon("refresh")} Try again</button></div>
+    </div></div>`;
+		return;
+	}
+	if (state.activeRoute !== "/admin" && state.activeRoute !== "/admin/") return;
+	dom.view.innerHTML = adminHtml(usersRes, invitesRes.invites);
+	enterView();
+	emit("route:changed", { path: "/admin" });
+}
+function handleHostedSubmit(ev) {
+	const e = ev;
+	const form = e.target?.closest("form[data-hosted-form]");
+	if (!form) return;
+	const kind = form.dataset.hostedForm;
+	if (!kind) return;
+	e.preventDefault();
+	setFormMessage(form, "error", "");
+	setFormMessage(form, "ok", "");
+	if (kind === "login") {
+		const email = fieldVal(form, "email").trim();
+		const password = fieldVal(form, "password");
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				await hostedLogin(email, password);
+				window.location.hash = "#/";
+				window.location.reload();
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "signup") {
+		const email = fieldVal(form, "email").trim();
+		const password = fieldVal(form, "password");
+		const invite = fieldVal(form, "invite_code").trim();
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				const res = await hostedSignup(email, password, invite || void 0);
+				window.location.hash = res.authenticated && res.entitlement?.entitled ? "#/" : "#/account";
+				window.location.reload();
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "forgot") {
+		const email = fieldVal(form, "email").trim();
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				const res = await hostedRequestReset(email);
+				setFormMessage(form, "ok", res.message);
+				setFormBusy(form, false);
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "reset") {
+		const token = fieldVal(form, "token");
+		const password = fieldVal(form, "new_password");
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				await hostedReset(token, password);
+				window.location.hash = "#/";
+				window.location.reload();
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "change-password") {
+		const current = fieldVal(form, "current_password");
+		const next = fieldVal(form, "new_password");
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				const res = await hostedChangePassword(current, next);
+				form.reset();
+				setFormMessage(form, "ok", res.message);
+				showToast("Password updated");
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+			}
+			setFormBusy(form, false);
+		})();
+	} else if (kind === "delete-account") {
+		const btn = form.querySelector("button[type=\"submit\"]");
+		if (form.dataset.armed !== "1") {
+			form.dataset.armed = "1";
+			if (btn) btn.classList.add("is-armed");
+			setFormMessage(form, "error", "Click Delete account again to confirm this permanent deletion.");
+			return;
+		}
+		const password = fieldVal(form, "password");
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				await hostedDeleteAccount(password);
+				window.location.hash = "#/login";
+				window.location.reload();
+			} catch (err) {
+				form.dataset.armed = "";
+				if (btn) btn.classList.remove("is-armed");
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "admin-invite") {
+		const email = fieldVal(form, "email").trim();
+		const note = fieldVal(form, "note").trim();
+		const days = parseInt(fieldVal(form, "days"), 10) || 14;
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				state.hostedInviteCode = (await createAdminInvite({
+					email,
+					note,
+					days
+				})).code;
+				await renderHostedAdmin();
+			} catch (err) {
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	}
+}
+function handleHostedClick(ev) {
+	const btn = ev.target?.closest("[data-hosted-act]");
+	if (!btn) return;
+	const act = btn.dataset.hostedAct || "";
+	if (act === "signout") {
+		btn.setAttribute("aria-busy", "true");
+		(async () => {
+			try {
+				await hostedLogout();
+			} catch {}
+			window.location.hash = "#/login";
+			window.location.reload();
+		})();
+	} else if (act === "refresh") {
+		if (state.activeRoute === "/admin" || state.activeRoute === "/admin/") renderHostedAdmin();
+		else renderHostedAccount(new URLSearchParams());
+	} else if (act === "resend-verify") {
+		const el = btn;
+		el.disabled = true;
+		(async () => {
+			try {
+				showToast((await hostedResendVerification()).message, 5e3);
+			} catch (err) {
+				showToast(errText(err), 5e3);
+			}
+			el.disabled = false;
+		})();
+	} else if (act === "checkout") {
+		const el = btn;
+		el.disabled = true;
+		(async () => {
+			try {
+				const res = await startCheckout();
+				window.location.assign(res.url);
+			} catch (err) {
+				showToast(errText(err), 6e3);
+				el.disabled = false;
+			}
+		})();
+	} else if (act === "portal") {
+		const el = btn;
+		el.disabled = true;
+		(async () => {
+			try {
+				const res = await openBillingPortal();
+				window.location.assign(res.url);
+			} catch (err) {
+				showToast(errText(err), 6e3);
+				el.disabled = false;
+			}
+		})();
+	} else if (act === "continue-app") {
+		window.location.hash = "#/";
+		window.location.reload();
+	} else if (act === "admin-user") {
+		const id = parseInt(btn.dataset.userId || "0", 10);
+		const field = btn.dataset.field || "";
+		const next = btn.dataset.next || "";
+		if (!id || !field) return;
+		const patch = {};
+		if (field === "role") patch.role = next;
+		else if (field === "status") patch.status = next;
+		else if (field === "email_verified") patch.email_verified = next === "1";
+		else if (field === "comp_access") patch.comp_access = next === "1";
+		else return;
+		btn.setAttribute("aria-busy", "true");
+		(async () => {
+			try {
+				await patchAdminUser(id, patch);
+				showToast("Account updated");
+				await renderHostedAdmin();
+			} catch (err) {
+				showToast(errText(err), 6e3);
+				btn.removeAttribute("aria-busy");
+			}
+		})();
+	} else if (act === "admin-revoke") {
+		const id = btn.dataset.inviteId || "";
+		if (!id) return;
+		btn.setAttribute("aria-busy", "true");
+		(async () => {
+			try {
+				await revokeAdminInvite(id);
+				showToast("Invitation revoked");
+				await renderHostedAdmin();
+			} catch (err) {
+				showToast(errText(err), 6e3);
+				btn.removeAttribute("aria-busy");
+			}
+		})();
+	} else if (act === "admin-copy-code") {
+		const code = state.hostedInviteCode || "";
+		if (!code) return;
+		if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(code).then(() => showToast("Invitation code copied")).catch(() => showToast(code, 6e3));
+		else showToast(code, 6e3);
+	} else if (act === "admin-dismiss-code") {
+		state.hostedInviteCode = null;
+		renderHostedAdmin();
+	}
+}
+onView("submit", handleHostedSubmit);
+onView("click", handleHostedClick);
 // src/views/ref_almanac.ts
 var REF_CATS = [
 	["all", "All Web"],
@@ -13633,14 +14432,14 @@ function newsTimelineHtml(ctx) {
 	const label = ctx.kind === "part" ? `Part ${ctx.id}` : `§ ${ctx.id}`;
 	const articles = ctx.data.articles || [];
 	const nodes = articles.map((a) => {
-		let meta = fmtDate(a.published_at);
+		let meta = fmtDate$1(a.published_at);
 		let second = "";
 		if (a.category === "rules") {
 			meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
 			if (a.effective_status === "Delayed") meta += " · Effective date delayed";
-			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ""}`;
-		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : "");
-		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate(a.scheduled_on)}` : "");
+			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate$1(a.effective_on) : ""}`;
+		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate$1(a.comments_close_on)}` : "");
+		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate$1(a.scheduled_on)}` : "");
 		else if (a.category === "enforcement") {
 			meta += " · Citation" + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : "");
 			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
@@ -16123,7 +16922,7 @@ function renderProjects(id) {
     <div class="proj-meta-bar">
       <div class="proj-meta-row proj-meta-facts">
         <span>${plural(p.sections.length, "section")}${scopeLabel ? ` in ${escapeHtml(scopeLabel)}` : ""}</span>
-        <span>Created ${escapeHtml(fmtDate((p.created_at || "").slice(0, 10)))}</span>
+        <span>Created ${escapeHtml(fmtDate$1((p.created_at || "").slice(0, 10)))}</span>
         <span>Updated <span data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</span></span>
       </div>
       <input id="proj-tags-input" class="proj-tags-input" value="${escapeHtml((p.tags || []).join(", "))}" placeholder="+ Add tags" aria-label="Tags">
@@ -16305,7 +17104,7 @@ function constTabHtml(c, filter) {
 		kickerHtml: kicker,
 		title: "The Constitution of the United States",
 		subHtml: "The full text of the Preamble, the seven articles and all 27 amendments, with the House Parliamentarian’s annotations kept apart from the text. It is a small download (well under 1 MB) and needs no key.",
-		actionsHtml: job ? constStatusPill(c) : `<button type="button" class="btn btn-accent" data-act="const-download">${icon("download")} Download the Constitution</button>`
+		actionsHtml: job ? constStatusPill(c) : canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon("download")} Download the Constitution</button>` : ""
 	})}
       ${previewHtml()}`;
 	const g = constGroups(c.outline);
@@ -16314,7 +17113,7 @@ function constTabHtml(c, filter) {
 	const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : "";
 	const checked = c.meta.checked_at ? shortDate(c.meta.checked_at.slice(0, 10)) : "";
 	const bytes = Number(c.meta.xml_bytes || 0);
-	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a><button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>`;
+	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
 	return `
     ${tabLeadHtml({
 		refTier: "const",
@@ -16607,8 +17406,8 @@ function updatesBannerHtml(attention, titles) {
             <span class="hm-upd-sub">Keep offline editions and Federal Register filings current</span>
           </div>
           <div class="hm-upd-head-acts">
-            ${attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
-            <button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Recheck</button>
+            ${canManage() && attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Recheck</button>` : ""}
           </div>
         </div>
         <div class="hm-upd-list">
@@ -16618,7 +17417,7 @@ function updatesBannerHtml(attention, titles) {
               <span class="hm-upd-code">${escapeHtml(item.code)}</span>
               <span class="hm-upd-name">${escapeHtml(item.name)}</span>
               <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-              <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>
+              ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`}
             </div>`).join("")}
         </div>
       </section>`;
@@ -16632,7 +17431,7 @@ function updatesBannerHtml(attention, titles) {
           <span class="hm-upd-calm-meta">${escapeHtml(checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready")}</span>
         </div>
         <div class="hm-upd-calm-acts">
-          <button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon("refresh")} Check for updates</button>
+          ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon("refresh")} Check for updates</button>` : ""}
           <a class="hm-inline-link" href="#/library">Browse library ${icon("chevronRight")}</a>
         </div>
       </div>
@@ -16893,7 +17692,7 @@ function cfrCardHtml(t, staleSet, recent, projects, usage) {
       <div class="hm-title-foot">
         <div class="hm-title-signal-row">
           ${titleLivingSignalHtml(t, recent, projects)}
-          ${isTitleStale && !busy ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="update-title" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
+          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="update-title" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
         </div>
         <div class="hm-prog-meta">
           <span>${fmt(read)} of ${fmt(count)} read</span>
@@ -16924,7 +17723,7 @@ function extraFrameworkCardHtml(c, status) {
         <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
       </div>`;
 		footLeft = `<span class="hm-signal-muted">${escapeHtml(articles ? `${fmt(articles)} filings cached` : "Federal Register API v1")}</span>`;
-		footRight = frSyncing ? "<span class=\"hm-signal-muted\">Syncing…</span>" : frReason ? "<button type=\"button\" class=\"hm-inline-link is-warn\" data-hm-act=\"sync-fr\">Sync now</button>" : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`;
+		footRight = frSyncing ? "<span class=\"hm-signal-muted\">Syncing…</span>" : frReason ? canManage() ? "<button type=\"button\" class=\"hm-inline-link is-warn\" data-hm-act=\"sync-fr\">Sync now</button>" : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`;
 	} else {
 		statusPill = isInstalled ? statPill("synced", "Installed", { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
 		const ext = safeHttpUrl(c.external_url);
@@ -17077,7 +17876,7 @@ function newsSectionHtml(data, status, opts = {}) {
 	const limit = opts.limit || 3;
 	const heading = opts.heading || "Federal Register Pulse";
 	if (!articles.length) {
-		const canSync = status?.sync_enabled !== false;
+		const canSync = status?.sync_enabled !== false && canManage();
 		const syncing = Boolean(status?.syncing);
 		return `
       <div class="hm-news-quiet">
@@ -17296,7 +18095,7 @@ function cfrCatalogDiscoveryHtml(titles) {
                 <span class="hm-signal-muted">${joinSep([c.sections ? fmtSections(c.sections) : "", c.size_mb ? fmtMB(c.size_mb) : ""])}</span>
                 <div class="hm-catalog-acts">
                   <a class="hm-inline-link" href="#/library/${c.title}">Parts</a>
-                  <button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? " disabled" : ""}>${icon("download")} ${busy ? "Queued" : "Install"}</button>
+                  ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? " disabled" : ""}>${icon("download")} ${busy ? "Queued" : "Install"}</button>` : ""}
                 </div>
               </div>
             </article>`;
@@ -17412,8 +18211,8 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
         <p class="pg-lead-sub">Locally indexed eCFR editions with clause-by-clause unit reading, Part TOC Atlases, deterministic cross-reference graphs, and incorporation-by-reference (IBR) standards.</p>
       </div>
       <div class="pg-lead-acts">
-        <button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Check eCFR</button>
-        <a class="btn btn-sm btn-accent" href="#/library">${icon("download")} Manage Library ${icon("chevronRight")}</a>
+        ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Check eCFR</button>` : ""}
+        <a class="btn btn-sm btn-accent" href="#/library">${icon("download")} ${canManage() ? "Manage Library" : "Browse Library"} ${icon("chevronRight")}</a>
       </div>
     </div>
     <div class="pg-kpi-strip" data-ref-tier="cfr" aria-label="CFR archive telemetry">
@@ -17611,7 +18410,7 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
       </div>
       <div class="pg-lead-acts">
         <span id="hm-news-pill">${pill}</span>
-        ${status?.sync_enabled !== false ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>${icon("refresh")} ${frSyncing ? "Syncing…" : "Sync now"}</button>` : ""}
+        ${status?.sync_enabled !== false && canManage() ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>${icon("refresh")} ${frSyncing ? "Syncing…" : "Sync now"}</button>` : ""}
         <a class="btn btn-sm" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
       </div>
     </div>
@@ -17838,7 +18637,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 					href: "#/library"
 				}];
 			}
-			actionsHtml = cfrStaleCount > 0 ? `
+			actionsHtml = cfrStaleCount > 0 && canManage() ? `
           <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
           <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>` : `
           <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
@@ -17899,7 +18698,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 				}];
 				actionsHtml = `
           <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          <button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
           <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
 			}
 			stats = [
@@ -17971,7 +18770,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 		footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : "Federal Register Pulse",
 		actionsHtml: `
       <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-      <button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>
+      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
       ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ""}`,
 		stats: [
 			{
@@ -18212,8 +19011,8 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
         ${dotsHtml}
         ${pauseBtnHtml}
         ${resumeLinkHtml}
-        ${attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
-        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>
+        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ""}
         <a class="hm-inline-link" href="#/library">Browse library</a>
       </div>` : `
       <div class="hm-tk-base-left">
@@ -18225,7 +19024,7 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
         ${dotsHtml}
         ${pauseBtnHtml}
         ${resumeLinkHtml}
-        <button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ""}
         <a class="hm-inline-link" href="#/library">Browse library</a>
       </div>`;
 	const attentionListHtml = attention.length ? `
@@ -18236,7 +19035,7 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
             <span class="hm-upd-code">${escapeHtml(item.code)}</span>
             <span class="hm-upd-name">${escapeHtml(item.name)}</span>
             <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-            <button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : ""}
           </div>`).join("")}
       </div>` : "";
 	const openTierAttr = openTab === "usc" || openTab === "cfr" || openTab === "fr" || openTab === "pulse" ? ` data-active-tier="${openTab}"` : " data-active-tier=\"desk\"";
@@ -19013,6 +19812,7 @@ function uscStatusPill(t, bare = false) {
 	});
 }
 function uscAct(act, label, title, cls = "") {
+	if (!canManage()) return "";
 	return `<button type="button" class="lib-act${cls ? " " + cls : ""}" data-act="${act}" data-usc-title="${title}">${label}</button>`;
 }
 /** Hover actions on a U.S. Code brief or row. */
@@ -19093,14 +19893,14 @@ function uscCheckBusy() {
 function uscTabHtml(cat, filter, installedCfr) {
 	if (!cat) return `<div class="empty-state"><h2>The U.S. Code catalog didn’t load</h2><p>Reload the page to try again.</p></div>`;
 	const s = uscStats(cat);
-	const updateAll = s.stale.length && !uscCheckBusy() ? `<button type="button" class="btn btn-accent" data-act="usc-update-all">${icon("download")} Update ${plural(s.stale.length, "title")}</button>` : "";
+	const updateAll = s.stale.length && !uscCheckBusy() && canManage() ? `<button type="button" class="btn btn-accent" data-act="usc-update-all">${icon("download")} Update ${plural(s.stale.length, "title")}</button>` : "";
 	return `
     ${tabLeadHtml({
 		refTier: "usc",
 		kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
 		title: "United States Code",
 		subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
-		actionsHtml: `<button type="button" class="btn" data-act="usc-check">${icon("refresh")} Check for updates</button>${updateAll}`
+		actionsHtml: canManage() ? `<button type="button" class="btn" data-act="usc-check">${icon("refresh")} Check for updates</button>${updateAll}` : ""
 	})}
     ${kpiStripHtml([
 		{
@@ -19179,8 +19979,8 @@ function uscDetailBodyHtml(t, tree, installedCfr) {
       </section>` : "";
 	if (!inst) return `${implemented}
       <div class="empty-state"><h2>${escapeHtml(`${uscCite(t.title)} isn’t installed`)}</h2>
-        <p>Download the whole title from the Office of the Law Revision Counsel to see its chapters and read its sections offline.</p>
-        ${t.reserved || uscJobFor(t.title) ? "" : `<p><button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon("download")} Download Title ${uscTitleLabel(t.title)}</button></p>`}
+        <p>${canManage() ? "Download the whole title from the Office of the Law Revision Counsel to see its chapters and read its sections offline." : "An administrator has not installed this title on this server."}</p>
+        ${t.reserved || uscJobFor(t.title) || !canManage() ? "" : `<p><button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon("download")} Download Title ${uscTitleLabel(t.title)}</button></p>`}
       </div>`;
 	return `${implemented}
     <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter chapters…" aria-label="Filter chapters" autocomplete="off" spellcheck="false">
@@ -19205,9 +20005,9 @@ function uscDetailSub(t) {
 function uscDetailActions(t, tree) {
 	if (uscJobFor(t.title)) return uscStatusPill(t);
 	if (t.reserved) return "";
-	if (!t.installed) return `<button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon("download")} Download title</button>`;
+	if (!t.installed) return canManage() ? `<button type="button" class="btn btn-accent" data-act="usc-download" data-usc-title="${t.title}">${icon("download")} Download title</button>` : "";
 	const first = tree ? leafStats(tree).first : null;
-	return `<a class="btn btn-accent" href="#/usc/${t.title}/">${icon("book")} Open in reader</a>` + (first ? `<a class="btn" href="${uscSectionHref(t.title, first)}">First section</a>` : "") + (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : "") + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>`;
+	return `<a class="btn btn-accent" href="#/usc/${t.title}/">${icon("book")} Open in reader</a>` + (first ? `<a class="btn" href="${uscSectionHref(t.title, first)}">First section</a>` : "") + (canManage() ? (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : "") + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>` : "");
 }
 // src/views/library_plaw.ts
 var MB_PER_CONGRESS = 32;
@@ -19266,7 +20066,7 @@ function plawTabHtml(st, congress, laws, filter) {
 		kickerHtml: kicker,
 		title: "Public Laws",
 		subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal$1(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
-		actionsHtml: job || `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal$1(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>`
+		actionsHtml: job || (canManage() ? `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal$1(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>` : "")
 	})}
       <div class="plaw-explain">
         <p><strong>What you get.</strong> Every public law: its title, the bill it came from, the date it was signed, its Statutes at Large page and the full text, read a section at a time.</p>
@@ -19288,7 +20088,7 @@ function plawTabHtml(st, congress, laws, filter) {
 			scope?.follow ? "new Congresses added automatically" : "",
 			newest ? `updated ${newest}` : ""
 		].filter(Boolean).join(" · ")) + ". Open a law to read it a section at a time and see where it went in the U.S. Code.",
-		actionsHtml: job || `<button type="button" class="btn" data-act="plaw-update">${icon("refresh")} Check for new laws</button><button type="button" class="btn" data-act="plaw-remove">Remove</button>`
+		actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon("refresh")} Check for new laws</button><button type="button" class="btn" data-act="plaw-remove">Remove</button>` : "")
 	});
 	const kpis = kpiStripHtml([
 		{
@@ -19316,8 +20116,9 @@ function plawTabHtml(st, congress, laws, filter) {
 		refTier: "usc"
 	});
 	const body = missing ? `<div class="empty-state"><h2>The ${ordinal$1(sel)} Congress isn’t downloaded</h2>
-        <p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
-        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon("download")} Add the ${ordinal$1(sel)} Congress</button></p>`}</div>` : `<div class="lib-tools">
+        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
+        ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon("download")} Add the ${ordinal$1(sel)} Congress</button></p>`}` : "<p>An administrator has not installed this Congress on this server.</p>"}
+      </div>` : `<div class="lib-tools">
         <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter laws by title, number or bill…" aria-label="Filter laws" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
       </div>
       <div class="lib-list" id="lib-list">${laws ? lawListHtml(sel, laws) : "<p class=\"lib-none\">Loading laws…</p>"}</div>
@@ -19471,6 +20272,7 @@ async function refreshLibrary() {
 	} catch {}
 }
 function actBtn(act, label, attrs, cls = "") {
+	if (!canManage()) return "";
 	return `<button type="button" class="lib-act${cls ? " " + cls : ""}" data-act="${act}" ${attrs}>${label}</button>`;
 }
 function libRow({ href, num, name, status, actions, dim, key }) {
@@ -19501,8 +20303,8 @@ var LIB_SORTS = [
 function titleActions(t) {
 	if (t.reserved || jobFor(t.title, "title")) return "";
 	const inst = t.installed;
-	if (!inst) return actBtn("download", `${icon("download")}Download`, `data-title="${t.title}"`, "is-primary");
-	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger");
+	if (!inst) return canManage() ? actBtn("download", `${icon("download")}Download`, `data-title="${t.title}"`, "is-primary") : "";
+	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$1(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
 }
 function libStory(t) {
 	const inst = t.installed;
@@ -19554,7 +20356,7 @@ function libMetrics(d) {
 		stale.length ? {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Editions",
 			valueHtml: `${stale.length} outdated`,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon("chevronRight")}</button>`,
+			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon("chevronRight")}</button>` : "",
 			alert: true
 		} : {
 			labelHtml: "Editions",
@@ -19591,7 +20393,7 @@ function suiteHero(s, d) {
       ${renderStatusPill(t, { bare: true })}
     </li>`;
 	}).join("");
-	const action = st.label ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon("download")}${escapeHtml(st.label)}</button>` : st.busy.length ? "" : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ""}/">Open in reader</a>`;
+	const action = st.label ? canManage() ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon("download")}${escapeHtml(st.label)}</button>` : "" : st.busy.length ? "" : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ""}/">Open in reader</a>`;
 	return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
     <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
     <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
@@ -19759,7 +20561,7 @@ function updateRows(d, cat) {
 			num: uscCite(t.title),
 			name: t.name,
 			status: j ? jobStatus(j) : statPill("stale", `Behind ${cat?.release?.release_point || "the OLRC"}`, { bare: true }),
-			actions: j ? "" : `<button type="button" class="lib-act" data-act="usc-update" data-usc-title="${t.title}">Update</button>`
+			actions: j ? "" : canManage() ? `<button type="button" class="lib-act" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : ""
 		}));
 	}
 	for (const t of cfrLive(d).filter(isStale)) {
@@ -19791,7 +20593,7 @@ function bundleCard(s, d, cat) {
 	else if (installed) pill = statPill("partial", `${installed} of ${total} installed`);
 	else pill = statPill("uninstalled", "Not installed", { bare: true });
 	const onlyUpdates = Boolean(st.label.startsWith("Update") || !st.label) && uNeeds.every((t) => t.installed);
-	const action = st.label || uNeeds.length ? actBtn("download-suite", `${icon("download")}${onlyUpdates ? "Update bundle" : "Download bundle"}`, `data-suite="${escapeHtml(s.id)}"`, "is-primary") : "";
+	const action = (st.label || uNeeds.length) && canManage() ? actBtn("download-suite", `${icon("download")}${onlyUpdates ? "Update bundle" : "Download bundle"}`, `data-suite="${escapeHtml(s.id)}"`, "is-primary") : "";
 	const cfrInst = installedCfrSet();
 	return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
     <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
@@ -19848,7 +20650,7 @@ function overviewHtml(d, cat) {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Updates",
 			valueHtml: `${due} due`,
 			alert: true,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon("chevronRight")}</button>`
+			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon("chevronRight")}</button>` : ""
 		} : {
 			labelHtml: "Updates",
 			valueHtml: inst.length + u.inst.length ? "All current" : "—",
@@ -19856,7 +20658,7 @@ function overviewHtml(d, cat) {
 		}
 	];
 	const rows = updateRows(d, cat);
-	const unchecked = u.inst.length && !cat?.release ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">The OLRC release point hasn’t been checked yet</span></span><span class="lib-status"><button type="button" class="lib-act" data-act="usc-check">Check now</button></span><span class="lib-actions"></span></div>` : "";
+	const unchecked = u.inst.length && !cat?.release ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">The OLRC release point hasn’t been checked yet</span></span><span class="lib-status">${canManage() ? `<button type="button" class="lib-act" data-act="usc-check">Check now</button>` : ""}</span><span class="lib-actions"></span></div>` : "";
 	const updates = rows || unchecked ? `<section class="lib-band" aria-label="Updates due">${flagHtml("Updates due", due ? plural(due, "title") : "")}<div class="lib-list lib-updates">${rows}${unchecked}</div></section>` : "";
 	const suites = Object.values(d.suites || {});
 	const bundles = suites.length ? `<section class="lib-band" aria-label="Bundles">${flagHtml("Bundles", "Statutes with the regulations that implement them")}<div class="lib-suite-grid">${suites.map((s) => bundleCard(s, d, cat)).join("")}</div></section>` : "";
@@ -19884,7 +20686,7 @@ function cfrTabHtml(d) {
 		kickerHtml: "<span class=\"ref-badge\" data-ref-tier=\"cfr\">CFR — Regulations</span><span>eCFR Versioner API</span>",
 		title: "Code of Federal Regulations",
 		subHtml: "Download whole titles, single parts or sections. Installed editions are checked against eCFR’s daily updates.",
-		actionsHtml: stale.length && !updating ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon("download")} Update ${plural(stale.length, "title")}</button>` : ""
+		actionsHtml: stale.length && !updating && canManage() ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon("download")} Update ${plural(stale.length, "title")}</button>` : ""
 	})}
     ${libMetrics(d)}
     <div class="lib-broadsheet${lead ? "" : " is-wire-only"}">${lead ? suiteHero(lead, d) : ""}${libWire(d)}</div>
@@ -19911,7 +20713,7 @@ function libFrontHtml(d, cat = lib.usc, tab = lib.view?.tab || "overview") {
 			plural(inst.length + u.inst.length, "title") + " installed",
 			due ? `${plural(due, "update")} due` : ""
 		]),
-		actionsHtml: (due && !anyUpdating() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update all</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
+		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update all</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
 		tabsHtml: libTabsHtml(d, cat, tab)
 	})}
     <div id="lib-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="lib-tab-${tab}">${tab === "constitution" ? constTabHtml(lib.constitution, lib.filter) : tab === "usc" ? uscTabHtml(cat, lib.filter, installedCfrSet()) : tab === "plaw" ? plawTabHtml(lib.plaw, lib.plawCongress, lib.plawLaws && lib.plawLaws.congress === plawSelected(lib.plaw, lib.plawCongress) ? lib.plawLaws.rows : null, lib.filter) : tab === "cfr" ? cfrTabHtml(d) : overviewHtml(d, cat)}</div>
@@ -20017,10 +20819,10 @@ function renderLibrary(fresh) {
 		const inst = d.installed;
 		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a>`;
 		heading = `Title ${title} — ${d.name || ""}`;
-		sub = inst ? inst.whole ? `Installed · ${fmtDate(inst.edition)} · ${fmt(inst.section_count)} sections` : `Partly installed · ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed · eCFR edition ${fmtDate(d.latest)}`;
+		sub = inst ? inst.whole ? `Installed · ${fmtDate$1(inst.edition)} · ${fmt(inst.section_count)} sections` : `Partly installed · ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed · eCFR edition ${fmtDate$1(d.latest)}`;
 		placeholder = "Filter parts";
 		const j = jobFor(title, "title");
-		head = d.reserved ? "" : j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : inst && inst.whole ? `<a class="btn" href="#/title/${title}/">Open in reader</a>` : `<button type="button" class="btn" data-act="download" data-title="${title}">${icon("download")} Download whole title</button>`;
+		head = d.reserved ? "" : j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : inst && inst.whole ? `<a class="btn" href="#/title/${title}/">Open in reader</a>` : canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}">${icon("download")} Download whole title</button>` : "";
 		body = d.groups.map((g) => `
       ${g.label ? `<div class="lib-label">${escapeHtml(g.label)}</div>` : ""}
       ${g.parts.map((p) => {
@@ -20035,7 +20837,7 @@ function renderLibrary(fresh) {
 				bare: true,
 				title: "Sections installed"
 			}) : escapeHtml(fmtSections(p.leaves));
-			const acts = p.installed === "all" ? `<a class="lib-act" href="#/title/${title}/part/${encodeURIComponent(p.id)}">Open</a>` : actBtn("download", "Download part", `data-title="${title}" data-part="${escapeHtml(p.id)}"`);
+			const acts = p.installed === "all" ? `<a class="lib-act" href="#/title/${title}/part/${encodeURIComponent(p.id)}">Open</a>` : canManage() ? actBtn("download", "Download part", `data-title="${title}" data-part="${escapeHtml(p.id)}"`) : "";
 			return libRow({
 				href: libHref(title, p.id),
 				num: p.id,
@@ -20054,7 +20856,7 @@ function renderLibrary(fresh) {
 		sub = d.installed === "all" ? `Installed · ${countText}` : d.installed === "some" ? `Partly installed · ${countText}` : countText;
 		placeholder = "Filter sections";
 		const j = jobFor(title, "part", part);
-		head = j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : d.installed === "all" ? `<a class="btn" href="#/title/${title}/part/${encodeURIComponent(part)}">Open in reader</a>` : `<button type="button" class="btn" data-act="download" data-title="${title}" data-part="${escapeHtml(part)}">${icon("download")} Download part</button>`;
+		head = j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : d.installed === "all" ? `<a class="btn" href="#/title/${title}/part/${encodeURIComponent(part)}">Open in reader</a>` : canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}" data-part="${escapeHtml(part)}">${icon("download")} Download part</button>` : "";
 		body = d.groups.map((g) => `
       ${g.label ? `<div class="lib-label">${escapeHtml(g.label)}</div>` : ""}
       ${g.sections.map((s) => {
@@ -20338,10 +21140,10 @@ function clipCurrentInspection() {
 }
 function citationStatusText(v) {
 	const bits = [];
-	if (v.contest_date) bits.push(`Contested ${fmtDate(v.contest_date)}`);
-	if (v.final_order_date) bits.push(`Final ${fmtDate(v.final_order_date)}`);
+	if (v.contest_date) bits.push(`Contested ${fmtDate$1(v.contest_date)}`);
+	if (v.final_order_date) bits.push(`Final ${fmtDate$1(v.final_order_date)}`);
 	if (v.abate_complete === "X" || v.abate_complete === "3") bits.push("Abated");
-	else if (v.abate_date) bits.push(`Abate due ${fmtDate(v.abate_date)}`);
+	else if (v.abate_date) bits.push(`Abate due ${fmtDate$1(v.abate_date)}`);
 	return bits.join(" · ") || "Issued";
 }
 function violationStandardHtml(v) {
@@ -20563,8 +21365,8 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	})}
         ${metricCardHtml({
 		label: "Case dates",
-		value: art.published_at ? escapeHtml(fmtDate(art.published_at)) : "—",
-		sub: escapeHtml([openDt && `Opened ${fmtDate(openDt)}`, closeDt ? `Closed ${fmtDate(closeDt)}` : modDt ? `Modified ${fmtDate(modDt)}` : "Open"].filter(Boolean).join(" · "))
+		value: art.published_at ? escapeHtml(fmtDate$1(art.published_at)) : "—",
+		sub: escapeHtml([openDt && `Opened ${fmtDate$1(openDt)}`, closeDt ? `Closed ${fmtDate$1(closeDt)}` : modDt ? `Modified ${fmtDate$1(modDt)}` : "Open"].filter(Boolean).join(" · "))
 	})}
         ${metricCardHtml({
 		label: "Exposure",
@@ -20612,7 +21414,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
           ${accidents.map((ac) => `
             <div class="ins-narrative">
               <div class="ins-narrative-kicker">${escapeHtml([
-		ac.event_date && fmtDate(ac.event_date),
+		ac.event_date && fmtDate$1(ac.event_date),
 		ac.fatality ? "Fatality" : "",
 		ac.event_desc
 	].filter(Boolean).join(" · "))}</div>
@@ -20637,7 +21439,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
               <ol class="ins-events">
                 ${events.map((ev) => `
                   <li>
-                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate(ev.date) : "—")}</span>
+                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$1(ev.date) : "—")}</span>
                     <span class="ins-ev-body">
                       <strong>${escapeHtml(ev.event_label)}</strong> · Cit. ${escapeHtml(ev.citation_id)}
                       ${ev.penalty != null ? ` · ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
@@ -20981,7 +21783,7 @@ async function loadNews(params) {
 }
 function markNewsOffline(cachedAt) {
 	const slot = document.getElementById("news-head-status");
-	if (slot) slot.innerHTML = statPill("stale", `Offline · showing saved news from ${fmtDate(new Date(cachedAt).toISOString().slice(0, 10))}`);
+	if (slot) slot.innerHTML = statPill("stale", `Offline · showing saved news from ${fmtDate$1(new Date(cachedAt).toISOString().slice(0, 10))}`);
 }
 function watchNewsSync(seq, view) {
 	const token = ++newsState.watchToken;
@@ -21063,7 +21865,7 @@ function newsBreakingHtml(articles) {
 	const ext = pi && href ? " target=\"_blank\" rel=\"noopener\"" : "";
 	if (!href) return "";
 	return `<a class="news-breaking" href="${escapeHtml(href)}"${ext}>
-    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate(hit.published_at))}</span>
+    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate$1(hit.published_at))}</span>
     <span class="news-breaking-text">${escapeHtml(hit.title)}</span>${icon("chevronRight")}</a>`;
 }
 function newsChipsHtml(a) {
@@ -21314,7 +22116,7 @@ function dolArchiveHtml(view, status) {
 				r.insp_type_label || "OSHA inspection",
 				loc,
 				r.naics_code ? `NAICS ${r.naics_code}` : "",
-				r.open_date ? fmtDate(r.open_date) : "",
+				r.open_date ? fmtDate$1(r.open_date) : "",
 				r.matched_standard || "",
 				r.current_penalty ? fmtMoney(r.current_penalty) : "",
 				(r.hazsubs || []).length ? r.hazsubs.join(", ") : ""
@@ -21687,12 +22489,12 @@ function renderFrDocument(data) {
 	const link = safeHttpUrl(art?.link);
 	const pdf = safeHttpUrl(art?.pdf_url || "");
 	const metaBits = [];
-	if (art?.published_at) metaBits.push(`Published ${fmtDate(art.published_at)}`);
+	if (art?.published_at) metaBits.push(`Published ${fmtDate$1(art.published_at)}`);
 	if (art?.effective_on) {
 		if (art.effective_status === "Delayed") metaBits.push("Effective date delayed");
-		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate(art.effective_on)}`);
+		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate$1(art.effective_on)}`);
 	}
-	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate(art.comments_close_on)}`);
+	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate$1(art.comments_close_on)}`);
 	if (art?.docket_ids?.length) metaBits.push(`Docket ${art.docket_ids[0]}`);
 	if (art?.agency) metaBits.push(art.agency.replace(/-/g, " "));
 	const actionsHtml = [
@@ -21982,7 +22784,7 @@ function frDocsHtml(e) {
           <span class="agenda-frdoc-kicker">${escapeHtml(joinPlain([
 		d.type,
 		d.citation,
-		d.publication_date ? fmtDate(d.publication_date) : ""
+		d.publication_date ? fmtDate$1(d.publication_date) : ""
 	]))}</span>
           <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings → Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
 	return `<section class="agenda-sec" aria-labelledby="agenda-fr-h">
@@ -24118,6 +24920,15 @@ async function renderWelcome() {
 	updateChatContext();
 	document.title = "Welcome · FRAMEWORK";
 	setViewHead("");
+	if (!canManage()) {
+		dom.view.innerHTML = emptyStateHtml({
+			title: "No frameworks are installed yet",
+			body: "An administrator installs and updates frameworks on this server. Once one is installed it appears here, in the Library and in search.",
+			actionsHtml: "<a class=\"btn\" href=\"#/account\">Account</a>"
+		});
+		enterView();
+		return;
+	}
 	if (!state.profilesData) {
 		dom.view.innerHTML = skeletonHtml("list", "Loading…");
 		try {
@@ -24218,6 +25029,65 @@ async function handleRoute() {
 	} catch {}
 	state.routeAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
 	syncNavToRoute(path);
+	const hostedSession = state.hostedSession;
+	if (hostedSession?.hosted) {
+		const authPath = /^\/(login|signup|forgot|reset|verify)\/?$/.test(path);
+		const root = document.documentElement;
+		if (!hostedSession.authenticated) {
+			root.classList.add("hosted-auth");
+			if (!authPath) {
+				history.replaceState(null, "", "#/login");
+				renderAuthPage("/login", params);
+			} else renderAuthPage(path, params);
+			applyNav();
+			return;
+		}
+		if (authPath) {
+			if (/^\/(verify|reset)\/?$/.test(path)) {
+				renderAuthPage(path, params);
+				applyNav();
+				return;
+			}
+			history.replaceState(null, "", "#/");
+			await handleRoute();
+			return;
+		}
+		if (!hostedSession.entitlement?.entitled) {
+			root.classList.add("hosted-auth");
+			const onAccount = path === "/account" || path === "/account/";
+			if (!onAccount) {
+				history.replaceState(null, "", "#/account");
+				state.activeRoute = "/account";
+			}
+			await renderHostedAccount(onAccount ? params : new URLSearchParams());
+			applyNav();
+			return;
+		}
+		root.classList.remove("hosted-auth");
+		if (path === "/account" || path === "/account/") {
+			await renderHostedAccount(params);
+			applyNav();
+			return;
+		}
+		if (path === "/admin" || path === "/admin/") {
+			if (isHostedAdmin()) await renderHostedAdmin();
+			else {
+				hideMainTabs();
+				setViewHead("");
+				renderNotFound();
+			}
+			applyNav();
+			return;
+		}
+		if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
+			history.replaceState(null, "", "#/settings");
+			state.activeRoute = "/settings";
+			emit("route:changed", { path: "/settings" });
+			renderSettingsPage({ enter: true });
+			applyNav();
+			return;
+		}
+	}
 	const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
 	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
@@ -25615,6 +26485,12 @@ var chatKbd = document.getElementById("chat-kbd");
 if (chatKbd) chatKbd.textContent = isMac ? "⌘J" : "Ctrl J";
 async function init() {
 	try {
+		state.hostedSession = await fetchHostedSession().catch(() => null);
+		syncHostedChrome();
+		if (state.hostedSession?.hosted === true && !(state.hostedSession?.authenticated && state.hostedSession?.entitlement?.entitled)) {
+			await handleRoute();
+			return;
+		}
 		hydrateWorkspaces();
 		const [cfrTitles, uscTitles, frameworks] = await Promise.all([
 			fetchInstalledTitles(),

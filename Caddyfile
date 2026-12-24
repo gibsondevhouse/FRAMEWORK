@@ -1,0 +1,9 @@
+# Caddy terminates TLS for the domain in hosted.env (FRAMEWORK_DOMAIN) and relays to the app.
+# Caddy adds X-Forwarded-For/Proto/Host itself; the app's security headers are sent by the app.
+# flush_interval -1 keeps the assistant's Server-Sent Events stream unbuffered.
+{$FRAMEWORK_DOMAIN} {
+    encode zstd gzip
+    reverse_proxy app:8000 {
+        flush_interval -1
+    }
+}

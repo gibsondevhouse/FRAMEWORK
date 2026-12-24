@@ -12,6 +12,8 @@ env/
 .env
 .env.*
 !.env.example
+# Hosted deployment environment (docker compose)
+hosted.env
 
 # Test and tool caches
 .pytest_cache/

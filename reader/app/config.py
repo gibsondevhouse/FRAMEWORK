@@ -9,7 +9,7 @@ import tempfile
 import threading
 import traceback
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlsplit
 
 from dotenv import load_dotenv
 
@@ -121,6 +121,113 @@ def fr_corpus_years() -> int:
 def preferred_model() -> str | None:
     model = os.getenv("ANTHROPIC_MODEL", "").strip()
     return model or None
+
+
+# --- Hosted (multi-subscriber) mode ---------------------------------------------------------
+# Off by default: without FRAMEWORK_HOSTED=1 the app keeps its one-person local trust model
+# (no login, loopback trust boundary, access token off-box). With it on, accounts, sessions
+# and optional Stripe billing replace the access token; see app/hosted.py.
+
+def _env_flag(name: str, default: bool = False) -> bool:
+    raw = os.getenv(name, "").strip().lower()
+    if not raw:
+        return default
+    return raw in ("1", "true", "yes", "on")
+
+
+def hosted_mode() -> bool:
+    return _env_flag("FRAMEWORK_HOSTED")
+
+
+def public_base_url() -> str:
+    """The public origin of a hosted deployment (`PUBLIC_BASE_URL`, e.g. https://app.example.com),
+    used for emailed links and Stripe return URLs."""
+    raw = os.getenv("PUBLIC_BASE_URL", "").strip().rstrip("/")
+    return raw or "http://localhost:8000"
+
+
+def public_host() -> str:
+    """The host name of `PUBLIC_BASE_URL`; the trust guard answers to it in hosted mode."""
+    try:
+        return (urlsplit(public_base_url()).hostname or "").lower()
+    except ValueError:
+        return ""
+
+
+def hosted_cookie_secure() -> bool:
+    return public_base_url().startswith("https://")
+
+
+def hosted_session_days() -> int:
+    try:
+        return max(1, min(365, int(os.getenv("HOSTED_SESSION_DAYS", "30").strip() or 30)))
+    except ValueError:
+        return 30
+
+
+def hosted_invite_only() -> bool:
+    return _env_flag("HOSTED_INVITE_ONLY")
+
+
+def hosted_admin_email() -> str:
+    return os.getenv("HOSTED_ADMIN_EMAIL", "").strip().lower()
+
+
+def hosted_trial_days() -> int:
+    try:
+        return max(0, min(365, int(os.getenv("HOSTED_TRIAL_DAYS", "0").strip() or 0)))
+    except ValueError:
+        return 0
+
+
+def hosted_monthly_token_cap() -> int:
+    """Assistant tokens (input + output) one subscriber account may use per calendar month
+    (UTC); 0 = unlimited. Default 1,500,000."""
+    try:
+        return max(0, int(os.getenv("HOSTED_MONTHLY_TOKEN_CAP", "1500000").strip() or 1500000))
+    except ValueError:
+        return 1_500_000
+
+
+def stripe_secret_key() -> str | None:
+    key = os.getenv("STRIPE_SECRET_KEY", "").strip()
+    return key or None
+
+
+def stripe_price_id() -> str | None:
+    price = os.getenv("STRIPE_PRICE_ID", "").strip()
+    return price or None
+
+
+def stripe_webhook_secret() -> str | None:
+    secret = os.getenv("STRIPE_WEBHOOK_SECRET", "").strip()
+    return secret or None
+
+
+def stripe_enabled() -> bool:
+    """True when hosted billing is configured (secret key + subscription price)."""
+    return bool(stripe_secret_key() and stripe_price_id())
+
+
+def smtp_settings() -> dict:
+    """SMTP delivery for account emails. An empty host means email is not configured."""
+    try:
+        port = int(os.getenv("SMTP_PORT", "587").strip() or 587)
+    except ValueError:
+        port = 587
+    return {
+        "host": os.getenv("SMTP_HOST", "").strip(),
+        "port": port,
+        "user": os.getenv("SMTP_USER", "").strip(),
+        "password": os.getenv("SMTP_PASSWORD", ""),
+        "starttls": _env_flag("SMTP_STARTTLS", True),
+        "ssl": _env_flag("SMTP_SSL"),
+        "from": os.getenv("MAIL_FROM", "").strip() or "FRAMEWORK <no-reply@localhost>",
+    }
+
+
+def mail_configured() -> bool:
+    return bool(smtp_settings()["host"])
 
 
 ENV_SECRET_KEYS = ("DOL_API_KEY", "ANTHROPIC_API_KEY")
@@ -291,7 +398,8 @@ def write_env_updates(updates: dict[str, str | None]) -> dict:
 # default, but one `logging.basicConfig(level=logging.INFO)` anywhere would. So every log
 # record made in this process has its keys removed before any handler sees it.
 
-LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "GOVINFO_API_KEY")
+LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "GOVINFO_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
+                   "SMTP_PASSWORD")
 REDACTED = "[redacted]"
 MIN_SECRET_CHARS = 8          # shorter values are not keys, and replacing them would mangle text
 # The lookahead skips a value that is already the marker, so redacting twice changes nothing

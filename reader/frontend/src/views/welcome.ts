@@ -11,6 +11,7 @@ import { enterView, escapeHtml, showToast, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { emptyStateHtml, transferTrackHtml } from '../components/ui';
 import { otherFrameworkInstalled } from '../core/search_frameworks';
+import { canManage } from '../core/hosted';
 
 interface ProfileDownloadSpec {
   title: number;
@@ -81,6 +82,15 @@ export async function renderWelcome(): Promise<void> {
   updateChatContext();
   document.title = 'Welcome · FRAMEWORK';
   setViewHead('');
+  if (!canManage()) {
+    dom.view.innerHTML = emptyStateHtml({
+      title: 'No frameworks are installed yet',
+      body: 'An administrator installs and updates frameworks on this server. Once one is installed it appears here, in the Library and in search.',
+      actionsHtml: '<a class="btn" href="#/account">Account</a>',
+    });
+    enterView();
+    return;
+  }
   if (!state.profilesData) {
     dom.view.innerHTML = skeletonHtml('list', 'Loading…');
     try {
