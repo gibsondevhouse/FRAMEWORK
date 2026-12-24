@@ -5447,7 +5447,7 @@ async function fetchInstalledFrameworks(opts) {
 	return tryGetJSON("/api/frameworks", opts);
 }
 async function fetchInstalledUscTitles(opts) {
-	return (await tryGetJSON("/api/usc/titles", opts))?.titles || [];
+	return (await getJSON("/api/usc/titles", opts)).titles || [];
 }
 function fetchUscMeta(titleNum, opts) {
 	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
@@ -5870,6 +5870,11 @@ function suiteState(s, d) {
 		busy
 	};
 }
+var isUscAppendix = (title) => title > 100;
+/** "29", or "5a" for the Title 5 Appendix (105). */
+var uscTitleLabel = (title) => isUscAppendix(title) ? `${title - 100}a` : String(title);
+/** "29 U.S.C.", or "5 U.S.C. App." for an appendix title. */
+var uscCite = (title) => isUscAppendix(title) ? `${title - 100} U.S.C. App.` : `${title} U.S.C.`;
 // src/core/projects_store.ts
 var PROJECTS_KEY = "framework_projects_v1";
 var PROJECT_HUES = [
@@ -6022,7 +6027,10 @@ function uscSectionRef(title, sec) {
 		label: (sec.label || `§ ${sec.id}`).replace(/\.\s*$/, ""),
 		heading: sec.heading || "",
 		tier: USC_TIER,
-		jurisdiction: "US"
+		jurisdiction: "US",
+		edition: sec.edition ?? null,
+		fetched_at: sec.fetched_at ?? null,
+		source_status: sec.source_status ?? null
 	};
 }
 var CONST_TIER = "federal-constitution";
@@ -6034,7 +6042,10 @@ function constSectionRef(unit) {
 		label: unit.label,
 		heading: unit.heading || "",
 		tier: CONST_TIER,
-		jurisdiction: "US"
+		jurisdiction: "US",
+		edition: unit.edition ?? null,
+		fetched_at: unit.fetched_at ?? null,
+		source_status: unit.source_status ?? null
 	};
 }
 function currentSectionRef() {
@@ -6067,7 +6078,7 @@ function clipToWorkspace(sec, { para = "", quote = "", cite = "", projectId = nu
 	if (!targetProj) return null;
 	const cleanQuote = String(quote || "").replace(/\s+/g, " ").trim();
 	const tier = sec.tier || "federal-reg";
-	const citePrefix = tier === "federal-statute" ? `${sec.title} U.S.C.` : tier === "federal-constitution" ? "U.S. Const." : `${sec.title} C.F.R.`;
+	const citePrefix = tier === "federal-statute" ? uscCite(sec.title) : tier === "federal-constitution" ? "U.S. Const." : `${sec.title} C.F.R.`;
 	const clippedCite = cite || `${citePrefix} ${sec.label || "§ " + sec.id}${para || ""}`;
 	const urriBase = tier === "federal-statute" ? `reg://federal/usc/${sec.title}/${encodeURIComponent(sec.id)}` : tier === "federal-constitution" ? `reg://federal/constitution/${encodeURIComponent(sec.id)}` : `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`;
 	const clip = {
@@ -6459,11 +6470,6 @@ async function queueBatch(url, body, emptyMsg) {
 	showToast(res.count ? `Queued ${plural(res.count, "title")}` : emptyMsg);
 	await pollJobs();
 }
-var isUscAppendix = (title) => title > 100;
-/** "29", or "5a" for the Title 5 Appendix (105). */
-var uscTitleLabel = (title) => isUscAppendix(title) ? `${title - 100}a` : String(title);
-/** "29 U.S.C.", or "5 U.S.C. App." for an appendix title. */
-var uscCite = (title) => isUscAppendix(title) ? `${title - 100} U.S.C. App.` : `${title} U.S.C.`;
 // src/components/corpora.ts
 var ACTIVE_DESK_KEY = "framework_desk_v1";
 var TIER_ORDER = [
@@ -7197,6 +7203,8 @@ function createPopover({ el = null, triggerSelector = null, placement = "auto", 
 		open(anchor, content, opts = {}) {
 			if (!el) return;
 			if (opts.closeOthers !== false) closeAllPopovers(ctrl, false);
+			const prevAnchor = currentAnchor;
+			if (prevAnchor instanceof Element && prevAnchor !== anchor) setExpanded(prevAnchor, false);
 			interactive = opts.interactive !== false;
 			currentAnchor = anchor || null;
 			returnFocusEl = opts.returnFocus !== void 0 ? opts.returnFocus : anchor instanceof Element ? anchor : document.activeElement;
@@ -7584,9 +7592,17 @@ function isFrameworkRoute(path = state.activeRoute) {
 	return /^\/(?:title\/\d+(?:\/(?:$|part\/|section\/))|title\/\d+$|part\/|section\/)/.test(p);
 }
 var isFly = () => navState.mode === "flyout" || mqMobile.matches || mqNarrow.matches && Boolean(dom.layout?.classList.contains("chat-open"));
+/** Whether the browser is on a framework route right now. Falls back to the raw hash so the
+*  drawer follows the URL the user opened even before the router has adopted it (during init,
+*  `state.activeRoute` can still be the default while `location.hash` already holds the target,
+*  including the legacy `/section/` and `/part/` forms). */
+function onFrameworkRoute() {
+	if (isFrameworkRoute()) return true;
+	return isFrameworkRoute((window.location.hash || "#/").slice(1).split("?")[0] || "/");
+}
 var flyOpen = () => HAS_DOC && document.body.classList.contains("nav-open");
 var drawerShown = () => {
-	if (!isFrameworkRoute()) return false;
+	if (!onFrameworkRoute()) return false;
 	return isFly() ? flyOpen() : !navState.collapsed && !state.navRetracted;
 };
 function routeTarget(path = state.activeRoute) {
@@ -7615,7 +7631,7 @@ function announce(text) {
 function applyNav() {
 	if (!HAS_DOC || !dom.sidebar || !railEl) return;
 	const root = document.documentElement;
-	const inFw = isFrameworkRoute();
+	const inFw = onFrameworkRoute();
 	const fly = isFly();
 	if ((!fly || !inFw) && flyOpen()) document.body.classList.remove("nav-open");
 	root.classList.toggle("in-framework", inFw);
@@ -7716,7 +7732,7 @@ function openPanel(panel, { focus = false, toggle = false } = {}) {
 		window.location.hash = "#/";
 		return;
 	}
-	if (!isFrameworkRoute()) {
+	if (!onFrameworkRoute()) {
 		if (state.noTitles) {
 			window.location.hash = "#/library";
 			return;
@@ -7724,6 +7740,7 @@ function openPanel(panel, { focus = false, toggle = false } = {}) {
 		navState.collapsed = false;
 		state.navRetracted = false;
 		saveNav();
+		document.body.dataset.keepFly = "1";
 		window.location.hash = `#/title/${state.currentTitle}/`;
 		if (focus) setTimeout(() => focusPanel("reader"), 60);
 		return;
@@ -7756,7 +7773,7 @@ function closeDrawer() {
 	announce("Framework drawer closed");
 }
 function toggleDrawer(focus = true) {
-	if (!isFrameworkRoute()) {
+	if (!onFrameworkRoute()) {
 		navState.railCompact = !navState.railCompact;
 		saveNav();
 		applyNav();
@@ -7790,7 +7807,12 @@ function setNavMode(mode) {
 function syncNavToRoute(path) {
 	const inFw = isFrameworkRoute(path);
 	const t = routeTarget(path);
-	if (HAS_DOC) document.body.classList.remove("nav-open");
+	if (HAS_DOC) {
+		if (document.body.dataset.keepFly === "1") {
+			delete document.body.dataset.keepFly;
+			if (inFw && isFly()) document.body.classList.add("nav-open");
+		} else document.body.classList.remove("nav-open");
+	}
 	state.navRetracted = !inFw;
 	if (inFw) {
 		navState.panel = t === "corpus" ? "corpus" : "reader";
@@ -7986,7 +8008,10 @@ function renderCorpusDrawer(corpus = state.activeCorpus) {
     </div>
   </div>`;
 }
-registerDrawerPanel("corpus", () => renderCorpusDrawer(state.activeCorpus));
+registerDrawerPanel("corpus", () => {
+	if (routeTarget() === "corpus") return;
+	renderCorpusDrawer(state.activeCorpus);
+});
 if (railEl) {
 	railEl.addEventListener("click", (e) => {
 		const btn = e.target?.closest(".ar-btn");
@@ -8273,16 +8298,22 @@ async function switchTitle(newTitle) {
 	await ensureTreeLoaded();
 }
 function ensureTreeLoaded() {
-	if (!state.treePromise) state.treePromise = fetchTitleTree(state.currentTitle).then((data) => {
-		state.treeData = data;
-		indexTree(data);
-		renderSidebar();
-	}).catch((err) => {
-		state.treePromise = null;
-		const msg = err instanceof Error ? err.message : "Load failed";
-		dom.tree.innerHTML = `<div class="side-empty">Couldn't load the contents (${escapeHtml(msg)}).</div>`;
-		throw err;
-	});
+	const reqTitle = state.currentTitle;
+	if (!state.treePromise) {
+		const p = fetchTitleTree(reqTitle).then((data) => {
+			if (state.currentTitle !== reqTitle || state.treePromise !== p) return;
+			state.treeData = data;
+			indexTree(data);
+			renderSidebar();
+		}).catch((err) => {
+			if (state.treePromise === p) state.treePromise = null;
+			if (state.currentTitle !== reqTitle) return;
+			const msg = err instanceof Error ? err.message : "Load failed";
+			dom.tree.innerHTML = `<div class="side-empty">Couldn't load the contents (${escapeHtml(msg)}).</div>`;
+			throw err;
+		});
+		state.treePromise = p;
+	}
 	return state.treePromise;
 }
 function normalizeForMatch(s) {
@@ -8932,6 +8963,7 @@ function updateDock() {
 		j && j.id,
 		j && j.cancelling,
 		j && j.phase === "Installing",
+		j && j.phase,
 		m.step,
 		m.pct == null,
 		state.jobs.queued.map((q) => q.id).join(".")
@@ -9385,7 +9417,8 @@ async function upgradeDomExternalLinks(finishedTitles) {
 		});
 		if (!(await checkLocalCfrTarget(target)).installed || !a.isConnected) continue;
 		a.href = targetHashFor(target);
-		a.className = "xref xref-cross";
+		a.classList.add("xref", "xref-cross");
+		a.classList.remove("xref-external");
 		a.removeAttribute("target");
 		a.removeAttribute("rel");
 		a.removeAttribute("title");
@@ -9455,7 +9488,10 @@ function firstSectionOf(partId) {
 	if (k === void 0) return null;
 	const find = (node) => {
 		for (const c of node.c || []) {
-			if (c.t && LEAF_TYPES.has(c.t)) return c;
+			if (c.t && LEAF_TYPES.has(c.t)) {
+				if (c.r) continue;
+				return c;
+			}
 			const hit = find(c);
 			if (hit) return hit;
 		}
@@ -9544,7 +9580,7 @@ on$1("route:changed", () => {
 on$1("titles:refreshed", ({ hadNone, list }) => {
 	fillTitleSelect();
 	if (hadNone && list.length) setReaderEnabled(true);
-	else if (!list.length) setSearchEnabled(searchOn());
+	else if (!list.length) setReaderEnabled(false);
 });
 function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 	syncCorporaState();
@@ -9755,8 +9791,8 @@ dom.titlePop.addEventListener("click", async (e) => {
 		return;
 	}
 	const newTitle = parseInt(item.dataset.title || "", 10);
-	if (newTitle && newTitle !== state.currentTitle) {
-		await switchTitle(newTitle);
+	if (newTitle) {
+		if (newTitle !== state.currentTitle) await switchTitle(newTitle);
 		window.location.hash = `#/title/${newTitle}/`;
 	} else dom.titleSelect.focus();
 });
@@ -10478,47 +10514,53 @@ async function submitChat() {
 		const decoder = new TextDecoder();
 		let buffer = "";
 		let toolsEl = null;
+		const handleEvent = (line) => {
+			if (!line.startsWith("data: ")) return;
+			const ev = JSON.parse(line.slice(6));
+			if (ev.type === "context_manifest") {
+				const audit = document.createElement("details");
+				audit.className = "chat-audit";
+				const open = ev.open;
+				audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}</div>`;
+				assistantMsgEl.prepend(audit);
+			} else if (ev.type === "tool") {
+				if (!toolsEl) {
+					toolsEl = document.createElement("div");
+					toolsEl.className = "tool-activity";
+					assistantMsgEl.prepend(toolsEl);
+				}
+				const chip = document.createElement("span");
+				chip.className = "tool-chip running";
+				chip.id = `tool-${Date.now()}`;
+				chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
+				toolsEl.appendChild(chip);
+			} else if (ev.type === "tool_result") {
+				if (toolsEl && toolsEl.lastElementChild) {
+					toolsEl.lastElementChild.className = "tool-chip";
+					toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
+				}
+			} else if (ev.type === "text") {
+				replyText += ev.text || "";
+				scheduleMarkdown();
+			} else if (ev.type === "error") {
+				const errDiv = document.createElement("div");
+				errDiv.className = "msg-error";
+				errDiv.textContent = ev.message || "Chat error";
+				assistantMsgEl.appendChild(errDiv);
+			}
+		};
 		while (true) {
 			const { done, value } = await reader.read();
-			if (done || seq !== chatGenSeq) break;
+			if (seq !== chatGenSeq) break;
+			if (done) {
+				buffer += decoder.decode();
+				for (const line of buffer.split("\n\n")) if (line.trim()) handleEvent(line.trim());
+				break;
+			}
 			buffer += decoder.decode(value, { stream: true });
 			const lines = buffer.split("\n\n");
 			buffer = lines.pop() ?? "";
-			for (const line of lines) {
-				if (!line.startsWith("data: ")) continue;
-				const ev = JSON.parse(line.slice(6));
-				if (ev.type === "context_manifest") {
-					const audit = document.createElement("details");
-					audit.className = "chat-audit";
-					const open = ev.open;
-					audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${open ? `<span>${escapeHtml(open.citation)}</span><span>Edition ${escapeHtml(open.edition || "unknown")}</span>${open.fetched_at ? `<span>Downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}</span>` : ""}` : "No section or document was included as context for this turn."}</div>`;
-					assistantMsgEl.prepend(audit);
-				} else if (ev.type === "tool") {
-					if (!toolsEl) {
-						toolsEl = document.createElement("div");
-						toolsEl.className = "tool-activity";
-						assistantMsgEl.prepend(toolsEl);
-					}
-					const chip = document.createElement("span");
-					chip.className = "tool-chip running";
-					chip.id = `tool-${Date.now()}`;
-					chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
-					toolsEl.appendChild(chip);
-				} else if (ev.type === "tool_result") {
-					if (toolsEl && toolsEl.lastElementChild) {
-						toolsEl.lastElementChild.className = "tool-chip";
-						toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
-					}
-				} else if (ev.type === "text") {
-					replyText += ev.text || "";
-					scheduleMarkdown();
-				} else if (ev.type === "error") {
-					const errDiv = document.createElement("div");
-					errDiv.className = "msg-error";
-					errDiv.textContent = ev.message || "Chat error";
-					assistantMsgEl.appendChild(errDiv);
-				}
-			}
+			for (const line of lines) handleEvent(line);
 		}
 		if (renderRaf) {
 			cancelAnimationFrame(renderRaf);
@@ -11137,7 +11179,8 @@ function findParagraphElement(root, pText) {
 		const pTokens = (pm.textContent || "").match(/\([a-zA-Z0-9]{1,4}\)/g) || [];
 		if (!pTokens.length) continue;
 		if (ti > 0 && lvl > 0 && lvl <= minLevel) {
-			if (lvl === 1 && tokens[0].toLowerCase() !== (pTokens[0] || "").toLowerCase()) {
+			const first = (pTokens[0] || "").toLowerCase();
+			if (first !== tokens[0].toLowerCase() && first !== (tokens[ti] || "").toLowerCase()) {
 				ti = 0;
 				minLevel = 0;
 			}
@@ -11186,6 +11229,10 @@ function resolveAnchorTargets(root, target) {
 		if (el) return [el];
 	} catch {}
 	return findParagraphRange(root, clean);
+}
+/** Whether `root` (or the `.full-section` containing `trigger`) holds a target anchor. */
+function hasAnchorTarget(root, trigger, target) {
+	return resolveAnchorTargets(trigger?.closest(".full-section") || root, target).length > 0;
 }
 function flashElements(els, scroll = true) {
 	if (!els || !els.length) return;
@@ -11241,7 +11288,7 @@ function enhanceDomAnchors(root = dom.view) {
 		});
 	}
 	if (!targets.size) return;
-	const pattern = [...targets.keys()].map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
+	const pattern = [...targets.keys()].sort((a, b) => b.length - a.length).map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|");
 	const re = new RegExp(`\\b(${pattern})\\b`, "gi");
 	const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, { acceptNode(node) {
 		const parent = node.parentElement;
@@ -11416,8 +11463,8 @@ function bindBrokenImageFallback(root, getEcfrUrl) {
 		fig.classList.add("is-broken");
 		const url = safeHttpUrl(getEcfrUrl?.() || "");
 		if (url) fig.href = url;
-		fig.title = "This figure is only available on eCFR";
-		fig.innerHTML = `${icon("external")}<span>Figure — view on eCFR</span>`;
+		fig.title = "Figure not cached offline — open the official source";
+		fig.innerHTML = `${icon("external")}<span>Figure — not cached offline; view on eCFR</span>`;
 	}, true);
 }
 function createParaToolsController({ root, bodySelector = ".reg-body", paraSelector = ".reg-body .reg-p[id]", isActive, getSectionRef, formatCite = formatRefCitation, citeTitle = "Copy legal citation" }) {
@@ -11456,6 +11503,17 @@ function createParaToolsController({ root, bodySelector = ".reg-body", paraSelec
 			} else hide();
 		});
 		root.addEventListener("mouseleave", hide);
+		root.addEventListener("focusin", (e) => {
+			if (!isActive()) return;
+			const t = e.target;
+			if (bar && t && bar.contains(t)) return;
+			const p = t?.closest(paraSelector);
+			if (p && p.querySelector(".pmark")) show(p);
+		});
+		root.addEventListener("focusout", (e) => {
+			const next = e.relatedTarget;
+			if (!next || !next.closest?.(paraSelector)) hide();
+		});
 	}
 	const handleClick = async (e) => {
 		const btn = e.target?.closest(".para-tool-btn[data-para-act]");
@@ -11577,11 +11635,13 @@ function bindRail() {
 			pop.classList.remove("is-placing");
 			rail.classList.add("is-open");
 		}
+		pop.setAttribute("aria-hidden", "false");
 	};
 	const hide = () => {
 		clearTimeout(hideTimer);
 		hideTimer = setTimeout(() => {
 			rail.classList.remove("is-open");
+			pop.setAttribute("aria-hidden", "true");
 			if (active) active.classList.remove("is-hover");
 			active = null;
 		}, 140);
@@ -12039,6 +12099,7 @@ function rerender(focusSel) {
 }
 function markDirty() {
 	ds.dirty = true;
+	ds.templateName = null;
 	dropPlan();
 }
 function dropPlan() {
@@ -12193,12 +12254,14 @@ onView("click", (e) => {
 		else if (a === "use-template") useTemplate();
 		else if (a === "apply") apply();
 		else if (a === "cancel-review") {
+			ds.removeUnselected = false;
 			dropPlan();
 			rerender();
 		} else if (a === "discard") {
 			ds.draft = clone(ds.data.selection);
 			ds.dirty = false;
 			ds.templateName = null;
+			ds.removeUnselected = false;
 			dropPlan();
 			rerender();
 		} else if (a === "import") document.querySelector("[data-ds-import]")?.click();
@@ -13589,6 +13652,7 @@ function updateRefHubDom(data, titleNum) {
 		if (ibrTotal) parts.push(plural(ibrTotal, "IBR standard"));
 		countEl.textContent = parts.join(" · ");
 	}
+	if (refUi.cat === "all" && !webTotal && ibrTotal) refUi.cat = "ibr";
 	if (refUi.cat === "ibr" && !ibrTotal) refUi.cat = "all";
 	if (refUi.cat === "legacy" && !legacyCount) refUi.cat = "all";
 	catsEl.innerHTML = REF_CATS.map(([k, label]) => {
@@ -13895,7 +13959,7 @@ function titleDeskRailHtml(titleNum) {
         ${firstPart ? `<a class="hm-inline-link" href="${titleHref(titleNum, "part/" + encodeURIComponent(firstPart))}">Start at Part ${escapeHtml(firstPart)} ${icon("chevronRight")}</a>` : ""}
       </div>`;
 	}
-	const matchingProjects = loadProjects().filter((p) => (p.sections || []).some((s) => s.title === titleNum)).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
+	const matchingProjects = loadProjects().filter((p) => (p.sections || []).some((s) => s.title === titleNum && (s.tier || "federal-reg") === "federal-reg")).sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
 	const wsHtml = `
     <div class="ts-rail-block">
       <div class="ts-rail-head">
@@ -13905,7 +13969,7 @@ function titleDeskRailHtml(titleNum) {
       ${matchingProjects.length ? `
         <div class="ts-rail-ws-list">
           ${matchingProjects.map((p) => {
-		const pins = (p.sections || []).filter((s) => s.title === titleNum).slice(0, 3);
+		const pins = (p.sections || []).filter((s) => s.title === titleNum && (s.tier || "federal-reg") === "federal-reg").slice(0, 3);
 		return `
               <div class="ts-rail-ws">
                 <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>
@@ -14484,7 +14548,7 @@ function newsTimelineHtml(ctx) {
     ${statsHtml}
     ${filterHtml}
     <ol class="reg-timeline">${nodes}</ol>
-    <a class="news-pop-foot" href="${allHref}">${icon("news")} See all in News</a>`;
+    <a class="news-pop-foot" data-pop-nav href="${allHref}">${icon("news")} See all in News</a>`;
 }
 var newsCtrl = createPopover({
 	el: newsPop,
@@ -14767,19 +14831,31 @@ function hydrateSlideExcerpt(slide, titleNum, signal) {
 }
 async function hydrateSlideExcerptNow(slide, titleNum, signal) {
 	if (!slide || slide.dataset.hydrated === "1" || slide.classList.contains("reserved")) return;
-	if (signal?.aborted) return;
+	if (signal?.aborted) {
+		delete slide.dataset.queued;
+		return;
+	}
 	const secId = slide.dataset.secId;
-	if (!secId) return;
+	if (!secId) {
+		delete slide.dataset.queued;
+		return;
+	}
 	const cacheKey = `${titleNum}|${secId}|`;
 	let data = state.peekCache.get(cacheKey) || state.peekCache.get(`${titleNum}|${secId}|full`) || null;
 	if (!data) try {
 		data = await fetchSectionCached(titleNum, secId, "?unit=", cacheKey, { signal });
-		if (!data) return;
+		if (!data) {
+			delete slide.dataset.queued;
+			return;
+		}
 	} catch {
 		delete slide.dataset.queued;
 		return;
 	}
-	if (!slide.isConnected || signal?.aborted) return;
+	if (!slide.isConnected || signal?.aborted) {
+		delete slide.dataset.queued;
+		return;
+	}
 	slide.dataset.hydrated = "1";
 	const exEl = slide.querySelector("[data-sec-excerpt]");
 	const metaEl = slide.querySelector("[data-sec-meta]");
@@ -14832,6 +14908,15 @@ function positionCarousel(carousel) {
 	if (!viewport || !track) return;
 	if (wrap && (wrap.classList.contains("is-compact") || wrap.classList.contains("is-filtering")) || !carousel.classList.contains("is-carousel")) {
 		track.style.transform = "none";
+		track.querySelectorAll(".toc-slide").forEach((s) => {
+			s.removeAttribute("aria-hidden");
+			s.querySelectorAll("a, button").forEach((el) => {
+				if (el.dataset.carTab === "1") {
+					el.removeAttribute("tabindex");
+					delete el.dataset.carTab;
+				}
+			});
+		});
 		return;
 	}
 	const slides = [...track.querySelectorAll(".toc-slide:not([hidden])")];
@@ -14850,6 +14935,17 @@ function positionCarousel(carousel) {
 		const visible = i >= clamped && i < clamped + perView;
 		s.classList.toggle("is-visible", visible);
 		s.setAttribute("aria-hidden", String(!visible));
+		s.querySelectorAll("a, button").forEach((el) => {
+			if (visible) {
+				if (el.dataset.carTab === "1") {
+					el.removeAttribute("tabindex");
+					delete el.dataset.carTab;
+				}
+			} else if (!el.hasAttribute("tabindex") || el.dataset.carTab === "1") {
+				el.setAttribute("tabindex", "-1");
+				el.dataset.carTab = "1";
+			}
+		});
 	});
 	const prevBtn = grp.querySelector("[data-car-dir=\"-1\"]");
 	const nextBtn = grp.querySelector("[data-car-dir=\"1\"]");
@@ -14990,13 +15086,22 @@ function pinButtonHtml(secRef = null, id = "btn-pin") {
 	return `<button type="button" class="${id === "btn-pin" ? "btn" : "btn btn-small"}${n ? " is-pinned" : ""}" id="${id}" aria-haspopup="dialog" aria-expanded="false" title="Pin to a workspace (${isMac ? "⌘" : "Ctrl "}D)">${icon(n ? "bookmarkFilled" : "bookmark")} ${n ? "Pinned" : "Pin"}</button>`;
 }
 function updatePinButton() {
-	const b = document.getElementById("btn-pin");
-	if (b) b.outerHTML = pinButtonHtml();
+	const paint = (b, html) => {
+		if (!b) return;
+		const t = document.createElement("template");
+		t.innerHTML = html.trim();
+		const next = t.content.firstElementChild;
+		if (!next) return;
+		b.className = next.className;
+		b.innerHTML = next.innerHTML;
+		if (next.title) b.title = next.title;
+	};
+	paint(document.getElementById("btn-pin"), pinButtonHtml());
 	const sb = document.getElementById("split-btn-pin");
-	if (sb && state.splitState?.sectionId) sb.outerHTML = pinButtonHtml({
+	if (sb && state.splitState?.sectionId) paint(sb, pinButtonHtml({
 		title: state.splitState.title,
 		id: state.splitState.sectionId
-	}, "split-btn-pin");
+	}, "split-btn-pin"));
 }
 function renderPinMenu() {
 	const sec = activePinSection();
@@ -15279,7 +15384,7 @@ function collectSectionReferences(root = dom.view, fallbackTitle = state.current
 				code: label,
 				sub,
 				href,
-				external: el.getAttribute("target") === "_blank",
+				external: !uscLocal && el.getAttribute("target") === "_blank",
 				splitHref: canSplit ? href : "",
 				splitTitle: parsed?.title || fallbackTitle,
 				el
@@ -15445,6 +15550,17 @@ function unitQueryFor(view, para) {
 function buildSplitHash(entry = state.splitState) {
 	return buildReaderHref(entry);
 }
+function assignSplitTab(tab, entry) {
+	tab.kind = entry.kind || (entry.partId && !entry.sectionId ? "part" : "section");
+	tab.title = entry.title;
+	tab.sectionId = entry.sectionId ? String(entry.sectionId) : void 0;
+	tab.partId = entry.partId ? String(entry.partId) : void 0;
+	tab.full = Boolean(entry.full);
+	tab.para = entry.para || null;
+	tab.unit = entry.unit || null;
+	tab.label = entry.label || formatTabLabel(entry);
+	tab.heading = entry.heading || "";
+}
 function makeSplitTab(entry) {
 	return {
 		id: entry.id || `stab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
@@ -15488,7 +15604,7 @@ function splitTabsBarHtml() {
     </div>`;
 }
 function splitHeaderHtml({ splitTier = "cfr", kickerHtml, titleText, hasBack = false, isLoading = false }) {
-	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon("stack")}</button>
+	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : `${state.currentSection || state.currentPart ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon("stack")}</button>` : ""}
        <button type="button" class="icon-btn${state.splitWide ? " is-active" : ""}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon("expand")}</button>
        <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon("plus")} Main tab</button>
        <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
@@ -15593,17 +15709,14 @@ function activeSplitSectionRef() {
 }
 function swapSplitWithMain() {
 	if (!state.splitState) return;
-	const splitHref = buildSplitHash(state.splitState);
 	const mainSec = currentSectionRef();
 	const mainPart = !mainSec && state.currentPart ? {
 		kind: "part",
 		title: state.currentTitle,
 		partId: state.currentPart
 	} : null;
-	if (!mainSec && !mainPart) {
-		promoteSplitToMain();
-		return;
-	}
+	if (!mainSec && !mainPart) return;
+	const splitHref = buildSplitHash(state.splitState);
 	const nextSplit = mainSec ? {
 		kind: "section",
 		title: mainSec.title,
@@ -15848,11 +15961,7 @@ async function openSplitPane({ kind = null, title, sectionId = null, partId = nu
 	let targetTab = tabId ? state.splitTabs.find((t) => t.id === tabId) || null : null;
 	if (!targetTab && newTab) {
 		targetTab = state.splitTabs.find((t) => tabIdentityMatch(t, nextEntry)) || null;
-		if (targetTab) Object.assign(targetTab, {
-			...nextEntry,
-			id: targetTab.id,
-			history: targetTab.history || []
-		});
+		if (targetTab) assignSplitTab(targetTab, nextEntry);
 		else {
 			targetTab = makeSplitTab(nextEntry);
 			state.splitTabs.push(targetTab);
@@ -15862,11 +15971,7 @@ async function openSplitPane({ kind = null, title, sectionId = null, partId = nu
 		if (!targetTab) {
 			targetTab = makeSplitTab(nextEntry);
 			state.splitTabs.push(targetTab);
-		} else Object.assign(targetTab, {
-			...nextEntry,
-			id: targetTab.id,
-			history: targetTab.history || []
-		});
+		} else assignSplitTab(targetTab, nextEntry);
 	}
 	state.activeSplitTabId = targetTab.id || null;
 	if (pushHistory) {
@@ -15908,6 +16013,7 @@ async function openSplitPane({ kind = null, title, sectionId = null, partId = nu
 	}
 	try {
 		if (resolvedKind === "part") {
+			activeSplitDoc = null;
 			await openSplitPart(nextEntry, seq, splitAbort?.signal, { fromX });
 			return;
 		}
@@ -16009,6 +16115,7 @@ function restoreSplitTabs(entries, activeIdx = 0, wide = false) {
 		newTab: false,
 		pushHistory: false
 	});
+	if (!state.mainTabs.length && !state.currentSection && !state.currentPart) window.location.hash = buildSplitHash(active);
 }
 registerSplitTabHandlers({
 	restore: restoreSplitTabs,
@@ -16127,13 +16234,25 @@ if (dom.splitPane) {
 		const anchorTrigger = t?.closest("[data-anchor]");
 		if (anchorTrigger?.dataset.anchor) {
 			e.preventDefault();
-			scrollToAnchor(anchorTrigger.dataset.anchor, dom.splitPane);
+			const scope = anchorTrigger.closest(".full-section") || dom.splitPane;
+			scrollToAnchor(anchorTrigger.dataset.anchor, scope);
 			return;
 		}
 		const localPara = t?.closest("a.xref-local[data-local-para]");
 		if (localPara) {
 			e.preventDefault();
-			highlightTarget(dom.splitPane, localPara.dataset.localPara || "", 0);
+			const para = localPara.dataset.localPara || "";
+			const scope = localPara.closest(".full-section") || dom.splitPane;
+			if (hasAnchorTarget(dom.splitPane, localPara, para)) highlightTarget(scope, para, 0);
+			else {
+				const parsed = parseCfrHref(localPara.getAttribute("href") || "", state.splitState?.title || state.currentTitle);
+				if (parsed && parsed.kind === "section") openSplitPane({
+					title: parsed.title,
+					sectionId: parsed.section,
+					para: parsed.para,
+					pushHistory: true
+				});
+			}
 			return;
 		}
 		const figLink = t?.closest("a.reg-figure:not(.is-broken)");
@@ -16184,6 +16303,10 @@ var constHref = (id) => `#/constitution/${encodeURIComponent(id)}`;
 var cache = null;
 var TTL_MS = 6e4;
 var constCached = () => cache?.data || null;
+/** Forget the cached Constitution status (after it is installed or removed). */
+function clearConstCache() {
+	cache = null;
+}
 /** `GET /api/constitution` (status + outline), cached for a minute; `force` refetches. */
 async function fetchConstitution({ force = false } = {}) {
 	if (!force && cache && Date.now() - cache.at < TTL_MS) return cache.data;
@@ -16775,9 +16898,13 @@ function renderWorkspaceTabGroupsHtml(p) {
     </section>`;
 }
 function titlesOf(p) {
-	const ts = [...new Set(p.sections.filter((s) => s.tier !== CONST_TIER).map((s) => s.title))].sort((a, b) => a - b);
-	const titles = ts.length ? `${ts.length === 1 ? "Title" : "Titles"} ${ts.join(", ")}` : "";
-	return p.sections.some((s) => s.tier === "federal-constitution") ? [titles, "Constitution"].filter(Boolean).join(", ") : titles;
+	const cfrTs = [...new Set(p.sections.filter((s) => (s.tier || "federal-reg") === "federal-reg").map((s) => s.title))].sort((a, b) => a - b);
+	const uscTs = [...new Set(p.sections.filter((s) => s.tier === USC_TIER).map((s) => s.title))].sort((a, b) => a - b);
+	const parts = [];
+	if (cfrTs.length) parts.push(`${cfrTs.length === 1 ? "Title" : "Titles"} ${cfrTs.join(", ")} CFR`);
+	if (uscTs.length) parts.push(uscTs.map(uscCite).join(", "));
+	if (p.sections.some((s) => s.tier === "federal-constitution")) parts.push("Constitution");
+	return parts.join(", ");
 }
 /** The versioned clips on a pinned section, each with its citation, full quote, footnotes and
 *  edition provenance badge. */
@@ -17584,10 +17711,23 @@ function workspacesCardHtml(projects) {
     <div class="hm-ws-list">
       ${sorted.map((p) => {
 		const chips = (p.sections || []).slice(0, 3).map((s) => {
+			const tier = s.tier || "federal-reg";
+			const label = escapeHtml(s.label || "§ " + s.id);
+			if (tier === "federal-constitution") {
+				const ok = constCached()?.installed !== false;
+				const tip = ok ? "" : " title=\"The Constitution isn’t installed. Open Library\"";
+				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "const" : "uninstalled"}" href="${ok ? constHref(s.id) : CONST_LIB_HREF}"${tip}>${label}</a>`;
+			}
+			if (tier === "federal-statute") {
+				const ok = (state.installedUscTitles || []).some((t) => t.title === s.title);
+				const href = ok ? uscSectionHref$1(s.title, s.id) : `#/library/usc/${s.title}`;
+				const tip = ok ? "" : ` title="${escapeHtml(uscCite(s.title))} isn’t installed. Open Library"`;
+				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "usc" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
+			}
 			const ok = titleInstalled(s.title);
-			const href = ok ? `#/title/${s.title}/section/${encodeURIComponent(s.id)}` : `#/library/${s.title}`;
+			const href = ok ? cfrSectionHref(s.title, s.id) : `#/library/${s.title}`;
 			const tip = ok ? "" : ` title="Title ${s.title} isn’t installed. Open Library"`;
-			return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${href}"${tip}>${escapeHtml(s.label || "§ " + s.id)}</a>`;
+			return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
 		}).join("");
 		const extra = (p.sections || []).length - 3;
 		const tasks = p.projects || [];
@@ -17639,7 +17779,7 @@ function workspacesCardHtml(projects) {
 function titleLivingSignalHtml(t, recent, projects) {
 	const lastInTitle = recent.find((e) => e.ti === t.title);
 	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
-	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title));
+	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg"));
 	if (ws) return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
 	if (t.news && t.news.count > 0) return `<a class="hm-signal-link" href="#/news">${escapeHtml(plural(t.news.count, "recent update"))}</a>`;
 	return `<span class="hm-signal-muted">${t.section_count ? `${fmt(t.section_count)} sections ready` : "Ready offline"}</span>`;
@@ -17679,7 +17819,7 @@ function cfrCardHtml(t, staleSet, recent, projects, usage) {
 	const count = Number(t.section_count || 0);
 	const pct = count ? Math.min(100, read / count * 100) : 0;
 	const agencies = (t.agencies || []).slice(0, 2);
-	const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === t.title).length, 0);
+	const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg").length, 0);
 	const isTitleStale = staleSet.has(t.title) || Boolean(t.unreadable);
 	const busy = Boolean(jobFor(t.title, "title"));
 	return `
@@ -18118,8 +18258,8 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
 	const ribbonHtml = deskFilterRibbonHtml(deskId, cfrFrameworks);
 	const installedSet = new Set(titles.map((t) => t.title));
 	const partsExplored = Object.keys(usage.p).filter((k) => installedSet.has(parseInt(k.slice(0, k.indexOf("|")), 10))).length;
-	const totalPinnedCfr = projects.reduce((sum, p) => sum + (p.sections || []).length, 0);
-	const cfrWorkspaces = projects.filter((p) => (p.sections || []).length > 0).length;
+	const totalPinnedCfr = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => (s.tier || "federal-reg") === "federal-reg").length, 0);
+	const cfrWorkspaces = projects.filter((p) => (p.sections || []).some((s) => (s.tier || "federal-reg") === "federal-reg")).length;
 	const libTitles = state.navLibData?.titles || [];
 	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
 		newest: "",
@@ -18357,8 +18497,7 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
 	const frAttention = attention.filter((a) => a.tier === "fr");
 	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement");
 	const activeCat = state.homeFrCat || "all";
-	const filteredArticles = activeCat === "all" ? frArticles : frArticles.filter((a) => a.category === activeCat);
-	const shownArticles = filteredArticles.length ? filteredArticles : frArticles;
+	const shownArticles = activeCat === "all" ? frArticles : frArticles.filter((a) => a.category === activeCat);
 	const frSyncing = Boolean(status?.syncing);
 	const lastOk = status?.sources?.federal_register?.last_ok_at;
 	const totalCached = Number(status?.articles || frArticles.length || 0);
@@ -19591,7 +19730,12 @@ on$1("jobs:updated", () => {
 	if (routeTarget() === "overview" && dom.view.querySelector(".hm")) {
 		const existing = dom.view.querySelector(".hm-transfer");
 		const html = activeTransfersHtml();
-		if (Boolean(existing) !== Boolean(html)) refreshHomeIfActive();
+		const key = `${state.jobs.current?.id || ""}|${state.jobs.current?.phase || ""}|${state.jobs.queued.length}`;
+		const prevKey = dom.view.querySelector(".hm")?.getAttribute("data-jobs-key") || "";
+		if (Boolean(existing) !== Boolean(html) || key !== prevKey) {
+			refreshHomeIfActive();
+			dom.view.querySelector(".hm")?.setAttribute("data-jobs-key", key);
+		}
 	}
 });
 on$1("jobs:finished", () => {
@@ -20277,8 +20421,10 @@ function loadPlawTab(congress) {
 async function refreshLibrary() {
 	if (!lib.view || !dom.view.querySelector(".lib")) return;
 	const { tab, title, part } = lib.view;
+	const seq = state.routeSeq;
 	try {
 		await fetchView(tab, title, part);
+		if (seq !== state.routeSeq || !dom.view.querySelector(".lib")) return;
 		renderLibrary(false);
 	} catch {}
 }
@@ -20367,7 +20513,7 @@ function libMetrics(d) {
 		stale.length ? {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Editions",
 			valueHtml: `${stale.length} outdated`,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update all ${icon("chevronRight")}</button>` : "",
+			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update CFR ${icon("chevronRight")}</button>` : "",
 			alert: true
 		} : {
 			labelHtml: "Editions",
@@ -20661,7 +20807,7 @@ function overviewHtml(d, cat) {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Updates",
 			valueHtml: `${due} due`,
 			alert: true,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update all ${icon("chevronRight")}</button>` : ""
+			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update CFR &amp; U.S.C. ${icon("chevronRight")}</button>` : ""
 		} : {
 			labelHtml: "Updates",
 			valueHtml: inst.length + u.inst.length ? "All current" : "—",
@@ -20724,7 +20870,7 @@ function libFrontHtml(d, cat = lib.usc, tab = lib.view?.tab || "overview") {
 			plural(inst.length + u.inst.length, "title") + " installed",
 			due ? `${plural(due, "update")} due` : ""
 		]),
-		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update all</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
+		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update CFR &amp; U.S.C.</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
 		tabsHtml: libTabsHtml(d, cat, tab)
 	})}
     <div id="lib-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="lib-tab-${tab}">${tab === "constitution" ? constTabHtml(lib.constitution, lib.filter) : tab === "usc" ? uscTabHtml(cat, lib.filter, installedCfrSet()) : tab === "plaw" ? plawTabHtml(lib.plaw, lib.plawCongress, lib.plawLaws && lib.plawLaws.congress === plawSelected(lib.plaw, lib.plawCongress) ? lib.plawLaws.rows : null, lib.filter) : tab === "cfr" ? cfrTabHtml(d) : overviewHtml(d, cat)}</div>
@@ -21029,13 +21175,18 @@ onView("click", async (e) => {
 			if (act === "usc-remove") {
 				await getJSON(`/api/usc/${title}`, { method: "DELETE" });
 				showToast(`Removed ${what}`);
+				await refreshTitles();
 			} else if (act === "const-remove") {
 				await getJSON("/api/constitution", { method: "DELETE" });
+				clearConstCache();
 				showToast("Removed the Constitution");
+				await refreshTitles();
+				fetchConstitution({ force: true });
 			} else if (act === "plaw-remove") {
 				await getJSON("/api/plaw", { method: "DELETE" });
 				lib.plawLaws = null;
 				showToast("Removed Public Laws");
+				await refreshTitles();
 			} else {
 				await getJSON(`/api/library/${title}`, { method: "DELETE" });
 				invalidateTitleCaches([title]);
@@ -21079,7 +21230,7 @@ onView("click", async (e) => {
 			const queued = [...cfr.queued || [], ...usc.queued || []];
 			for (const j of queued) state.jobsSeenActive.add(j.id);
 			if (!queued.length) {
-				showToast("Everything installed is already current");
+				showToast("CFR and U.S.C. are already current");
 				btn.disabled = false;
 			}
 			await pollJobs();
@@ -21153,7 +21304,7 @@ function citationStatusText(v) {
 	const bits = [];
 	if (v.contest_date) bits.push(`Contested ${fmtDate$1(v.contest_date)}`);
 	if (v.final_order_date) bits.push(`Final ${fmtDate$1(v.final_order_date)}`);
-	if (v.abate_complete === "X" || v.abate_complete === "3") bits.push("Abated");
+	if (v.abate_complete === "X" || v.abate_complete === "3" || v.abate_complete === "Y") bits.push("Abated");
 	else if (v.abate_date) bits.push(`Abate due ${fmtDate$1(v.abate_date)}`);
 	return bits.join(" · ") || "Issued";
 }
@@ -21471,8 +21622,9 @@ async function enrichInspection(activityNr, seq, force = false) {
 		if (seq !== state.routeSeq) return;
 		const slot = document.getElementById("ins-status-slot");
 		if (slot) slot.innerHTML = statPill("stale", (err instanceof Error ? err.message : "") || "Could not enrich from DOL");
-		const btn = dom.view.querySelector("[data-ins-act=\"enrich\"]");
-		if (btn) btn.disabled = false;
+		dom.view.querySelectorAll("[data-ins-act=\"enrich\"]").forEach((btn) => {
+			btn.disabled = false;
+		});
 	}
 }
 async function loadInspection(activityNr) {
@@ -21644,6 +21796,7 @@ function setNewsView(next, { replace = false } = {}) {
 	const hash = newsHash(next);
 	if (replace) {
 		history.replaceState(null, "", hash);
+		state.routeSeq += 1;
 		loadNews(new URLSearchParams(hash.split("?")[1] || ""));
 	} else window.location.hash = hash;
 }
@@ -21713,7 +21866,7 @@ async function loadNews(params) {
 		status = statusRes;
 		if (wantEnf) {
 			const extras = [];
-			if (status.dol_configured && !newsState.facets) extras.push(getJSON("/api/news/facets").then((f) => {
+			if (status.dol_configured && (!newsState.facets || !(newsState.facets.states || []).length && !(newsState.facets.top_naics || []).length && !(newsState.facets.emphasis_codes || []).length)) extras.push(getJSON("/api/news/facets").then((f) => {
 				newsState.facets = f;
 			}).catch(() => {}));
 			if (view.naics) {
@@ -21840,6 +21993,11 @@ function watchNewsSync(seq, view) {
 	};
 	setTimeout(tick, 3e3);
 }
+function isNewsListRoute() {
+	if (routeTarget() !== "news" || !newsState.view || newsState.view.cat === "agenda") return false;
+	if (/^#\/news\/(fr|case|inspection|agenda)\//.test(location.hash)) return false;
+	return Boolean(dom.view.querySelector(".news-front"));
+}
 async function refreshNewsCommand() {
 	try {
 		await getJSON("/api/news/refresh", {
@@ -21848,7 +22006,7 @@ async function refreshNewsCommand() {
 			body: JSON.stringify({ force: true })
 		});
 		showToast("Checking for news…");
-		if (routeTarget() === "news" && newsState.view) watchNewsSync(state.routeSeq, newsState.view);
+		if (isNewsListRoute() && newsState.view) watchNewsSync(state.routeSeq, newsState.view);
 	} catch (err) {
 		const m = err instanceof Error ? err.message : String(err);
 		showToast(/already running/i.test(m) ? "Already checking for news" : /sync is off/i.test(m) ? "News sync is off" : m);
@@ -22295,13 +22453,12 @@ async function loadMoreNews() {
 		return;
 	}
 	if (seq !== state.routeSeq || newsState.data !== data) return;
-	data.articles = data.articles.concat(page.articles || []);
+	const known = new Set(data.articles.map((a) => a.guid));
+	const added = (page.articles || []).filter((a) => !known.has(a.guid));
+	data.articles = data.articles.concat(added);
 	data.total = page.total;
 	const grid = document.getElementById("news-grid");
-	if (grid) {
-		const shown = new Set([...dom.view.querySelectorAll("[data-guid]")].map((el) => el.dataset.guid));
-		grid.insertAdjacentHTML("beforeend", (page.articles || []).filter((a) => !shown.has(a.guid)).map((a) => newsCardHtml(a)).join(""));
-	}
+	if (grid) grid.insertAdjacentHTML("beforeend", added.map((a) => newsCardHtml(a)).join(""));
 	const moreBtn = dom.view.querySelector("[data-news-act=\"more\"]");
 	if (moreBtn && data.articles.length >= data.total) moreBtn.closest(".news-more")?.remove();
 }
@@ -22310,9 +22467,19 @@ onView("click", (e) => {
 	if (!target) return;
 	const tab = target.closest("[data-news-cat]");
 	if (tab && newsState.view) {
+		const nextCat = tab.dataset.newsCat || "all";
+		const enforcementOnly = nextCat === "enforcement";
 		setNewsView({
 			...newsState.view,
-			cat: tab.dataset.newsCat || "all"
+			cat: nextCat,
+			...enforcementOnly ? {} : {
+				state: "",
+				gravity: "",
+				naics: "",
+				jurisdiction: "",
+				dol_q: "",
+				dol_mode: ""
+			}
 		});
 		return;
 	}
@@ -22373,15 +22540,24 @@ onView("click", (e) => {
 	const kind = act.dataset.newsAct;
 	if (kind === "refresh") refreshNewsCommand();
 	else if (kind === "reload") emit("route:refresh");
-	else if (kind === "more") loadMoreNews();
-	else if (kind === "dol-more" && newsState.dolArchive.data && newsState.view) {
+	else if (kind === "more") {
+		if (act.dataset.busy === "1") return;
+		act.dataset.busy = "1";
+		loadMoreNews().finally(() => {
+			delete act.dataset.busy;
+		});
+	} else if (kind === "dol-more" && newsState.dolArchive.data && newsState.view) {
+		if (act.dataset.busy === "1") return;
+		act.dataset.busy = "1";
 		const prev = newsState.dolArchive.data;
 		runDolArchiveSearch({
 			q: prev.query,
 			mode: prev.mode,
 			state: newsState.view.state,
 			offset: prev.offset + prev.limit
-		}, state.routeSeq, true);
+		}, state.routeSeq, true).finally(() => {
+			delete act.dataset.busy;
+		});
 	} else if (kind === "search-all" && newsState.view) setNewsView({
 		...newsState.view,
 		cat: "all"
@@ -22405,7 +22581,8 @@ onView("input", (e) => {
 	clearTimeout(state.newsQTimer);
 	const q = target.value.trim();
 	state.newsQTimer = setTimeout(() => {
-		if (newsState.view && q !== newsState.view.q) setNewsView({
+		if (routeTarget() !== "news" || !newsState.view || !dom.view.querySelector(".news-front")) return;
+		if (q !== newsState.view.q) setNewsView({
 			...newsState.view,
 			q
 		}, { replace: true });
@@ -22416,6 +22593,7 @@ onView("keydown", (e) => {
 	const target = e.target;
 	if (!target) return;
 	if (target.id === "news-q" && ke.key === "Escape" && target.value) {
+		clearTimeout(state.newsQTimer);
 		target.value = "";
 		if (newsState.view && newsState.view.q) setNewsView({
 			...newsState.view,
@@ -22460,6 +22638,7 @@ onView("submit", (e) => {
 	};
 	history.replaceState(null, "", newsHash(next));
 	newsState.view = next;
+	state.routeSeq += 1;
 	runDolArchiveSearch({
 		q,
 		mode,
@@ -22513,7 +22692,8 @@ function renderFrDocument(data) {
 		link ? `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">${icon("external")} Federal Register</a>` : "",
 		pdf ? `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="${escapeHtml(pdf)}">${icon("external")} PDF</a>` : ""
 	].filter(Boolean).join("");
-	const bodySection = data.body_html ? `<div class="fr-doc-body reg-prose">${sanitizeHtml(data.body_html)}</div>` : `<div class="empty-state"><h2>Full preamble unavailable</h2><p>The Federal Register did not provide inline HTML for document <code>${escapeHtml(docNum)}</code>.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ""}</p></div>`;
+	const cacheNote = data.body_html ? data.cached ? `<p class="fr-cache-note">Cached copy — readable offline.</p>` : `<p class="fr-cache-note">Fetched live from Federal Register — now cached on this computer for offline reading.</p>` : "";
+	const bodySection = data.body_html ? `${cacheNote}<div class="fr-doc-body reg-prose">${sanitizeHtml(data.body_html)}</div>` : `<div class="empty-state"><h2>${data.offline ? "Preamble not cached offline" : "Full preamble unavailable"}</h2><p>${data.offline ? `This preamble is not stored on this computer yet. Connect to the internet and open it again to fetch and cache it from FederalRegister.gov.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ""}` : `The Federal Register did not provide inline HTML for document <code>${escapeHtml(docNum)}</code>.${link ? ` <a target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">Read on FederalRegister.gov</a>.` : ""}`}</p></div>`;
 	dom.view.innerHTML = `<div class="fr-doc-page">
     <header class="fr-doc-head">
       <div class="news-kicker">${escapeHtml(kicker)}</div>
@@ -22741,6 +22921,7 @@ async function loadAgendaTab(params) {
 }
 function setAgendaView(next) {
 	history.replaceState(null, "", agendaTabHash(next));
+	state.routeSeq += 1;
 	loadAgendaTab(new URLSearchParams(agendaTabHash(next).split("?")[1]));
 }
 async function loadMore() {
@@ -22754,10 +22935,12 @@ async function loadMore() {
 		return;
 	}
 	if (seq !== state.routeSeq || ag.list !== list) return;
-	list.results = list.results.concat(page.results);
+	const known = new Set(list.results.map((r) => r.rin));
+	const added = page.results.filter((r) => !known.has(r.rin));
+	list.results = list.results.concat(added);
 	list.total = page.total;
 	const box = document.getElementById("agenda-list");
-	if (box) box.insertAdjacentHTML("beforeend", page.results.map(rowHtml).join(""));
+	if (box) box.insertAdjacentHTML("beforeend", added.map(rowHtml).join(""));
 	const more = dom.view.querySelector("[data-agenda-act=\"more\"]");
 	if (more) {
 		if (list.total > list.results.length) more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
@@ -22902,8 +23085,15 @@ onView("click", async (e) => {
 	if (!btn) return;
 	const act = btn.dataset.agendaAct;
 	try {
-		if (act === "more") await loadMore();
-		else if (act === "download") {
+		if (act === "more") {
+			if (btn.dataset.busy === "1") return;
+			btn.dataset.busy = "1";
+			try {
+				await loadMore();
+			} finally {
+				delete btn.dataset.busy;
+			}
+		} else if (act === "download") {
 			btn.disabled = true;
 			await startJob("/api/agenda/build");
 		} else if (act === "update") {
@@ -22922,7 +23112,9 @@ onView("click", async (e) => {
 			}
 			btn.disabled = true;
 			await getJSON("/api/agenda", { method: "DELETE" });
+			ag.status = null;
 			showToast("Removed the Unified Agenda");
+			await refreshTitles();
 			loadAgendaTab(new URLSearchParams("cat=agenda"));
 		}
 	} catch (err) {
@@ -22949,7 +23141,8 @@ onView("input", (e) => {
 	if (!el || el.id !== "agenda-q" || !ag.view) return;
 	clearTimeout(qTimer);
 	qTimer = setTimeout(() => {
-		if (ag.view) setAgendaView({
+		if (!ag.view || routeTarget() !== "news" || !dom.view.querySelector(".agenda-front")) return;
+		setAgendaView({
 			...ag.view,
 			q: el.value.trim()
 		});
@@ -23021,7 +23214,13 @@ onView("click", async (e) => {
 	const localPara = t.closest("a.xref-local[data-local-para]");
 	if (localPara?.dataset.localPara) {
 		e.preventDefault();
-		highlightParagraph(localPara.dataset.localPara, 0);
+		const para = localPara.dataset.localPara;
+		const scope = localPara.closest(".full-section") || dom.view;
+		if (resolveAnchorTargets(scope, para).length) highlightTarget(scope, para, 0);
+		else {
+			const href = localPara.getAttribute("href");
+			if (href) window.location.hash = href;
+		}
 		return;
 	}
 	const figLink = t.closest("a.reg-figure:not(.is-broken)");
@@ -23612,10 +23811,12 @@ async function ensureUscTitleData(titleNum, signal) {
 }
 function renderUscTitleStart(titleNum, meta, tree) {
 	setViewHead("");
+	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} · FRAMEWORK`;
 	const top = tree?.c || [];
 	const firstActive = tree ? nodeStats(tree).first : null;
 	const installedCfr = new Set(state.installedTitles.map((t) => t.title));
-	const linkedCfr = state.corpora.find((c) => c.tier === "federal-statute" && c.title_num === titleNum)?.linked_titles || [];
+	const citePrefix = uscCite(titleNum);
+	const linkedCfr = [...new Set(allSystemFrameworks().filter((c) => c.tier === "federal-statute" && (c.code || "").startsWith(citePrefix)).flatMap((c) => c.linked_titles || []))].sort((a, b) => a - b);
 	const rows = top.map((n) => {
 		const s = nodeStats(n);
 		const num = nodeDisplayLabel(n);
@@ -23664,10 +23865,12 @@ function renderUscTitleStart(titleNum, meta, tree) {
 function renderUscNode(titleNum, _meta, tree, nodeId) {
 	const hit = findNodeAndParent(tree, nodeId);
 	if (!hit) {
+		setViewHead("");
 		renderViewError(dom.view, "Chapter not found", `${uscCite(titleNum)} does not contain “${nodeId}”.`);
 		return;
 	}
 	const { node, ancestors, siblings, index } = hit;
+	document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? " " + node.d : ""} · FRAMEWORK`;
 	const prevSib = index > 0 ? siblings[index - 1] : null;
 	const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
 	setViewHead(prevSib || nextSib ? `<div class="doc-step">${prevSib ? docStepBtn("part", -1, uscNodeHref(titleNum, prevSib.id), nodeDisplayLabel(prevSib), prevSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}<span class="doc-step-cur">${escapeHtml(nodeDisplayLabel(node))}</span>${nextSib ? docStepBtn("part", 1, uscNodeHref(titleNum, nextSib.id), nodeDisplayLabel(nextSib), nextSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}</div>` : "");
@@ -23803,6 +24006,10 @@ async function fillUscCitedBy(titleNum, sectionId, seq, signal) {
 	btn.hidden = false;
 }
 var lawsCache = /* @__PURE__ */ new Map();
+on$1("titles:refreshed", () => {
+	citedCache.clear();
+	lawsCache.clear();
+});
 async function fillUscLaws(titleNum, sectionId, seq, signal) {
 	const key = `${titleNum}|${sectionId}`;
 	let rows = lawsCache.get(key) || null;
@@ -23876,7 +24083,7 @@ function openUscCitedBy(btn, d) {
 	const html = `<div class="refs-ledger-wrap">${[
 		group("cfr", "Regulations written under it (Authority)", d.authority.map((a) => citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, "Authority line cites this section"))),
 		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` · cites ${c.paragraphs.join(", ")}` : "")))),
-		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${u.title} U.S.C. ${u.label}`, u.heading)))
+		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading)))
 	].join("")}</div>`;
 	citePop.open(btn, `
     <div class="pop-head-row">
@@ -24480,7 +24687,8 @@ function buildFacetData(rawResults, filters) {
 		if (!ignorePart && filters.part !== null && (r.part || "") !== filters.part) return false;
 		if (filters.kind !== "all" && (r.kind || "section") !== filters.kind) return false;
 		if (qText) {
-			if (!`${r.label || ""} ${r.title_label || ""} ${r.part || ""} ${r.snippet || ""} title ${rTitle}`.toLowerCase().includes(qText)) return false;
+			const snip = (r.snippet || "").replace(/[\x02\x03]/g, "");
+			if (!`${r.label || ""} ${r.title_label || ""} ${r.part || ""} ${snip} title ${rTitle}`.toLowerCase().includes(qText)) return false;
 		}
 		return true;
 	});
@@ -24574,6 +24782,33 @@ function frameworkRowHtml(r) {
     </div>`;
 }
 var nResults = (n) => `${n.toLocaleString()} ${n === 1 ? "result" : "results"}`;
+var COVERAGE_LABELS = {
+	cfr: "CFR",
+	usc: "U.S. Code",
+	constitution: "Constitution",
+	plaw: "Public Laws",
+	fr: "Federal Register archive",
+	agenda: "Unified Agenda"
+};
+/** What the search actually looked at (scope, editions, omitted corpora) plus official links. */
+function searchCoverageHtml(cov) {
+	if (!cov) return "";
+	const parts = [];
+	for (const key of cov.searched) if (key === "cfr") {
+		const names = cov.cfr_titles.map((t) => {
+			const ed = cov.editions[String(t)];
+			return ed ? `Title ${t} (eCFR ${ed})` : `Title ${t}`;
+		});
+		if (names.length) parts.push(`CFR ${names.join(", ")}`);
+	} else parts.push(COVERAGE_LABELS[key] || key);
+	const scope = parts.length ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(" · "))}</span>` : "<span class=\"search-coverage-scope\">Nothing installed to search.</span>";
+	const notes = (cov.notes || []).length ? `<span class="search-coverage-notes">${cov.notes.map((n) => escapeHtml(n)).join(" ")}</span>` : "";
+	const sources = (cov.official_sources || []).map((s) => {
+		const url = safeHttpUrl(s.url);
+		return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.label)}</a>` : "";
+	}).filter(Boolean);
+	return `${scope}${notes}${sources.length ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(" · ")}</span>` : ""}`;
+}
 /** One framework's block: every row it returned, or a preview with "Show all" on the All view. */
 function frameworkSectionHtml(key, tier, total, rowsHtml, preview) {
 	const shown = preview ? rowsHtml.slice(0, 5) : rowsHtml;
@@ -24610,6 +24845,8 @@ function patchSearchDynamicSlots() {
 	const { query, allTitles, data, view, filters, collapsed } = state.searchState;
 	const rawResults = data.results || [];
 	const total = Number(data.total || 0);
+	const coverageSlot = document.getElementById("search-coverage-slot");
+	if (coverageSlot) coverageSlot.innerHTML = searchCoverageHtml(data.coverage);
 	const groups = frameworkGroups(data);
 	const cfrInstalled = !state.noTitles;
 	const fwSlot = document.getElementById("search-fw-slot");
@@ -24699,7 +24936,7 @@ function patchSearchDynamicSlots() {
         <div class="search-filter-row">
           <span class="search-filter-label">Titles</span>
           <div class="search-filter-pills">
-            <button type="button" class="sf-pill${filters.title === null ? " is-active" : ""}" data-ftitle="">All <span class="sf-pill-count">${rawResults.length}</span></button>
+            <button type="button" class="sf-pill${filters.title === null ? " is-active" : ""}" data-ftitle="">All <span class="sf-pill-count">${sortedTitleFacets.reduce((a, [, c]) => a + c, 0)}</span></button>
             ${sortedTitleFacets.map(([t, c]) => `<button type="button" class="sf-pill${filters.title === t ? " is-active" : ""}" data-ftitle="${t}">Title ${t} <span class="sf-pill-count">${c}</span></button>`).join("")}
           </div>
         </div>` : "") + (sortedPartFacets.length > 1 ? `
@@ -24734,6 +24971,7 @@ function renderSearchView() {
         <span id="search-count-slot" aria-live="polite"></span>
         <div class="search-controls">${viewToggleHtml}${scopeHtml}</div>
       </div>
+      <div class="search-coverage" id="search-coverage-slot"></div>
       <div class="search-fw" id="search-fw-slot" hidden></div>
       <div class="search-filters" id="search-filters-box" role="region" aria-label="Filter search results" hidden>
         <div class="search-filter-row">
@@ -25173,12 +25411,14 @@ async function handleRoute() {
 		syncCorporaState();
 		const isCfr = corpusMatch.tier === "federal-reg" || corpusMatch.tier === "cfr";
 		const cfrTitleNum = isCfr ? parseInt(corpusMatch.code, 10) : NaN;
-		if (isCfr && Number.isFinite(cfrTitleNum)) titleMatch = [
-			path,
-			String(cfrTitleNum),
-			corpusMatch.subPath
-		];
-		else if (corpusMatch.tier === "state" || corpusMatch.tier === "county") {
+		if (isCfr && Number.isFinite(cfrTitleNum)) {
+			titleMatch = [
+				path,
+				String(cfrTitleNum),
+				corpusMatch.subPath
+			];
+			syncNavToRoute(`/title/${cfrTitleNum}${corpusMatch.subPath || "/"}`);
+		} else if (corpusMatch.tier === "state" || corpusMatch.tier === "county") {
 			state.activeCorpus = null;
 			emit("route:changed", { path });
 			renderNotFound();
@@ -25446,6 +25686,53 @@ function runCommand(cmd) {
 /** Quick matches with no CFR title installed: up to two rows per installed framework, in
 *  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
 var TYPEAHEAD_ROWS = 6;
+var dolModeFor = (term) => /^\d{4}\.\d+/.test(term) ? "standard" : /^\d{2,6}$/.test(term) ? "naics" : "employer";
+/** Whether a query looks like a citation the strict resolver can answer directly. */
+function looksLikeCitation(q) {
+	return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
+}
+/** A resolver row for the live search dropdown: open locally, pick a candidate, or official source. */
+function resolveHintHtml(res, q) {
+	if (!res) return "";
+	if (res.outcome === "resolved" && res.route) {
+		const citation = res.citation || q;
+		const edition = res.edition ? ` · ${escapeHtml(String(res.edition))}` : "";
+		const local = res.fetched_at ? ` · local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ""}` : "";
+		return `<a class="sd-item sd-resolved" href="${escapeHtml(res.route)}">
+        <div class="sd-item-top">
+          <span class="sd-label">Resolved</span>
+          <span class="sd-item-title">${escapeHtml(citation)}</span>
+          <span class="ref-badge">Open</span>
+        </div>
+        <span class="sd-snippet">Open in the reader${edition}${local}</span>
+      </a>`;
+	}
+	if (res.outcome === "ambiguous" && res.candidates?.length) return res.candidates.slice(0, 3).map((c) => {
+		return `<a class="sd-item sd-resolved" href="${escapeHtml(c.route || `#/search?q=${encodeURIComponent(q)}`)}">
+          <div class="sd-item-top">
+            <span class="sd-label">Multiple matches</span>
+            <span class="sd-item-title">${escapeHtml(c.citation || c.urri || q)}</span>
+            ${c.part ? `<span class="ref-badge">Part ${escapeHtml(String(c.part))}</span>` : ""}
+          </div>
+          <span class="sd-snippet">Pick this provision</span>
+        </a>`;
+	}).join("");
+	if (res.outcome === "not_installed") {
+		const citation = escapeHtml(res.citation || q);
+		const url = safeHttpUrl(res.url || "");
+		const href = url || "#/library";
+		const attrs = url ? " target=\"_blank\" rel=\"noopener noreferrer\"" : "";
+		return `<a class="sd-item sd-resolved sd-external" href="${escapeHtml(href)}"${attrs}>
+        <div class="sd-item-top">
+          <span class="sd-label">Not installed</span>
+          <span class="sd-item-title">${citation}</span>
+          <span class="ref-badge">${url ? "Official source" : "Library"}</span>
+        </div>
+        <span class="sd-snippet">${url ? "Not in the local copy — open at the official source" : "Not installed — open the Library to download it"}</span>
+      </a>`;
+	}
+	return "";
+}
 function frameworkTypeaheadHtml(data) {
 	const groups = frameworkGroups(data);
 	const total = groups.reduce((n, g) => n + g.total, 0);
@@ -25518,7 +25805,8 @@ dom.search.addEventListener("input", () => {
 	}
 	if (/^dol:/i.test(q)) {
 		const term = q.slice(4).trim();
-		dom.searchDropdown.innerHTML = term ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}">
+		const mode = dolModeFor(term);
+		dom.searchDropdown.innerHTML = term ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
            <div class="sd-item-top">
              <span class="sd-label">DOL Archive</span>
              <span class="sd-item-title">Search live OSHA inspections for “${escapeHtml(term)}”</span>
@@ -25532,16 +25820,21 @@ dom.search.addEventListener("input", () => {
 		searchAbort = typeof AbortController !== "undefined" ? new AbortController() : null;
 		const ctrl = searchAbort;
 		try {
+			const resolvedPromise = looksLikeCitation(q) ? resolveCitation(q, state.currentTitle, { signal: ctrl?.signal }).catch(() => null) : Promise.resolve(null);
 			if (state.noTitles) {
 				const data = await fetchSearchResults("all", q, TYPEAHEAD_ROWS, { signal: ctrl?.signal }, SEARCH_INCLUDE);
 				if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
-				dom.searchDropdown.innerHTML = frameworkTypeaheadHtml(data);
+				const resolved = await resolvedPromise;
+				if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
+				dom.searchDropdown.innerHTML = resolveHintHtml(resolved, q) + frameworkTypeaheadHtml(data);
 				setDropdownOpen(true);
 				return;
 			}
 			const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
+			const resolved = await resolvedPromise;
 			if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
-			if (!data.results || data.results.length === 0) dom.searchDropdown.innerHTML = `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
+			const hint = resolveHintHtml(resolved, q);
+			if (!data.results || data.results.length === 0) dom.searchDropdown.innerHTML = hint || `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
 			else {
 				const items = data.results.map((r, i) => {
 					const snip = (r.snippet || "").replace(/[\x02\x03]/g, "");
@@ -25557,7 +25850,7 @@ dom.search.addEventListener("input", () => {
             </a>
           `;
 				}).join("");
-				dom.searchDropdown.innerHTML = items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+				dom.searchDropdown.innerHTML = hint + items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
 			}
 			setDropdownOpen(true);
 		} catch (e) {
@@ -25591,13 +25884,26 @@ dom.search.addEventListener("keydown", (e) => {
 		if (/^dol:/i.test(q)) {
 			const term = q.slice(4).trim();
 			if (term) {
-				const mode = /^\d{4}\.\d+/.test(term) ? "standard" : /^\d{2,6}$/.test(term) ? "naics" : "employer";
+				const mode = dolModeFor(term);
 				dom.search.blur();
 				window.location.hash = `#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}`;
 			}
 			return;
 		}
-		if (q && !q.startsWith(">")) window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+		if (q && !q.startsWith(">")) {
+			if (looksLikeCitation(q)) {
+				dom.search.blur();
+				setDropdownOpen(false);
+				resolveCitation(q, state.currentTitle).then((res) => {
+					if (res?.outcome === "resolved" && res.route) window.location.hash = res.route;
+					else window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+				}).catch(() => {
+					window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+				});
+				return;
+			}
+			window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+		}
 	} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
 		if (!dom.searchDropdown.hidden) {
 			e.preventDefault();
@@ -25606,8 +25912,12 @@ dom.search.addEventListener("keydown", (e) => {
 	} else if (e.key === "Escape") setDropdownOpen(false);
 });
 dom.searchDropdown.addEventListener("click", (e) => {
-	const item = e.target?.closest(".sd-cmd");
-	if (!item) return;
+	const target = e.target;
+	const item = target?.closest(".sd-cmd");
+	if (!item) {
+		if (target?.closest(".sd-item, .sd-dol-hint")) setDropdownOpen(false);
+		return;
+	}
 	setDropdownOpen(false);
 	dom.search.value = "";
 	if (item.dataset.cmd) {
@@ -25765,23 +26075,45 @@ dom.sidebarResizer.setAttribute("aria-valuenow", String(Math.round(dom.sidebar.g
 state.selectedText = "";
 var selectedPara = "";
 var selectedFromSplit = false;
+var selectedSplitRef = null;
 document.addEventListener("mouseup", () => {
 	const sel = window.getSelection();
 	if (!sel) {
 		dom.askFloat.hidden = true;
 		selectedPara = "";
 		selectedFromSplit = false;
+		selectedSplitRef = null;
 		return;
 	}
 	const str = sel.toString().trim();
 	const inMain = dom.view.contains(sel.anchorNode);
 	const inSplit = Boolean(dom.splitPane && dom.splitPane.contains(sel.anchorNode));
-	if (str.length > 10 && (inMain || inSplit) && sel.rangeCount > 0) {
+	const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPart);
+	if (str.length > 10 && (inMain && inReader || inSplit) && sel.rangeCount > 0) {
 		state.selectedText = str;
 		selectedFromSplit = inSplit;
-		const paraEl = (sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement)?.closest?.(".reg-p");
+		selectedSplitRef = null;
+		const anchorEl = sel.anchorNode instanceof Element ? sel.anchorNode : sel.anchorNode?.parentElement;
+		const paraEl = anchorEl?.closest?.(".reg-p");
 		const paneRoot = inSplit ? dom.splitPane : dom.view;
 		selectedPara = paraEl ? resolveParagraphPath(paneRoot, paraEl) : "";
+		if (inSplit && !getActiveSplitDoc()) {
+			const link = (anchorEl?.closest?.(".full-section"))?.querySelector(".full-section-anchor");
+			const parsed = parseCfrHref(link?.getAttribute("href") || "", state.splitState?.title || state.currentTitle);
+			if (parsed && parsed.kind === "section" && parsed.section) selectedSplitRef = {
+				title: parsed.title,
+				id: parsed.section,
+				label: link?.querySelector(".full-section-num")?.textContent?.trim() || `§ ${parsed.section}`,
+				heading: link?.querySelector(".full-section-title")?.textContent?.trim() || "",
+				part: state.splitState?.partId || "",
+				tier: "federal-reg",
+				jurisdiction: "US",
+				edition: null,
+				fetched_at: null,
+				source_status: null,
+				ecfr_url: null
+			};
+		}
 		const rect = sel.getRangeAt(0).getBoundingClientRect();
 		dom.askFloat.hidden = false;
 		positionPopover(dom.askFloat, rect, {
@@ -25793,6 +26125,7 @@ document.addEventListener("mouseup", () => {
 		dom.askFloat.hidden = true;
 		selectedPara = "";
 		selectedFromSplit = false;
+		selectedSplitRef = null;
 	}
 });
 for (const scroller of [dom.main, dom.splitPane]) if (scroller) scroller.addEventListener("scroll", () => {
@@ -25803,20 +26136,33 @@ dom.askFloat.addEventListener("click", (e) => {
 	if (!action || !state.selectedText) return;
 	if (action === "clip") {
 		const splitDoc = selectedFromSplit ? getActiveSplitDoc() : null;
-		const ref = splitDoc ? {
+		const ref = selectedFromSplit ? splitDoc ? {
 			title: splitDoc.title,
 			id: splitDoc.id,
 			label: splitDoc.label || `§ ${splitDoc.id}`,
 			heading: splitDoc.section_title || splitDoc.title_label || "",
-			part: splitDoc.part || ""
-		} : currentSectionRef();
+			part: splitDoc.part || "",
+			tier: "federal-reg",
+			jurisdiction: "US",
+			edition: splitDoc.edition ?? null,
+			fetched_at: splitDoc.fetched_at ?? null,
+			source_status: splitDoc.source_status ?? null,
+			ecfr_url: splitDoc.ecfr_url ?? null
+		} : selectedSplitRef : currentSectionRef();
 		if (ref) clipToWorkspace(ref, {
 			para: selectedPara,
 			quote: state.selectedText,
-			cite: formatRefCitation(ref, selectedPara)
+			cite: formatRefCitation(ref, selectedPara),
+			edition: ref.edition || "",
+			fetchedAt: ref.fetched_at || "",
+			sourceUrl: ref.ecfr_url || ""
 		});
 		dom.askFloat.hidden = true;
 		window.getSelection()?.removeAllRanges();
+		return;
+	}
+	if (!anyFrameworkInstalled(state.installedFrameworks)) {
+		dom.askFloat.hidden = true;
 		return;
 	}
 	openChat();
@@ -26000,9 +26346,11 @@ function renderExternalHintPeek(trigger) {
 }
 function renderUscPeek(trigger) {
 	const href = trigger.getAttribute("href") || "";
-	const m = /\/uscode\/text\/(\d+)\/([^/?#]+)/i.exec(href);
+	const local = /^\/usc\/(\d+)\/([^/?#]+)/.exec(href);
+	const cornell = /\/uscode\/text\/(\d+)\/([^/?#]+)/i.exec(href);
+	const m = local || cornell;
 	const uscTitle = m ? m[1] : "";
-	const uscSec = m ? m[2] : "";
+	const uscSec = m ? decodeURIComponent(m[2] || "") : "";
 	const titleAttr = trigger.getAttribute("title") || "";
 	return `
     <div class="pop-head-row">
@@ -26010,7 +26358,7 @@ function renderUscPeek(trigger) {
       <span class="peek-badge">U.S. CODE</span>
     </div>
     <div class="peek-title">${escapeHtml(titleAttr || `Title ${uscTitle || ""} United States Code`)}</div>
-    <p class="peek-text">Statutory authority codified in the United States Code. Click to inspect the enacted text on Cornell LII.</p>
+    <p class="peek-text">${local ? "Statutory text in the installed U.S. Code copy. Click to read it in the U.S. Code reader." : "Statutory authority codified in the United States Code. Click to inspect the enacted text on Cornell LII."}</p>
   `;
 }
 function renderFrPeek(trigger) {
@@ -26042,7 +26390,7 @@ function peekActionsHtml({ href, isSplitRoot = false, interactive = false }) {
 async function openSectionHrefPeek(trigger, root, parsed, rootTitle, { interactive = false } = {}) {
 	const pClause = parsed.para && /^\(([a-z])\)/i.exec(parsed.para.trim());
 	const unitKey = parsed.unit === "full" ? null : parsed.unit || (pClause ? pClause[1].toLowerCase() : "");
-	const cacheKey = `${parsed.title}|${parsed.section}|${unitKey || "full"}`;
+	const lookupKey = unitKey === null ? `${parsed.title}|${parsed.section}|full` : unitKey ? `${parsed.title}|${parsed.section}|${unitKey}` : "";
 	if (hoverAbort) try {
 		hoverAbort.abort();
 	} catch {}
@@ -26067,7 +26415,7 @@ async function openSectionHrefPeek(trigger, root, parsed, rootTitle, { interacti
 			unit: parsed.unit
 		}
 	};
-	let data = state.peekCache.get(cacheKey);
+	let data = lookupKey ? state.peekCache.get(lookupKey) : void 0;
 	const waitedForFetch = !data;
 	if (!data && interactive) citePop.open(trigger, `
       <div class="pop-head-row">
@@ -26094,7 +26442,7 @@ async function openSectionHrefPeek(trigger, root, parsed, rootTitle, { interacti
 			const res = await fetchSectionRaw(parsed.title, parsed.section, qs, { signal: sig });
 			if (!res.ok) return;
 			data = await res.json();
-			cachePeekSection(cacheKey, data);
+			cachePeekSection(`${parsed.title}|${parsed.section}|${data.unit || "full"}`, data);
 		} catch {
 			return;
 		}
@@ -26241,8 +26589,9 @@ function handleHoverOver(e, root) {
 	const rootTitle = root === dom.splitPane ? state.splitState?.title || state.currentTitle : state.currentTitle;
 	hoverTimer = setTimeout(() => {
 		if (hoverTarget !== trigger || citePop.isOpen() && citePop.isInteractive()) return;
+		const scope = trigger.closest(".full-section") || root;
 		if (trigger.matches("a.xref-local[data-local-para]")) {
-			const html = renderLocalParaPeek(trigger, root);
+			const html = renderLocalParaPeek(trigger, scope);
 			if (html) citePop.open(trigger, html, {
 				interactive: false,
 				refTier: "local"
@@ -26250,7 +26599,7 @@ function handleHoverOver(e, root) {
 			return;
 		}
 		if (trigger.matches(".ftref[data-anchor]")) {
-			const html = renderFootnotePeek(trigger, root);
+			const html = renderFootnotePeek(trigger, scope);
 			if (html) citePop.open(trigger, html, {
 				interactive: false,
 				refTier: "local"
@@ -26258,7 +26607,7 @@ function handleHoverOver(e, root) {
 			return;
 		}
 		if (trigger.matches("button.xref-anchor[data-anchor]")) {
-			const html = renderAnchorPeek(trigger, root);
+			const html = renderAnchorPeek(trigger, scope);
 			if (html) citePop.open(trigger, html, {
 				interactive: false,
 				refTier: "local"
@@ -26314,6 +26663,10 @@ function handleHoverOut(e) {
 }
 for (const root of [dom.view, dom.splitPane].filter(Boolean)) {
 	root.addEventListener("mouseover", (e) => handleHoverOver(e, root));
+	root.addEventListener("focusin", (e) => {
+		const t = e.target;
+		if (t && t.matches("a.xref, a.xref-local, .ftref[data-anchor], button.xref-anchor[data-anchor]")) handleHoverOver(e, root);
+	});
 	root.addEventListener("mouseout", handleHoverOut);
 	root.addEventListener("click", (e) => {
 		const ibrBtn = e.target?.closest("button.xref-ibr[data-ibr-code]");

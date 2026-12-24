@@ -91,10 +91,21 @@ export const isFly = (): boolean =>
   || mqMobile.matches
   || (mqNarrow.matches && Boolean(dom.layout?.classList.contains('chat-open')));
 
+
+/** Whether the browser is on a framework route right now. Falls back to the raw hash so the
+ *  drawer follows the URL the user opened even before the router has adopted it (during init,
+ *  `state.activeRoute` can still be the default while `location.hash` already holds the target,
+ *  including the legacy `/section/` and `/part/` forms). */
+export function onFrameworkRoute(): boolean {
+  if (isFrameworkRoute()) return true;
+  const raw = (window.location.hash || '#/').slice(1).split('?')[0] || '/';
+  return isFrameworkRoute(raw);
+}
+
 export const flyOpen = (): boolean => HAS_DOC && document.body.classList.contains('nav-open');
 
 export const drawerShown = (): boolean => {
-  if (!isFrameworkRoute()) return false;
+  if (!onFrameworkRoute()) return false;
   return isFly() ? flyOpen() : !navState.collapsed && !state.navRetracted;
 };
 
@@ -126,7 +137,7 @@ export function announce(text: string): void {
 export function applyNav(): void {
   if (!HAS_DOC || !dom.sidebar || !railEl) return;
   const root = document.documentElement;
-  const inFw = isFrameworkRoute();
+  const inFw = onFrameworkRoute();
   const fly = isFly();
   if ((!fly || !inFw) && flyOpen()) document.body.classList.remove('nav-open');
 
@@ -251,7 +262,7 @@ export function openPanel(panel: NavPanelKey, { focus = false, toggle = false } 
   if (panel === 'history') { window.location.hash = '#/'; return; }
 
   // Secondary framework drawer only opens inside a legal framework
-  if (!isFrameworkRoute()) {
+  if (!onFrameworkRoute()) {
     if (state.noTitles) {
       window.location.hash = '#/library';
       return;
@@ -294,7 +305,7 @@ export function closeDrawer(): void {
 }
 
 export function toggleDrawer(focus = true): void {
-  if (!isFrameworkRoute()) {
+  if (!onFrameworkRoute()) {
     navState.railCompact = !navState.railCompact;
     saveNav();
     applyNav();

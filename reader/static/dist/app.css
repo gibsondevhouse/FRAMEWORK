@@ -206,6 +206,9 @@ button, input, select, textarea { font-family: inherit; }
 
 /* Custom high-contrast focus rings: crisp 2px ring, instant (never transitioned) */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; transition: none; }
+.set-range:focus-visible, .chat-context input:focus-visible, .ds-radio input:focus-visible,
+.ds-check input:focus-visible, .env-clear-check input:focus-visible,
+.env-toggle-row input:focus-visible, .dol-archive-form select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Scrollbars: thin, quiet, only as visible as they need to be. */
 * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }
@@ -3290,7 +3293,7 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .size-ctl button:hover { background: var(--hover); color: var(--fg); }
 .size-ctl button:focus-visible { outline-offset: -2px; }
 .reserved-note { padding: 20px; border: 1px dashed var(--line-strong); border-radius: var(--r-8); color: var(--fg-3); font-size: 13px; text-align: center; }
-.unknown-tags-note { margin: 0 0 14px; padding: 8px 12px; border: 1px solid var(--warn-border, var(--line-strong)); border-radius: var(--r-8); color: var(--warn-fg, var(--fg-2)); background: var(--warn-bg, var(--bg-2)); font-size: 12px; }
+.unknown-tags-note { margin: 0 0 14px; padding: 8px 12px; border: 1px solid color-mix(in oklab, var(--warn) 40%, var(--line-strong)); border-radius: var(--r-8); color: var(--fg-2); background: color-mix(in oklab, var(--warn) 8%, var(--card)); font-size: 12px; }
 
 /* ---------- Regulation text ---------- */
 .reg-body { --indent-step: clamp(.85em, 2.5cqi, 1.5em); font: var(--reader-size)/1.66 var(--sans); color: var(--fg-2); letter-spacing: 0; }
@@ -4241,7 +4244,7 @@ mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0
   .topbar { border-bottom: 1px solid var(--line); }
   /* The primary sidebar becomes a bottom bar; the secondary framework drawer slides over it. */
   .layout, html.in-framework .layout, html.rail-compact .layout, .layout.chat-open { --rail-w: 0px; --drawer-col: 0px; --chat-col: 0px; padding-bottom: var(--bar-h); }
-  .main-stage.is-split { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(240px, 46%); gap: var(--space-2); }
+  .main-stage.is-split, .main-stage.is-split.is-split-wide { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(240px, 46%); gap: var(--space-2); }
   .main, .layout.chat-open .main, html.drawer-fly .main { margin: 0; border: 0; border-radius: 0; }
   .split-pane { margin: 0; border-width: 1px 0 0 0; border-radius: 0; }
   .activity-rail, html.in-framework .activity-rail, html.rail-compact .activity-rail {
@@ -4274,7 +4277,7 @@ mark { background: var(--mark); color: var(--fg); border-radius: 2px; padding: 0
   .toast { bottom: calc(var(--bar-h) + 16px); }
   .side-item, .side-agency { padding-top: var(--space-2); padding-bottom: var(--space-2); }
   .doc-step-btn { height: 32px; }
-  .chat { position: fixed; top: var(--topbar-h); bottom: 0; right: 0; width: min(100%, 480px); z-index: var(--z-drawer); margin: 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--shadow-pop); }
+  .chat { position: fixed; top: var(--topbar-h); bottom: var(--bar-h); right: 0; width: min(100%, 480px); z-index: calc(var(--z-rail) + 2); margin: 0; border-width: 0 0 0 1px; border-radius: 0; box-shadow: var(--shadow-pop); }
   .view { padding: var(--space-6) var(--space-4) 96px; }
   .view-head:not([hidden]) + .view { padding-top: var(--space-3); }
   .doc-step { padding: 0 var(--space-3); }
@@ -4322,14 +4325,21 @@ html[data-motion="less"] .loading:not(.is-skel)::before,
 html[data-motion="less"] .dock-fill.is-indeterminate { animation: none; }
 
 @media print {
-  .topbar, .sidebar, .activity-rail, .chat, .nav-backdrop, .ask-float, .toast, .doc-actions, .view-head, .transfer-dock, .pin-pop, .news-pop, .cite-pop, .split-pane, .modal-backdrop { display: none !important; }
+  .topbar, .sidebar, .activity-rail, .chat, .nav-backdrop, .ask-float, .toast, .doc-actions, .view-head, .transfer-dock, .pin-pop, .news-pop, .cite-pop, .split-pane, .modal-backdrop,
+  .reader-tabs, #main-tabs, .para-tools { display: none !important; }
   html, body, .layout { height: auto; }
   .layout { display: block; padding: 0; }
+  .main-stage, .main-stage.is-split, .main-stage.is-split.is-split-wide { display: block; grid-template-columns: minmax(0, 1fr); }
   .main { margin: 0; border: 0; overflow: visible; background: var(--print-bg); }
   .view { max-width: none; padding: 0; }
   body, .reg-body, .doc-title, .reg-body strong, .runin { color: var(--print-ink); background: var(--print-bg); }
   .pmark, .doc-kicker { color: var(--print-ink-2); }
   a { color: inherit; }
+  .usc-note-card, .reg-callout, .reg-footnotes, .reg-table th, .plaw-sec-head {
+    background: var(--print-bg) !important; color: var(--print-ink) !important; border-color: var(--print-ink-2);
+  }
+  .table-wrap .reg-table thead th { position: static; background: var(--print-bg) !important; color: var(--print-ink) !important; }
+  .table-wrap { overflow: visible; max-height: none; border: 0; background: none; }
 }
 
 /* ---------- News (#/news) ----------
@@ -4654,7 +4664,7 @@ a:hover > .tl-title { color: var(--fg-strong); text-decoration: underline; }
 .fr-doc-action { margin: 10px 0 0; font-size: 14px; color: var(--fg-2); line-height: 1.5; }
 .fr-doc-chips { margin-top: 12px; }
 .fr-doc-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
-.fr-doc-body { max-width: var(--prose-measure); color: var(--fg); font-size: 15px; line-height: 1.65; }
+.fr-doc-body { max-width: 66ch; color: var(--fg); font-size: 15px; line-height: 1.65; }
 .fr-doc-body h1, .fr-doc-body h2, .fr-doc-body h3, .fr-doc-body h4 {
   color: var(--fg-strong); margin: 1.5em 0 0.5em; line-height: 1.3;
 }
@@ -4663,7 +4673,7 @@ a:hover > .tl-title { color: var(--fg-strong); text-decoration: underline; }
 .fr-doc-body th, .fr-doc-body td {
   padding: 6px 8px; border: 1px solid var(--line-soft); text-align: left; vertical-align: top;
 }
-.fr-doc-body th { background: var(--surface-2); color: var(--fg-strong); font-weight: var(--w-semibold); }
+.fr-doc-body th { background: var(--hover); color: var(--fg-strong); font-weight: var(--w-semibold); }
 
 /* --- Unified Agenda tab (#/news?cat=agenda) and planned-rule page (#/news/agenda/{RIN}) --- */
 .view:has(> .agenda-rule) { max-width: 900px; }
