@@ -59,6 +59,22 @@ in step.
   printing secrets, and `docs/operations.md` gains the staging & launch checklist (Stripe
   test-mode lifecycle via `stripe trigger`, SPF/DKIM/DMARC, restore drill, alert test).
 
+### Release-review fixes
+- **Per-account browser workspace storage**: workspace and tombstone `localStorage` keys are
+  scoped `…:acct:<id>` per signed-in hosted account, so a second account in the same browser
+  can no longer read or upload the first account's data; signed-out hosted sessions never
+  touch the legacy origin-wide key (E2E-tested).
+- **Account deletion cancels Stripe first**: the subscription is cancelled immediately with no
+  proration; if Stripe cannot cancel it the deletion is refused (`502`) so a billable
+  subscription can never outlive its account.
+- **Ordered webhooks**: state-bearing Stripe events store their `created` timestamp on the
+  account (migration 3) and anything older than the newest event already applied is dropped,
+  so an out-of-order `active` can no longer resurrect a newer `canceled`/`past_due` state.
+- **Branch controls**: GitHub's default branch is `main`; `main` and `stable` require the
+  `lint`/`test`/`docker` checks plus one review, and forbid force pushes and deletions; CI
+  also runs on `dev` pushes. Screenshot baselines for darwin were refreshed for the
+  redesigned UI (the linux CI gate already passed).
+
 ## [1.0.0] — 2026-12-20
 
 First release.
