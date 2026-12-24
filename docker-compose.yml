@@ -1,5 +1,8 @@
 # Hosted FRAMEWORK: app behind Caddy (automatic TLS). Copy hosted.env.example to hosted.env,
 # fill it in, then:  docker compose up -d --build
+#
+# FRAMEWORK_MEM_LIMIT caps the app container's memory (default 1g); set it in the shell or in a
+# `.env` file next to this file (compose reads `${...}` from those, not from hosted.env).
 services:
   app:
     build: .
@@ -12,12 +15,20 @@ services:
       - framework-data:/data
     expose:
       - "8000"
+    mem_limit: ${FRAMEWORK_MEM_LIMIT:-1g}
+    stop_grace_period: 30s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
   caddy:
     image: caddy:2.10-alpine
     restart: unless-stopped
     depends_on:
-      - app
+      app:
+        condition: service_healthy
     env_file:
       - hosted.env
     ports:
@@ -27,6 +38,12 @@ services:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
       - caddy-config:/config
+    stop_grace_period: 10s
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
 
 volumes:
   framework-data:

@@ -340,6 +340,14 @@ class SecurityTests(HostedCase):
         self.assertEqual(res.headers["X-Content-Type-Options"], "nosniff")
         self.assertEqual(res.headers["X-Frame-Options"], "DENY")
 
+    def test_hsts_sent_in_hosted_https_only(self):
+        anon = self.client()
+        hsts = anon.get("/healthz").headers.get("strict-transport-security")
+        self.assertEqual(hsts, "max-age=31536000; includeSubDomains")
+        # The same app over http (e.g. a direct loopback probe) never sends it.
+        plain = TestClient(app, base_url="http://127.0.0.1:8000")
+        self.assertNotIn("strict-transport-security", plain.get("/healthz").headers)
+
     def test_cross_origin_post_is_refused_before_auth(self):
         admin = self.admin_client()
         res = admin.post("/api/workspaces", json=[_workspace()],

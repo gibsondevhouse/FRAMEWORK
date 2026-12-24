@@ -338,7 +338,7 @@ class LocalTrustMiddleware:
                                     scope.get("client"))
             if refusal is not None:
                 status, detail = refusal
-                extra = {"Cache-Control": "no-store", **response_headers(scope["path"])}
+                extra = {"Cache-Control": "no-store", **response_headers(scope["path"]), **hsts_header(scope)}
                 if status == 401:
                     extra["WWW-Authenticate"] = challenge(headers)
                 response = JSONResponse({"detail": detail}, status_code=status, headers=extra)
@@ -366,6 +366,16 @@ STATIC_HEADERS = (
     ("X-Frame-Options", "DENY"),
     ("Referrer-Policy", "same-origin"),
 )
+
+
+def hsts_header(scope: Scope) -> dict[str, str]:
+    """Strict-Transport-Security, only for hosted mode over https. Local loopback http must
+    never send it: browsers remember the header, so a policy sent on the wrong origin would
+    stick. The `preload` flag is deliberately absent — it is irreversible and the operator's
+    choice (see docs/operations.md)."""
+    if config.hosted_mode() and scope.get("scheme") == "https":
+        return {"Strict-Transport-Security": "max-age=31536000; includeSubDomains"}
+    return {}
 
 _INLINE_SCRIPT_RE = re.compile(rb"<script\b([^>]*)>(.*?)</script\s*>", re.IGNORECASE | re.DOTALL)
 _SRC_ATTR_RE = re.compile(rb"\bsrc\s*=", re.IGNORECASE)
@@ -498,6 +508,8 @@ class SecurityHeadersMiddleware:
                 # Worked out now, not when the request arrived: by now the route has run, and a
                 # page has left the policy for its own bytes in the scope.
                 for name, value in response_headers(scope["path"], scope.get(PAGE_POLICY_KEY)).items():
+                    headers[name] = value
+                for name, value in hsts_header(scope).items():
                     headers[name] = value
             await send(message)
 

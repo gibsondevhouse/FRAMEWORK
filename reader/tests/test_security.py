@@ -197,6 +197,47 @@ class MiddlewareTests(HermeticTestCase):
             self.assertEqual(client.get("/").status_code, 200)
 
 
+class HstsTests(HermeticTestCase):
+    """Strict-Transport-Security goes out only in hosted mode over https (SEC-003).
+    Loopback http and local mode must never see it: browsers remember the header, so a
+    policy sent on the wrong origin would stick."""
+
+    def setUp(self):
+        super().setUp()
+        mini = FastAPI()
+        mini.add_middleware(security.LocalTrustMiddleware)
+        mini.add_middleware(security.SecurityHeadersMiddleware)
+
+        @mini.get("/hi")
+        def hi() -> dict:
+            return {"ok": True}
+
+        self.http_client = TestClient(mini, base_url="http://localhost:8000")
+        self.https_client = TestClient(mini, base_url="https://testserver")
+
+    def test_local_mode_never_sends_hsts_even_over_https(self):
+        res = self.https_client.get("/hi")
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("strict-transport-security", res.headers)
+
+    def test_hosted_mode_over_http_does_not_send_hsts(self):
+        with mock.patch.object(config, "hosted_mode", return_value=True):
+            res = self.http_client.get("/hi")
+        self.assertEqual(res.status_code, 200)
+        self.assertNotIn("strict-transport-security", res.headers)
+
+    def test_hosted_mode_over_https_sends_hsts_without_preload(self):
+        with mock.patch.object(config, "hosted_mode", return_value=True):
+            hsts = self.https_client.get("/hi").headers.get("strict-transport-security")
+        self.assertEqual(hsts, "max-age=31536000; includeSubDomains")
+
+    def test_hosted_https_refusals_carry_hsts(self):
+        with mock.patch.object(config, "hosted_mode", return_value=True):
+            res = self.https_client.get("/hi", headers={"host": "evil.example"})
+        self.assertEqual(res.status_code, 400)
+        self.assertEqual(res.headers.get("strict-transport-security"), "max-age=31536000; includeSubDomains")
+
+
 # --- The access token (SEC-002) --------------------------------------------------------------
 
 def lan_check(method="GET", path="/api/titles", client=LAN_PEER, host=LAN_HOST, **headers):

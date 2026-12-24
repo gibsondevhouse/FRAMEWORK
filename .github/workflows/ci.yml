@@ -135,3 +135,52 @@ jobs:
           name: failing-screens-${{ matrix.os }}
           path: reader/tests/baselines/**/*.actual.png
           if-no-files-found: ignore
+
+  docker:
+    name: Docker image (hosted boot + content)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build image
+        run: docker build -t framework-hosted:ci .
+
+      - name: Boot hosted container and probe /healthz until ready
+        run: |
+          docker run -d --name fw-ci \
+            -e FRAMEWORK_HOSTED=1 \
+            -e PUBLIC_BASE_URL=http://127.0.0.1:8000 \
+            -e FRAMEWORK_DOMAIN=127.0.0.1 \
+            -e NEWS_SYNC=0 \
+            -p 18000:8000 \
+            framework-hosted:ci
+          for i in $(seq 1 60); do
+            if docker exec fw-ci python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)"; then
+              docker exec fw-ci python -c "import json, urllib.request; d = json.load(urllib.request.urlopen('http://127.0.0.1:8000/healthz', timeout=3)); assert d['status'] == 'ok', d"
+              exit 0
+            fi
+            sleep 1
+          done
+          docker logs fw-ci
+          exit 1
+
+      - name: Assert production-only image contents
+        run: |
+          set -e
+          for p in reader/tests reader/.env reader/frontend/src reader/frontend/node_modules \
+                   reader/frontend/tests reader/requirements-dev.txt reader/requirements-audit.txt hosted.env; do
+            if docker exec fw-ci test -e "/app/$p"; then echo "unexpected: /app/$p"; exit 1; fi
+          done
+          echo "image contents OK"
+
+      - name: Assert the image HEALTHCHECK reports healthy
+        run: |
+          for i in $(seq 1 60); do
+            status=$(docker inspect -f '{{.State.Health.Status}}' fw-ci)
+            [ "$status" = "healthy" ] && exit 0
+            sleep 1
+          done
+          docker inspect -f '{{.State.Health}}' fw-ci
+          exit 1
