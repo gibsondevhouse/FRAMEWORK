@@ -58,6 +58,25 @@ class BackupTests(HermeticTestCase):
         self.assertEqual(files["tree-29.json"]["sqlite"], False)
         self.assertEqual(backup.verify(out)["files"], 2)
 
+    def test_only_critical_holds_the_small_account_and_workspace_stores(self):
+        # A hosted deployment's critical stores; the CFR title and tree must not be included.
+        accounts = self.data / "accounts.sqlite3"
+        with sqlite3.connect(accounts) as con:
+            con.execute("CREATE TABLE users (id INTEGER PRIMARY KEY, email TEXT)")
+            con.execute(f"PRAGMA user_version = {migrate.latest('accounts')}")
+        workspaces = self.data / "workspaces.sqlite3"
+        with sqlite3.connect(workspaces) as con:
+            con.execute("CREATE TABLE workspaces (id INTEGER PRIMARY KEY, name TEXT)")
+            con.execute(f"PRAGMA user_version = {migrate.latest('workspaces')}")
+        out = self.tmp / "critical.zip"
+        backup.create(out, only="critical")
+        with zipfile.ZipFile(out) as zf:
+            names = set(zf.namelist())
+        self.assertEqual(names, {"manifest.json", "accounts.sqlite3", "workspaces.sqlite3"})
+        self.assertEqual(backup.verify(out)["files"], 2)
+        with self.assertRaises(backup.BackupError):
+            backup.create(out, only="everything")
+
     def test_create_refuses_to_overwrite_an_existing_archive(self):
         out = self.make_backup()
         with self.assertRaises(backup.BackupError):

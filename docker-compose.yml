@@ -6,6 +6,7 @@
 services:
   app:
     build: .
+    image: framework-app:local
     restart: unless-stopped
     env_file:
       - hosted.env
@@ -45,7 +46,35 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Off-box encrypted backups (see docs/operations.md, "Off-site encrypted backups").
+  # Enabled with `docker compose --profile backup up -d --build`. Configure the rclone remote
+  # once with `docker compose --profile backup run --rm backup rclone config`.
+  backup:
+    profiles: ["backup"]
+    build:
+      context: .
+      dockerfile: ops/Dockerfile.backup
+    depends_on:
+      app:
+        condition: service_healthy
+    env_file:
+      - hosted.env
+    environment:
+      FRAMEWORK_DATA_DIR: /data
+      BACKUP_INTERVAL: ${BACKUP_INTERVAL:-86400}
+    volumes:
+      - framework-data:/data
+      - rclone-config:/home/framework/.config/rclone
+    restart: unless-stopped
+    mem_limit: ${FRAMEWORK_BACKUP_MEM_LIMIT:-512m}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
 volumes:
   framework-data:
   caddy-data:
   caddy-config:
+  rclone-config:

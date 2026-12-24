@@ -1,0 +1,16 @@
+# The backup sidecar: the app image plus age, rclone and a daily loop.
+# Enable with:  docker compose --profile backup up -d --build
+# The app service must be built first (compose orders this via depends_on); the sidecar runs
+# the same code against the same /data volume, so SQLite online-backup snapshots stay live.
+FROM framework-app:local
+
+USER root
+RUN apt-get update -qq \
+    && apt-get install -y -qq --no-install-recommends age rclone curl >/dev/null \
+    && rm -rf /var/lib/apt/lists/*
+USER framework
+
+COPY ops/backup-once.sh /usr/local/bin/backup-once.sh
+
+# One pass at start (surfaces misconfiguration immediately), then once per interval.
+ENTRYPOINT ["bash", "-c", "while true; do /usr/local/bin/backup-once.sh; sleep \"${BACKUP_INTERVAL:-86400}\"; done"]

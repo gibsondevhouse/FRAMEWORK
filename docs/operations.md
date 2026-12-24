@@ -205,6 +205,49 @@ included, so a backup can be copied to another machine without copying credentia
 is written atomically (`*.partial` then rename) and carries a `manifest.json` with the app
 version, per-file SHA-256 and schema version.
 
+### Off-site encrypted backups (hosted deployments)
+
+The full archive above stays on the box; the **critical** archive — `accounts.sqlite3`
+(subscribers cannot be rebuilt from anywhere else), `workspaces.sqlite3` and `sources.sqlite3` —
+leaves it, encrypted:
+
+```bash
+cd reader
+../.venv/bin/python -m app.backup create --only critical --out critical.zip   # the small one
+```
+
+The `backup` compose sidecar automates this (provider-agnostic, age + rclone):
+
+```bash
+# hosted.env:
+#   BACKUP_AGE_RECIPIENT=age1...        (generate with: age-keygen -o age-key.txt; the public key goes here)
+#   BACKUP_RCLONE_REMOTE=b2:framework    (any rclone remote; configure it below)
+#   BACKUP_RETENTION_DAYS=30            (optional, default 30)
+#   ALERT_WEBHOOK_URL=...               (optional; receives backup_ok / backup_failed, never secrets)
+docker compose --profile backup run --rm backup rclone config   # one-time remote setup
+docker compose --profile backup up -d --build
+```
+
+Each pass (daily by default, `BACKUP_INTERVAL` seconds) writes the full and critical archives
+into `/data/backups`, encrypts the critical archive to the age recipient, copies it to the
+rclone remote, and prunes local and remote copies older than the retention window. The age
+**private** key stays off the server. Without both backup env vars the sidecar keeps the
+critical archive on-box only and says so.
+
+### Restore drill
+
+Rehearse disaster recovery without touching the live deployment (the host needs `docker`,
+`rclone`, `age`, and the age private key at `AGE_KEYFILE`):
+
+```bash
+AGE_KEYFILE=/path/to/age-key.txt BACKUP_RCLONE_REMOTE=b2:framework ops/restore-drill.sh
+```
+
+The drill downloads the newest encrypted critical archive, decrypts it, verifies it, restores
+it into a throwaway container and volume, boots the restored app, checks `/healthz`, and
+prints the restored subscriber list — check the account count against expectations, then the
+script removes the throwaway container and volume.
+
 ### Restore and migration
 
 ```bash

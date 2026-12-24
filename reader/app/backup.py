@@ -41,6 +41,9 @@ FORMAT = "framework-backup"
 FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
+# `--only critical`: the small stores that matter most for a hosted deployment - accounts
+# (credentials can be rebuilt, subscribers cannot), workspaces, and the source selection.
+CRITICAL_KINDS = frozenset({"accounts", "workspaces", "sources"})
 # Matched with fullmatch and [0-9]: `$` accepts a trailing newline and `\d` any Unicode digit.
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _TREE_FILES = re.compile(r"(?:tree|tree-[0-9]+|usc-tree-[0-9]+)\.json")
@@ -110,14 +113,19 @@ def _snapshot_sqlite(src: Path, dest: Path) -> None:
             s.backup(d)
 
 
-def _data_files() -> list[tuple[Path, dict]]:
-    """(path, manifest metadata) for everything a backup includes."""
+def _data_files(kinds: frozenset[str] | None = None) -> list[tuple[Path, dict]]:
+    """(path, manifest metadata) for everything a backup includes. `kinds` restricts the
+    store kinds to include (tree JSON files have no kind and are included only without it)."""
     out: list[tuple[Path, dict]] = []
     seen: set[Path] = set()
     for s in migrate.stores():
         if s.path.exists() and s.path not in seen and store_kind(s.path.name) == s.kind:
+            if kinds is not None and s.kind not in kinds:
+                continue
             seen.add(s.path)
             out.append((s.path, {"kind": s.kind, "target": s.target, "sqlite": True}))
+    if kinds is not None:
+        return out
     data_dir = config.DATA_DIR
     if data_dir.exists():
         for p in sorted(data_dir.iterdir()):
@@ -128,13 +136,15 @@ def _data_files() -> list[tuple[Path, dict]]:
     return out
 
 
-def create(out: Path | None = None) -> dict:
+def create(out: Path | None = None, only: str | None = None) -> dict:
     """Write a backup archive; returns {path, files, bytes, created_at}."""
+    if only not in (None, "critical"):
+        raise BackupError(f"unknown --only selector: {only!r}")
     out = Path(out) if out is not None else Path.cwd() / f"framework-backup-{_stamp()}.zip"
     if out.exists():
         raise BackupError(f"{out} already exists")
     out.parent.mkdir(parents=True, exist_ok=True)
-    files = _data_files()
+    files = _data_files(CRITICAL_KINDS if only == "critical" else None)
     entries: list[dict] = []
     partial = out.with_name(out.name + ".partial")
     try:
@@ -319,6 +329,8 @@ def main(argv: list[str] | None = None) -> int:
     sub = parser.add_subparsers(dest="command", required=True)
     p_create = sub.add_parser("create", help="write a backup zip")
     p_create.add_argument("--out", type=Path, help="archive path (default: ./framework-backup-<stamp>.zip)")
+    p_create.add_argument("--only", choices=("critical",), metavar="KIND",
+                          help="only the critical stores (accounts, workspaces, sources)")
     p_list = sub.add_parser("list", help="print an archive's manifest")
     p_list.add_argument("archive", type=Path)
     p_verify = sub.add_parser("verify", help="check an archive's files and databases")
@@ -329,7 +341,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     try:
         if args.command == "create":
-            res = create(args.out)
+            res = create(args.out, only=getattr(args, "only", None))
             print(f"Wrote {res['path']} ({res['files']} files, {res['bytes']} bytes)")
         elif args.command == "list":
             manifest = read_manifest(args.archive)
