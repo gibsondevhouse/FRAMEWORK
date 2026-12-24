@@ -29,7 +29,7 @@
         var collapsed = st.collapsed != null ? st.collapsed : localStorage.getItem("sidebarHidden") === "1";
         var fly = st.mode === "flyout" || window.matchMedia("(max-width: 900px)").matches;
         var p = (location.hash || "#/").slice(1).split("?")[0] || "/";
-        var inFw = /^\/(?:title\/\d+(?:\/(?:$|part\/|section\/))|title\/\d+$|part\/|section\/|corpus\/)/.test(p);
+        var inFw = /^\/(?:title\/\d+(?:\/(?:$|part\/|section\/))|title\/\d+$|part\/|section\/|corpus\/|usc\/\d+(?:\/|$)|constitution(?:\/|$)|law\/)/.test(p);
         if (inFw) root.classList.add("in-framework");
         if (st.railCompact) root.classList.add("rail-compact");
         if (fly) root.classList.add("drawer-fly");

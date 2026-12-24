@@ -128,6 +128,16 @@ class TestApiEndpoints(HermeticTestCase):
         self.assertEqual(res.status_code, 200)
         self.assertEqual([r["id"] for r in res.json()["results"]], ["172.101"])
 
+    def test_search_exact_requires_matching_title_prefix_and_part(self):
+        # "40 CFR 261.3" must not be an exact hit inside Title 29 (nor 29's citation in 40).
+        r = self.client.get("/api/29/search", params={"q": "40 CFR 261.3"}).json()
+        self.assertFalse(any(x.get("exact") for x in r["results"]))
+        r = self.client.get("/api/40/search", params={"q": "40 CFR 261.3"}).json()
+        self.assertTrue(any(x.get("exact") and x["id"] == "261.3" for x in r["results"]))
+        # An exact section in another part is not returned when `part` filters it out.
+        r = self.client.get("/api/40/search", params={"q": "261.3", "part": "9999"}).json()
+        self.assertFalse(any(x.get("exact") for x in r["results"]))
+
     def test_global_search(self):
         res = self.client.get("/api/search", params={"q": "waste", "title": "all", "limit": 5})
         self.assertEqual(res.status_code, 200)

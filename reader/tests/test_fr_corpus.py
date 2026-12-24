@@ -11,14 +11,14 @@ import shutil
 import sqlite3
 import tempfile
 from contextlib import closing
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from unittest import mock
 
 import httpx
 from fastapi.testclient import TestClient
 
-from app import config, fr_build, fr_client, fr_store, library, news
+from app import config, fr_build, fr_client, fr_store, library, news, news_store
 from tests.base import HermeticTestCase
 
 
@@ -598,6 +598,26 @@ class BodyTests(FrTestCase):
         with FakeFR([]).patch(), self.assertRaises(ValueError):
             fr_build.fetch_body("2026-20001")
 
+    def test_fetch_body_does_not_recreate_a_removed_corpus(self):
+        fake = FakeFR([HAZCOM], bodies={"2026-20001": BODY_XML})
+        self.build(fake, titles=[29])
+        real_fetch = fr_client.fetch_bytes
+
+        def steal(c, url):
+            raw = real_fetch(c, url)
+            fr_store.db_path().unlink(missing_ok=True)
+            return raw
+
+        with mock.patch.object(fr_client, "fetch_bytes", steal), fake.patch(), \
+                self.assertRaises(LookupError):
+            fr_build.fetch_body("2026-20001")
+        self.assertFalse(fr_store.db_path().exists())      # no empty DB left behind
+
+    def test_explicit_empty_title_scope_is_not_widened_to_every_document(self):
+        with self.assertRaisesRegex(ValueError, "No CFR titles"):
+            fr_build.build(titles=[], years=1)
+        self.assertFalse(fr_store.db_path().exists())
+
 
 class ApiTests(FrTestCase):
     def setUp(self):
@@ -646,6 +666,18 @@ class ApiTests(FrTestCase):
         self.assertEqual(self.client.get("/api/fr/by-cfr/29/1910/1926.50").status_code, 422)
         self.assertEqual(self.client.get("/api/fr/by-cfr/51/1").status_code, 422)
 
+    def test_search_exact_respects_filters_offset_limit_and_standalone_part(self):
+        self.build(FakeFR([HAZCOM, RCRA, JOINT]))
+        r = self.client.get("/api/fr/search", params={"q": "2026-20001", "type": "Notice"}).json()
+        self.assertEqual((r["total"], r["results"]), (0, []))            # exact doc number filtered out
+        r = self.client.get("/api/fr/search", params={"q": "2026-20001", "offset": 1}).json()
+        self.assertEqual(r["results"], [])                               # exact hit is not repeated on page 2
+        r = self.client.get("/api/fr/search", params={"q": "2026-20001", "limit": 1}).json()
+        self.assertEqual(len(r["results"]), 1)
+        self.assertTrue(r["results"][0]["exact"])
+        r = self.client.get("/api/fr/search", params={"part": "261"}).json()
+        self.assertEqual({x["document_number"] for x in r["results"]}, {"2026-18000", "2026-15000"})
+
     def test_federated_search_include_fr(self):
         self.build(FakeFR([HAZCOM]), titles=[29])
         with mock.patch.object(config, "installed_titles", return_value=[]):
@@ -683,6 +715,18 @@ class ApiTests(FrTestCase):
             d = self.client.get("/api/news/fr/2026-20001").json()
             self.assertEqual(d["body_html"], "<p>Plain &amp; text</p>")
             self.assertEqual(self.client.get("/api/news/fr/2026-99999").status_code, 503)   # not archived, offline
+
+    def test_archived_fr_body_survives_news_prune(self):
+        self.build(FakeFR([HAZCOM], bodies={"2026-20001": BODY_XML}), titles=[29])
+        with FakeFR([HAZCOM], bodies={"2026-20001": BODY_XML}).patch(), \
+                mock.patch.object(news, "client", lambda: fr_client.client()):
+            r = self.client.get("/api/news/fr/2026-20001")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.json()["cached"] is False)
+        with closing(news_store.connect()) as con:
+            news_store.prune(con, today=date(2026, 11, 20))
+            con.commit()
+            self.assertIsNotNone(news_store.get_fr_body(con, "2026-20001"))
 
     def test_writes_queue_on_the_library_queue(self):
         q = mock.Mock()

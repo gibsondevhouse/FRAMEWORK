@@ -52,6 +52,8 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
     deps.require_key()
     if not req.messages or req.messages[-1].role != "user":
         raise HTTPException(400, "The last message must be from the user.")
+    if not (req.messages[-1].content or "").strip():
+        raise HTTPException(400, "The message is empty.")
     user_id = _usage_cap_check(request)
 
     def on_usage(input_tokens: int, output_tokens: int) -> None:

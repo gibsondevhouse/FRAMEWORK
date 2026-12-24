@@ -74,7 +74,7 @@ on('route:changed', () => {
 on('titles:refreshed', ({ hadNone, list }) => {
   fillTitleSelect();
   if (hadNone && list.length) setReaderEnabled(true);
-  else if (!list.length) setSearchEnabled(searchOn());
+  else if (!list.length) setReaderEnabled(false);
 });
 
 function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {
@@ -307,8 +307,8 @@ dom.titlePop.addEventListener('click', async (e) => {
     return;
   }
   const newTitle = parseInt(item.dataset.title || '', 10);
-  if (newTitle && newTitle !== state.currentTitle) {
-    await switchTitle(newTitle);
+  if (newTitle) {
+    if (newTitle !== state.currentTitle) await switchTitle(newTitle);
     window.location.hash = `#/title/${newTitle}/`;
   } else {
     dom.titleSelect.focus();

@@ -613,9 +613,13 @@ function renderWorkspaceTabGroupsHtml(p: WorkspaceRecord): string {
 }
 
 export function titlesOf(p: WorkspaceRecord): string {
-  const ts = [...new Set(p.sections.filter(s => s.tier !== CONST_TIER).map(s => s.title))].sort((a, b) => a - b);
-  const titles = ts.length ? `${ts.length === 1 ? 'Title' : 'Titles'} ${ts.join(', ')}` : '';
-  return p.sections.some(s => s.tier === CONST_TIER) ? [titles, 'Constitution'].filter(Boolean).join(', ') : titles;
+  const cfrTs = [...new Set(p.sections.filter(s => (s.tier || 'federal-reg') === 'federal-reg').map(s => s.title))].sort((a, b) => a - b);
+  const uscTs = [...new Set(p.sections.filter(s => s.tier === USC_TIER).map(s => s.title))].sort((a, b) => a - b);
+  const parts: string[] = [];
+  if (cfrTs.length) parts.push(`${cfrTs.length === 1 ? 'Title' : 'Titles'} ${cfrTs.join(', ')} CFR`);
+  if (uscTs.length) parts.push(uscTs.map(uscCite).join(', '));
+  if (p.sections.some(s => s.tier === CONST_TIER)) parts.push('Constitution');
+  return parts.join(', ');
 }
 
 /** The versioned clips on a pinned section, each with its citation, full quote, footnotes and

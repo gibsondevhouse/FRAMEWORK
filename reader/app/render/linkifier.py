@@ -271,7 +271,8 @@ def make_linkifier(
                     return _usc_anchor(u_title, core, raw)
 
                 prefix = m.group(0)[:len(m.group(0)) - len(expr)]
-                linked = re.sub(r"[0-9]+[a-z]*(?:-[0-9]+[a-z]*)*(?:\([a-zA-Z0-9]{1,4}\))*", repl_usc_item, expr)
+                linked = re.sub(r"[0-9]+[a-z]*(?:-[0-9]+[a-z]*)*(?:\([a-zA-Z0-9]{1,4}\))*", repl_usc_item, expr,
+                                flags=re.IGNORECASE)
                 return f"{prefix}{linked}"
             text = _outside_anchors(text, lambda t: USC_RE.sub(replace_usc, t))
             low = text.lower()

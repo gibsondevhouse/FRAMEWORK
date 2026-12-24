@@ -37,7 +37,7 @@ import { constTabCounts, constTabHtml } from './library_constitution';
 import { plawScopeWith, plawSelected, plawTabCounts, plawTabHtml } from './library_plaw';
 import { fetchCongressLaws, fetchPlawStatus, plawCounts, PLAW_LIB_HREF, PlawLawRow, PlawStatus } from '../core/plaw';
 import { uscTitleLabel } from '../core/usc_label';
-import { CONST_LIB_HREF, fetchConstitution } from '../core/constitution';
+import { CONST_LIB_HREF, clearConstCache, fetchConstitution } from '../core/constitution';
 import type { ConstitutionStatus } from '../state';
 
 export type LibSort = 'desk' | 'number' | 'updated';
@@ -238,8 +238,10 @@ export function loadPlawTab(congress: number | null): Promise<void> {
 export async function refreshLibrary(): Promise<void> {
   if (!lib.view || !dom.view.querySelector('.lib')) return;
   const { tab, title, part } = lib.view;
+  const seq = state.routeSeq;
   try {
     await fetchView(tab, title, part);
+    if (seq !== state.routeSeq || !dom.view.querySelector('.lib')) return;   // navigated away mid-fetch
     renderLibrary(false);
   } catch { /* keep what's on screen */ }
 }
@@ -1016,13 +1018,18 @@ onView('click', async (e) => {
       if (act === 'usc-remove') {
         await getJSON(`/api/usc/${title}`, { method: 'DELETE' });
         showToast(`Removed ${what}`);
+        await refreshTitles();
       } else if (act === 'const-remove') {
         await getJSON('/api/constitution', { method: 'DELETE' });
+        clearConstCache();
         showToast('Removed the Constitution');
+        await refreshTitles();
+        void fetchConstitution({ force: true });
       } else if (act === 'plaw-remove') {
         await getJSON('/api/plaw', { method: 'DELETE' });
         lib.plawLaws = null;
         showToast('Removed Public Laws');
+        await refreshTitles();
       } else {
         await getJSON(`/api/library/${title}`, { method: 'DELETE' });
         invalidateTitleCaches([title]);

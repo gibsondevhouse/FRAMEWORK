@@ -180,6 +180,9 @@ export async function handleRoute(): Promise<void> {
     const cfrTitleNum = isCfr ? parseInt(corpusMatch.code, 10) : NaN;
     if (isCfr && Number.isFinite(cfrTitleNum)) {
       titleMatch = [path, String(cfrTitleNum), corpusMatch.subPath];
+      // `/corpus/cfr/29/...` is a CFR reader route: reconcile the nav to the canonical
+      // `/title/29/...` shape so the reader drawer (not the corpus panel) is active.
+      syncNavToRoute(`/title/${cfrTitleNum}${corpusMatch.subPath || '/'}`);
     } else if (corpusMatch.tier === 'state' || corpusMatch.tier === 'county') {
       state.activeCorpus = null;
       emit('route:changed', { path });

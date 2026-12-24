@@ -105,7 +105,8 @@ export function findParagraphElement(root: Element | null | undefined, pText: st
     if (!pTokens.length) continue;
 
     if (ti > 0 && lvl > 0 && lvl <= minLevel) {
-      if (lvl === 1 && tokens[0].toLowerCase() !== (pTokens[0] || '').toLowerCase()) {
+      const first = (pTokens[0] || '').toLowerCase();
+      if (first !== tokens[0]!.toLowerCase() && first !== (tokens[ti] || '').toLowerCase()) {
         ti = 0;
         minLevel = 0;
       }
@@ -162,6 +163,12 @@ export function resolveAnchorTargets(root: Element | null | undefined, target: s
     } catch { /* invalid selector fallback */ }
   }
   return findParagraphRange(root, clean);
+}
+
+/** Whether `root` (or the `.full-section` containing `trigger`) holds a target anchor. */
+export function hasAnchorTarget(root: Element | null | undefined, trigger: Element | null | undefined, target: string): boolean {
+  const scope = trigger?.closest('.full-section') || root;
+  return resolveAnchorTargets(scope, target).length > 0;
 }
 
 export function flashElements(els: HTMLElement[], scroll = true): void {
@@ -223,7 +230,11 @@ export function enhanceDomAnchors(root: Element | null = dom.view): void {
   }
 
   if (!targets.size) return;
-  const pattern = [...targets.keys()].map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+  // Longest labels first so `Table 1-A` links before `Table 1` can shadow it.
+  const pattern = [...targets.keys()]
+    .sort((a, b) => b.length - a.length)
+    .map(k => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .join('|');
   const re = new RegExp(`\\b(${pattern})\\b`, 'gi');
 
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {

@@ -335,23 +335,26 @@ def enrich_inspection_case(activity_nr: int, force: bool = Query(False)) -> dict
 
     article = fetched["article"]
     now = datetime.now(timezone.utc)
-    with closing(news_store.connect()) as con:
-        news_store.upsert_article(con, article, now)
-        news_store.save_enforcement_case(
-            con,
-            activity_nr,
-            details=article["inspection_detail"],
-            violations=article.get("violations_list") or [],
-            events=fetched["events"],
-            gdc=fetched["gdc"],
-            accidents=fetched["accidents"],
-            related=fetched.get("related") or [],
-            enrich_ver=1,
-            enriched_mod_date=(article["inspection_detail"] or {}).get("case_mod_date"),
-            enriched_at=now.isoformat(),
-            now=now,
-        )
-        con.commit()
+    try:
+        with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
+            news_store.upsert_article(con, article, now)
+            news_store.save_enforcement_case(
+                con,
+                activity_nr,
+                details=article["inspection_detail"],
+                violations=article.get("violations_list") or [],
+                events=fetched["events"],
+                gdc=fetched["gdc"],
+                accidents=fetched["accidents"],
+                related=fetched.get("related") or [],
+                enrich_ver=1,
+                enriched_mod_date=(article["inspection_detail"] or {}).get("case_mod_date"),
+                enriched_at=now.isoformat(),
+                now=now,
+            )
+            con.commit()
+    except sqlite3.Error:
+        raise HTTPException(503, "The news database is busy or unavailable. Try again.") from None
     with news_store.read_con() as con:
         saved = news_store.get_enforcement_case(con, activity_nr) if con else None
     if saved is None:
@@ -501,13 +504,20 @@ def get_fr_document(document_number: str) -> dict:
             "cached": False,
         }
     now = datetime.now(timezone.utc)
-    with closing(news_store.connect()) as con:
-        if article is None and fetched.get("doc"):
-            item = news.enrich_item(news.fr_document_item(fetched["doc"], None))
-            news_store.upsert_article(con, item, now)
-            article = news_store.get_article_by_doc_num(con, doc_num)
-        news_store.save_fr_body(con, doc_num, fetched["body_html"], now)
-        con.commit()
+    try:
+        with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
+            if article is None and fetched.get("doc"):
+                item = news.enrich_item(news.fr_document_item(fetched["doc"], None))
+                news_store.upsert_article(con, item, now)
+            elif article is not None and news_store.get_article_by_doc_num(con, doc_num) is None:
+                # The metadata came from the FR archive, not a Newsroom sync: store it so
+                # news_store.prune() does not delete the body we are about to cache for it.
+                news_store.upsert_article(con, article, now)
+            news_store.save_fr_body(con, doc_num, fetched["body_html"], now)
+            article = news_store.get_article_by_doc_num(con, doc_num) or article
+            con.commit()
+    except sqlite3.Error:
+        raise HTTPException(503, "The news database is busy or unavailable. Try again.") from None
     linkify = _fr_linkifier()
     return {
         "document_number": doc_num,

@@ -19,7 +19,7 @@ import {
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
 import { dom } from '../state_init';
 import {
-  bindBrokenImageFallback, createParaToolsController, enhanceDomAnchors, highlightTarget,
+  bindBrokenImageFallback, createParaToolsController, enhanceDomAnchors, hasAnchorTarget, highlightTarget,
   openFigureModal, parseCfrHref, wrapIbrMentions,
 } from '../views/doc_utils';
 
@@ -54,6 +54,18 @@ export function buildSplitHash(entry: SplitState | null = state.splitState): str
 
 export function isSplitOpen(): boolean {
   return Boolean(dom.splitPane && !dom.splitPane.hidden);
+}
+
+function assignSplitTab(tab: SplitState, entry: SplitState): void {
+  tab.kind = entry.kind || (entry.partId && !entry.sectionId ? 'part' : 'section');
+  tab.title = entry.title;
+  tab.sectionId = entry.sectionId ? String(entry.sectionId) : undefined;
+  tab.partId = entry.partId ? String(entry.partId) : undefined;
+  tab.full = Boolean(entry.full);
+  tab.para = entry.para || null;
+  tab.unit = entry.unit || null;
+  tab.label = entry.label || formatTabLabel(entry);
+  tab.heading = entry.heading || '';
 }
 
 function makeSplitTab(entry: SplitState): SplitState {
@@ -450,7 +462,7 @@ export async function openSplitPane({
   if (!targetTab && newTab) {
     targetTab = state.splitTabs.find(t => tabIdentityMatch(t, nextEntry)) || null;
     if (targetTab) {
-      Object.assign(targetTab, { ...nextEntry, id: targetTab.id, history: targetTab.history || [] });
+      assignSplitTab(targetTab, nextEntry);
     } else {
       targetTab = makeSplitTab(nextEntry);
       state.splitTabs.push(targetTab);
@@ -461,7 +473,7 @@ export async function openSplitPane({
       targetTab = makeSplitTab(nextEntry);
       state.splitTabs.push(targetTab);
     } else {
-      Object.assign(targetTab, { ...nextEntry, id: targetTab.id, history: targetTab.history || [] });
+      assignSplitTab(targetTab, nextEntry);
     }
   }
 
@@ -507,6 +519,7 @@ export async function openSplitPane({
 
   try {
     if (resolvedKind === 'part') {
+      activeSplitDoc = null;
       await openSplitPart(nextEntry, seq, splitAbort?.signal, { fromX });
       return;
     }
@@ -609,6 +622,10 @@ export function restoreSplitTabs(entries: SplitState[], activeIdx = 0, wide = fa
   state.activeSplitTabId = active.id || null;
   persistSessionTabs();
   openSplitPane({ ...active, tabId: active.id, newTab: false, pushHistory: false });
+  if (!state.mainTabs.length && !state.currentSection && !state.currentPart) {
+    // Split-only tab group: give the main pane the split document instead of stranding Home.
+    window.location.hash = buildSplitHash(active);
+  }
 }
 
 registerSplitTabHandlers({
@@ -727,14 +744,24 @@ if (dom.splitPane) {
     const anchorTrigger = t?.closest<HTMLElement>('[data-anchor]');
     if (anchorTrigger?.dataset.anchor) {
       e.preventDefault();
-      scrollToAnchor(anchorTrigger.dataset.anchor, dom.splitPane);
+      const scope = anchorTrigger.closest('.full-section') || dom.splitPane;
+      scrollToAnchor(anchorTrigger.dataset.anchor, scope);
       return;
     }
 
     const localPara = t?.closest<HTMLElement>('a.xref-local[data-local-para]');
     if (localPara) {
       e.preventDefault();
-      highlightTarget(dom.splitPane, localPara.dataset.localPara || '', 0);
+      const para = localPara.dataset.localPara || '';
+      const scope = localPara.closest('.full-section') || dom.splitPane;
+      if (hasAnchorTarget(dom.splitPane, localPara, para)) {
+        highlightTarget(scope, para, 0);
+      } else {
+        const parsed = parseCfrHref(localPara.getAttribute('href') || '', state.splitState?.title || state.currentTitle);
+        if (parsed && parsed.kind === 'section') {
+          openSplitPane({ title: parsed.title, sectionId: parsed.section, para: parsed.para, pushHistory: true });
+        }
+      }
       return;
     }
 

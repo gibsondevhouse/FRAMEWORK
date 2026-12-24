@@ -154,6 +154,7 @@ def build(
                     while f"{sid}~{k}" in seen:
                         k += 1
                     sid = f"{sid}~{k}"
+                    rec["id"] = sid  # the tree node built after this callback uses the suffixed id
                     counters["dupes"] += 1
                 seen.add(sid)
                 counters["sections"] += 1
@@ -254,12 +255,9 @@ def after_install(title: int | None = None) -> None:
 
 
 def remove(title: int) -> bool:
+    from . import fsutil
     title = valid_title(title)
-    gone = False
-    for p in (usc_store.db_path(title), usc_store.tree_path(title), *source_cache(title)):
-        if p.exists():
-            p.unlink()
-            gone = True
+    gone = fsutil.remove_files(usc_store.db_path(title), usc_store.tree_path(title), *source_cache(title))
     after_install(title)
     return gone
 

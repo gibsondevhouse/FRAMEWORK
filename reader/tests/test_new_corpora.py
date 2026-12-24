@@ -267,6 +267,13 @@ class ConstitutionTests(CorpusTestCase):
                 self.assertRaises(ValueError):
             constitution.build(force=True)
 
+    def test_search_limit_covers_text_and_notes(self):
+        with self.fake.patch():
+            constitution.build()
+        res = constitution.search("power", limit=1, include_notes=True)
+        self.assertLessEqual(len(res["results"]), 1)
+        self.assertGreater(res["total"], 0)
+
     def test_api(self):
         c = TestClient(app)
         self.assertFalse(c.get("/api/constitution").json()["installed"])
@@ -348,6 +355,15 @@ class PublicLawTests(CorpusTestCase):
             with self.fake.patch():
                 res = plaw.build([113, 114])
         self.assertEqual(res["law_count"], 3)
+
+    def test_preamble_sidenote_tail_follows_preceding_element(self):
+        import xml.etree.ElementTree as ET
+        from app.render import plaw_html
+        el = ET.fromstring("<preamble>Be it enacted by the <shortTitle>Senate</shortTitle>"
+                           "<plawSidenote>(a) Note.</plawSidenote> and the House.</preamble>")
+        html = "".join(plaw_html._plain_block(el))
+        self.assertIn("Be it enacted by the Senate and the House.", html)
+        self.assertIn("(a) Note.", html)
 
     def test_scope_and_estimate(self):
         self.assertEqual(plaw.resolve_scope("all", None, 119)["congresses"][0], 113)

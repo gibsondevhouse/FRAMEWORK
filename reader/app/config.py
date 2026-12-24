@@ -35,6 +35,8 @@ DATA_DIR = _resolve_data_dir()
 # Used solely by the backward-compatible un-prefixed /api/meta, /api/tree,
 # /api/section/..., /api/part/..., /api/models, and /api/chat routes.
 LEGACY_ALIAS_TITLE = 29
+# Store and chat helpers default to this title when a caller gives none.
+DEFAULT_TITLE = LEGACY_ALIAS_TITLE
 ECFR_BASE = "https://www.ecfr.gov"
 ECFR_API = f"{ECFR_BASE}/api/versioner/v1"
 

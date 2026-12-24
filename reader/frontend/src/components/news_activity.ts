@@ -121,7 +121,7 @@ export function newsTimelineHtml(ctx: NewsActivityCtx): string {
     ${statsHtml}
     ${filterHtml}
     <ol class="reg-timeline">${nodes}</ol>
-    <a class="news-pop-foot" href="${allHref}">${icon('news')} See all in News</a>`;
+    <a class="news-pop-foot" data-pop-nav href="${allHref}">${icon('news')} See all in News</a>`;
 }
 
 const newsCtrl = createPopover({

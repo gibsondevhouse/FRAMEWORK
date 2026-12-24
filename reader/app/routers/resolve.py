@@ -34,13 +34,14 @@ def _appendix_candidates(title: int, raw_name: str) -> list[dict]:
     path = config.db_path(title)
     if not path.exists():
         return []
+    escaped = raw_name.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
     sql = ("SELECT id, kind, part, label FROM sections "
-           "WHERE kind = 'appendix' AND (id = ? OR id LIKE '%:' || ?) ORDER BY id")
+           "WHERE kind = 'appendix' AND (id = ? OR id LIKE '%:' || ? ESCAPE '\\') ORDER BY id")
     try:
         with closing(sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
             con.row_factory = sqlite3.Row
             con.execute("PRAGMA query_only=ON")
-            rows = [dict(r) for r in con.execute(sql, (raw_name, raw_name))]
+            rows = [dict(r) for r in con.execute(sql, (raw_name, escaped))]
     except sqlite3.Error:
         return []
     seen: set[str] = set()
@@ -91,30 +92,42 @@ def outcome(q: str, default_title: int | None = None) -> dict:
         return base
 
     # An unqualified appendix name can name one appendix per part (`{part}:{raw_id}`); more
-    # than one match is ambiguous, never silently substituted.
+    # than one match is ambiguous, never silently substituted. One match is the row itself.
     candidates: list[dict] = []
+    found: dict | None = None
     if ref.corpus == "cfr" and ref.kind == "appendix" and ":" not in ref.key:
-        candidates = _appendix_candidates(int(ref.collection), ref.key)
-        if len(candidates) > 1:
+        rows = _appendix_candidates(int(ref.collection), ref.key)
+        if len(rows) > 1:
             prov = _cfr_provenance(int(ref.collection))
             return {
                 **base, "outcome": "ambiguous", "corpus": "cfr", "installed": True,
                 "urri": None, "citation": None, "route": None,
                 "edition": prov["edition"], "fetched_at": prov["fetched_at"],
-                "candidates": [_candidate(ref, r) for r in candidates],
+                "candidates": [_candidate(ref, r) for r in rows],
             }
+        if len(rows) == 1:
+            candidates = [_candidate(ref, rows[0])]
+            found = {"installed": True, "rows": rows}
 
-    found = resolve.lookup(ref)
+    if found is None:
+        found = resolve.lookup(ref)
     installed = bool(found["installed"])
     rows = found.get("rows") or []
     prov = _provenance(ref)
+    route, url = ids.to_route(ref), ids.to_url(ref)
+    extra: dict = {}
+    if ref.kind == "page" and rows:
+        doc = ids.fr_document(rows[0]["document_number"])
+        route, url = ids.to_route(doc), ids.to_url(doc)
+        extra["document"] = {"id": doc.id, "route": route, "url": url}
     return {
         **base,
         "outcome": "resolved" if installed and rows else ("not_installed" if not installed else "not_found"),
         "urri": ref.id, "address": str(ref), "corpus": ref.corpus,
-        "citation": ids.to_citation(ref), "route": ids.to_route(ref), "url": ids.to_url(ref),
+        "citation": ids.to_citation(ref), "route": route, "url": url,
         "installed": installed, "edition": prov["edition"], "fetched_at": prov["fetched_at"],
         "candidates": candidates,
+        **extra,
     }
 
 

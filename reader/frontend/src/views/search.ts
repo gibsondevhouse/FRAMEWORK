@@ -40,7 +40,8 @@ function buildFacetData(rawResults: SearchResultItem[], filters: SearchViewState
     if (!ignorePart && filters.part !== null && (r.part || '') !== filters.part) return false;
     if (filters.kind !== 'all' && (r.kind || 'section') !== filters.kind) return false;
     if (qText) {
-      const hay = `${r.label || ''} ${r.title_label || ''} ${r.part || ''} ${r.snippet || ''} title ${rTitle}`.toLowerCase();
+      const snip = (r.snippet || '').replace(/[\x02\x03]/g, '');
+      const hay = `${r.label || ''} ${r.title_label || ''} ${r.part || ''} ${snip} title ${rTitle}`.toLowerCase();
       if (!hay.includes(qText)) return false;
     }
     return true;
@@ -288,7 +289,7 @@ function patchSearchDynamicSlots(): void {
         <div class="search-filter-row">
           <span class="search-filter-label">Titles</span>
           <div class="search-filter-pills">
-            <button type="button" class="sf-pill${filters.title === null ? ' is-active' : ''}" data-ftitle="">All <span class="sf-pill-count">${rawResults.length}</span></button>
+            <button type="button" class="sf-pill${filters.title === null ? ' is-active' : ''}" data-ftitle="">All <span class="sf-pill-count">${sortedTitleFacets.reduce((a, [, c]) => a + c, 0)}</span></button>
             ${sortedTitleFacets.map(([t, c]) => `<button type="button" class="sf-pill${filters.title === t ? ' is-active' : ''}" data-ftitle="${t}">Title ${t} <span class="sf-pill-count">${c}</span></button>`).join('')}
           </div>
         </div>` : '';

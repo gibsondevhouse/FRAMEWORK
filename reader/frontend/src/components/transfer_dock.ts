@@ -139,7 +139,7 @@ export function updateDock(): void {
   dock.hideT = null;
   recordJobProgress(j);
   const m = dockModel(j);
-  const key = [dock.min, j && j.id, j && j.cancelling, j && j.phase === 'Installing', m.step, m.pct == null, state.jobs.queued.map(q => q.id).join('.')].join('|');
+  const key = [dock.min, j && j.id, j && j.cancelling, j && j.phase === 'Installing', j && j.phase, m.step, m.pct == null, state.jobs.queued.map(q => q.id).join('.')].join('|');
   if (key !== dock.key) {
     const activeEl = document.activeElement as HTMLElement | null;
     const focused = activeEl && el.contains(activeEl) ? activeEl.dataset.dock : null;

@@ -456,11 +456,12 @@ def _get_title_index(title: int) -> dict:
 
     if store._is_swapping(title):
         return _build_title_index(title)
+    gen = store._generation_of(title)
     with _index_lock:
         if title in _index_cache:
             return _index_cache[title]
     idx = _build_title_index(title)
-    if not store._is_swapping(title):
+    if store._cache_ok(title, gen):
         with _index_lock:
             if len(_index_cache) >= _INDEX_CACHE_MAX and title not in _index_cache:
                 _index_cache.pop(next(iter(_index_cache)))

@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from . import config, ids, store
+from . import config, ids, store, usc_client
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -152,11 +152,12 @@ def known_ids(title: int) -> frozenset[str]:
             return _known_ids[key]
     ids_set: frozenset[str] = frozenset()
     with read_con(t) as con:
-        if con is not None:
-            try:
-                ids_set = frozenset(ids.canon_section(r[0]) for r in con.execute("SELECT id FROM sections"))
-            except sqlite3.Error:
-                return frozenset()          # transient: don't cache
+        if con is None:
+            return frozenset()              # missing/corrupt right now: don't cache
+        try:
+            ids_set = frozenset(ids.canon_section(r[0]) for r in con.execute("SELECT id FROM sections"))
+        except sqlite3.Error:
+            return frozenset()              # transient: don't cache
     with _cache_lock:
         _known_ids[key] = ids_set
     return ids_set
@@ -176,7 +177,7 @@ def has_section(title: int, section: str) -> bool:
 def normalize_section_id(raw: str) -> str:
     """'§ 655', '29 U.S.C. 655(b)', '655' → '655'; dashes canonicalized to hyphens (QUIRK-007)."""
     s = (raw or "").strip()
-    s = re.sub(r"^\d+\s*U\.?\s*S\.?\s*C\.?\s*", "", s, flags=re.I)
+    s = re.sub(r"^\d+\s*U\.?\s*S\.?\s*C\.?\s*(?:App(?:endix|\.)?\s*)?", "", s, flags=re.I)
     s = s.lstrip("§ ").strip()
     s = re.sub(r"\(.*$", "", s)
     return ids.canon_section(s.rstrip("."))
@@ -255,19 +256,32 @@ def search_title(title: int, q: str, limit: int = 30, include_notes: bool = Fals
     """Exact section number first, then FTS5 over sections (bm25 label 8 / heading 6 / text 1);
     `include_notes` also searches the notes and returns their owner sections."""
     results: list[dict] = []
+    label = usc_client.title_label(title)
+    prefix = re.match(r"^\s*(\d{1,2})\s*U\.?\s*S\.?\s*C\.?\s*(?:App(?:endix|\.)?\s*)?", q, flags=re.I)
+    mismatched = False
+    if prefix:
+        printed = f"{prefix.group(1)}{'a' if re.search(r'app', prefix.group(0), re.I) else ''}"
+        mismatched = printed != label
     with read_con(title) as con:
         if con is None:
             return 0, []
-        sid = normalize_section_id(q)
+        sid = "" if mismatched else normalize_section_id(q)
+        exact_ids: set[str] = set()
         if sid:
-            r = con.execute("SELECT id, label, heading, status FROM sections WHERE id = ?", (sid,)).fetchone()
+            en = sid.replace("-", "\u2013")
+            r = con.execute("SELECT id, label, heading, status FROM sections WHERE id = ? OR id = ?",
+                            (sid, en)).fetchone()
             if r is not None:
+                exact_ids.add(r["id"])
                 results.append({**dict(r), "usc_title": int(title), "snippet": "", "exact": True})
         match = store.fts_query(q)
         total = 0
+        fts_ids: set[str] = set()
         if match:
             try:
-                total = con.execute("SELECT count(*) FROM sections_fts WHERE sections_fts MATCH ?", (match,)).fetchone()[0]
+                sec_total = con.execute("SELECT count(*) FROM sections_fts WHERE sections_fts MATCH ?",
+                                        (match,)).fetchone()[0]
+                total = sec_total
                 rows = con.execute(
                     "SELECT s.id, s.label, s.heading, s.status, "
                     "snippet(sections_fts, 3, char(2), char(3), ' … ', 28) AS snippet, "
@@ -277,6 +291,9 @@ def search_title(title: int, q: str, limit: int = 30, include_notes: bool = Fals
                     (match, limit),
                 ).fetchall()
                 if include_notes:
+                    note_total = con.execute("SELECT count(*) FROM notes_fts WHERE notes_fts MATCH ?",
+                                             (match,)).fetchone()[0]
+                    total += note_total
                     nrows = con.execute(
                         "SELECT s.id, s.label, s.heading, s.status, "
                         "snippet(notes_fts, 2, char(2), char(3), ' … ', 28) AS snippet, "
@@ -290,11 +307,14 @@ def search_title(title: int, q: str, limit: int = 30, include_notes: bool = Fals
                 rows = []
             seen = {r["id"] for r in results}
             for r in rows:
+                fts_ids.add(r["id"])
                 if r["id"] not in seen:
                     seen.add(r["id"])
                     results.append({"id": r["id"], "label": r["label"], "heading": r["heading"],
                                     "status": r["status"], "usc_title": int(title), "snippet": r["snippet"],
                                     "exact": False, "score": r["score"]})
+            if exact_ids - fts_ids:
+                total += len(exact_ids - fts_ids)
     return total, results[:limit]
 
 

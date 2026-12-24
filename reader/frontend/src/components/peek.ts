@@ -219,9 +219,11 @@ function renderExternalHintPeek(trigger: HTMLElement): string {
 
 function renderUscPeek(trigger: Element): string {
   const href = trigger.getAttribute('href') || '';
-  const m = /\/uscode\/text\/(\d+)\/([^/?#]+)/i.exec(href);
+  const local = /^\/usc\/(\d+)\/([^/?#]+)/.exec(href);
+  const cornell = /\/uscode\/text\/(\d+)\/([^/?#]+)/i.exec(href);
+  const m = local || cornell;
   const uscTitle = m ? m[1] : '';
-  const uscSec = m ? m[2] : '';
+  const uscSec = m ? decodeURIComponent(m[2] || '') : '';
   const titleAttr = trigger.getAttribute('title') || '';
   const kicker = uscTitle && uscSec ? `${uscTitle} U.S.C. § ${uscSec}` : cleanInlineLabel(trigger.textContent);
   return `
@@ -230,7 +232,9 @@ function renderUscPeek(trigger: Element): string {
       <span class="peek-badge">U.S. CODE</span>
     </div>
     <div class="peek-title">${escapeHtml(titleAttr || `Title ${uscTitle || ''} United States Code`)}</div>
-    <p class="peek-text">Statutory authority codified in the United States Code. Click to inspect the enacted text on Cornell LII.</p>
+    <p class="peek-text">${local
+      ? 'Statutory text in the installed U.S. Code copy. Click to read it in the U.S. Code reader.'
+      : 'Statutory authority codified in the United States Code. Click to inspect the enacted text on Cornell LII.'}</p>
   `;
 }
 
@@ -274,7 +278,8 @@ async function openSectionHrefPeek(
 ): Promise<void> {
   const pClause = parsed.para && /^\(([a-z])\)/i.exec(parsed.para.trim());
   const unitKey = parsed.unit === 'full' ? null : (parsed.unit || (pClause ? pClause[1]!.toLowerCase() : ''));
-  const cacheKey = `${parsed.title}|${parsed.section}|${unitKey || 'full'}`;
+  const lookupKey = unitKey === null ? `${parsed.title}|${parsed.section}|full`
+    : unitKey ? `${parsed.title}|${parsed.section}|${unitKey}` : '';
 
   if (hoverAbort) {
     try { hoverAbort.abort(); } catch { /* ignore */ }
@@ -291,7 +296,7 @@ async function openSectionHrefPeek(
     split: { kind: 'section', title: parsed.title, sectionId: parsed.section, para: parsed.para, unit: parsed.unit },
   };
 
-  let data: SectionDocData | undefined = state.peekCache.get(cacheKey);
+  let data: SectionDocData | undefined = lookupKey ? state.peekCache.get(lookupKey) : undefined;
   const waitedForFetch = !data;
   if (!data && interactive) {
     citePop.open(trigger, `
@@ -312,7 +317,8 @@ async function openSectionHrefPeek(
       const res = await fetchSectionRaw(parsed.title, parsed.section, qs, { signal: sig });
       if (!res.ok) return;
       data = (await res.json()) as SectionDocData;
-      cachePeekSection(cacheKey, data);
+      // Cache under the unit actually returned (a bare link's `?unit=` returns Unit 1, not `full`).
+      cachePeekSection(`${parsed.title}|${parsed.section}|${data.unit || 'full'}`, data);
     } catch {
       return;
     }
@@ -422,9 +428,9 @@ function getPeekTrigger(el: EventTarget | null): HTMLElement | null {
   ) || null;
 }
 
-function handleHoverOver(e: MouseEvent, root: HTMLElement): void {
+function handleHoverOver(e: Event, root: HTMLElement): void {
   if (citePop.isOpen() && citePop.isInteractive()) return;
-  const caps = (e as MouseEvent & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
+  const caps = (e as Event & { sourceCapabilities?: { firesTouchEvents?: boolean } }).sourceCapabilities;
   if (caps?.firesTouchEvents) return;
   if ((window.getSelection()?.toString() || '').trim().length > 0) return;
   const trigger = getPeekTrigger(e.target);
@@ -441,19 +447,20 @@ function handleHoverOver(e: MouseEvent, root: HTMLElement): void {
 
   hoverTimer = setTimeout(() => {
     if (hoverTarget !== trigger || (citePop.isOpen() && citePop.isInteractive())) return;
+    const scope = (trigger.closest('.full-section') || root) as HTMLElement;
 
     if (trigger.matches('a.xref-local[data-local-para]')) {
-      const html = renderLocalParaPeek(trigger, root);
+      const html = renderLocalParaPeek(trigger, scope);
       if (html) citePop.open(trigger, html, { interactive: false, refTier: 'local' });
       return;
     }
     if (trigger.matches('.ftref[data-anchor]')) {
-      const html = renderFootnotePeek(trigger, root);
+      const html = renderFootnotePeek(trigger, scope);
       if (html) citePop.open(trigger, html, { interactive: false, refTier: 'local' });
       return;
     }
     if (trigger.matches('button.xref-anchor[data-anchor]')) {
-      const html = renderAnchorPeek(trigger, root);
+      const html = renderAnchorPeek(trigger, scope);
       if (html) citePop.open(trigger, html, { interactive: false, refTier: 'local' });
       return;
     }
@@ -499,6 +506,13 @@ function handleHoverOut(e: MouseEvent): void {
 
 for (const root of [dom.view, dom.splitPane].filter(Boolean)) {
   root.addEventListener('mouseover', (e) => handleHoverOver(e, root));
+  // Keyboard path for citation peeks: tabbing to a citation link opens the same peek.
+  root.addEventListener('focusin', (e) => {
+    const t = e.target as Element | null;
+    if (t && t.matches('a.xref, a.xref-local, .ftref[data-anchor], button.xref-anchor[data-anchor]')) {
+      handleHoverOver(e, root);
+    }
+  });
   root.addEventListener('mouseout', handleHoverOut);
   root.addEventListener('click', (e) => {
     const ibrBtn = (e.target as Element | null)?.closest<HTMLElement>('button.xref-ibr[data-ibr-code]');

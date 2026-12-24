@@ -1,6 +1,7 @@
 import { ActionProjectItem, state, TabGroupRecord } from '../state';
 import { emit } from './events';
 import { lsGet, lsSet, showToast } from '../dom';
+import { uscCite } from './usc_label';
 
 // Workspace persistence and mutation engine (`localStorage` `framework_projects_v1`).
 
@@ -212,7 +213,13 @@ export function togglePin(projectId: string, sec: WorkspaceSectionRef): boolean 
 export const USC_TIER = 'federal-statute';
 
 /** A U.S. Code section's workspace reference (tier `federal-statute`, so Workspaces link it to the U.S.C. reader). */
-export function uscSectionRef(title: number, sec: { id: string; label?: string; heading?: string }): WorkspaceSectionRef {
+export function uscSectionRef(
+  title: number,
+  sec: {
+    id: string; label?: string; heading?: string;
+    edition?: string | null; fetched_at?: string | null; source_status?: string | null;
+  },
+): WorkspaceSectionRef {
   return {
     title,
     id: sec.id,
@@ -220,14 +227,25 @@ export function uscSectionRef(title: number, sec: { id: string; label?: string; 
     heading: sec.heading || '',
     tier: USC_TIER,
     jurisdiction: 'US',
+    edition: sec.edition ?? null,
+    fetched_at: sec.fetched_at ?? null,
+    source_status: sec.source_status ?? null,
   };
 }
 
 export const CONST_TIER = 'federal-constitution';
 
 /** A unit of the Constitution as a workspace reference (title 0, tier `federal-constitution`). */
-export function constSectionRef(unit: { id: string; label: string; heading?: string }): WorkspaceSectionRef {
-  return { title: 0, id: unit.id, label: unit.label, heading: unit.heading || '', tier: CONST_TIER, jurisdiction: 'US' };
+export function constSectionRef(
+  unit: {
+    id: string; label: string; heading?: string;
+    edition?: string | null; fetched_at?: string | null; source_status?: string | null;
+  },
+): WorkspaceSectionRef {
+  return {
+    title: 0, id: unit.id, label: unit.label, heading: unit.heading || '', tier: CONST_TIER, jurisdiction: 'US',
+    edition: unit.edition ?? null, fetched_at: unit.fetched_at ?? null, source_status: unit.source_status ?? null,
+  };
 }
 
 export function currentSectionRef(): WorkspaceSectionRef | null {
@@ -275,7 +293,7 @@ export function clipToWorkspace(
 
   const cleanQuote = String(quote || '').replace(/\s+/g, ' ').trim();
   const tier = sec.tier || DEFAULT_TIER;
-  const citePrefix = tier === USC_TIER ? `${sec.title} U.S.C.` : tier === CONST_TIER ? 'U.S. Const.' : `${sec.title} C.F.R.`;
+  const citePrefix = tier === USC_TIER ? uscCite(sec.title) : tier === CONST_TIER ? 'U.S. Const.' : `${sec.title} C.F.R.`;
   const clippedCite = cite || `${citePrefix} ${sec.label || '§ ' + sec.id}${para || ''}`;
   const urriBase = tier === USC_TIER ? `reg://federal/usc/${sec.title}/${encodeURIComponent(sec.id)}`
     : tier === CONST_TIER ? `reg://federal/constitution/${encodeURIComponent(sec.id)}`

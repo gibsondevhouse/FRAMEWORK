@@ -54,23 +54,33 @@ def _fr_state() -> dict | None:
         filters = json.loads(meta.get("filters") or "{}")
     except ValueError:
         titles, filters = [], {}
-    return {"titles": titles or [0], "filters": filters, "window_start": meta.get("window_start"),
+    filters = {k: sorted(v) for k, v in filters.items() if v}
+    return {"titles": sorted(titles), "filters": filters, "window_start": meta.get("window_start"),
             "bytes": fr_store.db_path().stat().st_size if fr_store.db_path().exists() else 0}
 
 
 def _fr_target(sel: dict) -> dict:
     sc = sel["sources"]["fr"]["scope"]
     cfr = selection.resolve_titles(sc.get("cfr_titles", "all"), config.installed_titles())
+    filters: dict[str, list[str]] = {}
+    for k in ("agencies", "doc_types"):
+        v = sc.get(k)
+        if v not in (None, "all", []) and v:
+            filters[k] = sorted(v if isinstance(v, list) else [v])
     return {"titles": [0] if cfr == "all" else sorted(set(cfr)),
-            "filters": {k: sc[k] for k in ("agencies", "doc_types") if sc.get(k) not in (None, "all", [])},
+            "filters": filters,
             "years": int(sc.get("years") or 5), "cfr": cfr}
-
 
 def _fr_scope_label(t: dict) -> str:
     f = t["filters"]
     n = len(f.get("agencies") or [])
     who = "every agency" if "agencies" not in f else f"{n} agenc{'y' if n == 1 else 'ies'}"
-    what = "every document" if t["titles"] == [0] else f"documents citing CFR {', '.join(map(str, t['titles']))}"
+    if t["titles"] == [0]:
+        what = "every document"
+    elif not t["titles"]:
+        what = "no CFR title"
+    else:
+        what = f"documents citing CFR {', '.join(map(str, t['titles']))}"
     return f"{who}, {what}, {t['years']} year{'s' if t['years'] != 1 else ''}"
 
 
@@ -290,20 +300,22 @@ def apply(raw, confirm: bool = False, remove_unselected: bool = False) -> dict:
                     if lib.queue.busy_with(usc_build.job_key(t)):
                         skipped.append({**a, "reason": "a download for it is running"})
                         continue
-                    usc_build.remove(t)
+                    with lib.queue.operation_lock():
+                        usc_build.remove(t)
                 elif src == "fr":
                     if lib.queue.busy_with(fr_build.FR_JOB_TITLE):
                         skipped.append({**a, "reason": "a Federal Register job is running"})
                         continue
-                    with fr_store.WRITE_LOCK:
-                        fr_store.db_path().unlink(missing_ok=True)
+                    with lib.queue.operation_lock():
+                        fr_store.remove()
                 elif src in ("constitution", "public_laws", "unified_agenda"):
                     from .. import agenda, constitution, plaw
                     mod = {"constitution": constitution, "public_laws": plaw, "unified_agenda": agenda}[src]
                     if lib.queue.busy_with(mod.JOB_KEY):
                         skipped.append({**a, "reason": "a download for it is running"})
                         continue
-                    mod.remove()
+                    with lib.queue.operation_lock():
+                        mod.remove()
                 removed.append(a)
         except (OSError, ValueError) as exc:
             skipped.append({**a, "reason": str(exc)})

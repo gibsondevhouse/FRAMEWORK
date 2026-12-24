@@ -10,6 +10,8 @@ import { dom } from '../state_init';
 /** Quick matches with no CFR title installed: up to two rows per installed framework, in
  *  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
 const TYPEAHEAD_ROWS = 6;
+const dolModeFor = (term: string): 'standard' | 'naics' | 'employer' =>
+  /^\d{4}\.\d+/.test(term) ? 'standard' : /^\d{2,6}$/.test(term) ? 'naics' : 'employer';
 export function frameworkTypeaheadHtml(data: SearchResponse): string {
   const groups = frameworkGroups(data);
   const total = groups.reduce((n, g) => n + g.total, 0);
@@ -83,8 +85,9 @@ dom.search.addEventListener('input', () => {
   }
   if (/^dol:/i.test(q)) {
     const term = q.slice(4).trim();
+    const mode = dolModeFor(term);
     dom.searchDropdown.innerHTML = term
-      ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}">
+      ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
            <div class="sd-item-top">
              <span class="sd-label">DOL Archive</span>
              <span class="sd-item-title">Search live OSHA inspections for “${escapeHtml(term)}”</span>
@@ -157,7 +160,7 @@ dom.search.addEventListener('keydown', (e) => {
     if (/^dol:/i.test(q)) {
       const term = q.slice(4).trim();
       if (term) {
-        const mode = /^\d{4}\.\d+/.test(term) ? 'standard' : /^\d{2,6}$/.test(term) ? 'naics' : 'employer';
+        const mode = dolModeFor(term);
         dom.search.blur();
         window.location.hash = `#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}`;
       }
@@ -175,8 +178,12 @@ dom.search.addEventListener('keydown', (e) => {
 });
 
 dom.searchDropdown.addEventListener('click', (e) => {
-  const item = (e.target as Element | null)?.closest<HTMLElement>('.sd-cmd');
-  if (!item) return;
+  const target = e.target as Element | null;
+  const item = target?.closest<HTMLElement>('.sd-cmd');
+  if (!item) {
+    if (target?.closest('.sd-item, .sd-dol-hint')) setDropdownOpen(false);
+    return;
+  }
   setDropdownOpen(false);
   dom.search.value = '';
   if (item.dataset.cmd) { e.preventDefault(); runCommand(item.dataset.cmd); }

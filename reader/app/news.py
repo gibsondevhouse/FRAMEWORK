@@ -115,6 +115,7 @@ HAZSUB_LABELS = {
 DOL_SEARCH_TTL_SEC = 600.0
 DOL_SEARCH_CACHE_MAX = 64
 _dol_search_cache: dict[tuple, tuple[float, dict]] = {}
+_dol_search_lock = threading.Lock()
 
 
 def hazsub_label(code: str | None) -> str:
@@ -932,7 +933,8 @@ def live_dol_search(
         float(min_penalty or 0.0), sort_by, int(offset), int(limit),
     )
     now_m = time.monotonic()
-    hit = _dol_search_cache.get(cache_key)
+    with _dol_search_lock:
+        hit = _dol_search_cache.get(cache_key)
     if hit and (now_m - hit[0]) < DOL_SEARCH_TTL_SEC:
         return {**hit[1], "cached": True}
 
@@ -961,10 +963,11 @@ def live_dol_search(
         "has_more": len(rows) >= limit,
         "cached": False,
     }
-    if len(_dol_search_cache) >= DOL_SEARCH_CACHE_MAX:
-        oldest = min(_dol_search_cache, key=lambda k: _dol_search_cache[k][0])
-        _dol_search_cache.pop(oldest, None)
-    _dol_search_cache[cache_key] = (now_m, payload)
+    with _dol_search_lock:
+        if len(_dol_search_cache) >= DOL_SEARCH_CACHE_MAX:
+            oldest = min(_dol_search_cache, key=lambda k: _dol_search_cache[k][0])
+            _dol_search_cache.pop(oldest, None)
+        _dol_search_cache[cache_key] = (now_m, payload)
     return payload
 
 

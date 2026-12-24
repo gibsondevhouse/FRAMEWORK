@@ -44,6 +44,27 @@ class SbomTests(HermeticTestCase):
         self.assertEqual(self.by_purl["pkg:npm/dompurify"]["version"], "3.5.0")
         self.assertIn("(MPL-2.0 OR Apache-2.0)", json.dumps(self.by_purl["pkg:npm/dompurify"]))
 
+    def test_npm_runtime_components_include_transitive_deps_and_integrity_hashes(self):
+        npm = [c for c in self.sbom["components"] if c["purl"].startswith("pkg:npm/")]
+        names = {c["name"] for c in npm}
+        self.assertTrue({"dompurify", "marked", "@types/trusted-types"} <= names)
+        for component in npm:
+            hashes = component.get("hashes") or []
+            self.assertTrue(hashes, component["name"])
+            self.assertEqual(hashes[0]["alg"], "SHA-512")
+            self.assertRegex(hashes[0]["content"], r"^[0-9a-f]{128}$")
+
+    def test_python_lock_parsing_handles_extras_and_rejects_unparsed_lines(self):
+        with tempfile.TemporaryDirectory() as td:
+            lock = Path(td) / "requirements.txt"
+            lock.write_text("packaging[extra]==25.0 ; python_version >= '3.10' \\\n"
+                            "    --hash=sha256:" + "a" * 64 + "\n", encoding="utf-8")
+            comps = sbom_mod.python_components(lock)
+            self.assertEqual((comps[0]["name"], comps[0]["version"]), ("packaging", "25.0"))
+            lock.write_text("not a pin\n", encoding="utf-8")
+            with self.assertRaises(ValueError):
+                sbom_mod.python_components(lock)
+
     def test_every_python_component_carries_sha256_hashes_and_no_dev_tools_leak_in(self):
         py = [c for c in self.sbom["components"] if c["purl"].startswith("pkg:pypi/")]
         self.assertTrue(py)

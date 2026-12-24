@@ -8,7 +8,9 @@ import {
 import { on } from '../core/events';
 import { newsPartHref, newsSectionHref, titleInstalled } from '../core/news_format';
 import { onView } from '../core/view_dispatch';
+import { routeTarget } from '../nav';
 import { updateChatContext } from '../components/chat';
+import { refreshTitles } from '../components/transfer_dock';
 import { clearTreeSelection } from '../components/sidebar';
 import { emptyStateHtml, fmtDate, statPill } from '../components/ui';
 import { setViewHead } from '../components/view_head';
@@ -216,6 +218,7 @@ export async function loadAgendaTab(params?: URLSearchParams | null): Promise<vo
 
 function setAgendaView(next: AgendaView): void {
   history.replaceState(null, '', agendaTabHash(next));
+  state.routeSeq += 1;                           // newer filter wins over slower earlier responses
   void loadAgendaTab(new URLSearchParams(agendaTabHash(next).split('?')[1]));
 }
 
@@ -226,10 +229,12 @@ async function loadMore(): Promise<void> {
   let page: AgendaListResponse;
   try { page = await getJSON<AgendaListResponse>(listUrl(view, list.results.length)); } catch { return; }
   if (seq !== state.routeSeq || ag.list !== list) return;
-  list.results = list.results.concat(page.results);
+  const known = new Set(list.results.map(r => r.rin));
+  const added = page.results.filter(r => !known.has(r.rin));
+  list.results = list.results.concat(added);
   list.total = page.total;
   const box = document.getElementById('agenda-list');
-  if (box) box.insertAdjacentHTML('beforeend', page.results.map(rowHtml).join(''));
+  if (box) box.insertAdjacentHTML('beforeend', added.map(rowHtml).join(''));
   const more = dom.view.querySelector<HTMLElement>('[data-agenda-act="more"]');
   if (more) {
     if (list.total > list.results.length) more.textContent = `Load more (${fmt(list.total - list.results.length)} left)`;
@@ -388,7 +393,11 @@ onView('click', async (e: Event) => {
   if (!btn) return;
   const act = btn.dataset.agendaAct;
   try {
-    if (act === 'more') await loadMore();
+    if (act === 'more') {
+    if (btn.dataset.busy === '1') return;
+    btn.dataset.busy = '1';
+    try { await loadMore(); } finally { delete btn.dataset.busy; }
+  }
     else if (act === 'download') { btn.disabled = true; await startJob('/api/agenda/build'); }
     else if (act === 'update') { btn.disabled = true; await startJob('/api/agenda/update'); }
     else if (act === 'remove') {
@@ -401,7 +410,9 @@ onView('click', async (e: Event) => {
       }
       btn.disabled = true;
       await getJSON('/api/agenda', { method: 'DELETE' });
+      ag.status = null;
       showToast('Removed the Unified Agenda');
+      await refreshTitles();
       void loadAgendaTab(new URLSearchParams('cat=agenda'));
     }
   } catch (err) {
@@ -422,7 +433,10 @@ onView('input', (e: Event) => {
   const el = e.target as HTMLInputElement | null;
   if (!el || el.id !== 'agenda-q' || !ag.view) return;
   clearTimeout(qTimer);
-  qTimer = setTimeout(() => { if (ag.view) setAgendaView({ ...ag.view, q: el.value.trim() }); }, 250);
+  qTimer = setTimeout(() => {
+    if (!ag.view || routeTarget() !== 'news' || !dom.view.querySelector('.agenda-front')) return;
+    setAgendaView({ ...ag.view, q: el.value.trim() });
+  }, 250);
 });
 
 // A finished download or update repaints the tab when it is on screen.

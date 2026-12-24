@@ -184,6 +184,8 @@ export function createPopover({
       if (!el) return;
       const closeOthers = opts.closeOthers !== false;
       if (closeOthers) closeAllPopovers(ctrl, false);
+      const prevAnchor = currentAnchor;
+      if (prevAnchor instanceof Element && prevAnchor !== anchor) setExpanded(prevAnchor, false);
 
       interactive = opts.interactive !== false;
       currentAnchor = anchor || null;

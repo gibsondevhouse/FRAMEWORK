@@ -2,9 +2,8 @@
 from __future__ import annotations
 
 import json
-import time
 
-from .. import config, store
+from .. import config, fsutil, store
 from .. import library as lib
 
 def installed(title: int) -> dict | None:
@@ -72,9 +71,8 @@ RESUMABLE_STAGING = {"fr.sqlite3.tmp", "plaw.sqlite3.tmp", "agenda.sqlite3.tmp"}
 
 
 def _is_temp(name: str) -> bool:
-    # Builds write `title-N.tmp`, `title-N(.pieceI).xml.tmp(.download)` and `tree-N.json.tmp`.
-    if name in RESUMABLE_STAGING:
-        return False
+    # Builds write `title-N.tmp`, resumable staging DBs (`fr.sqlite3.tmp`, …) and their
+    # SQLite sidecars, `title-N(.pieceI).xml.tmp(.download)` and `tree-N.json.tmp`.
     return ".tmp" in name or name.endswith(".download")
 
 
@@ -100,12 +98,15 @@ def storage() -> dict:
     usc = [{"title": n, "bytes": usc_build.title_bytes(n)} for n in usc_store.installed_titles()]
     temp = [f for f in config.DATA_DIR.glob("*") if f.is_file() and _is_temp(f.name)] if config.DATA_DIR.exists() else []
     temp_bytes = sum(f.stat().st_size for f in temp)
+    resumable = [f for f in temp if f.name in RESUMABLE_STAGING]
     return {
         "titles": titles,
         "usc": usc,
         "legacy_bytes": legacy,
         "temp_files": len(temp),
         "temp_bytes": temp_bytes,
+        "resumable_files": len(resumable),
+        "resumable_bytes": sum(f.stat().st_size for f in resumable),
         "total_bytes": sum(t["bytes"] for t in titles) + sum(t["bytes"] for t in usc) + legacy + temp_bytes,
     }
 
@@ -139,15 +140,10 @@ def remove(title: int) -> None:
     store.begin_swap(title)
     try:
         for f in files:
-            for attempt in range(40):
-                try:
-                    f.unlink(missing_ok=True)
-                    break
-                except PermissionError:
-                    if attempt == 39:
-                        raise
-                    store.release_title(title)
-                    time.sleep(0.25)
+            fsutil.unlink_retry(f, on_retry=lambda: store.release_title(title))
+            if f.suffix == ".sqlite3":
+                fsutil.remove_sidecars(f)
+        _remove_partial_files(title)
     finally:
         store.end_swap(title)
 
@@ -157,7 +153,7 @@ def reload_installed() -> list[int]:
     CLI-rebuilt titles on disk are visible without restarting the server."""
     with lib.queue.operation_lock():
         titles = config.installed_titles()
-        for n in titles:
+        for n in set(titles) | store.registered_titles():
             store.release_title(n)
         store.clear_caches()
         from .. import usc_store

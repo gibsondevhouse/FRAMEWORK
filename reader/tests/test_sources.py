@@ -125,6 +125,11 @@ class RegistryShapeTests(SourcesTestCase):
 
 
 class SelectionTests(SourcesTestCase):
+    def test_empty_public_law_congress_scope_falls_back_to_all(self):
+        s = selection.normalize({"sources": {"public_laws": {"enabled": True,
+                                                             "scope": {"congresses": [], "law_types": []}}}})
+        self.assertEqual(s["sources"]["public_laws"]["scope"], {"congresses": "all", "law_types": []})
+
     def test_unsaved_selection_mirrors_the_current_setup(self):
         with mock.patch.object(config, "installed_titles", return_value=[29, 40]):
             sel = self.client.get("/api/sources/selection").json()

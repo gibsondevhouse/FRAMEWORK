@@ -149,15 +149,16 @@ class _FlatBody:
         inner = "".join(self.run).strip()
         if self.heading:
             inner = f'<strong class="runin">{self.heading}</strong> {inner}'.rstrip()
-        if inner or self.mark:
+        mark = (self.carry + self.mark) if (inner or self.mark) else ""
+        if inner or mark:
             self.n += 1
             depth -= self.lift
             cls = "reg-p" + (f" lvl-{min(depth, 6)}" if depth else "") + extra
-            mark = f'<span class="pmark">{self.mark}</span> ' if self.mark else ""
-            if depth == 1 and self.mark:
-                self.unit_starts.append((len(self.out), self.mark, self.heading))
-            self.out.append(f'<p class="{cls}" id="p{self.n}">{(mark + inner).rstrip()}</p>')
-        self.run, self.mark, self.heading, self.lift = [], "", "", 0
+            mark_html = f'<span class="pmark">{mark}</span> ' if mark else ""
+            if depth == 1 and mark:
+                self.unit_starts.append((len(self.out), mark, self.heading))
+            self.out.append(f'<p class="{cls}" id="p{self.n}">{(mark_html + inner).rstrip()}</p>')
+        self.run, self.mark, self.heading, self.lift, self.carry = [], "", "", 0, ""
 
     def flow(self, el: ET.Element, depth: int) -> None:
         """Inline text of a content/chapeau/continuation; its own <p>s become paragraphs."""

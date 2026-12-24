@@ -259,6 +259,9 @@ export function openPanel(panel: NavPanelKey, { focus = false, toggle = false } 
     navState.collapsed = false;
     state.navRetracted = false;
     saveNav();
+    // In flyout mode the route change must leave the drawer open: syncNavToRoute honours
+    // this one-shot marker instead of stripping `.nav-open`.
+    document.body.dataset.keepFly = '1';
     window.location.hash = `#/title/${state.currentTitle}/`;
     if (focus) setTimeout(() => focusPanel('reader'), 60);
     return;
@@ -330,7 +333,14 @@ export function setNavMode(mode: string): void {
 export function syncNavToRoute(path: string): void {
   const inFw = isFrameworkRoute(path);
   const t = routeTarget(path);
-  if (HAS_DOC) document.body.classList.remove('nav-open');
+  if (HAS_DOC) {
+    if (document.body.dataset.keepFly === '1') {
+      delete document.body.dataset.keepFly;
+      if (inFw && isFly()) document.body.classList.add('nav-open');
+    } else {
+      document.body.classList.remove('nav-open');
+    }
+  }
   state.navRetracted = !inFw;
   if (inFw) {
     navState.panel = t === 'corpus' ? 'corpus' : 'reader';
@@ -561,7 +571,12 @@ export function renderCorpusDrawer(corpus: CorpusSummary | null = state.activeCo
   </div>`;
 }
 
-registerDrawerPanel('corpus', () => renderCorpusDrawer(state.activeCorpus));
+registerDrawerPanel('corpus', () => {
+  // U.S.C., Constitution and Public Law readers own #panel-corpus on their routes; do not
+  // overwrite their outlines with the generic corpus overview.
+  if (routeTarget() === 'corpus') return;
+  renderCorpusDrawer(state.activeCorpus);
+});
 
 if (railEl) {
   railEl.addEventListener('click', (e) => {

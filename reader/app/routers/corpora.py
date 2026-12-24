@@ -54,10 +54,11 @@ def constitution_update() -> dict:
 
 @corpora_router.delete("/api/constitution")
 def constitution_remove() -> dict:
-    if library.queue.busy_with(constitution.JOB_KEY):
-        raise HTTPException(409, "The Constitution has a download in progress.")
-    if not constitution.remove():
-        raise HTTPException(404, "The Constitution isn't installed.")
+    with library.queue.operation_lock():
+        if library.queue.busy_with(constitution.JOB_KEY):
+            raise HTTPException(409, "The Constitution has a download in progress.")
+        if not constitution.remove():
+            raise HTTPException(404, "The Constitution isn't installed.")
     return {"removed": "constitution"}
 
 
@@ -113,7 +114,10 @@ def plaw_for_usc(title: int, section: str, limit: int = Query(50, ge=1, le=200))
 @corpora_router.post("/api/plaw/build")
 def plaw_build(req: PlawBuild | None = None) -> dict:
     req = req or PlawBuild()
-    return {"job": plaw.submit("plaw-build", {"congresses": req.congresses or "all", "types": req.types or ["public"]})}
+    # A congress-only rebuild (the UI's "Add congresses") keeps the installed law types,
+    # so a `plaw-add` never drops Private Laws that were installed earlier.
+    return {"job": plaw.submit("plaw-build", {"congresses": req.congresses or "all",
+                                              "types": req.types or plaw.installed_types()})}
 
 
 @corpora_router.post("/api/plaw/update")
@@ -123,10 +127,11 @@ def plaw_update() -> dict:
 
 @corpora_router.delete("/api/plaw")
 def plaw_remove() -> dict:
-    if library.queue.busy_with(plaw.JOB_KEY):
-        raise HTTPException(409, "Public Laws have a download in progress.")
-    if not plaw.remove():
-        raise HTTPException(404, "Public Laws aren't installed.")
+    with library.queue.operation_lock():
+        if library.queue.busy_with(plaw.JOB_KEY):
+            raise HTTPException(409, "Public Laws have a download in progress.")
+        if not plaw.remove():
+            raise HTTPException(404, "Public Laws aren't installed.")
     return {"removed": "plaw"}
 
 
@@ -177,8 +182,9 @@ def agenda_update() -> dict:
 
 @corpora_router.delete("/api/agenda")
 def agenda_remove() -> dict:
-    if library.queue.busy_with(agenda.JOB_KEY):
-        raise HTTPException(409, "The Unified Agenda has a download in progress.")
-    if not agenda.remove():
-        raise HTTPException(404, "The Unified Agenda isn't installed.")
+    with library.queue.operation_lock():
+        if library.queue.busy_with(agenda.JOB_KEY):
+            raise HTTPException(409, "The Unified Agenda has a download in progress.")
+        if not agenda.remove():
+            raise HTTPException(404, "The Unified Agenda isn't installed.")
     return {"removed": "agenda"}

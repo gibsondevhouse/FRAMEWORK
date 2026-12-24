@@ -325,7 +325,7 @@ def parse_usc_targets(sec_expr: str) -> list[tuple[str, str, str]]:
       - '651-678' (range of >=2-digit numeric sections where end > start) -> splits cleanly
     """
     out: list[tuple[str, str, str]] = []
-    for m in re.finditer(rf"({_USC_SEC})((?:\([a-zA-Z0-9]{{1,4}}\))*)", sec_expr):
+    for m in re.finditer(rf"({_USC_SEC})((?:\([a-zA-Z0-9]{{1,4}}\))*)", sec_expr, re.IGNORECASE):
         core, parens, raw = m.group(1), m.group(2), m.group(0)
         if "-" in core and not parens:
             a, b = core.split("-", 1)

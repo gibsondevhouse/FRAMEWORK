@@ -157,7 +157,12 @@ async def search_global(
         if not str(target_title).isdigit() or int(target_title) not in config.installed_titles():
             raise HTTPException(404, f"CFR Title {target_title} is not installed on this server.")
         target_title = int(target_title)
-    res = await asyncio.to_thread(store.search, q, part=part, limit=limit, title=target_title)
+    try:
+        res = await asyncio.to_thread(store.search, q, part=part, limit=limit, title=target_title)
+    except FileNotFoundError:
+        raise HTTPException(404, "That CFR title is not installed on this server.") from None
+    except sqlite3.Error:
+        raise HTTPException(503, "A CFR database is temporarily unavailable.") from None
     extra = set((include or "").split(",")) - {""}
     if "fr" in extra:
         res["fr"] = await asyncio.to_thread(_search_fr, q, min(limit, 20))
@@ -251,12 +256,22 @@ async def search_title(
     limit: int = Query(30, ge=1, le=100),
     title: int = Depends(deps.valid_installed_title),
 ) -> dict:
-    return await asyncio.to_thread(store.search, q, part=part, limit=limit, title=title)
+    try:
+        return await asyncio.to_thread(store.search, q, part=part, limit=limit, title=title)
+    except FileNotFoundError:
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
+    except sqlite3.Error:
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
 
 
 @title_router.get("/references")
 async def get_title_references(title: int = Depends(deps.valid_installed_title)) -> dict:
-    return await asyncio.to_thread(graph.get_references, title)
+    try:
+        return await asyncio.to_thread(graph.get_references, title)
+    except FileNotFoundError:
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
+    except sqlite3.Error:
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
 
 
 @title_router.get("/citations/{section_id:path}")
@@ -264,7 +279,12 @@ async def get_section_citations(
     section_id: str,
     title: int = Depends(deps.valid_installed_title),
 ) -> dict:
-    res = await asyncio.to_thread(graph.get_section_graph, title, section_id)
+    try:
+        res = await asyncio.to_thread(graph.get_section_graph, title, section_id)
+    except FileNotFoundError:
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
+    except sqlite3.Error:
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
     if not res:
         raise HTTPException(404, f"No section {section_id!r} in Title {title}")
     return res

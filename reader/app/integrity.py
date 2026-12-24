@@ -216,7 +216,7 @@ def check_fr(online: bool = True, now: datetime | None = None, govinfo_date: str
     try:
         con = _ro(path)
     except sqlite3.Error as exc:
-        return [_item("fr", target, "database", FAIL, f"can't open {path.name}: {exc}")]
+        return staged + [_item("fr", target, "database", FAIL, f"can't open {path.name}: {exc}")]
     with closing(con):
         st, detail = _quick_check(con)
         items.append(_item("fr", target, "database", st, f"{path.name}: {detail}"))
@@ -461,8 +461,14 @@ def check_plaw(online: bool = True) -> list[dict]:
     with closing(con):
         meta = _meta_of(con)
         n = con.execute("SELECT count(*) FROM laws").fetchone()[0]
-        bad = [r["id"] for r in con.execute("SELECT id, xml_z, sha256 FROM laws")
-               if hashlib.sha256(zlib.decompress(r["xml_z"])).hexdigest() != r["sha256"]]
+        bad: list[str] = []
+        for r in con.execute("SELECT id, xml_z, sha256 FROM laws"):
+            try:
+                ok = hashlib.sha256(zlib.decompress(r["xml_z"])).hexdigest() == r["sha256"]
+            except (zlib.error, TypeError):
+                ok = False
+            if not ok:
+                bad.append(r["id"])
         chunks = [dict(r) for r in con.execute("SELECT congress, law_type, laws, zip_sha256 FROM build_chunks")]
     items.append(_item("plaw", "corpus", "laws", OK if n and n == int(meta.get("law_count") or -1) else WARN,
                        f"{n} laws" + ("" if n == int(meta.get("law_count") or -1) else ", meta disagrees")))

@@ -40,7 +40,7 @@ _UNIT_HTML_MAX = 1024
 _SECTION_UNKNOWN_MAX = 512
 
 
-def db(title: int) -> sqlite3.Connection:
+def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
     """Return a thread-local SQLite connection for the specified CFR title."""
     cons = getattr(_local, "cons", None)
     if cons is None:
@@ -52,33 +52,59 @@ def db(title: int) -> sqlite3.Connection:
     if entry is not None and entry[1] == gen:
         return entry[0]
     path = config.db_path(title)
-    if not path.exists():
-        raise FileNotFoundError(f"Title {title} is not installed (no database at {path})")
-    # Open read-only via the SQLite URI, so a concurrent remove() between the exists() check
-    # and the open can never silently recreate a 0-byte database on disk.
-    con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0, check_same_thread=False)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout = 5000")
-    con.execute("PRAGMA query_only = ON")
-    lock = threading.RLock()
-    with _registry_lock:
-        _registry.append((title, con, lock))
-        _con_locks[id(con)] = lock
-    cons[title] = (con, gen)
-    return con
+    con = None
+    for _ in range(2):
+        if not path.exists():
+            raise FileNotFoundError(f"Title {title} is not installed (no database at {path})")
+        # Open read-only via the SQLite URI, so a concurrent remove() between the exists() check
+        # and the open can never silently recreate a 0-byte database on disk.
+        con = sqlite3.connect(f"{path.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0,
+                              check_same_thread=False)
+        try:
+            con.row_factory = sqlite3.Row
+            con.execute("PRAGMA busy_timeout = 5000")
+            con.execute("PRAGMA query_only = ON")
+        except sqlite3.Error:
+            con.close()
+            con = None
+            continue
+        lock = threading.RLock()
+        with _registry_lock:
+            if gen != _generation.get(title, 0) or title in _swapping:
+                con.close()
+                con = None
+                gen = _generation.get(title, 0)
+                continue
+            _registry.append((title, con, lock))
+            _con_locks[id(con)] = lock
+        cons[title] = (con, gen)
+        return con
+    raise FileNotFoundError(f"Title {title} is not readable (no database at {path})")
 
 
 @contextmanager
-def read_db(title: int) -> Iterator[sqlite3.Connection]:
-    """Acquire the title's connection and hold its per-connection lock while querying."""
-    con = db(title)
-    with _registry_lock:
-        lock = _con_locks.get(id(con))
-    if lock is None:
-        yield con
+def read_db(title: int = config.DEFAULT_TITLE) -> Iterator[sqlite3.Connection]:
+    """Acquire the title's connection and hold its per-connection lock while querying.
+    A concurrent `release_title()` can close the connection between `db()` and the lock
+    lookup; in that case reopen once instead of yielding a closed handle."""
+    for _ in range(2):
+        con = db(title)
+        with _registry_lock:
+            lock = _con_locks.get(id(con))
+        if lock is None:
+            continue
+        lock.acquire()
+        with _registry_lock:
+            alive = id(con) in _con_locks
+        if not alive:
+            lock.release()
+            continue
+        try:
+            yield con
+        finally:
+            lock.release()
         return
-    with lock:
-        yield con
+    raise FileNotFoundError(f"Title {title} is not readable")
 
 
 def release_title(title: int) -> None:
@@ -120,6 +146,22 @@ def end_swap(title: int) -> None:
 def _is_swapping(title: int) -> bool:
     with _registry_lock:
         return title in _swapping
+
+
+def registered_titles() -> set[int]:
+    """Every CFR title that has (or recently had) an open connection."""
+    with _registry_lock:
+        return {t for t, _, _ in _registry} | set(_generation)
+
+
+def _generation_of(title: int) -> int:
+    with _registry_lock:
+        return _generation.get(title, 0)
+
+
+def _cache_ok(title: int, gen: int) -> bool:
+    with _registry_lock:
+        return title not in _swapping and _generation.get(title, 0) == gen
 
 
 def clear_caches(title: int | None = None) -> None:
@@ -185,14 +227,15 @@ def _lru_put(cache: OrderedDict, key, val, maxsize: int) -> None:
             cache.popitem(last=False)
 
 
-def meta(title: int) -> dict:
+def meta(title: int = config.DEFAULT_TITLE) -> dict:
+    gen = _generation_of(title)
     if not _is_swapping(title):
         with _cache_lock:
             if title in _meta_cache:
                 return _meta_cache[title]
     with read_db(title) as con:
         val = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
-    if not _is_swapping(title):
+    if _cache_ok(title, gen):
         with _cache_lock:
             _meta_cache[title] = val
     return val
@@ -209,20 +252,21 @@ def safe_meta(title: int) -> tuple[dict, bool]:
         return {}, True
 
 
-def edition(title: int) -> str:
+def edition(title: int = config.DEFAULT_TITLE) -> str:
     return meta(title).get("edition", "")
 
 
-def known_ids(title: int) -> frozenset[str]:
+def known_ids(title: int = config.DEFAULT_TITLE) -> frozenset[str]:
     """Return known section IDs for `title`, never caching transient read failures."""
     try:
+        gen = _generation_of(title)
         if not _is_swapping(title):
             with _cache_lock:
                 if title in _known_ids_cache:
                     return _known_ids_cache[title]
         with read_db(title) as con:
             val = frozenset(r[0] for r in con.execute("SELECT id FROM sections"))
-        if not _is_swapping(title):
+        if _cache_ok(title, gen):
             with _cache_lock:
                 _known_ids_cache[title] = val
         return val
@@ -233,16 +277,17 @@ def known_ids(title: int) -> frozenset[str]:
 known_ids.cache_clear = lambda: _known_ids_cache.clear()  # type: ignore[attr-defined]
 
 
-def known_parts(title: int) -> frozenset[str]:
+def known_parts(title: int = config.DEFAULT_TITLE) -> frozenset[str]:
     """Return known part IDs for `title`, never caching transient read failures."""
     try:
+        gen = _generation_of(title)
         if not _is_swapping(title):
             with _cache_lock:
                 if title in _known_parts_cache:
                     return _known_parts_cache[title]
         with read_db(title) as con:
             val = frozenset(r[0] for r in con.execute("SELECT DISTINCT part FROM sections WHERE part IS NOT NULL"))
-        if not _is_swapping(title):
+        if _cache_ok(title, gen):
             with _cache_lock:
                 _known_parts_cache[title] = val
         return val
@@ -260,12 +305,19 @@ def is_known_in_title(title: int, section_id: str) -> bool:
         return False
 
 
-def normalize_id(raw: str, title: int | None = None) -> str:
-    """Accepts '§ 541.100', '29 CFR 541.100', '541.100(a)(1)' and returns '541.100'."""
+def normalize_id(raw: str, title: int | None = config.DEFAULT_TITLE) -> str:
+    """Accepts '§ 541.100', '29 CFR 541.100', '541.100(a)(1)' and returns '541.100'.
+    A leading `<N> CFR` is stripped only when `title` is None or matches N, so a query
+    for '40 CFR 1.1' never resolves as an exact hit in Title 29."""
     s = raw.strip()
     if title is not None and s in known_ids(title):
         return s
-    s = re.sub(r"^(\d{1,2}\s*C\.?F\.?R\.?\s*)?(§+\s*)?", "", s, flags=re.I).strip()
+    m = re.match(r"^(\d{1,2})\s*C\.?F\.?R\.?\s*", s, flags=re.I)
+    if m:
+        if title is not None and int(m.group(1)) != int(title):
+            return s
+        s = s[m.end():]
+    s = re.sub(r"^(§+\s*)?", "", s).strip()
     s = re.sub(r"(\([^)]*\))+$", "", s).strip()
     return s
 
@@ -285,16 +337,17 @@ def _build_section_doc(section_id: str, title: int) -> SectionDoc | None:
     )
 
 
-def _section_doc(section_id: str, title: int) -> SectionDoc | None:
+def _section_doc(section_id: str, title: int = config.DEFAULT_TITLE) -> SectionDoc | None:
     """A parsed section (units, levels), shared by the full and per-unit renders."""
     key = (section_id, title)
+    gen = _generation_of(title)
     if _is_swapping(title):
         return _build_section_doc(section_id, title)
     hit, val = _lru_get(_section_doc_cache, key)
     if hit:
         return val
     val = _build_section_doc(section_id, title)
-    if not _is_swapping(title):
+    if _cache_ok(title, gen):
         _lru_put(_section_doc_cache, key, val, _SECTION_DOC_MAX)
     return val
 
@@ -309,23 +362,25 @@ def _scan_unknown_tags(section_id: str, title: int) -> dict:
     return render_html.unknown_tags(row["xml"]) if row else {}
 
 
-def section_unknown_tags(section_id: str, title: int) -> dict:
+def section_unknown_tags(section_id: str, title: int = config.DEFAULT_TITLE) -> dict:
     """`{tag: count}` of XML tags this section renders via the bare `<span>` fallback. Empty when
     every tag is mapped. Cached per section and dropped on swap."""
     key = (section_id, title)
+    gen = _generation_of(title)
     if _is_swapping(title):
         return _scan_unknown_tags(section_id, title)
     hit, val = _lru_get(_section_unknown_cache, key)
     if hit:
         return val
     val = _scan_unknown_tags(section_id, title)
-    if not _is_swapping(title):
+    if _cache_ok(title, gen):
         _lru_put(_section_unknown_cache, key, val, _SECTION_UNKNOWN_MAX)
     return val
 
 
-def section_html(section_id: str, title: int) -> str | None:
+def section_html(section_id: str, title: int = config.DEFAULT_TITLE) -> str | None:
     key = (section_id, title)
+    gen = _generation_of(title)
     if _is_swapping(title):
         doc = _section_doc(section_id, title)
         return doc.full_html() if doc else None
@@ -334,7 +389,7 @@ def section_html(section_id: str, title: int) -> str | None:
         return val
     doc = _section_doc(section_id, title)
     val = doc.full_html() if doc else None
-    if not _is_swapping(title):
+    if _cache_ok(title, gen):
         _lru_put(_section_html_cache, key, val, _SECTION_HTML_MAX)
     return val
 
@@ -342,8 +397,9 @@ def section_html(section_id: str, title: int) -> str | None:
 section_html.cache_clear = lambda: _section_html_cache.clear()  # type: ignore[attr-defined]
 
 
-def unit_html(section_id: str, key: str, title: int) -> str | None:
+def unit_html(section_id: str, key: str, title: int = config.DEFAULT_TITLE) -> str | None:
     ck = (section_id, key, title)
+    gen = _generation_of(title)
     if _is_swapping(title):
         doc = _section_doc(section_id, title)
         return doc.unit_html(key) if doc else None
@@ -352,7 +408,7 @@ def unit_html(section_id: str, key: str, title: int) -> str | None:
         return val
     doc = _section_doc(section_id, title)
     val = doc.unit_html(key) if doc else None
-    if not _is_swapping(title):
+    if _cache_ok(title, gen):
         _lru_put(_unit_html_cache, ck, val, _UNIT_HTML_MAX)
     return val
 
@@ -380,7 +436,7 @@ def _clean_neighbor(row: sqlite3.Row | None) -> dict | None:
     return d
 
 
-def get_section(raw_id: str, title: int, unit: str | None = None) -> dict | None:
+def get_section(raw_id: str, title: int = config.DEFAULT_TITLE, unit: str | None = None) -> dict | None:
     """A section with its outline. With `unit` (possibly "" for the first) and a section long
     enough to read in parts, `html` is just that unit; otherwise it is the whole section."""
     section_id = normalize_id(raw_id, title)
@@ -442,7 +498,7 @@ def get_section(raw_id: str, title: int, unit: str | None = None) -> dict | None
     }
 
 
-def section_text(raw_id: str, title: int) -> dict | None:
+def section_text(raw_id: str, title: int = config.DEFAULT_TITLE) -> dict | None:
     section_id = normalize_id(raw_id, title)
     with read_db(title) as con:
         row = con.execute(
@@ -456,7 +512,7 @@ def section_text(raw_id: str, title: int) -> dict | None:
     return d
 
 
-def part_sections(part: str, title: int) -> list[dict]:
+def part_sections(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
     with read_db(title) as con:
         rows = con.execute(
             "SELECT id, label, title, reserved, path FROM sections WHERE part = ? ORDER BY ord", (part,)
@@ -470,7 +526,7 @@ def part_sections(part: str, title: int) -> list[dict]:
     return out
 
 
-def part_full(part: str, title: int) -> list[dict]:
+def part_full(part: str, title: int = config.DEFAULT_TITLE) -> list[dict]:
     """Every section of a part in reading order, each with its rendered HTML."""
     with read_db(title) as con:
         rows = con.execute(
@@ -487,7 +543,7 @@ def part_full(part: str, title: int) -> list[dict]:
     ]
 
 
-def get_part_front_matter(part: str, title: int) -> dict:
+def get_part_front_matter(part: str, title: int = config.DEFAULT_TITLE) -> dict:
     known = known_ids(title).__contains__
     with read_db(title) as con:
         rows = con.execute(
@@ -547,7 +603,7 @@ def search_single_title(q: str, title: int, part: str | None = None, limit: int 
             row = con.execute(
                 "SELECT id, kind, part, label, title FROM sections WHERE id = ?", (exact_id,)
             ).fetchone()
-            if row:
+            if row and (not part or str(row["part"] or "") == str(part)):
                 d = dict(row)
                 d["label"] = clean_label(d.get("label"))
                 d["title"] = clean_label(d.get("title"))
@@ -594,7 +650,7 @@ def search(
     q: str,
     part: str | None = None,
     limit: int = 30,
-    title: int | str = "all",
+    title: int | str = config.DEFAULT_TITLE,
 ) -> dict:
     """Execute search scoped to a specific title, or across all installed titles if title='all'."""
     started = time.perf_counter()

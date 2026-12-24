@@ -142,7 +142,7 @@ export function collectSectionReferences(root: Element | null = dom.view, fallba
         code: label,
         sub,
         href,
-        external: el.getAttribute('target') === '_blank',
+        external: !uscLocal && el.getAttribute('target') === '_blank',
         splitHref: canSplit ? href : '',
         splitTitle: parsed?.title || fallbackTitle,
         el,

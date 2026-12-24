@@ -126,19 +126,23 @@ export async function switchTitle(newTitle: number): Promise<void> {
 }
 
 export function ensureTreeLoaded(): Promise<void> {
+  const reqTitle = state.currentTitle;
   if (!state.treePromise) {
-    state.treePromise = fetchTitleTree(state.currentTitle)
+    const p: Promise<void> = fetchTitleTree(reqTitle)
       .then(data => {
+        if (state.currentTitle !== reqTitle || state.treePromise !== p) return;   // a newer switch won the race
         state.treeData = data;
         indexTree(data);
         renderSidebar();
       })
       .catch(err => {
-        state.treePromise = null;
+        if (state.treePromise === p) state.treePromise = null;
+        if (state.currentTitle !== reqTitle) return;                              // stale failure, swallow
         const msg = err instanceof Error ? err.message : 'Load failed';
         dom.tree.innerHTML = `<div class="side-empty">Couldn't load the contents (${escapeHtml(msg)}).</div>`;
         throw err;
       });
+    state.treePromise = p;
   }
   return state.treePromise;
 }

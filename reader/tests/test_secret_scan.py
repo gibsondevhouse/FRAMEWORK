@@ -39,6 +39,11 @@ class SecretScanTests(HermeticTestCase):
         self.assertEqual(rules_for(f"{token} # SENTINEL"), ["github-token"])
         self.assertEqual(rules_for(f"{assignment} # SENTINEL"), ["secret-assignment"])
 
+    def test_placeholder_before_a_real_secret_on_the_same_line_does_not_hide_it(self):
+        line = ("DOL_API_KEY=" + "sample" + "x" * 30
+                + " DOL_API_KEY=" + "9f8e7d6c5b4a39281706f5e4d3c2b1a0")
+        self.assertEqual(rules_for(line), ["secret-assignment"])
+
     def test_forbidden_tracked_paths(self):
         self.assertTrue(scanner.forbidden_path("reader/.env"))
         self.assertTrue(scanner.forbidden_path("reader/data/access-token"))

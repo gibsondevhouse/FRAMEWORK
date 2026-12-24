@@ -20,6 +20,9 @@ button, input, select, textarea { font-family: inherit; }
 
 /* Custom high-contrast focus rings: crisp 2px ring, instant (never transitioned) */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; transition: none; }
+.set-range:focus-visible, .chat-context input:focus-visible, .ds-radio input:focus-visible,
+.ds-check input:focus-visible, .env-clear-check input:focus-visible,
+.env-toggle-row input:focus-visible, .dol-archive-form select:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 
 /* Scrollbars: thin, quiet, only as visible as they need to be. */
 * { scrollbar-width: thin; scrollbar-color: var(--scroll) transparent; }

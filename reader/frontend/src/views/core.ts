@@ -372,7 +372,7 @@ function titleDeskRailHtml(titleNum: number): string {
   }
 
   const matchingProjects = loadProjects()
-    .filter(p => (p.sections || []).some(s => s.title === titleNum))
+    .filter(p => (p.sections || []).some(s => s.title === titleNum && (s.tier || 'federal-reg') === 'federal-reg'))
     .sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || ''))
     .slice(0, 3);
 
@@ -385,7 +385,8 @@ function titleDeskRailHtml(titleNum: number): string {
       ${matchingProjects.length ? `
         <div class="ts-rail-ws-list">
           ${matchingProjects.map(p => {
-            const pins = (p.sections || []).filter(s => s.title === titleNum).slice(0, 3);
+            const pins = (p.sections || []).filter(s =>
+              s.title === titleNum && (s.tier || 'federal-reg') === 'federal-reg').slice(0, 3);
             return `
               <div class="ts-rail-ws">
                 <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>

@@ -153,6 +153,7 @@ def parse_title(
     stack: list[ET.Element] = []
     nodes: list[dict] = []           # tree nodes parallel to the level elements on `stack`
     quoted = 0
+    leaf_depth = 0                   # >0 while inside a LEAVES element (it may hold child levels)
     root_node: dict | None = None
 
     with open(xml_path, "rb") as fh:
@@ -162,7 +163,11 @@ def parse_title(
                 stack.append(el)
                 if tag == "quotedContent":
                     quoted += 1
-                elif not quoted and tag in LEVELS and is_uslm(el.tag):  # not dc:title
+                elif quoted:
+                    continue
+                elif tag in LEAVES:
+                    leaf_depth += 1
+                elif not leaf_depth and tag in LEVELS and is_uslm(el.tag):  # not dc:title
                     node = {"t": tag, "id": short_id(el.get("identifier"), tag), "l": "", "d": "", "c": []}
                     nodes.append(node)
                     if tag in ROOTS and root_node is None:
@@ -178,6 +183,19 @@ def parse_title(
                 continue
             if quoted:
                 continue
+            if leaf_depth:
+                if tag in LEAVES:
+                    leaf_depth -= 1
+                    if leaf_depth == 0:
+                        rec = _section_record(el, nodes, tag)
+                        on_section(rec)
+                        if nodes:
+                            nodes[-1]["c"].append({"t": "section", "id": rec["id"], "l": rec["label"],
+                                                   "d": rec["heading"], **({"s": rec["status"]} if rec["status"] else {})})
+                        el.clear()
+                        if parent is not None:
+                            parent.remove(el)
+                continue
 
             if tag == "docNumber" and ptag == "meta":
                 info["number"] = (el.text or "").strip()
@@ -191,10 +209,10 @@ def parse_title(
                 parent.remove(el)
             elif tag in LEAVES:
                 rec = _section_record(el, nodes, tag)
+                on_section(rec)
                 if nodes:
                     nodes[-1]["c"].append({"t": "section", "id": rec["id"], "l": rec["label"],
                                            "d": rec["heading"], **({"s": rec["status"]} if rec["status"] else {})})
-                on_section(rec)
                 el.clear()
                 if parent is not None:
                     parent.remove(el)

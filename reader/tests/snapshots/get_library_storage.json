@@ -1,5 +1,7 @@
 {
   "legacy_bytes": "«int»",
+  "resumable_bytes": 0,
+  "resumable_files": 0,
   "temp_bytes": "«int»",
   "temp_files": 0,
   "titles": [

@@ -178,6 +178,25 @@ class ReleaseDiscoveryTests(UscTestCase):
         with httpx.Client() as c, self.assertRaises(ValueError):
             usc_client.download(c, "https://evil.example/x.zip", self.tmp / "x.zip")
 
+    def test_held_back_title_release_does_not_override_the_page_release(self):
+        html = DOWNLOAD_HTML.format(rp="119-142", c=119, l=142) + (
+            '<a href="download/releasepoints/us/pl/118/200/xml_usc54@118-200not159.zip">Title 54</a>')
+        info = usc_client.parse_release_page(html, "x")
+        self.assertEqual((info["release_point"], info["congress"], info["law"]), ("119-142", 119, "142"))
+        self.assertTrue(info["titles"]["54"].endswith("xml_usc54@118-200not159.zip"))
+
+    def test_redirect_to_another_host_is_refused(self):
+        def handler(request):
+            return httpx.Response(302, headers={"Location": "https://evil.example/x.zip"}, request=request)
+
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c, \
+                self.assertRaises(usc_client.SourceUnavailable):
+            usc_client.download(c, usc_client.BASE + "/x.zip", self.tmp / "x.zip")
+        with httpx.Client(transport=httpx.MockTransport(handler)) as c, \
+                mock.patch.object(usc_client, "client", lambda: c), \
+                self.assertRaises(usc_client.SourceUnavailable):
+            usc_client.current_release(force=True)
+
 
 class ParserTests(UscTestCase):
     def parse(self):
@@ -228,6 +247,36 @@ class ParserTests(UscTestCase):
         self.assertEqual(uslm.short_id("/us/usc/t4/ch1"), "ch1")
         self.assertEqual(uslm.short_id("/us/usc/t4/subtitleA"), "subtitleA")
 
+    def test_reorganization_plan_keeps_its_child_part_and_section(self):
+        xml = """<?xml version="1.0"?>
+<uscDoc xmlns="http://xml.house.gov/schemas/uslm/1.0" identifier="/us/usc/t5a">
+<meta><docNumber>5a</docNumber></meta>
+<main><appendix identifier="/us/usc/t5a"><num value="5a">Title 5—APPENDIX</num><heading>REORGANIZATION PLANS</heading>
+<reorganizationPlans identifier="/us/usc/t5a/reorganizationPlans"><heading>REORGANIZATION PLANS</heading>
+<reorganizationPlan identifier="/us/usc/t5a/reorgPlan/1939/I"><num value="I">PLAN NO. I.</num>
+<heading>REORGANIZATION PLAN NO. I OF 1939</heading>
+<part identifier="/us/usc/t5a/reorgPlan/1939/I/partA"><num value="A">Part A</num><heading>First Part</heading>
+<section identifier="/us/usc/t5a/reorgPlan/1939/I/s1"><num value="1">§ 1.</num><heading>Short title</heading>
+<content><p>This plan may be cited as the Reorganization Act.</p></content></section>
+</part></reorganizationPlan></reorganizationPlans></appendix></main></uscDoc>"""
+        p = self.tmp / "usc05a.xml"
+        p.write_text(xml, encoding="utf-8")
+        recs: list[dict] = []
+        _, tree = uslm.parse_title(p, recs.append, lambda *a: None)
+        self.assertEqual([r["id"] for r in recs], ["reorgPlan-1939-I"])
+        self.assertIn("Reorganization Act", recs[0]["text"])
+        self.assertIn("<section", recs[0]["xml"])              # child section is part of the plan
+        nodes: list[dict] = []
+
+        def walk(n: dict) -> None:
+            nodes.append(n)
+            for c in n.get("c", []):
+                walk(c)
+
+        walk(tree)
+        self.assertIn("reorgPlan-1939-I", [n["id"] for n in nodes])
+        self.assertNotIn("partA", [n["id"] for n in nodes])
+
 
 class BuildTests(UscTestCase):
     def test_build_installs_atomically_with_provenance(self):
@@ -249,6 +298,30 @@ class BuildTests(UscTestCase):
         self.assertEqual(meta["positive_law"], "1")
         self.assertEqual(con.execute("SELECT count(*) FROM notes WHERE owner_kind = 'section'").fetchone()[0], 2)
         self.assertEqual(json.loads(usc_store.tree_path(4).read_text())["c"][0]["id"], "ch1")
+
+    def test_duplicate_section_ids_update_the_tree_node(self):
+        dup = USLM_T4.replace(
+            '<section identifier="/us/usc/t4/s2" status="repealed">',
+            '<section identifier="/us/usc/t4/s1"><num value="1">§ 1.</num><heading> Another section 1</heading>'
+            '<content><p>Duplicate numbering.</p></content></section>'
+            '<section identifier="/us/usc/t4/s2" status="repealed">')
+        fake = FakeOLRC(zips={"04": make_zip(dup.replace("{rp}", "119-142"))})
+        with fake.patch():
+            res = usc_build.build(4, force=True)
+        self.assertEqual(res["duplicate_ids"], 1)
+        with sqlite3.connect(usc_store.db_path(4)) as con:
+            sec_ids = [r[0] for r in con.execute("SELECT id FROM sections ORDER BY ord")]
+        self.assertEqual(sec_ids, ["1", "1~2", "2", "7", "41"])
+        tree = json.loads(usc_store.tree_path(4).read_text(encoding="utf-8"))
+        node_ids: list[str] = []
+
+        def walk(n: dict) -> None:
+            node_ids.append(n["id"])
+            for c in n.get("c", []):
+                walk(c)
+
+        walk(tree)
+        self.assertIn("1~2", node_ids)
 
     def test_failed_build_keeps_live_copy_and_cleans_up(self):
         self.install()
@@ -417,6 +490,22 @@ class RenderAndLinkTests(UscTestCase):
         usc_build.remove(4)
         self.assertNotIn("/usc/4/1", lk("See 4 U.S.C. 1."))
 
+    def test_uppercase_usc_section_letters_are_linked_whole(self):
+        lk = make_linkifier(lambda x: False, 29, installed_titles=lambda: [])
+        html = lk("See 26 U.S.C. 409A and 26 U.S.C. 409A-1.")
+        self.assertIn("https://www.law.cornell.edu/uscode/text/26/409A", html)
+        self.assertIn("https://www.law.cornell.edu/uscode/text/26/409A-1", html)
+        self.assertNotIn("/uscode/text/26/409\"", html)
+
+    def test_bare_parent_number_with_child_content_does_not_leak(self):
+        xml = ('<section><num>§ 1.</num><heading>H</heading>'
+               '<subsection><num>(a)</num><paragraph><content>alpha</content></paragraph></subsection>'
+               '<subsection><num>(b)</num><content>beta</content></subsection></section>')
+        html = uslm_html.render_body(xml)
+        self.assertIn('<span class="pmark">(a)</span> alpha', html)
+        self.assertIn('<span class="pmark">(b)</span> beta', html)
+        self.assertNotIn("(a)(b)", html)
+
 
 class ApiTests(UscTestCase):
     def setUp(self):
@@ -552,7 +641,7 @@ class ApiTests(UscTestCase):
         usc_client.clear_cache()
         with FakeOLRC(page_status=500).patch():
             self.assertEqual(self.client.get("/api/usc/release").status_code, 503)
-        q = mock.Mock()
+        q = mock.MagicMock()
         q.submit.return_value = {"id": 3}
         q.busy_with.return_value = False
         with mock.patch.object(library, "queue", q):
@@ -677,3 +766,11 @@ class Quirk007Tests(UscTestCase):
         d = usc_store.get_section(4, "8-1")
         self.assertIsNotNone(d)
         self.assertEqual(d["id"], "8\u20131")                  # the store keeps the OLRC spelling
+
+    def test_search_title_matches_en_dash_and_ignores_another_titles_prefix(self):
+        self.install(self._en_dash_title())
+        total, res = usc_store.search_title(4, "4 U.S.C. 8-1")
+        self.assertTrue(any(r.get("exact") and r["id"] == "8\u20131" for r in res))
+        self.assertGreaterEqual(total, 1)
+        _, res = usc_store.search_title(4, "26 U.S.C. 8-1")
+        self.assertFalse(any(r.get("exact") for r in res))

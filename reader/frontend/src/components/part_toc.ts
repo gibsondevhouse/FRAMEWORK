@@ -294,21 +294,21 @@ function hydrateSlideExcerpt(slide: HTMLElement | null | undefined, titleNum: nu
 
 async function hydrateSlideExcerptNow(slide: HTMLElement, titleNum: number, signal?: AbortSignal): Promise<void> {
   if (!slide || slide.dataset.hydrated === '1' || slide.classList.contains('reserved')) return;
-  if (signal?.aborted) return;
+  if (signal?.aborted) { delete slide.dataset.queued; return; }
   const secId = slide.dataset.secId;
-  if (!secId) return;
+  if (!secId) { delete slide.dataset.queued; return; }
   const cacheKey = `${titleNum}|${secId}|`;
   let data = state.peekCache.get(cacheKey) || state.peekCache.get(`${titleNum}|${secId}|full`) || null;
   if (!data) {
     try {
       data = await fetchSectionCached(titleNum, secId, '?unit=', cacheKey, { signal });
-      if (!data) return;
+      if (!data) { delete slide.dataset.queued; return; }
     } catch {
       delete slide.dataset.queued;
       return;
     }
   }
-  if (!slide.isConnected || signal?.aborted) return;
+  if (!slide.isConnected || signal?.aborted) { delete slide.dataset.queued; return; }
   slide.dataset.hydrated = '1';
   const exEl = slide.querySelector('[data-sec-excerpt]');
   const metaEl = slide.querySelector('[data-sec-meta]');
@@ -361,6 +361,12 @@ export function positionCarousel(carousel: HTMLElement | null | undefined): void
   const isUnwrapped = wrap && (wrap.classList.contains('is-compact') || wrap.classList.contains('is-filtering'));
   if (isUnwrapped || !carousel.classList.contains('is-carousel')) {
     track.style.transform = 'none';
+    track.querySelectorAll<HTMLElement>('.toc-slide').forEach(s => {
+      s.removeAttribute('aria-hidden');
+      s.querySelectorAll<HTMLElement>('a, button').forEach(el => {
+        if (el.dataset.carTab === '1') { el.removeAttribute('tabindex'); delete el.dataset.carTab; }
+      });
+    });
     return;
   }
 
@@ -383,6 +389,14 @@ export function positionCarousel(carousel: HTMLElement | null | undefined): void
     const visible = i >= clamped && i < clamped + perView;
     s.classList.toggle('is-visible', visible);
     s.setAttribute('aria-hidden', String(!visible));
+    s.querySelectorAll<HTMLElement>('a, button').forEach(el => {
+      if (visible) {
+        if (el.dataset.carTab === '1') { el.removeAttribute('tabindex'); delete el.dataset.carTab; }
+      } else if (!el.hasAttribute('tabindex') || el.dataset.carTab === '1') {
+        el.setAttribute('tabindex', '-1');
+        el.dataset.carTab = '1';
+      }
+    });
   });
 
   const prevBtn = grp.querySelector<HTMLButtonElement>('[data-car-dir="-1"]');

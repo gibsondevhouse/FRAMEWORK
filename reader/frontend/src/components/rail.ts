@@ -89,11 +89,13 @@ export function bindRail(): void {
       pop.classList.remove('is-placing');
       rail.classList.add('is-open');
     }
+    pop.setAttribute('aria-hidden', 'false');
   };
   const hide = () => {
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => {
       rail.classList.remove('is-open');
+      pop.setAttribute('aria-hidden', 'true');
       if (active) active.classList.remove('is-hover');
       active = null;
     }, 140);

@@ -45,6 +45,8 @@ def _norm_multi(f: dict, value, default):
         if v in allowed or (f.get("allow_custom") and isinstance(v, str) and _SLUG_RE.fullmatch(v)):
             if v not in out:
                 out.append(v)
+    if not out and f.get("id") == "congresses":
+        return default                 # a Public Laws scope with no congresses is invalid -> "all"
     return sorted(out) if all(isinstance(v, int) for v in out) else out
 
 
@@ -137,15 +139,25 @@ def derived() -> dict:
     s["constitution"].update(enabled=constitution.exists())
     s["public_laws"].update(enabled=plaw.exists())
     if plaw.exists():
-        sc = json.loads(plaw.status()["meta"].get("scope") or "{}")
-        s["public_laws"]["scope"] = {"congresses": "all" if sc.get("follow") else sc.get("congresses", []),
+        try:
+            sc = json.loads(plaw.status()["meta"].get("scope") or "{}")
+        except (ValueError, TypeError):
+            sc = {}
+        s["public_laws"]["scope"] = {"congresses": "all" if sc.get("follow") or not sc.get("congresses") else sc.get("congresses"),
                                      "law_types": sc.get("types", ["public"])}
     s["unified_agenda"].update(enabled=agenda.exists())
     if agenda.exists():
         m = agenda.status()["meta"]
-        f = json.loads(m.get("filters") or "{}")
+        try:
+            f = json.loads(m.get("filters") or "{}")
+        except ValueError:
+            f = {}
+        try:
+            years = int(m.get("years") or 2)
+        except (TypeError, ValueError):
+            years = 2
         s["unified_agenda"]["scope"] = {"agencies": f.get("agencies") or "all", "stages": f.get("stages") or "all",
-                                        "years": int(m.get("years") or 2)}
+                                        "years": years}
     return normalize(sel, base=sel)
 
 

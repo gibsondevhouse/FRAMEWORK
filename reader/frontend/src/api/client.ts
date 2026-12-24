@@ -137,8 +137,8 @@ export async function fetchInstalledFrameworks(opts?: RequestInit): Promise<Inst
 }
 
 export async function fetchInstalledUscTitles(opts?: RequestInit): Promise<UscTitleSummary[]> {
-  const res = await tryGetJSON<{ titles?: UscTitleSummary[] }>('/api/usc/titles', opts);
-  return res?.titles || [];
+  const res = await getJSON<{ titles?: UscTitleSummary[] }>('/api/usc/titles', opts);
+  return res.titles || [];
 }
 
 export function fetchUscMeta(titleNum: number, opts?: RequestInit): Promise<UscTitleSummary | null> {

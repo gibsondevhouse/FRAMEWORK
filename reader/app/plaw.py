@@ -269,17 +269,17 @@ def _ingest_chunk(con: sqlite3.Connection, c, congress: int, law_type: str, work
                 if not law["number"]:
                     continue
                 lid = law_id(congress, law_type, law["number"])
-                con.execute(
-                    "INSERT OR REPLACE INTO laws (id, congress, law_type, number, citation, statute, title, "
-                    "approved_date, bill, text, xml_z, sha256, byte_len, source_url, fetched_at) "
-                    "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
-                    (lid, congress, law_type, law["number"], law["citation"], law["statute"], law["title"],
-                     law["approved_date"], law["bill"], law["text"], zlib.compress(raw, 6),
-                     hashlib.sha256(raw).hexdigest(), len(raw), f"{z['url']}#{name}", fetched))
+                con.execute("INSERT OR REPLACE INTO laws (id, congress, law_type, number, citation, statute, title, "
+                            "approved_date, bill, text, xml_z, sha256, byte_len, source_url, fetched_at) "
+                            "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+                            (lid, congress, law_type, law["number"], law["citation"], law["statute"], law["title"],
+                             law["approved_date"], law["bill"], law["text"], zlib.compress(raw, 6),
+                             hashlib.sha256(raw).hexdigest(), len(raw), f"{z['url']}#{name}", fetched))
                 con.executemany("INSERT OR IGNORE INTO law_usc VALUES (?,?,?,?)",
                                 [(lid, t, s, k) for t, s, k in law["usc"]])
+                con.execute("DELETE FROM laws_fts WHERE id = ?", (lid,))
                 con.execute("INSERT INTO laws_fts (id, title, text) VALUES (?,?,?)", (lid, law["title"], law["text"]))
-                n += 1
+        n = con.execute("SELECT count(*) FROM laws WHERE congress = ? AND law_type = ?", (congress, law_type)).fetchone()[0]
         con.execute("INSERT OR REPLACE INTO build_chunks VALUES (?,?,?,?,?,?)",
                     (congress, law_type, n, zip_sha, z["url"], now_iso()))
         con.commit()
@@ -293,6 +293,19 @@ def _refresh_counts(con: sqlite3.Connection) -> None:
     n = con.execute("SELECT count(*) FROM laws").fetchone()[0]
     links = con.execute("SELECT count(*) FROM law_usc").fetchone()[0]
     _set_meta(con, {"law_count": str(n), "usc_link_count": str(links)})
+
+
+def installed_types() -> list[str]:
+    """Law types the installed copy was built with (so a congress-only rebuild keeps them)."""
+    with read_con() as con:
+        if con is None:
+            return ["public"]
+        try:
+            scope = json.loads(_get_meta(con).get("scope") or "{}")
+            types = [t for t in (scope.get("types") or []) if t in TYPES]
+        except (ValueError, sqlite3.Error):
+            types = []
+    return types or ["public"]
 
 
 def pending_build() -> dict | None:
@@ -369,13 +382,20 @@ def update(progress=None) -> dict:
             todo = list(range(newest, latest + 1)) if scope.get("follow") else ([newest] if newest == latest else [])
             chunks = [(cg, t) for cg in todo for t in scope.get("types", ["public"])]
             n = 0
-            for i, (cg, t) in enumerate(chunks, 1):
-                report("Updating Public Laws", i - 1, len(chunks))
-                n += _ingest_chunk(con, c, cg, t, config.DATA_DIR)
-            scope["congresses"] = sorted(set(have) | set(todo))
-            _refresh_counts(con)
-            _set_meta(con, {"scope": scope, "latest_congress": str(latest), "updated_at": now_iso(),
-                            "last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
+            done_cg: set[int] = set()
+            try:
+                for i, (cg, t) in enumerate(chunks, 1):
+                    report("Updating Public Laws", i - 1, len(chunks))
+                    n += _ingest_chunk(con, c, cg, t, config.DATA_DIR)
+                    done_cg.add(cg)
+            finally:
+                # Even a cancelled/failed update leaves the live DB with the chunks that did
+                # land; refresh counts and scope so meta never describes the old state.
+                scope["congresses"] = sorted(set(have) | done_cg)
+                _refresh_counts(con)
+                _set_meta(con, {"scope": scope, "latest_congress": str(latest), "updated_at": now_iso()})
+                con.commit()
+            _set_meta(con, {"last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
             con.commit()
     return {**status(), "updated_laws": n}
 
@@ -403,13 +423,20 @@ def read_con() -> Iterator[sqlite3.Connection | None]:
     if not p.exists():
         yield None
         return
-    con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA query_only=ON")
+    con = None
+    try:
+        con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only=ON")
+    except sqlite3.Error:
+        if con is not None:
+            con.close()
+        con = None
     try:
         yield con
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def status() -> dict:
@@ -541,8 +568,10 @@ def search(q: str, limit: int = 20) -> dict:
 
 
 def remove() -> bool:
-    gone = db_path().exists()
-    db_path().unlink(missing_ok=True)
+    from . import fsutil
+    gone = fsutil.remove_sqlite(db_path())
+    fsutil.remove_sidecars(tmp_path())
+    tmp_path().unlink(missing_ok=True)
     return gone
 
 
@@ -560,7 +589,8 @@ def run_job(job: dict, report) -> None:
     t = job.get("target") or {}
     try:
         if job["kind"] == "plaw-build" or not exists():
-            build(t.get("congresses"), t.get("types"), force=job["kind"] == "plaw-build", progress=report)
+            # No force=True: an interrupted UI build resumes its staging DB and finished chunks.
+            build(t.get("congresses"), t.get("types"), progress=report)
         else:
             update(progress=report)
     except Exception as exc:

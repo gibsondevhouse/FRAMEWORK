@@ -134,7 +134,7 @@ function citationStatusText(v: InspectionViolation): string {
   const bits: string[] = [];
   if (v.contest_date) bits.push(`Contested ${fmtDate(v.contest_date)}`);
   if (v.final_order_date) bits.push(`Final ${fmtDate(v.final_order_date)}`);
-  if (v.abate_complete === 'X' || v.abate_complete === '3') bits.push('Abated');
+  if (v.abate_complete === 'X' || v.abate_complete === '3' || v.abate_complete === 'Y') bits.push('Abated');
   else if (v.abate_date) bits.push(`Abate due ${fmtDate(v.abate_date)}`);
   return bits.join(' · ') || 'Issued';
 }
@@ -492,8 +492,7 @@ export async function enrichInspection(activityNr: number, seq: number, force = 
     if (seq !== state.routeSeq) return;
     const slot = document.getElementById('ins-status-slot');
     if (slot) slot.innerHTML = statPill('stale', (err instanceof Error ? err.message : '') || 'Could not enrich from DOL');
-    const btn = dom.view.querySelector<HTMLButtonElement>('[data-ins-act="enrich"]');
-    if (btn) btn.disabled = false;
+    dom.view.querySelectorAll<HTMLButtonElement>('[data-ins-act="enrich"]').forEach(btn => { btn.disabled = false; });
   }
 }
 

@@ -217,6 +217,10 @@ def _replace_with_retry(src: Path, dest: Path, before=None, attempts: int = 40) 
     When `dest` is a SQLite store, nothing the old file left beside it (a journal, a WAL)
     survives to be applied to the new one."""
     _settle_interrupted_write(dest)
+    # Sidecars describe the old file; remove them before the swap so they can never be
+    # applied to the new database, and again after it for anything rewritten during retry.
+    if dest.suffix == ".sqlite3":
+        _remove_sidecars(dest)
     for i in range(attempts):
         if before:
             before()
@@ -228,11 +232,15 @@ def _replace_with_retry(src: Path, dest: Path, before=None, attempts: int = 40) 
                 raise
             time.sleep(0.25)
     if dest.suffix == ".sqlite3":
-        for s in _SQLITE_SIDECARS:
-            try:
-                dest.with_name(dest.name + s).unlink()
-            except OSError:
-                pass
+        _remove_sidecars(dest)
+
+
+def _remove_sidecars(path: Path) -> None:
+    for s in _SQLITE_SIDECARS:
+        try:
+            path.with_name(path.name + s).unlink()
+        except OSError:
+            pass
 
 
 class StagedBuildError(RuntimeError):
@@ -309,7 +317,8 @@ def _swap_paired(tmp_db: Path, target_db: Path, tmp_tree: Path, target_tree: Pat
     prev_db = target_db.with_name(target_db.name + ".prev")
     _settle_interrupted_write(prev_db)
     prev_db.unlink(missing_ok=True)
-    if target_db.exists():
+    had_db = target_db.exists()
+    if had_db:
         try:
             os.link(target_db, prev_db)      # same filesystem: no data copy
         except OSError:
@@ -322,7 +331,16 @@ def _swap_paired(tmp_db: Path, target_db: Path, tmp_tree: Path, target_tree: Pat
     try:
         _replace_with_retry(tmp_tree, target_tree, release)
     except Exception:
-        _replace_with_retry(prev_db, target_db, release)   # roll the old DB back
+        if had_db and prev_db.exists():
+            _replace_with_retry(prev_db, target_db, release)   # roll the old DB back
+        else:
+            # Fresh install: there was no previous DB to restore, so remove the half-installed
+            # one instead of raising FileNotFoundError from the rollback.
+            try:
+                target_db.unlink(missing_ok=True)
+            except OSError:
+                pass
+            _remove_sidecars(target_db)
         raise
     prev_db.unlink(missing_ok=True)
 
@@ -343,6 +361,26 @@ def build(
     measure_memory: bool = False,
     edition: str | None = None,
 ) -> dict:
+    if measure_memory:
+        tracemalloc.start()
+    try:
+        return _build_impl(title, force=force, keep_xml=keep_xml, scope=scope, progress=progress,
+                           before_install=before_install, measure_memory=measure_memory, edition=edition)
+    finally:
+        if measure_memory and tracemalloc.is_tracing():
+            tracemalloc.stop()
+
+
+def _build_impl(
+    title: int = config.DEFAULT_TITLE,
+    force: bool = False,
+    keep_xml: bool = False,
+    scope: dict | None = None,
+    progress=None,
+    before_install=None,
+    measure_memory: bool = False,
+    edition: str | None = None,
+) -> dict:
     """Build a local SQLite database and tree for any CFR title.
 
     `scope` limits the build to some parts and sections (see `normalize_scope`); None builds
@@ -354,8 +392,6 @@ def build(
     """
     report = progress or (lambda phase, done=None, total=None: None)
     start_time = time.perf_counter()
-    if measure_memory:
-        tracemalloc.start()
     scope = normalize_scope(scope)
 
     target_db = config.DATA_DIR / f"title-{title}.sqlite3"
@@ -363,8 +399,6 @@ def build(
 
     if target_db.exists() and not force:
         log(f"database already exists at {target_db} (use --force to rebuild)")
-        if measure_memory:
-            tracemalloc.stop()
         return {"title": title, "cached": True, "db_path": str(target_db)}
 
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
@@ -446,22 +480,27 @@ def build(
         log(f"downloading full text XML via streaming ({len(pieces)} request{'s' if len(pieces) != 1 else ''})...")
         piece_parts: list[str] = []
         piece_hashes: list[tuple[str, str]] = []
-        for i, (url, path, p_hint) in enumerate(pieces):
-            on_bytes: Callable[[int, int], None] | None
-            if len(pieces) == 1:
-                # Without a Content-Length, measure the XML written against the structure's own
-                # size of the title's text (eCFR's `size`), so progress, speed and ETA are real.
-                expected = structure.get("size") if scope is None else None
+        try:
+            for i, (url, path, p_hint) in enumerate(pieces):
+                on_bytes: Callable[[int, int], None] | None
+                if len(pieces) == 1:
+                    # Without a Content-Length, measure the XML written against the structure's own
+                    # size of the title's text (eCFR's `size`), so progress, speed and ETA are real.
+                    expected = structure.get("size") if scope is None else None
 
-                def on_bytes(got, total, expected=expected):
-                    report("Downloading text", got, total or expected)
-            else:
-                on_bytes = None
-                report("Downloading text", i, len(pieces))
-            download_stream(client, url, path, on_bytes=on_bytes)
-            xml_paths.append(path)
-            piece_parts.append(p_hint)
-            piece_hashes.append((url, file_sha256(path)))
+                    def on_bytes(got, total, expected=expected):
+                        report("Downloading text", got, total or expected)
+                else:
+                    on_bytes = None
+                    report("Downloading text", i, len(pieces))
+                download_stream(client, url, path, on_bytes=on_bytes)
+                xml_paths.append(path)
+                piece_parts.append(p_hint)
+                piece_hashes.append((url, file_sha256(path)))
+        except BaseException:
+            for p in pieces:
+                p[1].unlink(missing_ok=True)
+            raise
         report("Downloading text", 1, 1)
 
     log(f"parsing XML for Title {title} using iterparse (flat memory)...")
@@ -594,6 +633,9 @@ def build(
     except Exception:
         tmp_db.unlink(missing_ok=True)
         tmp_tree.unlink(missing_ok=True)
+        if not keep_xml:
+            for path in xml_paths:
+                path.unlink(missing_ok=True)
         raise
     if before_install is None:
         store.release_title(title)

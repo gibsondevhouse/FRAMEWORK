@@ -53,13 +53,19 @@ def _plain_block(el: ET.Element) -> list[str]:
     """A preamble element as paragraphs: its text, then each margin note on its own line."""
     notes = []
     for parent in el.iter():
+        prev = None
         for c in list(parent):
             if c.tag == "plawSidenote":
                 notes.append(_plain(_children(c)))
                 tail = c.tail or ""
                 parent.remove(c)
                 if tail:
-                    parent.text = (parent.text or "") + tail
+                    if prev is not None:
+                        prev.tail = (prev.tail or "") + tail
+                    else:
+                        parent.text = (parent.text or "") + tail
+            else:
+                prev = c
     out = []
     text = _plain(_children(el))
     # GovInfo prints the enactment line without a gap before the bill marker:

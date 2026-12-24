@@ -11,7 +11,7 @@ import {
   fmtMoney, frDocumentNumber, inspectionActivityNr, linkifyNewsText,
   newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml, titleInstalled,
 } from '../core/news_format';
-import { loadProjects, projDot, WorkspaceRecord } from '../core/projects_store';
+import { loadProjects, projDot, WorkspaceRecord, CONST_TIER, USC_TIER } from '../core/projects_store';
 import { HOME_CONTENT } from '../data/home_content';
 import { updateChatContext } from '../components/chat';
 import { restoreTabGroup } from '../components/reader_tabs';
@@ -33,7 +33,9 @@ import {
 import { fmtMB, fmtSections, SEP, joinSep, shortDate, statPill } from '../components/ui';
 import { startNewWorkspace } from '../views/projects';
 import { pageMastheadHtml } from '../components/page_shell';
-import { CONST_LIB_HREF, CONST_START_HREF, constCached, constGroups, constJob, fetchConstitution } from '../core/constitution';
+import { uscCite } from '../core/usc_label';
+import { CONST_LIB_HREF, CONST_START_HREF, constCached, constGroups, constHref, constJob, fetchConstitution } from '../core/constitution';
+import { cfrSectionHref, uscSectionHref } from '../core/routes';
 import { constEdition } from './library_constitution';
 
 const HOME_NEWS_CACHE = 'newsCache:v1:all';
@@ -535,10 +537,23 @@ function workspacesCardHtml(projects: WorkspaceRecord[]): string {
     <div class="hm-ws-list">
       ${sorted.map(p => {
         const chips = (p.sections || []).slice(0, 3).map(s => {
+          const tier = s.tier || 'federal-reg';
+          const label = escapeHtml(s.label || '§ ' + s.id);
+          if (tier === CONST_TIER) {
+            const ok = constCached()?.installed !== false;
+            const tip = ok ? '' : ' title="The Constitution isn’t installed. Open Library"';
+            return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'const' : 'uninstalled'}" href="${ok ? constHref(s.id) : CONST_LIB_HREF}"${tip}>${label}</a>`;
+          }
+          if (tier === USC_TIER) {
+            const ok = (state.installedUscTitles || []).some(t => t.title === s.title);
+            const href = ok ? uscSectionHref(s.title, s.id) : `#/library/usc/${s.title}`;
+            const tip = ok ? '' : ` title="${escapeHtml(uscCite(s.title))} isn’t installed. Open Library"`;
+            return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'usc' : 'uninstalled'}" href="${href}"${tip}>${label}</a>`;
+          }
           const ok = titleInstalled(s.title);
-          const href = ok ? `#/title/${s.title}/section/${encodeURIComponent(s.id)}` : `#/library/${s.title}`;
+          const href = ok ? cfrSectionHref(s.title, s.id) : `#/library/${s.title}`;
           const tip = ok ? '' : ` title="Title ${s.title} isn’t installed. Open Library"`;
-          return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'cfr' : 'uninstalled'}" href="${href}"${tip}>${escapeHtml(s.label || '§ ' + s.id)}</a>`;
+          return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'cfr' : 'uninstalled'}" href="${href}"${tip}>${label}</a>`;
         }).join('');
         const extra = (p.sections || []).length - 3;
         const tasks = p.projects || [];
@@ -594,7 +609,8 @@ function titleLivingSignalHtml(t: TitleSnapshotRow, recent: RecentSectionItem[],
   if (lastInTitle) {
     return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
   }
-  const ws = projects.find(p => (p.sections || []).some(s => s.title === t.title));
+  const ws = projects.find(p => (p.sections || []).some(s =>
+    s.title === t.title && (s.tier || 'federal-reg') === 'federal-reg'));
   if (ws) {
     return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
   }
@@ -652,7 +668,8 @@ function cfrCardHtml(
   const count = Number(t.section_count || 0);
   const pct = count ? Math.min(100, (read / count) * 100) : 0;
   const agencies = (t.agencies || []).slice(0, 2);
-  const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter(s => s.title === t.title).length, 0);
+  const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter(s =>
+    s.title === t.title && (s.tier || 'federal-reg') === 'federal-reg').length, 0);
   const isTitleStale = staleSet.has(t.title) || Boolean(t.unreadable);
   const busy = Boolean(jobFor(t.title, 'title'));
 
@@ -1225,8 +1242,10 @@ function renderCfrTabHtml(
 
   const installedSet = new Set(titles.map(t => t.title));
   const partsExplored = Object.keys(usage.p).filter(k => installedSet.has(parseInt(k.slice(0, k.indexOf('|')), 10))).length;
-  const totalPinnedCfr = projects.reduce((sum, p) => sum + (p.sections || []).length, 0);
-  const cfrWorkspaces = projects.filter(p => (p.sections || []).length > 0).length;
+  const totalPinnedCfr = projects.reduce((sum, p) => sum + (p.sections || []).filter(s =>
+    (s.tier || 'federal-reg') === 'federal-reg').length, 0);
+  const cfrWorkspaces = projects.filter(p => (p.sections || []).some(s =>
+    (s.tier || 'federal-reg') === 'federal-reg')).length;
   const libTitles = (state.navLibData?.titles || []) as LibraryTitleRow[];
   const week = libTitles.length ? amendedWeek({ titles: libTitles }) : { newest: '', cut: '', recent: 0 };
   const latestEdition = week.newest || titles.reduce((m, t) => (t.edition && t.edition > m ? t.edition : m), '') || state.metaInfo.edition || '';
@@ -1490,7 +1509,7 @@ function renderFrTabHtml(
   const filteredArticles = activeCat === 'all'
     ? frArticles
     : frArticles.filter(a => a.category === activeCat);
-  const shownArticles = filteredArticles.length ? filteredArticles : frArticles;
+  const shownArticles = filteredArticles;
 
   const frSyncing = Boolean(status?.syncing);
   const lastOk = status?.sources?.federal_register?.last_ok_at;
@@ -2791,7 +2810,13 @@ on('jobs:updated', () => {
   if (routeTarget() === 'overview' && dom.view.querySelector('.hm')) {
     const existing = dom.view.querySelector('.hm-transfer');
     const html = activeTransfersHtml();
-    if (Boolean(existing) !== Boolean(html)) refreshHomeIfActive();
+    const key = `${state.jobs.current?.id || ''}|${state.jobs.current?.phase || ''}|${state.jobs.queued.length}`;
+    const box = dom.view.querySelector('.hm');
+    const prevKey = box?.getAttribute('data-jobs-key') || '';
+    if (Boolean(existing) !== Boolean(html) || key !== prevKey) {
+      refreshHomeIfActive();
+      dom.view.querySelector('.hm')?.setAttribute('data-jobs-key', key);
+    }
   }
 });
 on('jobs:finished', () => { refreshHomeIfActive(); });

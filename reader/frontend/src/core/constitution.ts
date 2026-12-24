@@ -19,6 +19,11 @@ const TTL_MS = 60_000;
 
 export const constCached = (): ConstitutionStatus | null => cache?.data || null;
 
+/** Forget the cached Constitution status (after it is installed or removed). */
+export function clearConstCache(): void {
+  cache = null;
+}
+
 /** `GET /api/constitution` (status + outline), cached for a minute; `force` refetches. */
 export async function fetchConstitution({ force = false } = {}): Promise<ConstitutionStatus | null> {
   if (!force && cache && Date.now() - cache.at < TTL_MS) return cache.data;

@@ -395,7 +395,8 @@ async function upgradeDomExternalLinks(finishedTitles: Set<number>): Promise<voi
       const status = await checkLocalCfrTarget(target);
       if (!status.installed || !a.isConnected) continue;
       a.href = targetHashFor(target);
-      a.className = 'xref xref-cross';
+      a.classList.add('xref', 'xref-cross');
+      a.classList.remove('xref-external');
       a.removeAttribute('target');
       a.removeAttribute('rel');
       a.removeAttribute('title');

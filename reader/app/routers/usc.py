@@ -10,7 +10,10 @@ href of U.S.C. citation links once a title is installed: a self-contained fallba
 """
 from __future__ import annotations
 
+import sqlite3
+import xml.etree.ElementTree as ET
 from html import escape
+from urllib.parse import quote
 
 from fastapi import APIRouter, Depends, HTTPException, Path, Query, Response
 from fastapi.responses import FileResponse, HTMLResponse
@@ -92,6 +95,15 @@ def title_tree(title: int = Depends(installed_usc_title)) -> FileResponse:
     return FileResponse(p, media_type="application/json", headers={"Cache-Control": "no-store"})
 
 
+def _quote_seg(text: str) -> str:
+    return quote(str(text), safe="-_.~()")
+
+
+def _cite(title: int, sid: str) -> str:
+    label = usc_client.title_label(title)
+    return f"{label[:-1]} U.S.C. App. {sid}" if label.endswith("a") else f"{label} U.S.C. {sid}"
+
+
 def _section_payload(title: int, section_id: str, unit: str | None = None) -> dict:
     """The section as JSON, shaped like the CFR's `GET /api/{title}/section/{id}`: `mode` is
     "units" for a long section (read one top-level subsection at a time) else "page";
@@ -100,7 +112,7 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
     sid = usc_store.normalize_section_id(section_id)
     d = usc_store.get_section(title, sid)
     if d is None:
-        raise HTTPException(404, f"{title} U.S.C. § {sid} is not in the installed copy.")
+        raise HTTPException(404, f"{_cite(title, sid)} is not in the installed copy.")
     meta = usc_store.meta(title) or {}
     notes = []
     for n in d.pop("notes"):
@@ -111,7 +123,7 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
                | {"group": None, "group_label": None, "group_title": None} for u in units]
     total = sum(u["chars"] for u in units)
     mode = "units" if len(units) >= 2 and total > UNIT_MODE_MIN_CHARS else "page"
-    out = {**d, "title": title, "notes": notes, "citation": f"{title} U.S.C. {sid}",
+    out = {**d, "title": title, "notes": notes, "citation": _cite(title, sid),
            "mode": mode, "outline": outline,
            "edition": meta.get("release_point", ""), "fetched_at": meta.get("built_at", ""),
            "source_status": "olrc_release"}
@@ -119,7 +131,7 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
         keys = [u["key"] for u in units]
         i = keys.index(unit) if unit in keys else (0 if unit == "" else -1)
         if i < 0:
-            raise HTTPException(404, f"{title} U.S.C. § {sid} has no unit {unit!r}.")
+            raise HTTPException(404, f"{_cite(title, sid)} has no unit {unit!r}.")
         out.update(html=uslm_html.wrap_unit(units[i]), unit=keys[i],
                    unit_prev=outline[i - 1] if i > 0 else None,
                    unit_next=outline[i + 1] if i + 1 < len(units) else None)
@@ -131,7 +143,10 @@ def _section_payload(title: int, section_id: str, unit: str | None = None) -> di
 @usc_router.get("/{title}/section/{section_id:path}")
 def get_section(title: int = Depends(installed_usc_title), section_id: str = "",
                 unit: str | None = Query(None, max_length=40)) -> dict:
-    return _section_payload(title, section_id, unit)
+    try:
+        return _section_payload(title, section_id, unit)
+    except (sqlite3.Error, ET.ParseError):
+        raise HTTPException(503, "U.S. Code section is temporarily unavailable.") from None
 
 
 @usc_router.get("/{title}/notes")
@@ -139,9 +154,13 @@ def get_level_notes(title: int = Depends(installed_usc_title),
                     node: str = Query("", max_length=200, pattern=r"^[0-9A-Za-z./_-]*$")) -> dict:
     """Notes attached to the title (`node` empty) or to a chapter, subchapter, … given as its
     path of tree ids (`ch21/schI`); FT-26. Each note is shaped like a section's notes."""
-    notes = usc_store.level_notes(title, [p for p in node.split("/") if p]) or []
-    return {"node": node, "notes": [{"category": n["category"], "topic": n["topic"], "heading": n["heading"],
-                                     "html": uslm_html.render_fragment(n["xml"]), "text": n["text"]} for n in notes]}
+    try:
+        notes = usc_store.level_notes(title, [p for p in node.split("/") if p]) or []
+        return {"node": node, "notes": [{"category": n["category"], "topic": n["topic"], "heading": n["heading"],
+                                         "html": uslm_html.render_fragment(n["xml"]), "text": n["text"]}
+                                        for n in notes]}
+    except (sqlite3.Error, ET.ParseError):
+        raise HTTPException(503, "U.S. Code notes are temporarily unavailable.") from None
 
 
 @usc_router.get("/{title}/citations/{section_id:path}")
@@ -150,7 +169,8 @@ def get_citations(title: int = Depends(installed_usc_title), section_id: str = "
     CFR parts whose Authority line names it."""
     data = usc_citations.cited_by(title, section_id)
     if data is None:
-        raise HTTPException(404, f"{title} U.S.C. § {section_id} is not in the installed copy.")
+        sid = usc_store.normalize_section_id(section_id)
+        raise HTTPException(404, f"{_cite(title, sid)} is not in the installed copy.")
     return data
 
 
@@ -177,9 +197,10 @@ def update_all() -> dict:
 
 @usc_router.delete("/{title}")
 def remove_title(title: int = Depends(installed_usc_title)) -> dict:
-    if library.queue.busy_with(usc_build.job_key(title)):
-        raise HTTPException(409, f"U.S. Code Title {title} has a download in progress.")
-    usc_build.remove(title)
+    with library.queue.operation_lock():
+        if library.queue.busy_with(usc_build.job_key(title)):
+            raise HTTPException(409, f"U.S. Code Title {title} has a download in progress.")
+        usc_build.remove(title)
     return {"removed": title}
 
 
@@ -223,13 +244,15 @@ def section_page(title: int = Path(..., ge=1, le=150), section_id: str = "") -> 
               if d.get("status") else "")
     nav = []
     if d["prev"]:
-        nav.append(f'<a href="/usc/{title}/{escape(d["prev"]["id"], quote=True)}">‹ {escape(d["prev"]["label"])}</a>')
+        nav.append(f'<a href="/usc/{title}/{_quote_seg(d["prev"]["id"])}">‹ {escape(d["prev"]["label"])}</a>')
     else:
         nav.append("<span></span>")
     if d["next"]:
-        nav.append(f'<a href="/usc/{title}/{escape(d["next"]["id"], quote=True)}">{escape(d["next"]["label"])} ›</a>')
-    reader_href = f'/#/usc/{title}/section/{escape(d["id"], quote=True)}'
+        nav.append(f'<a href="/usc/{title}/{_quote_seg(d["next"]["id"])}">{escape(d["next"]["label"])} ›</a>')
+    reader_href = f'/#/usc/{title}/section/{_quote_seg(d["id"])}'
     label = escape(d["label"].rstrip(". "))
+    kicker_label = usc_client.title_label(title)
+    kicker = f"{kicker_label[:-1]} U.S.C. App." if kicker_label.endswith("a") else f"{kicker_label} U.S.C."
     page = (
         f'<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f'<meta name="viewport" content="width=device-width,initial-scale=1">'
@@ -238,7 +261,7 @@ def section_page(title: int = Path(..., ge=1, le=150), section_id: str = "") -> 
         f'<link rel="stylesheet" href="/static/dist/app.css"><style>{_PAGE_CSS}</style></head><body>'
         f'<main class="usc-page">'
         f'<div class="doc-kicker" data-ref-tier="usc"><span class="ref-badge">U.S. CODE</span>{sep}'
-        f'{title} U.S.C.{sep if crumbs else ""}{crumbs}{release}{sep}<a href="{reader_href}">Open in FRAMEWORK</a></div>'
+        f'{kicker}{sep if crumbs else ""}{crumbs}{release}{sep}<a href="{reader_href}">Open in FRAMEWORK</a></div>'
         f'<h1 class="doc-title">{label} {escape(d["heading"])}</h1>{status}'
         f'<article class="reg-body usc-body">{d["html"]}</article>{_page_notes_html(d["notes"])}'
         f'<nav class="usc-page-nav" aria-label="Neighbouring sections">{"".join(nav)}</nav>'

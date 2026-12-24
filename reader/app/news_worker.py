@@ -219,7 +219,7 @@ def sync_sources(sources: list[str], now: datetime | None = None) -> dict[str, i
                 key = config.dol_api_key()
                 if key and news.dol_cooldown_remaining() == 0:
                     enrich_priority_cases(c, key, max_cases=5, now=now)
-    with closing(news_store.connect()) as con:
+    with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
         news_store.prune(con, today=today_et)
         con.commit()
     return results
@@ -267,7 +267,7 @@ def enrich_priority_cases(
         if not fetched:
             continue
         article = fetched["article"]
-        with closing(news_store.connect()) as con:
+        with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
             news_store.upsert_article(con, article, now)
             news_store.save_enforcement_case(
                 con,
@@ -302,7 +302,7 @@ def _run(source: str, fetch, now: datetime | None = None) -> int | str:
         label = SOURCE_LABELS.get(source, source)
         message = f"{label} unavailable ({detail})" if detail else f"{label} unavailable"
         build.log(f"News sync: {source}: {e}")
-        with closing(news_store.connect()) as con:
+        with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
             news_store.record_error(con, source, message, now)
             con.commit()
         return message
@@ -310,11 +310,11 @@ def _run(source: str, fetch, now: datetime | None = None) -> int | str:
         label = SOURCE_LABELS.get(source, source)
         message = f"{label} unavailable (unexpected response)"
         build.log(f"News sync: {source}: malformed payload ({type(e).__name__}: {e})")
-        with closing(news_store.connect()) as con:
+        with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
             news_store.record_error(con, source, message, now)
             con.commit()
         return message
-    with closing(news_store.connect()) as con:
+    with news_store.WRITE_LOCK, closing(news_store.connect()) as con:
         for item in items:
             news_store.upsert_article(con, item, now)
         news_store.record_ok(con, source, len(items), now)

@@ -244,6 +244,7 @@ export function setNewsView(next: NewsViewQuery, { replace = false } = {}): void
   const hash = newsHash(next);
   if (replace) {
     history.replaceState(null, '', hash);
+    state.routeSeq += 1;                       // invalidate any slower earlier filter response
     loadNews(new URLSearchParams(hash.split('?')[1] || ''));
   } else {
     window.location.hash = hash;
@@ -328,7 +329,8 @@ export async function loadNews(params?: URLSearchParams | null): Promise<void> {
     status = statusRes;
     if (wantEnf) {
       const extras: Array<Promise<unknown>> = [];
-      if (status.dol_configured && !newsState.facets) {
+      if (status.dol_configured && (!newsState.facets
+        || (!(newsState.facets.states || []).length && !(newsState.facets.top_naics || []).length && !(newsState.facets.emphasis_codes || []).length))) {
         extras.push(getJSON<NewsFacetsResponse>('/api/news/facets').then(f => { newsState.facets = f; }).catch(() => {}));
       }
       if (view.naics) {
@@ -432,6 +434,12 @@ export function watchNewsSync(seq: number, view: NewsViewQuery): void {
   setTimeout(tick, 3000);
 }
 
+function isNewsListRoute(): boolean {
+  if (routeTarget() !== 'news' || !newsState.view || newsState.view.cat === 'agenda') return false;
+  if (/^#\/news\/(fr|case|inspection|agenda)\//.test(location.hash)) return false;
+  return Boolean(dom.view.querySelector('.news-front'));
+}
+
 export async function refreshNewsCommand(): Promise<void> {
   try {
     await getJSON('/api/news/refresh', {
@@ -439,7 +447,7 @@ export async function refreshNewsCommand(): Promise<void> {
       body: JSON.stringify({ force: true }),
     });
     showToast('Checking for news…');
-    if (routeTarget() === 'news' && newsState.view) watchNewsSync(state.routeSeq, newsState.view);
+    if (isNewsListRoute() && newsState.view) watchNewsSync(state.routeSeq, newsState.view);
   } catch (err) {
     const m = err instanceof Error ? err.message : String(err);
     showToast(/already running/i.test(m) ? 'Already checking for news'
@@ -911,13 +919,13 @@ export async function loadMoreNews(): Promise<void> {
   let page: NewsFeedPayload;
   try { page = await getJSON<NewsFeedPayload>(newsApiUrl(view, data.articles.length)); } catch { return; }
   if (seq !== state.routeSeq || newsState.data !== data) return;
-  data.articles = data.articles.concat(page.articles || []);
+  const known = new Set(data.articles.map(a => a.guid));
+  const added = (page.articles || []).filter(a => !known.has(a.guid));
+  data.articles = data.articles.concat(added);
   data.total = page.total;
   const grid = document.getElementById('news-grid');
   if (grid) {
-    const shown = new Set([...dom.view.querySelectorAll<HTMLElement>('[data-guid]')].map(el => el.dataset.guid));
-    grid.insertAdjacentHTML('beforeend',
-      (page.articles || []).filter(a => !shown.has(a.guid)).map(a => newsCardHtml(a)).join(''));
+    grid.insertAdjacentHTML('beforeend', added.map(a => newsCardHtml(a)).join(''));
   }
   const moreBtn = dom.view.querySelector('[data-news-act="more"]');
   if (moreBtn && data.articles.length >= data.total) moreBtn.closest('.news-more')?.remove();
@@ -929,7 +937,13 @@ onView('click', (e) => {
   if (!target) return;
   const tab = target.closest<HTMLElement>('[data-news-cat]');
   if (tab && newsState.view) {
-    setNewsView({ ...newsState.view, cat: tab.dataset.newsCat || 'all' });
+    const nextCat = tab.dataset.newsCat || 'all';
+    const enforcementOnly = nextCat === 'enforcement';
+    setNewsView({
+      ...newsState.view,
+      cat: nextCat,
+      ...(enforcementOnly ? {} : { state: '', gravity: '', naics: '', jurisdiction: '', dol_q: '', dol_mode: '' }),
+    });
     return;
   }
   const qGrav = target.closest<HTMLElement>('[data-news-quick-gravity]');
@@ -974,14 +988,20 @@ onView('click', (e) => {
   const kind = act.dataset.newsAct;
   if (kind === 'refresh') refreshNewsCommand();
   else if (kind === 'reload') emit('route:refresh');
-  else if (kind === 'more') loadMoreNews();
+  else if (kind === 'more') {
+    if (act.dataset.busy === '1') return;
+    act.dataset.busy = '1';
+    void loadMoreNews().finally(() => { delete act.dataset.busy; });
+  }
   else if (kind === 'dol-more' && newsState.dolArchive.data && newsState.view) {
+    if (act.dataset.busy === '1') return;
+    act.dataset.busy = '1';
     const prev = newsState.dolArchive.data;
-    runDolArchiveSearch(
+    void runDolArchiveSearch(
       { q: prev.query, mode: prev.mode, state: newsState.view.state, offset: prev.offset + prev.limit },
       state.routeSeq,
       true,
-    );
+    ).finally(() => { delete act.dataset.busy; });
   } else if (kind === 'search-all' && newsState.view) setNewsView({ ...newsState.view, cat: 'all' });
   else if (kind === 'clear-filter' && newsState.view && act.dataset.filterKey) {
     setNewsView({ ...newsState.view, [act.dataset.filterKey]: '' }, { replace: true });
@@ -999,7 +1019,8 @@ onView('input', (e) => {
   clearTimeout(state.newsQTimer as ReturnType<typeof setTimeout>);
   const q = target.value.trim();
   state.newsQTimer = setTimeout(() => {
-    if (newsState.view && q !== newsState.view.q) setNewsView({ ...newsState.view, q }, { replace: true });
+    if (routeTarget() !== 'news' || !newsState.view || !dom.view.querySelector('.news-front')) return;
+    if (q !== newsState.view.q) setNewsView({ ...newsState.view, q }, { replace: true });
   }, 250);
 });
 
@@ -1008,6 +1029,7 @@ onView('keydown', (e) => {
   const target = e.target as HTMLElement | null;
   if (!target) return;
   if (target.id === 'news-q' && ke.key === 'Escape' && (target as HTMLInputElement).value) {
+    clearTimeout(state.newsQTimer as ReturnType<typeof setTimeout>);
     (target as HTMLInputElement).value = '';
     if (newsState.view && newsState.view.q) setNewsView({ ...newsState.view, q: '' }, { replace: true });
     return;
@@ -1042,6 +1064,7 @@ onView('submit', (e) => {
   const next = { ...newsState.view, cat: 'enforcement', dol_q: q, dol_mode: mode };
   history.replaceState(null, '', newsHash(next));
   newsState.view = next;
+  state.routeSeq += 1;                          // a previous DOL search must not overwrite this one
   runDolArchiveSearch({ q, mode, state: next.state }, state.routeSeq, false);
 });
 

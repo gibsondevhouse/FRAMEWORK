@@ -322,6 +322,21 @@ class QueryBasicsTests(StoreTestCase):
             self.assertEqual(news_store.category_counts(con)["all"], 0)
             self.assertEqual(news_store.state_facets(con), [])
 
+    def test_section_citation_prefix_uses_its_own_title(self):
+        item = news.enrich_item({
+            **news.empty_item(), "guid": "fr:2026-40001", "source": "federal_register",
+            "agency": "environmental-protection-agency", "category": "rules",
+            "doc_type": "Rule", "title": "Hazardous Waste Update under 40 CFR 261.3",
+            "link": "https://www.federalregister.gov/documents/2026-40001",
+            "published_at": "2026-11-12",
+            "cfr_parts": [{"title": 40, "part": "261"}],
+        })
+        with closing(news_store.connect()) as con:
+            news_store.upsert_article(con, item)
+            con.commit()
+            self.assertEqual(news_store.query_articles(con, q="40 CFR 261.3")["total"], 1)
+            self.assertEqual(news_store.query_articles(con, q="29 CFR 261.3")["total"], 0)
+
     def test_connections_leave_no_handles(self):
         news_store.init_db()
         # Windows can't delete an open file; make sure nothing lingers after use.

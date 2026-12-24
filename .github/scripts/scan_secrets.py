@@ -49,14 +49,11 @@ def scan_text(text: str, path: str = "") -> list[tuple[str, str, int, str]]:
     out: list[tuple[str, str, int, str]] = []
     for lineno, line in enumerate(text.splitlines(), 1):
         for rule, pattern in RULES:
-            m = pattern.search(line)
-            if not m:
-                continue
-            if rule == "secret-assignment":
-                value = m.group(1)
-                if PLACEHOLDER.search(value):
+            for m in pattern.finditer(line):
+                if rule == "secret-assignment" and PLACEHOLDER.search(m.group(1)):
                     continue
-            out.append((path, rule, lineno, line.strip()[:160]))
+                out.append((path, rule, lineno, line.strip()[:160]))
+                break
     return out
 
 

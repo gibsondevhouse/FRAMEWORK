@@ -2,7 +2,8 @@ import { SectionOutlineItem, state, UscCitedBy, UscNoteItem, UscSectionData, Usc
 import { fetchUscCitations, fetchUscLevelNotes, fetchUscMeta, fetchUscSection, fetchUscTree } from '../api/client';
 import { currentSectionRef, uscSectionRef } from '../core/projects_store';
 import { onView } from '../core/view_dispatch';
-import { corpusHashFor } from '../components/corpora';
+import { on } from '../core/events';
+import { allSystemFrameworks, corpusHashFor } from '../components/corpora';
 import { citePop } from '../components/cfr_resolver';
 import { pinButtonHtml } from '../components/pin_pop';
 import { bindRail, railHtml, unitKind, unitName, unitShort, watchRail } from '../components/rail';
@@ -125,10 +126,15 @@ async function ensureUscTitleData(titleNum: number, signal?: AbortSignal): Promi
 
 function renderUscTitleStart(titleNum: number, meta: UscTitleSummary | null, tree: UscTreeNodeData | null): void {
   setViewHead('');
+  document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} · FRAMEWORK`;
   const top = tree?.c || [];
   const firstActive = tree ? nodeStats(tree).first : null;
   const installedCfr = new Set(state.installedTitles.map(t => t.title));
-  const linkedCfr = (state.corpora.find(c => c.tier === 'federal-statute' && c.title_num === titleNum)?.linked_titles) || [];
+  const citePrefix = uscCite(titleNum);
+  const linkedCfr = [...new Set(allSystemFrameworks()
+    .filter(c => c.tier === 'federal-statute' && (c.code || '').startsWith(citePrefix))
+    .flatMap(c => c.linked_titles || []))]
+    .sort((a, b) => a - b);
 
   const rows = top.map(n => {
     const s = nodeStats(n);
@@ -188,10 +194,12 @@ function renderUscNode(
 ): void {
   const hit = findNodeAndParent(tree, nodeId);
   if (!hit) {
+    setViewHead('');
     renderViewError(dom.view, 'Chapter not found', `${uscCite(titleNum)} does not contain “${nodeId}”.`);
     return;
   }
   const { node, ancestors, siblings, index } = hit;
+  document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? ' ' + node.d : ''} · FRAMEWORK`;
   const prevSib = index > 0 ? siblings[index - 1] : null;
   const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
 
@@ -361,6 +369,11 @@ async function fillUscCitedBy(titleNum: number, sectionId: string, seq: number, 
 // --- Enacted by: Public Laws (113th Congress on) that placed, amended or cite this section ---
 const lawsCache = new Map<string, PlawLawRow[]>();
 
+on('titles:refreshed', () => {
+  citedCache.clear();
+  lawsCache.clear();
+});
+
 async function fillUscLaws(titleNum: number, sectionId: string, seq: number, signal?: AbortSignal): Promise<void> {
   const key = `${titleNum}|${sectionId}`;
   let rows = lawsCache.get(key) || null;
@@ -428,7 +441,7 @@ function openUscCitedBy(btn: Element, d: UscCitedBy): void {
       citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`,
         c.heading + (c.paragraphs.length ? ` · cites ${c.paragraphs.join(', ')}` : '')))),
     group('usc', 'U.S. Code sections citing it', d.usc.map(u =>
-      citedRow(uscSectionHref(u.title, u.id), `${u.title} U.S.C. ${u.label}`, u.heading))),
+      citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading))),
   ].join('')}</div>`;
   citePop.open(btn, `
     <div class="pop-head-row">

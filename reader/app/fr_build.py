@@ -37,6 +37,7 @@ import argparse
 import html
 import json
 import re
+import sqlite3
 import sys
 import time
 import xml.etree.ElementTree as ET
@@ -252,7 +253,9 @@ def build(
     `force`, an existing corpus with no pending build is updated in place instead."""
     report = progress or _noop
     pending = None if force else pending_build()
-    req_titles = sorted(set(titles or default_titles()))
+    # `titles=[]` is an explicit "no CFR titles" scope, not "use the default": expanding it
+    # to default_titles() (or [0], every document) would silently widen the build.
+    req_titles = sorted(set(default_titles() if titles is None else titles))
     req_filters = clean_filters(filters if filters is not None else (None if titles else default_filters()))
 
     def _near(a: str, b: str) -> bool:
@@ -284,7 +287,7 @@ def build(
         resume = False
     if not titles:
         raise ValueError("No CFR titles to collect Federal Register documents for. "
-                         "Choose every document, pick titles, or install a title.")
+                         "Choose every document, pick titles, or install a CFR title.")
     if since > until:
         raise ValueError(f"Empty window: {since} is after {until}")
     started = time.perf_counter()
@@ -356,7 +359,17 @@ def update(titles: list[int] | None = None, now: datetime | None = None, progres
             else:
                 s = window_start
             ranges[t] = month_chunks(s, until) if s <= until else []
-        totals = _ingest_ranges(con, titles, ranges, report, filters=filters)
+        try:
+            totals = _ingest_ranges(con, titles, ranges, report, filters=filters)
+        finally:
+            # Committed chunks stay even if the update is cancelled; keep counts/meta truthful.
+            cur_end = con.execute("SELECT max(end) FROM coverage").fetchone()[0]
+            partial: dict[str, object] = {"updated_at": fr_store.now_iso(), "titles": sorted(set(known) | set(titles))}
+            if cur_end:
+                partial["window_end"] = min(until, cur_end)
+            fr_store.set_meta(con, partial)
+            fr_store.refresh_counts(con)
+            con.commit()
         ok = fr_store.now_iso()
         fr_store.set_meta(con, {
             "updated_at": ok, "last_ok_at": ok, "window_end": until,
@@ -442,9 +455,19 @@ def fetch_body(document_number: str, c=None) -> dict:  # noqa: C901
         content = fr_client.sanitize_fr_html(decoded)
         text = _WS.sub(" ", html.unescape(_TAG.sub(" ", content))).strip()
     fetched = fr_store.now_iso()
-    with fr_store.WRITE_LOCK, closing(fr_store.connect()) as con:
-        fr_store.save_body(con, num, fmt, content, text, digest, len(raw), url, fetched)
-        con.commit()
+    with fr_store.WRITE_LOCK:
+        if not fr_store.db_path().exists():
+            raise LookupError(num)              # corpus removed while downloading
+        try:
+            with closing(fr_store.connect()) as con:
+                has_doc = con.execute(
+                    "SELECT 1 FROM documents WHERE document_number = ?", (num,)).fetchone()
+                if not has_doc:
+                    raise LookupError(num)
+                fr_store.save_body(con, num, fmt, content, text, digest, len(raw), url, fetched)
+                con.commit()
+        except sqlite3.Error:
+            raise LookupError(num) from None
     return {"document_number": num, "format": fmt, "sha256": digest, "byte_len": len(raw),
             "source_url": url, "fetched_at": fetched, "chars": len(text)}
 

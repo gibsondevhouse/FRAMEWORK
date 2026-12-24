@@ -17,7 +17,7 @@ import { dom } from '../state_init';
 import { recordSectionUnit, recordSectionVisit } from '../usage';
 import {
   createParaToolsController, enhanceDomAnchors, highlightTarget,
-  openFigureModal, renderViewError, wrapIbrMentions,
+  openFigureModal, renderViewError, resolveAnchorTargets, wrapIbrMentions,
 } from './doc_utils';
 
 const READING_MODE_KEY = 'readingModeByPart:v1';
@@ -90,7 +90,13 @@ onView('click', async (e) => {
   const localPara = t.closest<HTMLElement>('a.xref-local[data-local-para]');
   if (localPara?.dataset.localPara) {
     e.preventDefault();
-    highlightParagraph(localPara.dataset.localPara, 0);
+    const para = localPara.dataset.localPara;
+    const scope = localPara.closest('.full-section') || dom.view;
+    if (resolveAnchorTargets(scope, para).length) highlightTarget(scope, para, 0);
+    else {
+      const href = localPara.getAttribute('href');
+      if (href) window.location.hash = href;
+    }
     return;
   }
   const figLink = t.closest('a.reg-figure:not(.is-broken)');

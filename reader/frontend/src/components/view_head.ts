@@ -27,7 +27,10 @@ export function firstSectionOf(partId: string | number): SectionRefStep | null {
   if (k === undefined) return null;
   const find = (node: TreeNode): TreeNode | null => {
     for (const c of node.c || []) {
-      if (c.t && LEAF_TYPES.has(c.t)) return c;
+      if (c.t && LEAF_TYPES.has(c.t)) {
+        if (c.r) continue;               // reserved sections have no page (404 when stepped to)
+        return c;
+      }
       const hit = find(c);
       if (hit) return hit;
     }

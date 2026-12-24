@@ -67,34 +67,67 @@ _CURRENT_THROUGH_RE = re.compile(r"current through Public Law\s+([0-9]+-[0-9A-Za
 
 _cache_lock = threading.Lock()
 _release_cache: tuple[float, dict] | None = None
+MAX_REDIRECTS = 5
 
 
 def client() -> httpx.Client:
     return httpx.Client(
         headers={"User-Agent": USER_AGENT},
         timeout=httpx.Timeout(30.0, read=300.0),
-        follow_redirects=True,
+        follow_redirects=False,
     )
+
+
+def _resolve_redirect(c: httpx.Client, url: str, location: str) -> str:
+    """The next hop, refusing anything that is not an HTTPS uscode.house.gov URL."""
+    nxt = str(httpx.URL(url).join(location))
+    if not nxt.startswith(BASE + "/"):
+        raise SourceUnavailable(f"Refusing non-OLRC redirect: {nxt.split('?')[0]}")
+    return nxt
+
+
+def _get(c: httpx.Client, url: str) -> httpx.Response:
+    """GET following redirects manually so every hop stays on uscode.house.gov."""
+    cur = url
+    for _ in range(MAX_REDIRECTS + 1):
+        r = c.get(cur, follow_redirects=False)
+        if r.is_redirect and r.headers.get("location"):
+            cur = _resolve_redirect(c, cur, r.headers["location"])
+            continue
+        return r
+    raise SourceUnavailable(f"Too many redirects: {url.split('?')[0]}")
 
 
 def parse_release_page(html: str, page_url: str) -> dict | None:
     """Release point + per-title zip URLs from the download page HTML, or None."""
     titles: dict[int, str] = {}
-    release = congress = law = None
+    rps: list[str] = []
     for m in _XML_LINK_RE.finditer(html):
         cong, lw, num, appx, rp = m.groups()
         code = APPENDIX_BASE + int(num) if appx else int(num)
         if appx and code not in APPENDIX:
             continue
         if not appx:
-            release, congress, law = rp, int(cong), lw
+            rps.append(rp)
         titles[code] = f"{BASE}/{m.group(0)}"
-    if not titles or release is None:
+    if not titles:
         return None
     through = _CURRENT_THROUGH_RE.search(re.sub(r"<[^>]+>", " ", html))
+    # The page heading names the overall release point; per-title links can be held back at
+    # an older/suffixed release point, so document order must not decide it. Without a
+    # heading, use the most common link release point (ties: the greater PL).
+    release = through.group(1) if through and through.group(1) in set(rps) else None
+    if release is None and rps:
+        counts: dict[str, int] = {}
+        for rp in rps:
+            counts[rp] = counts.get(rp, 0) + 1
+        release = max(counts, key=lambda rp: (counts[rp], int(rp.split("-")[0]), rp))
+    if release is None:
+        return None
+    cong_s, _, law = release.partition("-")
     return {
         "release_point": release,
-        "congress": congress,
+        "congress": int(cong_s),
         "law": law,
         "current_through": through.group(2).strip() if through else None,
         "titles": {str(k): v for k, v in sorted(titles.items())},
@@ -114,8 +147,8 @@ def current_release(c: httpx.Client | None = None, force: bool = False) -> dict:
         last_error = "no release point links found"
         for url in DOWNLOAD_PAGES:
             try:
-                r = c.get(url)
-            except httpx.HTTPError as e:
+                r = _get(c, url)
+            except (httpx.HTTPError, SourceUnavailable) as e:
                 last_error = f"{url}: {type(e).__name__}"
                 continue
             if r.status_code != 200:
@@ -163,7 +196,20 @@ def download(c: httpx.Client, url: str, dest: Path, on_bytes=None) -> str:
     part = dest.with_suffix(dest.suffix + ".download")
     h = hashlib.sha256()
     try:
-        with c.stream("GET", url) as r:
+        cur = url
+        r = None
+        for _ in range(MAX_REDIRECTS + 1):
+            cm = c.stream("GET", cur, follow_redirects=False)
+            r = cm.__enter__()
+            if r.is_redirect and r.headers.get("location"):
+                cm.__exit__(None, None, None)
+                cur = _resolve_redirect(c, cur, r.headers["location"])
+                r = None
+                continue
+            break
+        if r is None:
+            raise SourceUnavailable(f"Too many redirects: {url.split('?')[0]}")
+        try:
             if r.status_code != 200:
                 raise SourceUnavailable(f"{url.split('?')[0]}: HTTP {r.status_code}")
             length = r.headers.get("content-length")
@@ -176,6 +222,8 @@ def download(c: httpx.Client, url: str, dest: Path, on_bytes=None) -> str:
                     got += len(chunk)
                     if on_bytes:
                         on_bytes(got, total)
+        finally:
+            cm.__exit__(None, None, None)
         part.replace(dest)
     except httpx.HTTPError as e:
         part.unlink(missing_ok=True)

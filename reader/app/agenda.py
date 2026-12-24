@@ -222,9 +222,11 @@ def _ingest_edition(con, c, ed: dict, filters: dict, work: Path) -> int:
                  rec["priority"], rec["major"], rec["rin_status"], rec["rplan"], json.dumps(rec["cfr"]),
                  json.dumps(rec["authority"]), json.dumps(rec["timetable"]), json.dumps(rec["related"]),
                  rec["further_info_url"], rec["comment_url"]))
+            con.execute("DELETE FROM entries_fts WHERE edition = ? AND rin = ?", (ed["edition"], rec["rin"]))
             con.execute("INSERT INTO entries_fts (rin, edition, title, abstract) VALUES (?,?,?,?)",
                         (rec["rin"], ed["edition"], rec["title"], rec["abstract"]))
             n += 1
+        n = con.execute("SELECT count(*) FROM entries WHERE edition = ?", (ed["edition"],)).fetchone()[0]
         con.execute("INSERT OR REPLACE INTO editions VALUES (?,?,?,?,?,?,?,?)",
                     (ed["edition"], title, n, sha, xml_tmp.stat().st_size, ed["url"], run_date, now_iso()))
         con.execute("INSERT OR REPLACE INTO build_chunks VALUES (?,?)", (ed["edition"], now_iso()))
@@ -315,11 +317,17 @@ def update(progress=None, today: date | None = None) -> dict:
             newest = max(have) if have else ""
             todo = [e for e in editions if e["edition"] > newest]
             n = 0
-            for i, ed in enumerate(todo, 1):
-                report("Updating the Unified Agenda", i - 1, len(todo))
-                n += _ingest_edition(con, c, ed, filters, config.DATA_DIR)
-            _refresh_counts(con)
-            _set_meta(con, {"updated_at": now_iso(), "last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
+            try:
+                for i, ed in enumerate(todo, 1):
+                    report("Updating the Unified Agenda", i - 1, len(todo))
+                    n += _ingest_edition(con, c, ed, filters, config.DATA_DIR)
+            finally:
+                # Refresh counts/updated_at even when cancelled mid-update, so the stored
+                # metadata matches the rows that were committed.
+                _refresh_counts(con)
+                _set_meta(con, {"updated_at": now_iso()})
+                con.commit()
+            _set_meta(con, {"last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
             con.commit()
     return {**status(), "new_editions": [e["edition"] for e in todo], "new_entries": n}
 
@@ -347,13 +355,20 @@ def read_con() -> Iterator[sqlite3.Connection | None]:
     if not p.exists():
         yield None
         return
-    con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA query_only=ON")
+    con = None
+    try:
+        con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only=ON")
+    except sqlite3.Error:
+        if con is not None:
+            con.close()
+        con = None
     try:
         yield con
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def status() -> dict:
@@ -503,8 +518,10 @@ def search(q: str, limit: int = 20) -> dict:
 
 
 def remove() -> bool:
-    gone = db_path().exists()
-    db_path().unlink(missing_ok=True)
+    from . import fsutil
+    gone = fsutil.remove_sqlite(db_path())
+    fsutil.remove_sidecars(tmp_path())
+    tmp_path().unlink(missing_ok=True)
     return gone
 
 
@@ -522,8 +539,8 @@ def run_job(job: dict, report) -> None:
     t = job.get("target") or {}
     try:
         if job["kind"] == "agenda-build" or not exists():
-            build(int(t.get("years") or 2), t.get("agencies"), t.get("stages"), force=job["kind"] == "agenda-build",
-                  progress=report)
+            # No force=True: an interrupted UI build resumes its staging DB and finished edits.
+            build(int(t.get("years") or 2), t.get("agencies"), t.get("stages"), progress=report)
         else:
             update(progress=report)
     except Exception as exc:

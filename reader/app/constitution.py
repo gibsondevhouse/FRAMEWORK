@@ -269,13 +269,20 @@ def read_con() -> Iterator[sqlite3.Connection | None]:
     if not p.exists():
         yield None
         return
-    con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA query_only=ON")
+    con = None
+    try:
+        con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA query_only=ON")
+    except sqlite3.Error:
+        if con is not None:
+            con.close()
+        con = None
     try:
         yield con
     finally:
-        con.close()
+        if con is not None:
+            con.close()
 
 
 def status() -> dict:
@@ -326,13 +333,14 @@ def search(q: str, limit: int = 20, include_notes: bool = False) -> dict:
             out += [{**dict(r), "label": None, "kind": "annotation"} for r in con.execute(
                 "SELECT unit_id AS id, snippet(notes_fts, 1, char(2), char(3), ' … ', 24) AS snippet "
                 "FROM notes_fts WHERE notes_fts MATCH ? ORDER BY bm25(notes_fts) LIMIT ?", (fq, limit))]
-    return {"installed": True, "total": total, "results": out}
+    return {"installed": True, "total": total, "results": out[:limit]}
 
 
 def remove() -> bool:
+    from . import fsutil
     p = db_path()
-    gone = p.exists()
-    p.unlink(missing_ok=True)
+    gone = fsutil.remove_sqlite(p)
+    fsutil.remove_files(config.DATA_DIR / "constitution.xml")
     return gone
 
 

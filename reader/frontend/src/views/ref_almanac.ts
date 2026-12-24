@@ -202,6 +202,7 @@ export function updateRefHubDom(data: AlmanacReferencesResponse, titleNum: numbe
     countEl.textContent = parts.join(' · ');
   }
 
+  if (refUi.cat === 'all' && !webTotal && ibrTotal) refUi.cat = 'ibr';
   if (refUi.cat === 'ibr' && !ibrTotal) refUi.cat = 'all';
   if (refUi.cat === 'legacy' && !legacyCount) refUi.cat = 'all';
 

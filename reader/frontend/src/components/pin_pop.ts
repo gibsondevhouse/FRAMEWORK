@@ -27,11 +27,21 @@ export function pinButtonHtml(secRef: Pick<WorkspaceSectionRef, 'title' | 'id' |
 }
 
 export function updatePinButton(): void {
-  const b = document.getElementById('btn-pin');
-  if (b) b.outerHTML = pinButtonHtml();
+  const paint = (b: HTMLElement | null, html: string): void => {
+    if (!b) return;
+    const t = document.createElement('template');
+    t.innerHTML = html.trim();
+    const next = t.content.firstElementChild as HTMLElement | null;
+    if (!next) return;
+    // Keep the existing element so an open popover's anchor/returnFocus stays attached.
+    b.className = next.className;
+    b.innerHTML = next.innerHTML;
+    if (next.title) b.title = next.title;
+  };
+  paint(document.getElementById('btn-pin'), pinButtonHtml());
   const sb = document.getElementById('split-btn-pin');
   if (sb && state.splitState?.sectionId) {
-    sb.outerHTML = pinButtonHtml({ title: state.splitState.title, id: state.splitState.sectionId }, 'split-btn-pin');
+    paint(sb, pinButtonHtml({ title: state.splitState.title, id: state.splitState.sectionId }, 'split-btn-pin'));
   }
 }
 

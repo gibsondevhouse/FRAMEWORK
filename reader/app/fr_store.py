@@ -202,6 +202,16 @@ def read_con() -> Iterator[sqlite3.Connection | None]:
             con.close()
 
 
+def remove() -> bool:
+    """Delete the corpus database (and its sidecars and any staged build)."""
+    from . import fsutil
+    with WRITE_LOCK:
+        gone = fsutil.remove_sqlite(db_path())
+        fsutil.remove_sidecars(tmp_path())
+        tmp_path().unlink(missing_ok=True)
+    return gone
+
+
 # ---------------------------------------------------------------------------
 # Meta
 # ---------------------------------------------------------------------------
@@ -451,9 +461,11 @@ def _filters(type_: str | None, agency: str | None, title: int | None, part: str
     if until:
         where.append(f"{alias}.publication_date <= ?")
         params.append(until)
-    if title is not None:
-        clause = f"EXISTS (SELECT 1 FROM document_cfr c WHERE c.document_number = {alias}.document_number AND c.title = ?"
-        params.append(int(title))
+    if title is not None or part:
+        clause = f"EXISTS (SELECT 1 FROM document_cfr c WHERE c.document_number = {alias}.document_number"
+        if title is not None:
+            clause += " AND c.title = ?"
+            params.append(int(title))
         if part:
             clause += " AND c.part = ?"
             params.append(str(part))
@@ -478,41 +490,53 @@ def search(
     bm25 weighted title 3 / abstract 1.5 / action 1 / body 1; no `q` lists newest first."""
     where, params = _filters(type_, agency, title, part, since, until)
     q = (q or "").strip()
+    clause = (" AND " + " AND ".join(where)) if where else ""
     exact: list[dict] = []
     if q:
         m = _DOC_NUM_QUERY.match(q)
         if m:
-            r = con.execute(f"SELECT {_LIST_COLS} FROM documents WHERE document_number = ?", (m.group(1),)).fetchone()
+            r = con.execute(f"SELECT {_LIST_COLS} FROM documents d WHERE d.document_number = ?{clause}",
+                            [m.group(1), *params]).fetchone()
             if r is not None:
                 exact.append({**_summary(r), "exact": True})
         cm = _FR_CITATION.search(q)
         if cm and not exact:
             vol, page = int(cm.group(1)), int(cm.group(2))
             rows = con.execute(
-                f"SELECT {_LIST_COLS} FROM documents WHERE volume = ? AND start_page <= ? "
-                "AND coalesce(end_page, start_page) >= ? ORDER BY start_page DESC LIMIT 5",
-                (vol, page, page),
+                f"SELECT {_LIST_COLS} FROM documents d WHERE d.volume = ? AND d.start_page <= ? "
+                f"AND coalesce(d.end_page, d.start_page) >= ?{clause} ORDER BY d.start_page DESC LIMIT 5",
+                [vol, page, page, *params],
             ).fetchall()
             exact += [{**_summary(r), "exact": True} for r in rows]
     match = store.fts_query(q) if q else None
     if q and not match:
-        return {"total": len(exact), "results": exact}
-    clause = (" AND " + " AND ".join(where)) if where else ""
+        return {"total": len(exact), "results": exact[:limit] if offset == 0 else []}
     try:
         if match:
             total = con.execute(
                 "SELECT count(*) FROM documents_fts f JOIN documents d ON d.rowid = f.rowid "
                 f"WHERE documents_fts MATCH ?{clause}", [match, *params],
             ).fetchone()[0]
+            extra_total = 0
+            for e in exact:
+                hit = con.execute(
+                    "SELECT 1 FROM documents_fts f JOIN documents d ON d.rowid = f.rowid "
+                    f"WHERE documents_fts MATCH ? AND d.document_number = ?{clause} LIMIT 1",
+                    [match, e["document_number"], *params],
+                ).fetchone()
+                if hit is None:
+                    extra_total += 1
+            fetch_limit = limit + (len(exact) if offset == 0 else 0)
             rows = con.execute(
                 f"SELECT {', '.join('d.' + c.strip() for c in _LIST_COLS.split(','))}, "
                 "snippet(documents_fts, -1, char(2), char(3), ' … ', 24) AS snip, "
                 "bm25(documents_fts, 3.0, 1.5, 1.0, 1.0) AS score "
                 "FROM documents_fts f JOIN documents d ON d.rowid = f.rowid "
                 f"WHERE documents_fts MATCH ?{clause} ORDER BY score, d.publication_date DESC LIMIT ? OFFSET ?",
-                [match, *params, limit, offset],
+                [match, *params, fetch_limit, offset],
             ).fetchall()
             results = [_summary(r, r["snip"]) for r in rows]
+            total += extra_total
         else:
             w = (" WHERE " + " AND ".join(where)) if where else ""
             total = con.execute(f"SELECT count(*) FROM documents d{w}", params).fetchone()[0]
@@ -523,9 +547,10 @@ def search(
             ).fetchall()
             results = [_summary(r) for r in rows]
     except sqlite3.OperationalError:
-        return {"total": len(exact), "results": exact}
+        return {"total": len(exact), "results": exact[:limit] if offset == 0 else []}
     seen = {e["document_number"] for e in exact}
-    return {"total": total + len(exact), "results": exact + [r for r in results if r["document_number"] not in seen]}
+    merged = (exact if offset == 0 else []) + [r for r in results if r["document_number"] not in seen]
+    return {"total": total, "results": merged[:limit]}
 
 
 def get_document(con: sqlite3.Connection, doc_num: str, include_body: bool = False) -> dict | None:

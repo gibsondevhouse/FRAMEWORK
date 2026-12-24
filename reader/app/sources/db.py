@@ -54,9 +54,15 @@ def _read() -> sqlite3.Connection | None:
     p = db_path()
     if not p.exists():
         return None
-    con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
-    con.row_factory = sqlite3.Row
-    con.execute("PRAGMA busy_timeout=5000")
+    con = None
+    try:
+        con = sqlite3.connect(f"{p.resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)
+        con.row_factory = sqlite3.Row
+        con.execute("PRAGMA busy_timeout=5000")
+    except sqlite3.Error:
+        if con is not None:
+            con.close()
+        return None
     return con
 
 
@@ -140,16 +146,17 @@ def create_template(name: str, description: str, selection: dict, tid: str | Non
 
 def update_template(tid: str, name: str | None = None, description: str | None = None,
                     selection: dict | None = None) -> dict | None:
-    cur = get_template(tid)
-    if cur is None:
-        return None
-    with WRITE_LOCK, closing(_connect()) as con:
-        con.execute("UPDATE templates SET name = ?, description = ?, selection = ?, updated_at = ? WHERE id = ?",
-                    (name if name is not None else cur["name"],
-                     description if description is not None else cur["description"],
-                     json.dumps(selection if selection is not None else cur["selection"], sort_keys=True),
-                     now_iso(), tid))
-        con.commit()
+    with WRITE_LOCK:
+        cur = get_template(tid)
+        if cur is None:
+            return None
+        with closing(_connect()) as con:
+            con.execute("UPDATE templates SET name = ?, description = ?, selection = ?, updated_at = ? WHERE id = ?",
+                        (name if name is not None else cur["name"],
+                         description if description is not None else cur["description"],
+                         json.dumps(selection if selection is not None else cur["selection"], sort_keys=True),
+                         now_iso(), tid))
+            con.commit()
     return get_template(tid)
 
 

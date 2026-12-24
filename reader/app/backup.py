@@ -87,6 +87,23 @@ def store_kind(name: str) -> str | None:
 
 def _snapshot_sqlite(src: Path, dest: Path) -> None:
     """A consistent copy of a database that may be open elsewhere (SQLite online backup)."""
+    journal = src.with_name(src.name + "-journal")
+    wal = src.with_name(src.name + "-wal")
+    if journal.exists() and journal.stat().st_size > 0:
+        # An unrecovered hot journal makes a read-only open fail; recover a private copy of
+        # the database + journal/WAL and snapshot that instead of touching the live files.
+        with tempfile.TemporaryDirectory(prefix="fw-backup-hot-") as td:
+            copy = Path(td) / src.name
+            shutil.copy2(src, copy)
+            shutil.copy2(journal, copy.with_name(copy.name + "-journal"))
+            if wal.exists():
+                shutil.copy2(wal, copy.with_name(copy.name + "-wal"))
+            with closing(sqlite3.connect(copy, timeout=10.0)) as s:
+                s.execute("PRAGMA busy_timeout=10000")
+                s.execute("SELECT count(*) FROM sqlite_master").fetchone()   # rolls journal back
+                with closing(sqlite3.connect(dest)) as d:
+                    s.backup(d)
+        return
     with closing(sqlite3.connect(f"{src.resolve().as_uri()}?mode=ro", uri=True, timeout=10.0)) as s:
         s.execute("PRAGMA busy_timeout=10000")
         with closing(sqlite3.connect(dest)) as d:
@@ -269,6 +286,10 @@ def restore(archive: Path, confirm: bool = False) -> dict:
     if _data_files():
         safety = create(archive.parent / f"pre-restore-{_stamp()}.zip")["path"]
     config.DATA_DIR.mkdir(parents=True, exist_ok=True)
+    # Close this process's read handles before any file is replaced (Windows refuses to
+    # replace an open file), and strip sidecars before/after each swap so an old journal or
+    # WAL can never be replayed into the restored database.
+    store.reset_connections()
     with _open(archive) as zf:
         manifest = _manifest(zf)
         for entry in manifest["files"]:
@@ -278,6 +299,8 @@ def restore(archive: Path, confirm: bool = False) -> dict:
             try:
                 with os.fdopen(fd, "wb") as fh, zf.open(name) as src:
                     shutil.copyfileobj(src, fh, length=1 << 20)
+                for suffix in ("-wal", "-shm", "-journal"):
+                    target.with_name(target.name + suffix).unlink(missing_ok=True)
                 os.replace(tmp_name, target)
             except BaseException:
                 Path(tmp_name).unlink(missing_ok=True)

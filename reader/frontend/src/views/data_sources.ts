@@ -334,6 +334,7 @@ function rerender(focusSel?: string): void {
 
 function markDirty(): void {
   ds.dirty = true;
+  ds.templateName = null;        // manual edits no longer match the template that was loaded
   dropPlan();
 }
 
@@ -497,8 +498,8 @@ onView('click', (e) => {
     if (a === 'review') void review();
     else if (a === 'use-template') useTemplate();
     else if (a === 'apply') void apply();
-    else if (a === 'cancel-review') { dropPlan(); rerender(); }
-    else if (a === 'discard') { ds.draft = clone(ds.data!.selection); ds.dirty = false; ds.templateName = null; dropPlan(); rerender(); }
+    else if (a === 'cancel-review') { ds.removeUnselected = false; dropPlan(); rerender(); }
+    else if (a === 'discard') { ds.draft = clone(ds.data!.selection); ds.dirty = false; ds.templateName = null; ds.removeUnselected = false; dropPlan(); rerender(); }
     else if (a === 'import') document.querySelector<HTMLInputElement>('[data-ds-import]')?.click();
     else if (a === 'save-template') void saveTemplate();
     else if (a === 'delete-template') void deleteTemplate(act.dataset.id || '', act);

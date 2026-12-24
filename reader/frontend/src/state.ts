@@ -530,6 +530,9 @@ export interface UscSectionData {
   heading: string;
   status?: string | null;
   citation: string;
+  edition?: string | null;
+  fetched_at?: string | null;
+  source_status?: string | null;
   html: string;
   source_credit?: string | null;
   path: Array<{ t?: string; id?: string; l?: string; d?: string }>;

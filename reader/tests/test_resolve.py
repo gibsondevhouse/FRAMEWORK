@@ -15,7 +15,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app import config, store
+from app import config, fr_store, store
 from app.main import app
 from app.routers.resolve import _appendix_candidates, outcome
 from fake_titles import FakeTitles
@@ -117,6 +117,65 @@ class ResolveAmbiguousTests(HermeticTestCase):
         self.assertEqual(sorted(c["part"] for c in r["candidates"]), ["91", "93"])
         self.assertIsNone(r["urri"])
         self.assertEqual(r["edition"], "2026-03-15")
+
+    def test_appendix_name_like_wildcards_are_literal(self):
+        self.assertEqual(_appendix_candidates(14, "%"), [])
+        self.assertEqual(_appendix_candidates(14, "_"), [])
+        self.assertEqual([r["part"] for r in _appendix_candidates(14, "Appendix A")], ["91", "93"])
+
+
+class ResolveSingleAppendixTests(HermeticTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="resolve-one-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.object(config, "DATA_DIR", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
+        store.reset_connections()
+        self.addCleanup(store.reset_connections)
+        db = self.tmp / "title-14.sqlite3"
+        with sqlite3.connect(db) as con:
+            con.execute("CREATE TABLE sections (id TEXT, kind TEXT, part TEXT, label TEXT, title TEXT)")
+            con.execute("INSERT INTO sections VALUES ('91:Appendix A', 'appendix', '91', 'Appendix A to Part 91', '')")
+            con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            con.execute("INSERT INTO meta VALUES ('edition', '2026-03-15')")
+
+    def test_single_appendix_candidate_resolves(self):
+        r = outcome("14 CFR Appendix A")
+        self.assertEqual(r["outcome"], "resolved")
+        self.assertEqual(len(r["candidates"]), 1)
+        self.assertEqual(r["candidates"][0]["urri"], "reg://federal/cfr/14/appendix:91%3AAppendix%20A")
+        self.assertEqual(r["candidates"][0]["part"], "91")
+
+
+class ResolveFrPageTests(HermeticTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="resolve-fr-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+        p = mock.patch.object(config, "DATA_DIR", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
+        db = self.tmp / "fr.sqlite3"
+        with sqlite3.connect(db) as con:
+            con.executescript(fr_store.SCHEMA)
+            con.execute(
+                "INSERT INTO documents (document_number, type, title, abstract, action, agencies_json, "
+                "publication_date, citation, volume, start_page, end_page, raw_json, raw_sha256, source_url, "
+                "fetched_at, first_seen_at, content_changed_at) VALUES "
+                "('2026-20001', 'Rule', 'Hazard Communication', '', 'Final rule.', '[]', '2026-10-01', "
+                "'91 FR 60100', 91, 60100, 60130, '{}', 'x', 'x', 'x', 'x', 'x')"
+            )
+            con.commit()
+
+    def test_fr_page_citation_gets_the_document_route(self):
+        r = outcome("91 FR 60123")
+        self.assertEqual(r["outcome"], "resolved")
+        self.assertEqual(r["route"], "#/news/fr/2026-20001")
+        self.assertEqual(r["document"]["id"], "reg://federal/fr/doc/2026-20001")
+        self.assertEqual(r["document"]["route"], "#/news/fr/2026-20001")
+        self.assertEqual(r["url"], "https://www.federalregister.gov/d/2026-20001")
 
 
 if __name__ == "__main__":

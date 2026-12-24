@@ -358,6 +358,14 @@ class ChatWithoutCfrTitleTests(FederalChatTestCase):
             # Out-of-range title numbers are still rejected by the path validator.
             self.assertEqual(client.get("/api/99/models").status_code, 422)
 
+    def test_empty_user_message_is_rejected(self):
+        client = TestClient(app)
+        with mock.patch.object(config, "anthropic_key", lambda: "sk-test"):
+            res = client.post("/api/29/chat", json={
+                "messages": [{"role": "user", "content": "   "}], "model": "m"})
+        self.assertEqual(res.status_code, 400)
+        self.assertIn("empty", res.json()["detail"].lower())
+
 
 # ---------------------------------------------------------------------------
 # A scripted Anthropic client that records what each round was sent

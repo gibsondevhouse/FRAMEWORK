@@ -164,6 +164,26 @@ class BackupTests(HermeticTestCase):
         with redirect_stdout(io.StringIO()):
             self.assertEqual(backup.main(["restore", str(out), "--yes"]), 0)
 
+    def test_restore_clears_stale_wal_before_replacing_the_database(self):
+        out = self.tmp / "snap.zip"
+        backup.create(out)
+        # A WAL from the old database must not survive the restore and be replayed into the
+        # restored file.
+        wal = self.data / "title-29.sqlite3-wal"
+        wal.write_bytes(b"stale wal bytes")
+        backup.restore(out, confirm=True)
+        self.assertFalse(wal.exists())
+        with sqlite3.connect(self.db) as con:
+            self.assertEqual(con.execute("SELECT body FROM notes").fetchone()[0], "original")
+
+    def test_hot_journal_database_is_snapshotted_without_touching_the_live_file(self):
+        journal = self.data / "title-29.sqlite3-journal"
+        journal.write_bytes(b"x" * 512)
+        out = self.tmp / "hot.zip"
+        backup.create(out)
+        self.assertTrue(journal.exists())                   # live sidecar untouched
+        self.assertEqual(backup.verify(out)["files"], 2)   # db + tree
+
 
 if __name__ == "__main__":
     unittest.main()

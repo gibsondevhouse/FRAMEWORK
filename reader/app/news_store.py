@@ -13,6 +13,7 @@ import json
 import os
 import re
 import sqlite3
+import threading
 from contextlib import closing, contextmanager
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
@@ -27,6 +28,9 @@ SCHEMA_VERSION = 4
 _RUNNER_FLOOR = 4
 
 SOURCES = ("federal_register", "federal_register_pi", "dol_osha")
+# Serializes writers to osha_news.sqlite3 across the background news worker and request
+# handlers (their sync and on-demand FR/DOL writes otherwise contend for the file lock).
+WRITE_LOCK = threading.RLock()
 CATEGORIES = ("rules", "rulemaking", "notices", "public_inspection", "enforcement")
 
 SCHEMA = """
@@ -747,10 +751,12 @@ def query_articles(con: sqlite3.Connection, *, category: str = "all", q: str | N
         raw = q.strip()
         # Section-number and FR-citation queries match by id, not FTS (users type these,
         # and FTS tokenises "1910.1030" badly).
-        sec_id = store.normalize_id(raw)
+        prefix = re.match(r"^(\d{1,2})\s*C\.?F\.?R\.?\s*", raw, flags=re.I)
+        cit_title = int(prefix.group(1)) if prefix else effective_title
+        sec_id = store.normalize_id(raw, cit_title)
         fr_m = _FR_CITATION.fullmatch(raw)
         if _SECTION_ID.fullmatch(sec_id):
-            sql, p = _citation_filter(sec_id, None, effective_title)
+            sql, p = _citation_filter(sec_id, None, cit_title)
             filters.append(sql)
             params += p
         elif fr_m:

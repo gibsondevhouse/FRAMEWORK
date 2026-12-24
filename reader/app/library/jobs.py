@@ -110,13 +110,11 @@ class Queue:
                 job["state"] = "running"
                 job["started_at"] = time.time()
                 self._current = job
-            cancelled = False
             try:
                 lib.run_job(job, self._progress(job))
                 with self._lock:
                     job["state"] = "done"
             except JobCancelled:
-                cancelled = True
                 with self._lock:
                     job["state"] = "cancelled"
                     job["phase"] = "Cancelled"
@@ -131,7 +129,7 @@ class Queue:
                     job.pop("cancelling", None)
                     self._recent.append(job)
                     self._current = None
-            if cancelled and job["kind"] in ("title", "part", "section", "update"):
+            if job["state"] in ("cancelled", "error") and job["kind"] in ("title", "part", "section", "update"):
                 lib._remove_partial_files(job["title"])  # fr_build / usc_build remove their own .tmp
 
     def _progress(self, job: dict):

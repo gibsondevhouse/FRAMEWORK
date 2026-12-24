@@ -273,52 +273,59 @@ export async function submitChat(): Promise<void> {
     let buffer = '';
     let toolsEl: HTMLDivElement | null = null;
 
+    const handleEvent = (line: string) => {
+      if (!line.startsWith('data: ')) return;
+      const ev = JSON.parse(line.slice(6)) as ChatStreamEvent;
+      if (ev.type === 'context_manifest') {
+        const audit = document.createElement('details');
+        audit.className = 'chat-audit';
+        const open = ev.open;
+        const body = open
+          ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
+          : 'No section or document was included as context for this turn.';
+        audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${body}</div>`;
+        assistantMsgEl.prepend(audit);
+      } else if (ev.type === 'tool') {
+        if (!toolsEl) {
+          toolsEl = document.createElement('div');
+          toolsEl.className = 'tool-activity';
+          assistantMsgEl.prepend(toolsEl);
+        }
+        const chip = document.createElement('span');
+        chip.className = 'tool-chip running';
+        chip.id = `tool-${Date.now()}`;
+        chip.textContent = (ev.name && TOOL_LABELS[ev.name]) || `Using ${ev.name || 'tool'}…`;
+        toolsEl.appendChild(chip);
+      } else if (ev.type === 'tool_result') {
+        if (toolsEl && toolsEl.lastElementChild) {
+          toolsEl.lastElementChild.className = 'tool-chip';
+          toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || 'tool'}`;
+        }
+      } else if (ev.type === 'text') {
+        replyText += ev.text || '';
+        scheduleMarkdown();
+      } else if (ev.type === 'error') {
+        const errDiv = document.createElement('div');
+        errDiv.className = 'msg-error';
+        errDiv.textContent = ev.message || 'Chat error';
+        assistantMsgEl.appendChild(errDiv);
+      }
+    };
+
     while (true) {
       const { done, value } = await reader.read();
-      if (done || seq !== chatGenSeq) break;
+      if (seq !== chatGenSeq) break;
+      if (done) {
+        buffer += decoder.decode();
+        for (const line of buffer.split('\n\n')) {
+          if (line.trim()) handleEvent(line.trim());
+        }
+        break;
+      }
       buffer += decoder.decode(value, { stream: true });
       const lines = buffer.split('\n\n');
       buffer = lines.pop() ?? '';
-
-      for (const line of lines) {
-        if (!line.startsWith('data: ')) continue;
-        const ev = JSON.parse(line.slice(6)) as ChatStreamEvent;
-
-        if (ev.type === 'context_manifest') {
-          const audit = document.createElement('details');
-          audit.className = 'chat-audit';
-          const open = ev.open;
-          const body = open
-            ? `<span>${escapeHtml(open.citation)}</span><span>Edition ${escapeHtml(open.edition || 'unknown')}</span>${open.fetched_at ? `<span>Downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}</span>` : ''}`
-            : 'No section or document was included as context for this turn.';
-          audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${body}</div>`;
-          assistantMsgEl.prepend(audit);
-        } else if (ev.type === 'tool') {
-          if (!toolsEl) {
-            toolsEl = document.createElement('div');
-            toolsEl.className = 'tool-activity';
-            assistantMsgEl.prepend(toolsEl);
-          }
-          const chip = document.createElement('span');
-          chip.className = 'tool-chip running';
-          chip.id = `tool-${Date.now()}`;
-          chip.textContent = (ev.name && TOOL_LABELS[ev.name]) || `Using ${ev.name || 'tool'}…`;
-          toolsEl.appendChild(chip);
-        } else if (ev.type === 'tool_result') {
-          if (toolsEl && toolsEl.lastElementChild) {
-            toolsEl.lastElementChild.className = 'tool-chip';
-            toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || 'tool'}`;
-          }
-        } else if (ev.type === 'text') {
-          replyText += ev.text || '';
-          scheduleMarkdown();
-        } else if (ev.type === 'error') {
-          const errDiv = document.createElement('div');
-          errDiv.className = 'msg-error';
-          errDiv.textContent = ev.message || 'Chat error';
-          assistantMsgEl.appendChild(errDiv);
-        }
-      }
+      for (const line of lines) handleEvent(line);
     }
     if (renderRaf) {
       cancelAnimationFrame(renderRaf);
