@@ -314,7 +314,51 @@ corpus is involved. Never include `.env`, access tokens or personal data.
 - The release artifact is the repository at that tag (the frontend bundle is committed; Python
   dependencies install from the hashed lock).
 
-## 8. Known gaps
+## 8. Staging & launch checklist (hosted deployments)
+
+Run this on the staging VPS before real subscribers, then repeat on production. `python -m
+app.accounts doctor` (in the container: `docker compose exec app python -m app.accounts doctor`)
+summarizes the configuration checks below without printing any secret values.
+
+1. **VPS sizing.** 2 vCPU / 4 GB RAM / 40 GB disk is a comfortable start for one worker +
+   Caddy + the backup sidecar (memory caps: `FRAMEWORK_MEM_LIMIT`, `FRAMEWORK_BACKUP_MEM_LIMIT`).
+   Disk is the binding constraint: an FR archive plus U.S. Code titles grows with the corpora.
+2. **DNS.** An A/AAAA record for `FRAMEWORK_DOMAIN` (matching `PUBLIC_BASE_URL`), then
+   `docker compose up -d --build` — Caddy obtains the TLS certificate automatically.
+3. **hosted.env.** Copy `hosted.env.example`, fill SMTP + Stripe + `PUBLIC_BASE_URL` /
+   `FRAMEWORK_DOMAIN`, set `HOSTED_ADMIN_EMAIL` to the operator's address, then
+   `docker compose exec app python -m app.accounts doctor` and fix every `!!` line.
+4. **Stripe test mode.** Use test keys + the Stripe CLI's `stripe trigger` to walk the
+   lifecycle and watch the account flip states in `#/admin`:
+   ```bash
+   stripe listen --forward-to https://<host>/api/billing/webhook        # dev forwarding
+   # or, on the server:  stripe trigger checkout.session.completed
+   # then:               stripe trigger customer.subscription.created / .updated / .deleted
+   # and the failure path: stripe trigger invoice.payment_failed
+   ```
+   After each trigger, refresh the subscriber's `#/account` — checkout alone must never unlock
+   anything; only the signed webhook does. Then swap in live keys and re-run one $0 test
+   subscription end to end (checkout → webhook → portal → cancel → `invoice.payment_failed`).
+5. **Email.** Verify the SMTP provider's SPF/DKIM/DMARC records are published, send a
+   verification mail to a test mailbox, and confirm delivery at mail-tester.com. Without
+   `SMTP_HOST`, signup still works but an administrator must verify accounts manually.
+6. **Legal pages.** Replace `hosted/legal/*.example.md` with counsel-reviewed documents, copy
+   them onto the data volume, set `TERMS_PATH`/`PRIVACY_PATH`, and check `#/terms` and
+   `#/privacy` render; the signup checkbox then appears and is enforced server-side.
+7. **Backups.** Run `docker compose --profile backup up -d --build` after configuring the
+   rclone remote (`docker compose --profile backup run --rm backup rclone config`) and the
+   age recipient; check the first pass lands on the remote, then run the **restore drill**
+   (`ops/restore-drill.sh`) and confirm the subscriber count.
+8. **Alerting.** Point `ALERT_WEBHOOK_URL` at a channel you actually watch and `HEARTBEAT_URL`
+   at a dead-man check (healthchecks.io-style). Test both: stop the app container briefly and
+   watch the heartbeat pings stop, and run a backup pass to see `backup_ok` land. Point an
+   external uptime monitor at `GET /healthz` — it reports `status: degraded` under
+   `ALERT_DISK_MIN_FREE_MB`, and a non-200 means the app is down.
+9. **HSTS.** Sent by the app (hosted + https only) and by Caddy. `preload` is deliberately
+   not set: it is irreversible and an operator choice — add it to the Caddyfile and submit
+   to hstspreload.org only once the domain is permanent.
+
+## 9. Known gaps
 
 The following are tracked as remaining work and are not handled by the procedures above:
 

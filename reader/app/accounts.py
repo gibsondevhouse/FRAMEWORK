@@ -33,6 +33,7 @@ import base64
 import getpass
 import hashlib
 import hmac
+import os
 import re
 import secrets
 import sqlite3
@@ -717,7 +718,18 @@ def main(argv: list[str] | None = None) -> int:
     inv.add_argument("--email", default="")
     inv.add_argument("--note", default="")
     inv.add_argument("--days", type=int, default=14)
+    sub.add_parser("doctor", help="check the hosted configuration without printing secrets")
     args = parser.parse_args(argv)
+
+    if args.cmd == "doctor":
+        checks = doctor()
+        failed = sum(1 for c in checks if not c["ok"])
+        for c in checks:
+            mark = "ok" if c["ok"] else "!!"
+            note = f" — {c['note']}" if (c["note"] and not c["ok"]) else ""
+            print(f"[{mark:>2}] {c['label']}{note}")
+        print(f"{len(checks) - failed}/{len(checks)} checks ok")
+        return 1 if failed else 0
 
     if args.cmd == "list":
         month = current_month()
@@ -766,6 +778,37 @@ def main(argv: list[str] | None = None) -> int:
         delete_sessions_for_user(int(user["id"]))
         print(f"Password updated for {user['email']}")
     return 0
+
+
+def doctor() -> list[dict]:
+    """Configuration completeness for a hosted deployment: SMTP, Stripe, legal pages, backups
+    and monitoring. Returns label/ok/note checks without ever reading or printing values."""
+    checks: list[dict] = []
+
+    def add(label: str, ok: bool, note: str = "") -> None:
+        checks.append({"label": label, "ok": bool(ok), "note": note})
+
+    smtp = config.smtp_settings()
+    add("Email delivery (SMTP_HOST)", bool(smtp["host"]),
+        "signup still works, but verification and reset links then need an administrator")
+    add("Stripe billing (STRIPE_SECRET_KEY + STRIPE_PRICE_ID)", config.stripe_enabled(),
+        "without it subscriptions are off and invitations are required after the first account")
+    add("Stripe webhook secret (STRIPE_WEBHOOK_SECRET)", bool(config.stripe_webhook_secret()),
+        "required for POST /api/billing/webhook")
+    terms = config.legal_path("TERMS_PATH")
+    privacy = config.legal_path("PRIVACY_PATH")
+    add("Terms of Service (TERMS_PATH readable)", terms is not None and terms.is_file(),
+        "the signup checkbox and #/terms only exist once configured")
+    add("Privacy Policy (PRIVACY_PATH readable)", privacy is not None and privacy.is_file())
+    add("Off-site backups (BACKUP_AGE_RECIPIENT + BACKUP_RCLONE_REMOTE)",
+        bool(os.environ.get("BACKUP_AGE_RECIPIENT", "").strip())
+        and bool(os.environ.get("BACKUP_RCLONE_REMOTE", "").strip()),
+        "without both, the critical archive stays on-box only")
+    add("Alert webhook (ALERT_WEBHOOK_URL)", bool(config.alert_webhook_url()),
+        "5xxs, Stripe failures, low disk and failed backups are silent without it")
+    add("Heartbeat (HEARTBEAT_URL)", bool(config.heartbeat_url()),
+        "dead-man switch for the news worker")
+    return checks
 
 
 if __name__ == "__main__":

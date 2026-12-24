@@ -18,7 +18,7 @@ import sys
 import tempfile
 import time
 import unittest
-from contextlib import closing
+from contextlib import closing, redirect_stdout
 from pathlib import Path
 from unittest import mock
 from urllib.parse import parse_qs
@@ -422,6 +422,36 @@ class LegalTests(HostedCase):
         self.assertEqual(ok.status_code, 201, ok.text)
         user = accounts.get_user(accounts.user_by_email("noterms@example.com")["id"])
         self.assertEqual(user["accepted_terms_at"], "")
+
+
+class DoctorTests(HermeticTestCase):
+    def test_doctor_flags_missing_and_present_config_without_printing_values(self):
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = accounts.main(["doctor"])
+        self.assertEqual(code, 1)
+        self.assertEqual(buf.getvalue().count("[ok]"), 0)
+        terms = self.tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, terms, True)
+        (terms / "terms.md").write_text("# Terms", encoding="utf-8")
+        os.environ["SMTP_HOST"] = "smtp.example.test"
+        os.environ["STRIPE_SECRET_KEY"] = "test-stripe-secret-value"
+        os.environ["STRIPE_PRICE_ID"] = "price_test"
+        os.environ["STRIPE_WEBHOOK_SECRET"] = "test-webhook-secret-value"
+        os.environ["TERMS_PATH"] = str(terms / "terms.md")
+        os.environ["PRIVACY_PATH"] = str(terms / "terms.md")
+        os.environ["BACKUP_AGE_RECIPIENT"] = "age1test-recipient"
+        os.environ["BACKUP_RCLONE_REMOTE"] = "b2:test-remote"
+        os.environ["ALERT_WEBHOOK_URL"] = "https://hooks.test/hook"
+        os.environ["HEARTBEAT_URL"] = "https://hb.test/ping"
+        buf = io.StringIO()
+        with redirect_stdout(buf):
+            code = accounts.main(["doctor"])
+        self.assertEqual(code, 0)
+        out = buf.getvalue()
+        self.assertEqual(out.count("[ok]"), 8)
+        for value in ("test-stripe-secret-value", "test-webhook-secret-value", "b2:test-remote"):
+            self.assertNotIn(value, out)
 
 
 class AdminTests(HostedCase):

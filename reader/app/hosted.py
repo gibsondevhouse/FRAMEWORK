@@ -176,11 +176,11 @@ def billing_payload(user: dict | None) -> dict:
 
 def _legal_payload() -> dict:
     """Which operator-supplied legal pages exist (the admin console warns on the missing)."""
+    terms = config.legal_path("TERMS_PATH")
+    privacy = config.legal_path("PRIVACY_PATH")
     return {
-        "terms": config.legal_path("TERMS_PATH") is not None
-        and config.legal_path("TERMS_PATH").is_file(),
-        "privacy": config.legal_path("PRIVACY_PATH") is not None
-        and config.legal_path("PRIVACY_PATH").is_file(),
+        "terms": terms is not None and terms.is_file(),
+        "privacy": privacy is not None and privacy.is_file(),
     }
 
 
