@@ -89,7 +89,8 @@ def notify(event: str, detail: str) -> None:
         detail = config.redact_secrets(str(detail)[:_MAX_DETAIL])
         with _lock:
             now = time.monotonic()
-            if now - _last.get(event, 0.0) < _MIN_INTERVAL_SEC:
+            prev = _last.get(event)
+            if prev is not None and now - prev < _MIN_INTERVAL_SEC:
                 return
             _last[event] = now
         try:

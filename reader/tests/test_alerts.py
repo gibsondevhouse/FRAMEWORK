@@ -45,6 +45,13 @@ class AlertsTests(HermeticTestCase):
         self.assertEqual(events, ["disk_low", "server_error"])
         self.assertEqual(self.sent[0][1], "900 MB free")
 
+    def test_first_alert_delivers_when_monotonic_clock_is_below_window(self):
+        with mock.patch.object(alerts.time, "monotonic", return_value=42.0):
+            alerts.notify("disk_low", "first")
+            alerts.notify("disk_low", "duplicate")
+            self.drain(1)
+        self.assertEqual(self.sent, [("disk_low", "first")])
+
     def test_without_a_webhook_notify_is_a_noop(self):
         os.environ.pop("ALERT_WEBHOOK_URL", None)
         alerts.notify("disk_low", "x")

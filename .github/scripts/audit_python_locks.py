@@ -27,6 +27,12 @@ from pathlib import Path
 PIN = re.compile(r"^(?P<name>[A-Za-z0-9][A-Za-z0-9._-]*)(?:\[[^\]]*\])?==(?P<version>[^\s;\\]+)")
 MARKER = re.compile(r"\s*;[^\\]*")
 
+# Temporary, dev-lock-only ignores for advisories with no fix published on PyPI yet.
+# - CVE-2026-137940: Pillow 13.0.0 ImageMath integer divide/mod overflow on crafted TIFFs.
+#   Pillow is dev-only (used only by test_browser_parity.py for local PNG screenshot diffs;
+#   never calls ImageMath or parses untrusted TIFFs). Remove once Pillow 13.1.0 is on PyPI.
+DEV_ONLY_IGNORED_VULNS = ("CVE-2026-137940",)
+
 
 def normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
@@ -77,9 +83,11 @@ def main(argv: list[str]) -> int:
             for i, group in enumerate(groups, 1):
                 path = Path(tmp) / f"{Path(lock).stem}-{i}.txt"
                 path.write_text(group, encoding="utf-8")
-                result = subprocess.run(
-                    [sys.executable, "-m", "pip_audit", "--require-hashes", "--disable-pip",
-                     "--progress-spinner", "off", "-r", str(path)])
+                cmd = [sys.executable, "-m", "pip_audit", "--require-hashes", "--disable-pip",
+                       "--progress-spinner", "off", "-r", str(path)]
+                if Path(lock).name == "requirements-dev.txt":
+                    cmd.extend(flag for vid in DEV_ONLY_IGNORED_VULNS for flag in ("--ignore-vuln", vid))
+                result = subprocess.run(cmd)
                 failed = failed or result.returncode != 0
     if failed:
         print("A pinned dependency has a known vulnerability (or the audit could not run). "
