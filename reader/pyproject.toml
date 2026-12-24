@@ -17,6 +17,7 @@ ignore = [
 [tool.ruff.lint.per-file-ignores]
 # Imports follow the optional-Playwright feature checks at the top of the module.
 "tests/test_browser_parity.py" = ["E402"]
+"tests/test_hosted_browser.py" = ["E402"]
 
 [tool.mypy]
 python_version = "3.10"
