@@ -1,11 +1,22 @@
-"""RFC 5545 tests for the app/calendar_ics.py serializer (CAL-5).
+"""RFC 5545 tests for app/calendar_ics.py and GET /api/calendar/export.ics (CAL-5).
 
-The serializer is pure: every case runs without a store or a server.
+The serializer is pure, so most of these run without a store; the endpoint tests seed a
+temporary DATA_DIR the way tests/test_calendar.py does. The transport guards of
+`HermeticTestCase` fail any real request.
 """
+from contextlib import closing
 from datetime import datetime, timezone
+from pathlib import Path
+import tempfile
 import unittest
+from unittest import mock
 
-from app import calendar_ics
+from fastapi.testclient import TestClient
+
+from app import calendar, calendar_ics, config, fr_store
+from app.main import app
+from tests.base import HermeticTestCase
+from tests.news_fixtures import FR_DOC_NOTICE, FR_DOC_PROPOSED, FR_DOC_RULE
 
 STAMP = datetime(2026, 12, 24, 9, 30, tzinfo=timezone.utc)
 
@@ -181,3 +192,92 @@ class RenderTests(unittest.TestCase):
             "X-WR-CALNAME:FRAMEWORK deadlines",
             "END:VCALENDAR",
         ])
+
+
+class IcsEndpointTests(HermeticTestCase):
+    """The route over a temporary DATA_DIR: seeded Federal Register documents only."""
+
+    def setUp(self):
+        super().setUp()
+        self.calendar = calendar
+        self.tmp = Path(tempfile.mkdtemp(prefix="calendar-ics-"))
+        patcher = mock.patch.object(config, "DATA_DIR", self.tmp)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        agency = "occupational-safety-and-health-administration"
+        docs = [
+            {**doc, "agencies": [{"name": agency, "slug": agency}]}
+            for doc in (FR_DOC_RULE, FR_DOC_PROPOSED, FR_DOC_NOTICE)
+        ]
+        with closing(fr_store.connect()) as con:
+            fr_store.upsert_documents(
+                con, docs, "https://www.federalregister.gov/api/v1/documents.json",
+                fetched_at="2026-11-20T00:00:00+00:00",
+            )
+            con.commit()
+        self.client = TestClient(app)
+
+    def export(self, **params):
+        return self.client.get("/api/calendar/export.ics", params=params)
+
+    def test_filtered_export_has_the_headers_and_one_event(self):
+        res = self.export(start="2026-12-01", end="2026-12-31")
+        self.assertEqual(res.status_code, 200)
+        self.assertTrue(res.headers["content-type"].startswith("text/calendar"))
+        self.assertIn("charset=utf-8", res.headers["content-type"])
+        self.assertEqual(
+            res.headers["content-disposition"],
+            'attachment; filename="framework-calendar.ics"',
+        )
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        body = res.text
+        self.assertTrue(body.endswith("\r\n"))
+        self.assertNotIn("\n", body.replace("\r\n", ""))
+        self.assertEqual(body.count("BEGIN:VEVENT"), 1)
+        self.assertIn("UID:fr:2026-20001:comment_deadline:2026-12-15@framework.local", body)
+        self.assertIn("SUMMARY:Comment deadline: Hazard Communication: Proposed Amendments", body)
+
+    def test_a_single_event_exports_by_id(self):
+        res = self.export(id="fr:2026-20001:comment_deadline:2026-12-15")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(
+            res.headers["content-disposition"],
+            'attachment; filename="framework-event.ics"',
+        )
+        self.assertEqual(res.text.count("BEGIN:VEVENT"), 1)
+        self.assertIn("UID:fr:2026-20001:comment_deadline:2026-12-15@framework.local", res.text)
+
+    def test_id_wins_over_conflicting_filters(self):
+        res = self.export(
+            id="fr:2026-20001:comment_deadline:2026-12-15",
+            start="2020-01-01", end="2020-01-02",
+        )
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.text.count("BEGIN:VEVENT"), 1)
+
+    def test_unknown_id_is_a_404(self):
+        res = self.export(id="fr:2026-99999:comment_deadline:2099-01-01")
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.json(), {"detail": "Unknown calendar event."})
+
+    def test_malformed_id_is_a_404_not_a_500(self):
+        res = self.export(id="not-an-event")
+        self.assertEqual(res.status_code, 404)
+        self.assertEqual(res.json(), {"detail": "Unknown calendar event."})
+
+    def test_bad_date_filter_is_a_422(self):
+        res = self.export(start="not-a-date")
+        self.assertEqual(res.status_code, 422)
+
+    def test_month_precision_events_never_reach_the_file(self):
+        month = ics_event(
+            id="agenda:1218-AC99:agenda_final_rule:2027-06-01",
+            kind="agenda_final_rule",
+            date="2027-06-01",
+            precision="month",
+        )
+        with mock.patch.object(self.calendar, "events", lambda *a, **k: [ics_event(), month]):
+            res = self.export(start="2027-01-01", end="2027-06-30")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.text.count("BEGIN:VEVENT"), 1)
+        self.assertNotIn("agenda_final_rule", res.text)

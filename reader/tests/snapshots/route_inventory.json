@@ -122,6 +122,7 @@
   "DELETE /api/agenda",
   "GET /api/calendar",
   "GET /api/calendar/summary",
+  "GET /api/calendar/export.ics",
   "GET /api/resolve",
   "GET /api/workspaces",
   "PUT /api/workspaces",

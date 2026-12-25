@@ -519,6 +519,20 @@ deadlines in `[reference_date, reference_date + 6 days]`, `closing_30d` those in
 `{id, date, title, agency, document_number, citation}` in date order. Same ET `reference_date`,
 empty-store tolerance and `Cache-Control: no-store` as `/api/calendar`.
 
+### `GET /api/calendar/export.ics`
+
+An RFC 5545 iCalendar download of the same events, for import into Google Calendar, Microsoft Outlook or Apple Calendar (backed by `app/calendar_ics`). Give either `id` — one event, copied straight from its `id` field — or the same filters as `/api/calendar` (`start`, `end`, `types`, `source`, `agency`, `title`, `part`, `doc_type`); `id` wins when both are present. An unknown or malformed `id` is `404 {"detail": "Unknown calendar event."}`; an invalid filter is `422`, as on `/api/calendar`.
+
+Every event is an all-day `VEVENT` — `DTSTART;VALUE=DATE` with the next day as its exclusive `DTEND` — so a timezone can never shift it. `UID` is `{event id}@framework.local` (stable for the same source, document, kind and date), the `SUMMARY` is `{kind label}: {title}`, and the `DESCRIPTION` carries the citation, document type, agency, docket ids, RINs, CFR references and `Source: FRAMEWORK`. Text is escaped per RFC 5545 §3.3.11 and lines fold at 75 UTF-8 octets on character boundaries. Month-precision events are left out: a projected month is never pinned to a fabricated day.
+
+```
+Content-Type: text/calendar; charset=utf-8
+Content-Disposition: attachment; filename="framework-calendar.ics"
+Cache-Control: no-store
+```
+
+A single-event download is named `framework-event.ics`. Zero network calls and no store is created for a fresh install (an empty `.ics` is valid).
+
 ---
 
 ## Federal Register corpus
