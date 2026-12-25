@@ -187,7 +187,8 @@ def latest_edition(c) -> dict:
 # Build (atomic)
 # ---------------------------------------------------------------------------
 
-def build(force: bool = False, progress=None, keep_source: bool = False) -> dict:
+def build(force: bool = False, progress=None, keep_source: bool = False,
+          record_changes: bool = True) -> dict:
     report = progress or (lambda *a, **k: None)
     if exists() and not force:
         return {"cached": True, **status()}
@@ -245,6 +246,12 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
         (d / "constitution.zip.tmp.download").unlink(missing_ok=True)
     res = {**status(), "elapsed_sec": round(time.perf_counter() - started, 2)}
     log(f"built from {res['meta'].get('edition')}: {res['unit_count']} units, {res['note_count']} annotations")
+    if record_changes:
+        from . import changes
+        try:
+            changes.record_target("constitution", None, str(res["meta"].get("edition") or ""))
+        except Exception as exc:
+            log(f"[changes] could not record the Constitution: {exc}")
     return res
 
 

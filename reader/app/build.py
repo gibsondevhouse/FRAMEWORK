@@ -351,6 +351,15 @@ def renest(title: int) -> int:
     return _tree.renest(title, log=log)
 
 
+def _record_change_log(title: int, edition: str | None) -> None:
+    """Best-effort: record this edition's section diff in the global change log."""
+    from . import changes
+    try:
+        changes.record_target("cfr", title, edition)
+    except Exception as exc:          # a change-log failure never discards a good build
+        log(f"[changes] could not record Title {title}: {exc}")
+
+
 def build(
     title: int,
     force: bool = False,
@@ -360,12 +369,14 @@ def build(
     before_install=None,
     measure_memory: bool = False,
     edition: str | None = None,
+    record_changes: bool = True,
 ) -> dict:
     if measure_memory:
         tracemalloc.start()
     try:
         return _build_impl(title, force=force, keep_xml=keep_xml, scope=scope, progress=progress,
-                           before_install=before_install, measure_memory=measure_memory, edition=edition)
+                           before_install=before_install, measure_memory=measure_memory, edition=edition,
+                           record_changes=record_changes)
     finally:
         if measure_memory and tracemalloc.is_tracing():
             tracemalloc.stop()
@@ -380,6 +391,7 @@ def _build_impl(
     before_install=None,
     measure_memory: bool = False,
     edition: str | None = None,
+    record_changes: bool = True,
 ) -> dict:
     """Build a local SQLite database and tree for any CFR title.
 
@@ -655,6 +667,9 @@ def _build_impl(
     if not keep_xml:
         for path in xml_paths:
             path.unlink(missing_ok=True)
+
+    if record_changes and scope is None:
+        _record_change_log(title, edition)
 
     elapsed = round(time.perf_counter() - start_time, 2)
     peak_mb = None

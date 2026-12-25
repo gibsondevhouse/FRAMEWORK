@@ -87,6 +87,7 @@ def build(
     release: dict | None = None,
     keep_xml: bool = False,
     keep_source: bool = False,
+    record_changes: bool = True,
 ) -> dict:
     """Build (or rebuild) one title at the current release point.
 
@@ -212,6 +213,12 @@ def build(
         xml_tmp.unlink(missing_ok=True)
         xml_cache.unlink(missing_ok=True)
     after_install(title)
+    if record_changes:
+        from . import changes
+        try:
+            changes.record_target("usc", title, meta["release_point"])
+        except Exception as exc:
+            log(f"[changes] could not record U.S. Code Title {title}: {exc}")
     result = {"title": title, "name": meta["title_name"], "release_point": meta["release_point"],
               "section_count": counters["sections"], "note_count": counters["notes"],
               "duplicate_ids": counters["dupes"], "zip_sha256": zip_sha, "xml_sha256": xml_sha,

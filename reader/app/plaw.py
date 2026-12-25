@@ -312,7 +312,17 @@ def pending_build() -> dict | None:
         return None
 
 
-def build(congresses=None, types: list[str] | None = None, force: bool = False, progress=None) -> dict:
+def _record_changes() -> None:
+    """Best-effort: route newly ingested Public Laws into the change log."""
+    from . import changes
+    try:
+        changes.record_target("plaw")
+    except Exception as exc:
+        log(f"[changes] could not route Public Laws: {exc}")
+
+
+def build(congresses=None, types: list[str] | None = None, force: bool = False, progress=None,
+          record_changes: bool = True) -> dict:
     """Full (resumable, atomic) build of the chosen congresses and law types."""
     report = progress or (lambda *a, **k: None)
     started = time.perf_counter()
@@ -349,10 +359,12 @@ def build(congresses=None, types: list[str] | None = None, force: bool = False, 
     st = status()
     log(f"built: {st['law_count']} laws, {st['usc_link_count']} U.S. Code links in "
         f"{round(time.perf_counter() - started, 1)}s")
+    if record_changes:
+        _record_changes()
     return {**st, "elapsed_sec": round(time.perf_counter() - started, 2), "resumed": resume}
 
 
-def update(progress=None) -> dict:
+def update(progress=None, record_changes: bool = True) -> dict:
     """Re-read the newest congress in the stored scope (and any newer one) in place."""
     report = progress or (lambda *a, **k: None)
     if not exists():
@@ -385,6 +397,8 @@ def update(progress=None) -> dict:
                 con.commit()
             _set_meta(con, {"last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
             con.commit()
+    if record_changes:
+        _record_changes()
     return {**status(), "updated_laws": n}
 
 

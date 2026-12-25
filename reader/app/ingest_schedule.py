@@ -46,6 +46,7 @@ from . import (
     agenda,
     alerts,
     build,
+    changes,
     config,
     constitution,
     fr_build,
@@ -516,31 +517,32 @@ def build_target(target: CorpusTarget, check: Check, now: datetime) -> tuple[str
             raise ValueError(f"Title {title} isn't installed")
         try:
             build.build(title=title, force=True, scope=inst["scope"], progress=_noop,
-                        before_install=lambda t=title: store.begin_swap(t), edition=check.edition)
+                        before_install=lambda t=title: store.begin_swap(t), edition=check.edition,
+                        record_changes=False)
         finally:
             store.end_swap(title)
         return check.edition, True
     if target.corpus == "usc":
         title = int(t or 0)
         release: dict = check.upstream if isinstance(check.upstream, dict) else usc_client.current_release()
-        res = usc_build.build(title, force=True, release=release, progress=_noop)
+        res = usc_build.build(title, force=True, release=release, progress=_noop, record_changes=False)
         return str(res.get("release_point") or release.get("release_point") or "") or None, True
     if target.corpus == "fr":
-        res = fr_build.update(now=now, progress=_noop)
+        res = fr_build.update(now=now, progress=_noop, record_changes=False)
         changed = bool((res.get("inserted") or 0) + (res.get("changed") or 0))
         return fr_store.read_meta().get("window_end"), changed
     if target.corpus == "constitution":
-        constitution.build(force=True, progress=_noop)
+        constitution.build(force=True, progress=_noop, record_changes=False)
         return constitution.status()["meta"].get("edition"), True
     if target.corpus == "plaw":
         before = int(plaw.status().get("law_count") or 0)
-        res = plaw.update(progress=_noop)
+        res = plaw.update(progress=_noop, record_changes=False)
         after = int(res.get("law_count") or 0) if isinstance(res, dict) else before
         meta = res.get("meta") if isinstance(res, dict) else None
         edition = str(meta.get("latest_congress")) if isinstance(meta, dict) and meta.get("latest_congress") else None
         return edition, after != before
     if target.corpus == "agenda":
-        res = agenda.update(progress=_noop)
+        res = agenda.update(progress=_noop, record_changes=False)
         new_eds = res.get("new_editions") or [] if isinstance(res, dict) else []
         return _agenda_edition(), bool(new_eds)
     raise ValueError(f"unknown corpus {target.corpus!r}")
@@ -589,6 +591,11 @@ def process_target(target: CorpusTarget, now: datetime, dry_run: bool = False) -
         return _result("failed", edition=edition_after or check.edition,
                        error=_clean(f"integrity gate: {gate}"))
     discard_snapshots(target)
+    try:
+        changes.record_target(target.corpus, target.title, edition_after or check.edition)
+    except Exception as exc:
+        logger.exception("change recording failed for %s", target.key)
+        alerts.notify("ingest_changes_failed", _clean(f"{target.key}: {exc}"))
     return _result("updated" if changed else "unchanged", edition=edition_after or check.edition)
 
 

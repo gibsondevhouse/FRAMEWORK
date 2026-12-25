@@ -235,6 +235,15 @@ def pending_build() -> dict | None:
         return None
 
 
+def _record_changes() -> None:
+    """Best-effort: route newly ingested Federal Register documents into the change log."""
+    from . import changes
+    try:
+        changes.record_target("fr")
+    except Exception as exc:
+        log(f"[changes] could not route Federal Register documents: {exc}")
+
+
 def build(
     titles: list[int] | None = None,
     since: str | None = None,
@@ -243,6 +252,7 @@ def build(
     force: bool = False,
     progress=None,
     filters: dict | None = None,
+    record_changes: bool = True,
 ) -> dict:
     """Full build into `fr.sqlite3.tmp`, then atomic replace once every chunk is done.
 
@@ -277,7 +287,7 @@ def build(
         titles, since, until = pending["titles"], pending["since"], pending["until"]
         resume = True
     elif fr_store.exists() and not force and not pending:
-        return update(titles=titles, progress=progress)
+        return update(titles=titles, progress=progress, record_changes=record_changes)
     else:
         if pending:
             log(f"discarding an unfinished build for {pending.get('titles')} (different titles, filters or window)")
@@ -328,10 +338,13 @@ def build(
     result = {**totals, "titles": titles, "filters": req_filters, "window_start": since, "window_end": until,
               "doc_count": _doc_count(), "elapsed_sec": round(time.perf_counter() - started, 2), "mode": "build"}
     log(f"built: {result['doc_count']} documents in {result['elapsed_sec']}s ({totals['requests']} queries)")
+    if record_changes:
+        _record_changes()
     return result
 
 
-def update(titles: list[int] | None = None, now: datetime | None = None, progress=None) -> dict:
+def update(titles: list[int] | None = None, now: datetime | None = None, progress=None,
+           record_changes: bool = True) -> dict:
     """Incremental refresh of an existing corpus: each known title from its last covered
     day minus `UPDATE_OVERLAP_DAYS` to today; a newly added title gets the whole window."""
     report = progress or _noop
@@ -381,6 +394,8 @@ def update(titles: list[int] | None = None, now: datetime | None = None, progres
     result = {**totals, "titles": titles, "window_end": until, "doc_count": _doc_count(),
               "elapsed_sec": round(time.perf_counter() - started, 2), "mode": "update"}
     log(f"updated: +{totals['inserted']} new, {totals['changed']} changed, {totals['unchanged']} unchanged")
+    if record_changes:
+        _record_changes()
     return result
 
 
