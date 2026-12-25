@@ -1,0 +1,122 @@
+/* ==========================================================================
+   Split-flap board (Solari departure board) — M7 / Campaign 013.
+   Tokens only: no colour literals outside :root. Motion is transform/opacity
+   only, GPU-composited, with a hinge slit and a top specular hairline.
+   ========================================================================== */
+
+.sf-board {
+  display: inline-flex;
+  align-items: stretch;
+  gap: var(--space-1);
+  contain: layout style;
+  font: var(--w-semibold) 20px/1 var(--mono);
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
+}
+
+.sf-cell {
+  position: relative;
+  display: inline-block;
+  width: 1ch;
+  height: 1.5em;
+  perspective: 400px;
+  border-radius: var(--r-4);
+  background: color-mix(in oklab, var(--fg) 5%, var(--panel));
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--fg) 12%, transparent),
+    inset 0 -1px 0 color-mix(in oklab, var(--fg) 6%, transparent);
+  overflow: hidden;
+  contain: layout style;
+}
+
+/* The hinge: a 1px slit across the vertical middle. */
+.sf-cell::after {
+  content: "";
+  position: absolute;
+  left: 0; right: 0; top: 50%;
+  height: 1px;
+  margin-top: -1px;
+  background: color-mix(in oklab, var(--fg) 22%, transparent);
+  pointer-events: none;
+}
+
+.sf-top,
+.sf-bottom {
+  position: absolute;
+  left: 0; right: 0;
+  display: block;
+  height: 50%;
+  overflow: hidden;
+  backface-visibility: hidden;
+  transform-origin: center;
+}
+
+.sf-top {
+  top: 0;
+  border-radius: var(--r-4) var(--r-4) 0 0;
+  background: color-mix(in oklab, var(--fg) 7%, var(--panel));
+  transform-origin: bottom;
+}
+
+.sf-bottom {
+  bottom: 0;
+  border-radius: 0 0 var(--r-4) var(--r-4);
+  background: color-mix(in oklab, var(--fg) 4%, var(--panel));
+  transform-origin: top;
+}
+
+.sf-face {
+  position: absolute;
+  left: 0; right: 0;
+  display: block;
+  text-align: center;
+  color: var(--fg);
+}
+
+.sf-top .sf-face { top: 0; }
+
+/* The bottom half shows the *upper* half of the character: offset up by the
+   cell height so the two halves meet at the hinge. */
+.sf-bottom .sf-face { bottom: 100%; }
+
+/* ---- Two-phase flip: top folds down, bottom unfolds up ---- */
+
+.sf-cell.is-flip .sf-top {
+  animation: sf-fold-top var(--t-ui) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+.sf-cell.is-flip .sf-bottom {
+  animation: sf-fold-bottom var(--t-ui) cubic-bezier(0.4, 0, 0.2, 1) forwards;
+}
+
+@keyframes sf-fold-top {
+  from { transform: rotateX(0deg); opacity: 1; }
+  to   { transform: rotateX(-90deg); opacity: 0.6; }
+}
+
+@keyframes sf-fold-bottom {
+  from { transform: rotateX(90deg); opacity: 0.6; }
+  to   { transform: rotateX(0deg); opacity: 1; }
+}
+
+/* ---- Reduced motion: a 100ms opacity snap, zero 3D rotation ---- */
+
+.sf-cell.is-snap {
+  animation: sf-snap 100ms var(--ease) both;
+}
+
+@keyframes sf-snap {
+  from { opacity: 0.55; }
+  to   { opacity: 1; }
+}
+
+html[data-motion="less"] .sf-cell.is-flip .sf-top,
+html[data-motion="less"] .sf-cell.is-flip .sf-bottom,
+html[data-motion="none"] .sf-cell.is-flip .sf-top,
+html[data-motion="none"] .sf-cell.is-flip .sf-bottom {
+  animation: none;
+}
+
+html[data-motion="none"] .sf-cell.is-snap {
+  animation-duration: 0ms;
+}

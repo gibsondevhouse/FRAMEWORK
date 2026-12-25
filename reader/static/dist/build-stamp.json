@@ -1,5 +1,5 @@
 {
-  "sha256": "ad02fe88951c6674ab17967aa50ec17efbe3545cca89cf35fdf1fecc13fce384",
+  "sha256": "aef0012ab4b83fbb561780019e4b5ff98f06ff697e836fcc4564b7236fa3c4fd",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -24,6 +24,7 @@
     "src/components/search_bar.ts",
     "src/components/selection_tool.ts",
     "src/components/sidebar.ts",
+    "src/components/split_flap.ts",
     "src/components/split_pane.ts",
     "src/components/title_switcher.ts",
     "src/components/transfer_dock.ts",
@@ -43,6 +44,7 @@
     "src/core/projects_store.ts",
     "src/core/routes.ts",
     "src/core/search_frameworks.ts",
+    "src/core/split_flap_model.ts",
     "src/core/usc_label.ts",
     "src/core/view_dispatch.ts",
     "src/data/home_content.ts",
@@ -65,6 +67,7 @@
     "src/styles/04_sidebar.css",
     "src/styles/05_home_overview_lib.css",
     "src/styles/05a_page_system.css",
+    "src/styles/05b_split_flap.css",
     "src/styles/06_panels_proj.css",
     "src/styles/07_reader.css",
     "src/styles/08_chat.css",

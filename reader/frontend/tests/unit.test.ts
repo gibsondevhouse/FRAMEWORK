@@ -295,6 +295,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
 
 import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
 import { installedCorpusSummary, rowName } from '../src/core/library_meta';
+import { createFlapQueue, diffFlapCells, normalizeFlapText, registerScheduleState } from '../src/core/split_flap_model';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
   assert.equal(constCitation('Art. I, § 8'), 'U.S. Const. art. I, § 8');
@@ -358,6 +359,83 @@ test('installedCorpusSummary counts every corpus from one place', () => {
   assert.equal(s.totals.titles, 6);
   assert.equal(s.totals.sections, 2500 + 1300 + 50);
   assert.equal(s.totals.bytes, 6_000_000 + 3_000_000 + 932_000 + 318_000_000);
+});
+
+/* ---------------- Split-flap engine (M7 / 013) ---------------- */
+
+test('normalizeFlapText pads, truncates and folds to flap-safe uppercase', () => {
+  assert.equal(normalizeFlapText('ab', 4), 'AB  ');
+  assert.equal(normalizeFlapText('ab', 4, 'right'), '  AB');
+  assert.equal(normalizeFlapText('abcdef', 3), 'ABC');
+  assert.equal(normalizeFlapText('  a\t b ', 4), 'A B ');
+  assert.equal(normalizeFlapText('héllo—world', 8), 'H LLO—WO');
+});
+
+test('diffFlapCells flags only changed indices', () => {
+  assert.deepEqual(diffFlapCells('001', '002', 3), [{ index: 2, from: '1', to: '2' }]);
+  assert.deepEqual(diffFlapCells('001', '005', 3), [{ index: 2, from: '1', to: '5' }]);
+  assert.deepEqual(diffFlapCells('CAT', 'DOG', 3), [
+    { index: 0, from: 'C', to: 'D' },
+    { index: 1, from: 'A', to: 'O' },
+    { index: 2, from: 'T', to: 'G' },
+  ]);
+  assert.deepEqual(diffFlapCells('ABC', 'ABC', 3), []);
+  // width mismatch normalizes both sides before diffing
+  assert.deepEqual(diffFlapCells('A', 'AB', 3), [{ index: 1, from: ' ', to: 'B' }]);
+});
+
+test('createFlapQueue coalesces rapid targets and settles on the latest', () => {
+  const timers: Array<() => void> = [];
+  const q = createFlapQueue({
+    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
+    clearTimer: (h) => { timers[h as number] = () => {}; },
+  });
+  assert.equal(q.settled(), '');
+  const e1 = q.push('001', 3);
+  assert.deepEqual(e1.cells, [
+    { index: 0, from: ' ', to: '0' },
+    { index: 1, from: ' ', to: '0' },
+    { index: 2, from: ' ', to: '1' },
+  ]);
+  const e2 = q.push('002', 3);
+  assert.deepEqual(e2.cells, [{ index: 2, from: '1', to: '2' }]);
+  const e3 = q.push('005', 3);
+  assert.deepEqual(e3.cells, [{ index: 2, from: '2', to: '5' }]);
+  assert.equal(q.pending(), '005');
+  assert.equal(q.settled(), '');
+  // flush the surviving timer: the first two were cleared, only the last fires
+  for (const t of timers) t();
+  assert.equal(q.settled(), '005');
+  assert.equal(q.pending(), null);
+  // a push that changes nothing flips nothing
+  const e4 = q.push('005', 3);
+  assert.deepEqual(e4.cells, []);
+  q.destroy();
+});
+
+test('registerScheduleState handles the 8:45 AM ET desk window', () => {
+  // 2026-01-07 is a Wednesday; January is EST (UTC-5).
+  const et = (m: number, d: number, h: number, min: number) => new Date(Date.UTC(2026, m, d, h + 5, min));
+  const pre = registerScheduleState(et(0, 7, 8, 44));
+  assert.equal(pre.isOpen, false);
+  assert.equal(pre.clockEt, '8:44 AM');
+  assert.equal(pre.countdownLabel, 'opens in 1m');
+  const at = registerScheduleState(et(0, 7, 8, 45));
+  assert.equal(at.isOpen, true);
+  assert.equal(at.countdownLabel, 'open until 5:00 PM ET');
+  const noon = registerScheduleState(et(0, 7, 12, 0));
+  assert.equal(noon.isOpen, true);
+  const after = registerScheduleState(et(0, 7, 17, 1));
+  assert.equal(after.isOpen, false);
+  assert.equal(after.countdownLabel, 'opens tomorrow at 8:45 AM ET');
+  // Saturday 2026-01-10 → Monday open: 1d 22h 45m
+  const sat = registerScheduleState(et(0, 10, 10, 0));
+  assert.equal(sat.isOpen, false);
+  assert.equal(sat.countdownLabel, 'opens in 1d 22h 45m');
+  // Monday early morning 2026-01-05 → 8h 15m
+  const mon = registerScheduleState(et(0, 5, 0, 30));
+  assert.equal(mon.isOpen, false);
+  assert.equal(mon.countdownLabel, 'opens in 8h 15m');
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {
