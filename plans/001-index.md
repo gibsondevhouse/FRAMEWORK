@@ -11,8 +11,9 @@
 | M3 | Publication-Grade Legal Readers | draft |
 | M4 | Library Truth, Search, Workspaces, Settings & Help | draft |
 | M5 | Hallmark Zero-Gate Sweep & Baseline Lock | draft |
+| M6 | Calendar · Federal Deadlines & Regulatory Timeline | draft |
 
-Next free campaign ID: **010**
+Next free campaign ID: **013**
 
 ## Frontend
 
@@ -27,3 +28,11 @@ Next free campaign ID: **010**
 | 007 | M4 | [Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) | draft | 003 |
 | 008 | M4 | [Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) | draft | 002 |
 | 009 | M5 | [Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) | draft | 004, 006, 007, 008 |
+
+## Calendar (Full-Stack)
+
+| ID | Milestone | Plan | State | Depends on |
+| --- | --- | --- | --- | --- |
+| 010 | M6 | [Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) | draft | 002 |
+| 011 | M6 | [Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) | draft | 010 |
+| 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) | draft | 011 |

@@ -28,6 +28,9 @@ None yet.
 - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, depends on: `003`)
 - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, depends on: `002`)
 - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, depends on: `004, 006, 007, 008`)
+- [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`M6`, depends on: `002`)
+- [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`M6`, depends on: `010`)
+- [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`M6`, depends on: `011`)
 
 ## Done
 

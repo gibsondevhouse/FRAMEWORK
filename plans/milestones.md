@@ -11,6 +11,7 @@
 | [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `draft` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
 | [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `draft` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `draft` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
+| [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `draft` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 
 ## M1 — Design System Foundation & Global Chrome
 
@@ -104,3 +105,39 @@
   - [ ] `tests/test_build_stamp.py`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and full `pytest` pass.
 - **Campaigns:**
   - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`draft`)
+
+## M6 — Calendar · Federal Deadlines & Regulatory Timeline
+
+- **Status:** `draft`
+- **Linear milestone:** [Calendar · Federal Deadlines & Regulatory Timeline](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-985fadce-787b-4129-9aea-2f43e3809f74) (`985fadce-787b-4129-9aea-2f43e3809f74`, `DEV-144`–`DEV-149`)
+- **Working toward:** An open-source, self-hosted regulatory deadline calendar that aggregates dates already stored locally across federal frameworks and exports standard `.ics` files for Google Calendar, Microsoft Outlook, and Apple Calendar with zero OAuth or vendor lock-in.
+- **Campaign map:**
+  ```text
+  002 (merged) ──► 010 (API + Month Grid) ──► 011 (Radar + Filters + Cross-App) ──► 012 (.ics Export + Multi-Framework)
+                   DEV-144 + DEV-145          DEV-146 + DEV-147                     DEV-148 + DEV-149
+  ```
+- **In scope:**
+  - Read-only `GET /api/calendar` backend deriving typed events from `fr.sqlite3` (`documents`, `document_cfr`, the system of record) with an `osha_news.sqlite3.articles` overlay limited to Public Inspection rows (`source = 'federal_register_pi'`, date from `scheduled_on`) and recent documents absent from the FR corpus; `dol_osha` rows excluded; stable event ids `{source}:{document_number}:{kind}:{date}` (`DEV-144`).
+  - Sidebar `Navigate` entry (`G D`), `#/calendar` cross-framework route (`?date=YYYY-MM-DD`), Month Grid + Day Detail panel, pure helpers in `core/calendar_model.ts` (`DEV-145`).
+  - Upcoming Deadline Radar (*This Week*, *Next 30 Days*, *Next 90 Days*) against the server `reference_date`, faceted filters, "My Scope" presets (*Installed Titles*, *My Workspaces*, read-only), and a URL-hash query contract (`DEV-146`).
+  - Cross-app jumps (FR preamble, CFR section), plain-text edition freshness note, `GET /api/calendar/summary` feeding a 7-day urgent pill on the `Navigate` Calendar item and a compact Home "Upcoming Deadlines" card (`DEV-147`).
+  - RFC 5545 `.ics` export (`GET /api/calendar/export.ics`, single `id` or filtered view, month-precision events excluded) for Google Calendar, Outlook and Apple Calendar (`DEV-148`).
+  - Multi-framework expansion: Unified Agenda newest edition only (`timetable_json` dates `MM/DD/YYYY`, month-only `MM/00/YYYY` → `precision: "month"` in a non-collapsible "Projected this month" banner) and Public Laws (`laws.approved_date` ISO → "Enacted this month" list linking `#/law/{id}`), with source chips (`DEV-149`).
+  - Docs per `AGENTS.md` on every campaign: `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, and `docs/bugs,quirks/README.md` (Agenda date/edition quirks).
+- **Explicitly deferred (out of scope for M6):**
+  - Workspace clipping of calendar filings (Workspaces have no filing/deadline item kind; needs new schema + migration).
+  - Direct Google Calendar / Gmail API OAuth integration.
+  - Direct Microsoft Graph API (Outlook email/calendar) OAuth integration.
+  - Scheduled SMTP email digests for deadline alerts.
+  - Indexes/migrations on `fr.sqlite3` date columns (queries scan `documents`; accepted unless profiling shows > ~150 ms).
+- **Exit criteria:**
+  - [ ] `GET /api/calendar` returns deterministic, filtered events with stable ids, zero network calls, and handles missing stores gracefully; `route_inventory.json` and `get_calendar.json` pin the route and payload.
+  - [ ] `#/calendar` renders Month Grid, Day Detail, and Upcoming Radar with keyboard navigation, `escapeHtml`, delegated listeners, CSS tokens, and 0 CSP violations; works with zero CFR titles installed.
+  - [ ] Cross-app jumps, the plain-text freshness note, the 7-day nav pill and the Home "Upcoming Deadlines" card work without violating `AGENTS.md` #9 (no badges in the Contents sidebar; `statPill` stays sync-state only).
+  - [ ] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar.
+  - [ ] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
+  - [ ] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
+- **Campaigns:**
+  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`draft`, `DEV-144` + `DEV-145`)
+  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`draft`, `DEV-146` + `DEV-147`)
+  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`draft`, `DEV-148` + `DEV-149`)
