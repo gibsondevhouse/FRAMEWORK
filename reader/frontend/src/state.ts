@@ -477,6 +477,23 @@ export interface NewsStatusSnapshot {
   last_ok_at?: string | null;
 }
 
+/** `GET /api/calendar/summary`: the nav pill and Home card's one payload. */
+export interface CalendarSummaryItem {
+  id: string;
+  date: string;
+  title: string;
+  agency: string | null;
+  document_number: string;
+  citation: string | null;
+}
+
+export interface CalendarSummary {
+  reference_date: string;
+  closing_7d: number;
+  closing_30d: number;
+  upcoming: CalendarSummaryItem[];
+}
+
 export interface EnvKeyEntry {
   configured?: boolean;
   masked?: string;
@@ -767,6 +784,7 @@ export interface AppState {
   calendarView: CalendarView;
   calendarFilters: CalendarFilters;
   calendarPreset: CalendarPreset | null;
+  calendarSummary: CalendarSummary | null;
   refsCache: Map<number, ReferencesResponse>;
   /** Hosted mode (FRAMEWORK_HOSTED=1) session snapshot; null until fetched, hosted=false locally. */
   hostedSession: HostedSession | null;
@@ -860,6 +878,7 @@ export const state: AppState = {
   calendarView: 'month',
   calendarFilters: { types: ['comment_deadline', 'effective_date', 'scheduled_pi'], agency: '', title: '', part: '', doctype: '' },
   calendarPreset: null,
+  calendarSummary: null,
   refsCache: new Map(),
   hostedSession: null,
   hostedInviteCode: null,

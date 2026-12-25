@@ -235,6 +235,39 @@ def events(
     return sorted(by_id.values(), key=lambda e: (e["date"], e["source"], e["document_number"], e["kind"]))
 
 
+def summary(today: date | None = None) -> dict:
+    """Comment deadlines closing soon — one payload for the nav pill and the Home card.
+
+    `closing_7d` counts Federal Register comment deadlines in
+    `[reference_date, reference_date + 6 days]`, `closing_30d` those in
+    `[reference_date, reference_date + 29 days]`, and `upcoming` is the next at most three
+    of the thirty-day ones. Only `fr` comment deadlines: a DOL inspection and a public
+    inspection filing have no comment period of their own.
+    """
+    ref = reference_date(today)
+    rows = events(
+        ref, ref + timedelta(days=29),
+        types=("comment_deadline",), sources=("fr",),
+    )
+    week_end = (ref + timedelta(days=6)).isoformat()
+    return {
+        "reference_date": ref.isoformat(),
+        "closing_7d": sum(1 for row in rows if row["date"] <= week_end),
+        "closing_30d": len(rows),
+        "upcoming": [
+            {
+                "id": row["id"],
+                "date": row["date"],
+                "title": row["title"],
+                "agency": row["agency"],
+                "document_number": row["document_number"],
+                "citation": row["citation"],
+            }
+            for row in rows[:3]
+        ],
+    }
+
+
 def _fr_events(
     con: sqlite3.Connection,
     lo: str,

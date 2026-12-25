@@ -8,6 +8,7 @@ export interface AppEvents {
   'jobs:updated': { current: unknown; queued: unknown[]; recent: unknown[] };
   'jobs:finished': { finished: Array<{ id: number; title: number; state: string; label?: string }>; snap: unknown };
   'projects:changed': { quiet?: boolean };
+  'calendar:summary': undefined;
   'nav:panel-opened': { panel: string };
   'nav:mode-changed': undefined;
   'nav:new-project': undefined;

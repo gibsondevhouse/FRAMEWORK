@@ -11,6 +11,7 @@ from __future__ import annotations
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -18,7 +19,7 @@ import anthropic
 import httpx
 from fastapi.testclient import TestClient
 
-from app import chat, config, library, news, news_store, news_worker
+from app import calendar, chat, config, library, news, news_store, news_worker
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import HermeticTestCase
@@ -138,6 +139,10 @@ class GetRouteSnapshots(SnapshotBase):
             "/api/calendar?start=2026-08-01&end=2026-09-30"
             "&types=comment_deadline,effective_date,publication",
         )
+        # The summary's counts move with the ET reference date, so pin it: the seeded
+        # proposed rule closes 2026-12-15, fourteen days after this reference date.
+        with mock.patch.object(calendar, "reference_date", lambda today=None: date(2026, 12, 1)):
+            self.snap_get("get_calendar_summary", "/api/calendar/summary")
 
     def test_news_routes(self):
         self.snap_get("get_news_feed", "/api/news")

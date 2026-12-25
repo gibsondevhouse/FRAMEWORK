@@ -259,6 +259,62 @@ class PublicInspectionTests(CalendarTestCase):
         self.assertEqual(self.get(start="2026-11-01", end="2026-11-30", part="1910").json()["events"], [])
 
 
+class SummaryTests(CalendarTestCase):
+    """`calendar.summary` and `GET /api/calendar/summary` (the nav pill and Home card)."""
+
+    REF = date(2026, 12, 1)
+
+    def seed_proposed(self, day: str, number: str) -> None:
+        doc = {**PROPOSED, "document_number": number, "comments_close_on": day}
+        doc["html_url"] = f"https://www.federalregister.gov/documents/2026/11/02/{number}/proposed"
+        self.seed_fr([doc])
+
+    def test_missing_store_is_zeroes_and_an_empty_list(self):
+        self.assertEqual(calendar.summary(today=self.REF), {
+            "reference_date": "2026-12-01",
+            "closing_7d": 0,
+            "closing_30d": 0,
+            "upcoming": [],
+        })
+
+    def test_boundaries_today_plus_6_7_29_and_30(self):
+        self.seed_proposed("2026-12-01", "2026-30001")   # today
+        self.seed_proposed("2026-12-07", "2026-30002")   # +6, last urgent day
+        self.seed_proposed("2026-12-08", "2026-30003")   # +7, thirty-day only
+        self.seed_proposed("2026-12-30", "2026-30004")   # +29, last day in window
+        self.seed_proposed("2026-12-31", "2026-30005")   # +30, outside
+        self.seed_proposed("2026-11-30", "2026-30006")   # yesterday, outside
+        body = calendar.summary(today=self.REF)
+        self.assertEqual(body["closing_7d"], 2)
+        self.assertEqual(body["closing_30d"], 4)
+        self.assertEqual([row["date"] for row in body["upcoming"]],
+                         ["2026-12-01", "2026-12-07", "2026-12-08"])
+        self.assertEqual(body["upcoming"][0], {
+            "id": "fr:2026-30001:comment_deadline:2026-12-01",
+            "date": "2026-12-01",
+            "title": PROPOSED["title"],
+            "agency": AGENCY,
+            "document_number": "2026-30001",
+            "citation": "91 FR 60123",
+        })
+
+    def test_only_comment_deadlines_count(self):
+        self.seed_fr([RULE])   # effective date only, no comment period
+        self.assertEqual(calendar.summary(today=date(2026, 9, 1))["closing_30d"], 0)
+
+    def test_route_answers_the_same_payload_with_no_store(self):
+        with mock.patch.object(calendar, "reference_date", lambda today=None: self.REF):
+            res = self.client.get("/api/calendar/summary")
+        self.assertEqual(res.status_code, 200)
+        self.assertEqual(res.headers["cache-control"], "no-store")
+        self.assertEqual(res.json(), {
+            "reference_date": "2026-12-01",
+            "closing_7d": 0,
+            "closing_30d": 0,
+            "upcoming": [],
+        })
+
+
 class ApiTests(CalendarTestCase):
     def test_missing_stores_return_an_empty_envelope(self):
         res = self.get(start="2026-11-01", end="2026-11-30")

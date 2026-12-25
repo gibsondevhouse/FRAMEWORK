@@ -509,6 +509,16 @@ An unknown `types`/`source` value, a malformed date or `start` after `end` is `4
 - Every response is `Cache-Control: no-store`; the route is mounted before `/api/{title}` so
   `/api/calendar` is never read as a CFR title number.
 
+### `GET /api/calendar/summary`
+
+The one small payload behind the sidebar's urgent count and Home's **Upcoming Deadlines** card:
+`{reference_date, closing_7d, closing_30d, upcoming[]}`. Federal Register comment deadlines only
+(a DOL inspection or an inspection filing has no comment period of its own). `closing_7d` counts
+deadlines in `[reference_date, reference_date + 6 days]`, `closing_30d` those in
+`[reference_date, reference_date + 29 days]`, and `upcoming` is the next at most three of them:
+`{id, date, title, agency, document_number, citation}` in date order. Same ET `reference_date`,
+empty-store tolerance and `Cache-Control: no-store` as `/api/calendar`.
+
 ---
 
 ## Federal Register corpus

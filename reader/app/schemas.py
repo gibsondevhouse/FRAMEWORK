@@ -154,3 +154,21 @@ class CalendarResponse(BaseModel):
     start: date
     end: date
     events: list[CalendarEvent]
+
+
+class CalendarSummaryItem(BaseModel):
+    """One upcoming comment deadline on `GET /api/calendar/summary`."""
+    id: str
+    date: str
+    title: str
+    agency: str | None
+    document_number: str
+    citation: str | None
+
+
+class CalendarSummary(BaseModel):
+    """`GET /api/calendar/summary`: the one payload behind the nav pill and Home card."""
+    reference_date: date
+    closing_7d: int
+    closing_30d: int
+    upcoming: list[CalendarSummaryItem]

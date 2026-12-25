@@ -55,3 +55,9 @@ def get_calendar(
     return schemas.CalendarResponse.model_validate(
         {"reference_date": reference, "start": lo, "end": hi, "events": events}
     )
+
+
+@router.get("/summary", response_model=schemas.CalendarSummary)
+def get_calendar_summary() -> schemas.CalendarSummary:
+    """Comment deadlines closing in the next 7 and 30 days, and the next three by date."""
+    return schemas.CalendarSummary.model_validate(calendar.summary())

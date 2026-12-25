@@ -64,7 +64,7 @@ import { ensureTreeLoaded, switchTitle } from './components/sidebar';
 import { syncCorporaState } from './components/corpora';
 import { fillTitleSelect, setReaderEnabled, setSearchEnabled } from './components/title_switcher';
 import { isMac } from './dom';
-import { updateRailBadge, updateRailHome } from './nav';
+import { loadCalendarSummary, updateRailBadge, updateRailHome } from './nav';
 import { restoreSessionTabsSnapshot } from './components/reader_tabs';
 import { restoreSplitTabs } from './components/split_pane';
 import { handleRoute } from './router';
@@ -108,6 +108,7 @@ export async function init() {
     fillTitleSelect();
     updateRailHome();
     updateRailBadge();
+    void loadCalendarSummary();
 
     if (state.noTitles) {
       // No CFR title: no contents or metadata to load. With nothing installed the

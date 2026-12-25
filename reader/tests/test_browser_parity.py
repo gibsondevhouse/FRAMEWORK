@@ -589,6 +589,41 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.evaluate("location.hash"), "#/calendar")
         self.assert_no_external_requests()
 
+    def test_calendar_nav_pill_counts_deadlines_closing_in_a_week(self):
+        import json as _json
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        body = {
+            "reference_date": "2026-09-15",
+            "closing_7d": 3,
+            "closing_30d": 5,
+            "upcoming": [{
+                "id": "fr:2026-20001:comment_deadline:2026-09-18",
+                "date": "2026-09-18",
+                "title": "Hazard Communication: Proposed Amendments",
+                "agency": "osha",
+                "document_number": "2026-20001",
+                "citation": "91 FR 60123",
+            }],
+        }
+        page.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=_json.dumps(body)))
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector("#ar-calendar-pill:not([hidden])", timeout=15000)
+        self.assertEqual(page.inner_text("#ar-calendar-pill"), "3")
+        self.assertIn(
+            "3 deadlines closing in 7 days",
+            page.get_attribute('a[data-target="calendar"]', "aria-label") or "",
+        )
+        # The route change into the calendar refreshes the count; zero hides the pill.
+        body["closing_7d"] = 0
+        body["closing_30d"] = 1
+        page.evaluate("window.location.hash = '#/calendar'")
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        page.wait_for_selector("#ar-calendar-pill", state="hidden", timeout=15000)
+        self.assertEqual(page.get_attribute('a[data-target="calendar"]', "aria-label"), "Calendar")
+        self.assert_no_external_requests()
+
     def test_secondary_drawer_scoped_to_legal_frameworks_and_home_updates(self):
         import json as _json
         page = self.context.new_page()

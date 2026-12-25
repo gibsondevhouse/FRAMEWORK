@@ -1,4 +1,6 @@
 import { CorpusSummary, state } from './state';
+import type { CalendarSummary } from './state';
+import { getJSON } from './api/client';
 import { emit, on } from './core/events';
 import { isStale } from './core/library_meta';
 import { loadProjects } from './core/projects_store';
@@ -355,6 +357,7 @@ export function syncNavToRoute(path: string): void {
     }
   }
   state.navRetracted = !inFw;
+  if (t === 'calendar') void loadCalendarSummary();
   if (inFw) {
     navState.panel = t === 'corpus' ? 'corpus' : 'reader';
     saveNav();
@@ -380,12 +383,28 @@ export function updateRailHome(): void {
   renderSidebarFrameworks();
 }
 
+const navCalendar: { loading: Promise<void> | null } = { loading: null };
+
+/** `GET /api/calendar/summary` once at boot and on every route change into the calendar. */
+export function loadCalendarSummary(): Promise<void> {
+  if (navCalendar.loading) return navCalendar.loading;
+  navCalendar.loading = getJSON<CalendarSummary>('/api/calendar/summary').then((data) => {
+    state.calendarSummary = data;
+    updateRailBadge();
+    emit('calendar:summary');
+  }).catch(() => {
+    // The count is a courtesy: a failure leaves the previous payload, or nothing, in place.
+  }).finally(() => { navCalendar.loading = null; });
+  return navCalendar.loading;
+}
+
 export function updateRailBadge(): void {
   if (!HAS_DOC) return;
   const badge = document.getElementById('ar-library-badge');
   const libPill = document.getElementById('ar-library-pill');
   const projPill = document.getElementById('ar-projects-count');
   const newsPill = document.getElementById('ar-news-pill');
+  const calPill = document.getElementById('ar-calendar-pill');
 
   const busy = Boolean(state.jobs.current || state.jobs.queued.length);
   const libData = state.navLibData;
@@ -419,6 +438,18 @@ export function updateRailBadge(): void {
     const frCount = Number(state.navNewsStatus?.articles || 0);
     newsPill.hidden = frCount === 0;
     newsPill.textContent = frCount ? String(frCount) : '';
+  }
+  if (calPill) {
+    const soon = Number(state.calendarSummary?.closing_7d || 0);
+    calPill.hidden = soon === 0;
+    calPill.textContent = soon ? String(soon) : '';
+    calPill.className = 'ar-pill is-warn';
+    const btn = calPill.closest<HTMLElement>('.ar-btn');
+    if (btn) {
+      btn.setAttribute('aria-label', soon
+        ? `Calendar · ${soon} ${plural(soon, 'deadline')} closing in 7 days`
+        : 'Calendar');
+    }
   }
   renderSidebarFrameworks();
 }
