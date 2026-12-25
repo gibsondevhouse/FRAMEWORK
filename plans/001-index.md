@@ -2,6 +2,11 @@
 
 > A register of active and archived campaigns.
 
+## Sequencing
+
+Milestones land in order **M2 → M3 → M4 → M6 close-out → M5 → M7**. **M7 is deferred**: campaigns
+`013`–`015` start only after M2–M4 are merged, M6 is closed out, and the M5 stability gate is green.
+
 ## Milestones
 
 | ID | Goal | Status |
@@ -12,8 +17,9 @@
 | M4 | Library Truth, Search, Workspaces, Settings & Help | draft |
 | M5 | Hallmark Zero-Gate Sweep & Baseline Lock | draft |
 | M6 | Calendar · Federal Deadlines & Regulatory Timeline | draft |
+| M7 | Home Hero · Linear × Split-Flap Dispatch Board | draft |
 
-Next free campaign ID: **013**
+Next free campaign ID: **016**
 
 ## Frontend
 
@@ -36,3 +42,11 @@ Next free campaign ID: **013**
 | 010 | M6 | [Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) | active | 002 |
 | 011 | M6 | [Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) | draft | 010 |
 | 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) | push-ready | 011 |
+
+## Home Hero (M7)
+
+| ID | Milestone | Plan | State | Depends on |
+| --- | --- | --- | --- | --- |
+| 013 | M7 | [Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) | draft | 002 |
+| 014 | M7 | [Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) | draft | 013 |
+| 015 | M7 | [Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) | draft | 014 |
