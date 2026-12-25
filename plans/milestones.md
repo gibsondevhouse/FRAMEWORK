@@ -12,7 +12,7 @@
 | [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `done` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `done` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
-| [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `draft` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
+| [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
 
 ## Execution sequencing
 
@@ -152,7 +152,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M7 — Home Hero · Linear × Split-Flap Dispatch Board
 
-- **Status:** `in progress` (unblocked 2026-12-25: M2–M4 merged, M6 closed out, M5 stability gate green — `0 FAIL` sloplint, 63/63 browser tests; `013` merged)
+- **Status:** `done` (013/014/015 all merged 2026-12-25)
 - **Scope boundary:** **Strictly the Home screen hero section (`.hm-ticker-hero`).** Zero changes to non-hero Home bands (`resumeCardHtml`, `workspacesCardHtml`, `deadlinesCardHtml`, `#hm-news`), sidebar chrome, or other routes.
 - **Working toward:** Turn the Home hero into a signature, resume-grade piece of frontend engineering — pairing Linear's quiet obsidian hairline architecture with restrained, GPU-composited mechanical split-flap (Solari departure-board) telemetry and `--serif` editorial typography.
 - **Campaign map:**
@@ -172,12 +172,12 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - External animation libraries (e.g., GSAP / Framer Motion) — violates zero-runtime-bloat & CSP philosophy.
   - New backend schemas or migrations.
 - **Exit criteria:**
-  - [ ] Per-character diffing flips only changed cells; rapid clicks (`01 → 05` in 300ms) coalesce cleanly with zero stuck half-flipped flaps.
-  - [ ] Only GPU-composited `transform` and `opacity` animate; zero `transition: all`, zero layout thrash, zero color literals outside `:root`, and 0 CSP violations.
-  - [ ] Screen readers hear one coherent `.sr-only` string (visual flaps `aria-hidden="true"`); reduced-motion modes swap instantaneously/via 100ms opacity fade.
-  - [ ] Real local data only (no fabricated counters or fake chart bars); works cleanly with zero CFR titles installed.
-  - [ ] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules; Playwright E2E, unit tests, `test_build_stamp.py`, and `make check` pass; `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`).
+  - [x] Per-character diffing flips only changed cells; rapid clicks (`01 → 05` in 300ms) coalesce cleanly with zero stuck half-flipped flaps.
+  - [x] Only GPU-composited `transform` and `opacity` animate; zero `transition: all`, zero layout thrash, zero color literals outside `:root`, and 0 CSP violations.
+  - [x] Screen readers hear one coherent `.sr-only` string (visual flaps `aria-hidden="true"`); reduced-motion modes swap instantaneously/via 100ms opacity fade.
+  - [x] Real local data only (no fabricated counters or fake chart bars); works cleanly with zero CFR titles installed.
+  - [x] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules; Playwright E2E, unit tests, `test_build_stamp.py`, and `make check` pass; `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`). *(66/66 browser tests incl. 3 new hero E2E tests; darwin re-recorded, linux via CI.)*
 - **Campaigns:**
   - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
-  - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`draft`, budget: `1,450` lines)
-  - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`draft`, budget: `1,050` lines)
+  - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`merged`, budget: `1,450` lines)
+  - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`merged`, budget: `1,050` lines)

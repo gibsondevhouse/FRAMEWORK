@@ -621,6 +621,8 @@ export function mountHomeHero(): void {
   paintHeroClock();
   armHeroFlap();
   startHeroTimers();
+  // Apply the initial roving tabindex and slide state without animation.
+  syncTickerTabState(state.homeTickerTab || 'overview');
 }
 
 /** Stop every hero timer; the clock interval re-arms on the next mount. */
@@ -895,10 +897,35 @@ export function syncTickerTabState(nextTab: TickerTabId): void {
     btn.classList.toggle('is-open', isOpen);
     btn.setAttribute('aria-selected', String(isOpen));
     btn.setAttribute('aria-expanded', String(isOpen));
+    // Roving tabindex: only the open tab sits in the Tab order.
+    btn.tabIndex = isOpen ? 0 : -1;
     const expand = btn.querySelector('.hm-tk-expand');
     if (expand) expand.setAttribute('aria-hidden', String(!isOpen));
   });
 
   const nextSlideIdx = tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0);
   transitionTickerSlide(nextSlideIdx);
+}
+
+const HERO_TAB_ORDER: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
+
+/** Keyboard stepping shared by the view-level keydown handler: arrow keys,
+ *  Home/End and the `[` / `]` shortcuts move through the numbered index tabs. */
+export function stepTickerTab(key: 'ArrowRight' | 'ArrowLeft' | 'Home' | 'End' | '[' | ']'): boolean {
+  const root = document.getElementById('hm-updates');
+  if (!root) return false;
+  const cur = (root.dataset.activeTier === 'desk' ? 'overview' : root.dataset.activeTier) as TickerTabId;
+  const idx = HERO_TAB_ORDER.indexOf(cur);
+  if (idx < 0) return false;
+  let nextIdx = -1;
+  if (key === 'ArrowRight' || key === ']') nextIdx = (idx + 1) % HERO_TAB_ORDER.length;
+  else if (key === 'ArrowLeft' || key === '[') nextIdx = (idx - 1 + HERO_TAB_ORDER.length) % HERO_TAB_ORDER.length;
+  else if (key === 'Home') nextIdx = 0;
+  else if (key === 'End') nextIdx = HERO_TAB_ORDER.length - 1;
+  if (nextIdx < 0) return false;
+  const next = HERO_TAB_ORDER[nextIdx]!;
+  state.homeTickerTab = next;
+  syncTickerTabState(next);
+  document.getElementById(`hm-tk-tab-${next}`)?.focus();
+  return true;
 }

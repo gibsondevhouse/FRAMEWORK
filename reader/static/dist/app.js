@@ -19610,6 +19610,7 @@ function mountHomeHero() {
 	paintHeroClock();
 	armHeroFlap();
 	startHeroTimers();
+	syncTickerTabState(state.homeTickerTab || "overview");
 }
 /** Stop every hero timer; the clock interval re-arms on the next mount. */
 function destroyHomeHero() {
@@ -19834,10 +19835,38 @@ function syncTickerTabState(nextTab) {
 		btn.classList.toggle("is-open", isOpen);
 		btn.setAttribute("aria-selected", String(isOpen));
 		btn.setAttribute("aria-expanded", String(isOpen));
+		btn.tabIndex = isOpen ? 0 : -1;
 		const expand = btn.querySelector(".hm-tk-expand");
 		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
 	});
 	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
+}
+var HERO_TAB_ORDER = [
+	"overview",
+	"usc",
+	"cfr",
+	"fr",
+	"pulse"
+];
+/** Keyboard stepping shared by the view-level keydown handler: arrow keys,
+*  Home/End and the `[` / `]` shortcuts move through the numbered index tabs. */
+function stepTickerTab(key) {
+	const root = document.getElementById("hm-updates");
+	if (!root) return false;
+	const cur = root.dataset.activeTier === "desk" ? "overview" : root.dataset.activeTier;
+	const idx = HERO_TAB_ORDER.indexOf(cur);
+	if (idx < 0) return false;
+	let nextIdx = -1;
+	if (key === "ArrowRight" || key === "]") nextIdx = (idx + 1) % HERO_TAB_ORDER.length;
+	else if (key === "ArrowLeft" || key === "[") nextIdx = (idx - 1 + HERO_TAB_ORDER.length) % HERO_TAB_ORDER.length;
+	else if (key === "Home") nextIdx = 0;
+	else if (key === "End") nextIdx = HERO_TAB_ORDER.length - 1;
+	if (nextIdx < 0) return false;
+	const next = HERO_TAB_ORDER[nextIdx];
+	state.homeTickerTab = next;
+	syncTickerTabState(next);
+	document.getElementById(`hm-tk-tab-${next}`)?.focus();
+	return true;
 }
 // src/views/home.ts
 var HOME_NEWS_CACHE = "newsCache:v1:all";
@@ -21416,34 +21445,24 @@ function activateHomeTab(nextTab, focusTab = false) {
 }
 onView("keydown", (ev) => {
 	const e = ev;
-	const tkTabBtn = e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]");
-	if (tkTabBtn) {
-		const tkOrder = [
-			"overview",
-			"usc",
-			"cfr",
-			"fr",
-			"pulse"
-		];
-		const cur = tkTabBtn.dataset.hmTkTab || "overview";
-		const idx = tkOrder.indexOf(cur);
+	if (e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]")) {
 		if (e.key === "Escape" && state.homeTickerTab !== "overview") {
 			e.preventDefault();
 			state.homeTickerTab = "overview";
 			syncTickerTabState("overview");
 			return;
 		}
-		if (idx >= 0) {
-			let nextIdx = -1;
-			if (e.key === "ArrowRight") nextIdx = (idx + 1) % tkOrder.length;
-			else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tkOrder.length) % tkOrder.length;
-			else if (e.key === "Home") nextIdx = 0;
-			else if (e.key === "End") nextIdx = tkOrder.length - 1;
-			if (nextIdx >= 0) {
-				e.preventDefault();
-				document.getElementById(`hm-tk-tab-${tkOrder[nextIdx]}`)?.focus();
-				return;
-			}
+		if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+			e.preventDefault();
+			stepTickerTab(e.key);
+			return;
+		}
+	}
+	if ((e.key === "[" || e.key === "]") && state.homeTab === "overview" && document.getElementById("hm-updates")) {
+		if (!e.target?.closest("input, textarea, select, [contenteditable=\"true\"]")) {
+			e.preventDefault();
+			stepTickerTab(e.key);
+			return;
 		}
 	}
 	const tabBtn = e.target?.closest("#hm-tabs [data-hm-tab]");

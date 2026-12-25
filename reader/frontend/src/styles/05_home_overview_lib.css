@@ -894,14 +894,14 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
   margin-left: auto;
   padding-right: var(--space-2);
 }
-.hm-tk-keycap-set { display: inline-flex; align-items: center; gap: 3px; color: var(--fg-4); font-size: 11px; }
+.hm-tk-keycap-set { display: inline-flex; align-items: center; gap: var(--space-1); color: var(--fg-4); font-size: 11px; }
 .hm-tk-keycaps kbd {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   min-width: 18px;
   height: 18px;
-  padding: 0 4px;
+  padding: 0 var(--space-1);
   border: 1px solid var(--line);
   border-bottom-color: var(--line-strong);
   border-radius: var(--r-4);
@@ -918,6 +918,18 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
   font-variant-numeric: tabular-nums;
 }
 .hm-tk-tab.is-open .hm-tk-index { color: var(--tk-hue); }
+/* M7/015: instant ≥ 3:1 focus ring and calm press feedback on hero controls. */
+.hm-tk-tab:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.hm-tk-tab:active { background: var(--hover); }
+.hm-tk-tab:hover .hm-tk-abbr { color: var(--fg); }
+.hm-tk-tab:hover .hm-tk-mini-num { color: var(--fg-2); }
+.hm-tk-live:focus-visible, .hm-tk-base .hm-inline-link:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
 .hm-tk-stat {
   display: flex;
   flex-direction: column;

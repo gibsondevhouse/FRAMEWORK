@@ -325,6 +325,61 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.evaluate("location.hash"), "#/")
         self.assert_no_external_requests()
 
+    def test_hero_dispatch_board_and_roving_tabs(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # Numbered index rail: 01-05 tabs on the hairline rail.
+        tabs = page.locator(".hm-tk-tab")
+        self.assertEqual(tabs.count(), 5)
+        rail_text = page.inner_text(".hm-tk-rail")
+        for num in ("01", "02", "03", "04", "05"):
+            self.assertIn(num, rail_text)
+        # Instrument cluster on the active slide: flap counter, clock, histogram.
+        active = page.locator(".hm-tk-slide.is-active")
+        self.assertGreaterEqual(active.locator("[data-hm-flap]").count(), 1)
+        self.assertGreaterEqual(active.locator("[data-hm-clock]").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-hist-svg").count(), 1)
+        # The ET clock paints real wall-clock text after mount.
+        clock_text = active.locator(".hm-tk-clock").inner_text()
+        self.assertRegex(clock_text, r"\d{1,2}:\d{2} (AM|PM)")
+        # Roving tabindex: exactly the open tab is in the Tab order.
+        self.assertEqual(page.locator(".hm-tk-tab[aria-selected='true']").get_attribute("tabindex"), "0")
+        closed = page.locator(".hm-tk-tab[aria-selected='false']")
+        for i in range(closed.count()):
+            self.assertEqual(closed.nth(i).get_attribute("tabindex"), "-1")
+        self.assert_no_external_requests()
+
+    def test_hero_rapid_tab_switching_settles(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # Rapid 01 → 05 inside 300ms: the board must settle on Pulse with no stuck flaps.
+        for key in ("usc", "cfr", "fr", "pulse"):
+            page.locator(f"[data-hm-tk-tab='{key}']").click()
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-slide-key"), "pulse")
+        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
+        page.wait_for_timeout(700)
+        self.assertEqual(page.locator(".sf-cell.is-flip").count(), 0)
+        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
+        self.assert_no_external_requests()
+
+    def test_hero_keyboard_navigation(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        page.locator("[data-hm-tk-tab='overview']").focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
+        page.keyboard.press("End")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
+        page.keyboard.press("Home")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
+        # `[` / `]` step the board from anywhere on Home outside inputs.
+        page.keyboard.press("]")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
+        page.keyboard.press("[")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
+        self.assert_no_external_requests()
+
     def test_home_workspace_and_unit_resume(self):
         # Step into a units-mode clause, pin it to a workspace, then verify Home surfaces both.
         page = self.open_page("/section/1910.1200/b", "#btn-pin")

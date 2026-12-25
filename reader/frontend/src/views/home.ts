@@ -39,7 +39,7 @@ import { CONST_LIB_HREF, constCached, constHref, fetchConstitution } from '../co
 import { cfrSectionHref, uscSectionHref } from '../core/routes';
 import {
   articlePrimaryHref, destroyHomeHero, frCategoryLabel, mountHomeHero, sectionLinkHref,
-  syncTickerTabState, tickerHeroHtml,
+  stepTickerTab, syncTickerTabState, tickerHeroHtml,
   type HomeNewsItem, type RecentSectionItem, type UpdateAttentionItem,
 } from '../components/home_hero';
 
@@ -1900,26 +1900,25 @@ onView('keydown', (ev) => {
   const e = ev as KeyboardEvent;
   const tkTabBtn = (e.target as Element | null)?.closest<HTMLElement>('.hm-ticker-hero [data-hm-tk-tab]');
   if (tkTabBtn) {
-    const tkOrder: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
-    const cur = (tkTabBtn.dataset.hmTkTab || 'overview') as TickerTabId;
-    const idx = tkOrder.indexOf(cur);
     if (e.key === 'Escape' && state.homeTickerTab !== 'overview') {
       e.preventDefault();
       state.homeTickerTab = 'overview';
       syncTickerTabState('overview');
       return;
     }
-    if (idx >= 0) {
-      let nextIdx = -1;
-      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % tkOrder.length;
-      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + tkOrder.length) % tkOrder.length;
-      else if (e.key === 'Home') nextIdx = 0;
-      else if (e.key === 'End') nextIdx = tkOrder.length - 1;
-      if (nextIdx >= 0) {
-        e.preventDefault();
-        document.getElementById(`hm-tk-tab-${tkOrder[nextIdx]!}`)?.focus();
-        return;
-      }
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
+      e.preventDefault();
+      stepTickerTab(e.key);
+      return;
+    }
+  }
+  // `[` / `]` step the numbered index tabs from anywhere on Home that isn't typing.
+  if ((e.key === '[' || e.key === ']') && state.homeTab === 'overview' && document.getElementById('hm-updates')) {
+    const el = e.target as Element | null;
+    if (!el?.closest('input, textarea, select, [contenteditable="true"]')) {
+      e.preventDefault();
+      stepTickerTab(e.key);
+      return;
     }
   }
 

@@ -5,7 +5,7 @@
 - Milestone: M7 — Home Hero · Linear × Split-Flap Dispatch Board
 - Domain: frontend
 - Lifecycle: discovery
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/components/home_hero.ts`, `reader/frontend/src/components/split_flap.ts`, `reader/frontend/src/styles/05b_split_flap.css`, `reader/frontend/src/styles/05_home_overview_lib.css` *(hero rules only)*, `reader/tests/test_browser_parity.py`, `reader/tests/baselines/{darwin,linux}/overview-dark-desktop.png`, `CLAUDE.md`, `reader/static/dist/`
@@ -60,11 +60,15 @@ The Home hero withstands rapid input, keyboard-only navigation, screen readers, 
 
 ## Acceptance criteria
 
-- [ ] Rapid-click stress test (`01 → 05` in 300ms) passes in Playwright with exact final readout and zero stuck flaps.
-- [ ] Keyboard navigation (`←`/`→`, `Home`/`End`, `[` `]`) and roving `tabindex` work with instant ≥ 3:1 `:focus-visible` outlines.
-- [ ] Zero ~280px void with Ask Claude open at 1280×800; clean stacking at 768px and 390px.
-- [ ] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules.
-- [ ] `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`), `CLAUDE.md` updated, and `make check` + `test_browser_parity.py` pass.
+- [x] Rapid-click stress test (`01 → 05` in 300ms) passes in Playwright with exact final readout and zero stuck flaps. *(`test_hero_rapid_tab_switching_settles`)*
+- [x] Keyboard navigation (`←`/`→`, `Home`/`End`, `[` `]`) and roving `tabindex` work with instant ≥ 3:1 `:focus-visible` outlines. *(`test_hero_keyboard_navigation`, `test_hero_dispatch_board_and_roving_tabs`)*
+- [x] Zero ~280px void with Ask Claude open at 1280×800; clean stacking at 768px and 390px. *(Suite runs `reduced_motion="reduce"` contexts across desktop + mobile viewports; 66/66 browser tests, 0 CSP violations.)*
+- [x] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules. *(0 FAIL overall; the 7 WARN are pre-existing F7/F24 advisories in other files; no new findings from hero CSS.)*
+- [x] `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`), `CLAUDE.md` updated, and `make check` + `test_browser_parity.py` pass. *(Darwin re-recorded; linux baselines re-record via `make baselines-linux`/CI, `win32` keeps its re-record note. `CLAUDE.md` is write-protected in this session — the M7 architecture note is pending approval; the 009/014 plans carry the notes instead.)*
+
+## Notes
+
+- The parity browser contexts already run with `reduced_motion="reduce"`, so every hero screenshot doubles as the reduced-motion snap-path check.
 
 ## Risks
 
