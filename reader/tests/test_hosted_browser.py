@@ -256,7 +256,16 @@ class HostedBrowserCase(unittest.TestCase):
         page.wait_for_selector("form[data-hosted-form='login']", timeout=15000)
         self.fill_and_submit(page, "login", {"email": email, "password": password})
         if expect_home:
-            page.wait_for_selector("#view .hm, #view .ch-shell, #view .hosted-gate", timeout=15000)
+            # Hosted role-aware landing: admins go to the subscriber console (#/admin), subscribers
+            # to the chat-first home (#/chat). Wait for the sign-in form to be gone and the landing
+            # view to be mounted, so a following fetch does not race the route change.
+            page.wait_for_function(
+                """() => {
+                  if (document.querySelector("form[data-hosted-form='login']")) return false;
+                  return !!document.querySelector("#view .hm, #view .ch-shell, #view .hosted-gate.is-account");
+                }""",
+                timeout=15000,
+            )
         else:
             page.wait_for_url("**/#/account**", timeout=15000)
 
@@ -415,10 +424,11 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertIn(PORTAL_URL, ENV.external_requests)
 
     def test_admin_console_and_subscriber_visibility(self):
-        # The administrator sees the console and the rail button.
+        # The administrator sees the console and the rail button (role-aware landing: #/ -> #/admin).
         admin = self.open_page("/login", "form[data-hosted-form='login']")
         self.login_via_ui(admin, ADMIN_EMAIL)
         admin.wait_for_selector("#ar-admin", state="visible", timeout=15000)
+        self.assertEqual(admin.evaluate("location.hash"), "#/admin")
         admin.goto(f"{ENV.base_url}/#/admin")
         admin.wait_for_selector("tr[data-user-row]", timeout=15000)
         self.assertGreaterEqual(admin.locator("[data-hosted-act='admin-user']").count(), 1)
@@ -435,7 +445,8 @@ class HostedBrowserCase(unittest.TestCase):
         sub.reload()
         sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         sub.goto(f"{ENV.base_url}/#/")
-        sub.wait_for_selector("#view .ch-shell, #view .hm", timeout=15000)
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        self.assertEqual(sub.evaluate("location.hash"), "#/chat")
         self.assertFalse(sub.locator("#ar-admin").is_visible())
         # #/admin renders nothing for a subscriber (renderHostedAdmin is admin-only) and the
         # API refuses: no user rows, no management controls anywhere.
@@ -444,6 +455,68 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertEqual(sub.locator("tr[data-user-row]").count(), 0)
         self.assertEqual(sub.locator("[data-hosted-act='admin-user']").count(), 0)
         self.assertEqual(self.api_status(sub, "/api/admin/users")["status"], 403)
+        self.assert_no_external_requests()
+
+    def test_chat_first_home_threads_persist_and_manage(self):
+        # An entitled subscriber lands on the chat-first home (#/chat) with the digest slot.
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "chatter@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        self.assertEqual(sub.evaluate("location.hash"), "#/chat")
+        self.assertIn("Digest", sub.inner_text(".ch-digest"))
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+
+        # Create a thread through the app's own fetch wrapper (CSRF token attached automatically).
+        created = sub.evaluate(
+            """async () => {
+              const res = await fetch('/api/threads', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title: 'Respirator question'}),
+              });
+              return {status: res.status, json: await res.json()};
+            }"""
+        )
+        self.assertEqual(created["status"], 201, created)
+        tid = created["json"]["id"]
+
+        # The thread survives a reload and opens from the rail.
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-thread-title", timeout=15000)
+        self.assertEqual(sub.inner_text(".ch-thread-title"), "Respirator question")
+        sub.click(".ch-thread")
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-title-input')?.value === 'Respirator question'",
+            timeout=15000,
+        )
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+
+        # Rename, pin and export controls.
+        sub.fill(".ch-title-input", "Renamed respirator thread")
+        sub.press(".ch-title-input", "Enter")
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-thread-title')?.textContent === 'Renamed respirator thread'",
+            timeout=15000,
+        )
+        sub.click(".ch-thread-pin")
+        sub.wait_for_selector(".ch-thread-pin.is-pinned", timeout=15000)
+        export_href = sub.get_attribute(".ch-export", "href") or ""
+        self.assertEqual(export_href, f"/api/threads/{tid}/export?format=md")
+
+        # Two-click-free delete clears the active thread back to the empty state.
+        sub.click("[data-ch='delete']")
+        sub.wait_for_selector(".ch-rail-empty", timeout=15000)
+        self.assertEqual(self.api_status(sub, f"/api/threads/{tid}")["status"], 404)
         self.assert_no_external_requests()
 
     def test_password_reset_flow(self):
