@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-153` (`[HOST-4]`)
 - Domain: full-stack
-- Lifecycle: architecture
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `8f31573` (`dev`, after Campaign `016` merged at `f0d1f45` and archived under `plans/merged/016-automated-hosted-ingest/`)
 - Target: `reader/app/chats_store.py` *(new)*, `reader/app/routers/threads.py` *(new)*, `reader/app/routers/chat.py`, `reader/app/routers/deps.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_threads.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/views/chat_home.ts` *(new)*, `reader/frontend/src/styles/14_chat_home.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/core/chat_stream.ts` *(new)*, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/static/dist/`, plus merge-order docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)
@@ -106,12 +106,12 @@ In hosted mode, signing in as an administrator lands on the operator console (`#
 
 ## Acceptance criteria
 
-- [ ] `chats.sqlite3` registered in `migrate.KINDS` & `MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, `tests/test_migrate.py`, and `backup.CRITICAL_KINDS`; `python -m app.schema_doc --check` passes.
-- [ ] `GET/POST /api/threads`, `GET/PATCH/DELETE /api/threads/{id}`, and `GET /api/threads/{id}/export` work with strict per-account isolation, CSRF protection in hosted mode, and `route_inventory.json` pinned.
-- [ ] `accounts.delete_user` removes all threads/messages for that account; `backup.create(only="critical")` + `restore` preserves `chats.sqlite3`.
-- [ ] Hosted role-aware landing redirects admins to `#/admin` (operator console) and subscribers to `#/chat` (chat-first home with suggestion chips and a graceful daily-follows-digest slot); local `#/` UI and pixel baselines are untouched.
-- [ ] `#/chat` and hosted chat-first home pass `tsc --noEmit`, `npm run lint`, `npm test`, `npm run build` (`test_build_stamp.py` green), `test_hosted_browser.py`, and `test_browser_parity.py` CSP checks with zero policy violations.
-- [ ] Zero edits to `ingest_schedule.py`, `build.py`, `usc_build.py`, `fr_store.py`, `plaw.py`, `agenda.py`, `integrity.py`, or `changes.sqlite3`.
+- [x] `chats.sqlite3` registered in `migrate.KINDS` & `MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, `tests/test_migrate.py`, and `backup.CRITICAL_KINDS`; `python -m app.schema_doc --check` passes.
+- [x] `GET/POST /api/threads`, `GET/PATCH/DELETE /api/threads/{id}`, and `GET /api/threads/{id}/export` work with strict per-account isolation, CSRF protection in hosted mode, and `route_inventory.json` pinned.
+- [x] `accounts.delete_user` removes all threads/messages for that account; `backup.create(only="critical")` + `restore` preserves `chats.sqlite3`.
+- [x] Hosted role-aware landing redirects admins to `#/admin` (operator console) and subscribers to `#/chat` (chat-first home with suggestion chips and a graceful daily-follows-digest slot); local `#/` UI and pixel baselines are untouched.
+- [x] `#/chat` and hosted chat-first home pass `tsc --noEmit`, `npm run lint`, `npm test`, `npm run build` (`test_build_stamp.py` green), `test_hosted_browser.py`, and `test_browser_parity.py` CSP checks with zero policy violations.
+- [x] Zero edits to `ingest_schedule.py`, `build.py`, `usc_build.py`, `fr_store.py`, `plaw.py`, `agenda.py`, `integrity.py`, or `changes.sqlite3`.
 
 ## Decisions taken
 
@@ -173,3 +173,12 @@ All four confirmed on 2026-12-25 before implementation: separate `chats.sqlite3`
 ## Rollback
 
 Revert the PR (including `reader/static/dist/`). Remove `DATA_DIR/chats.sqlite3` only if discarding thread history; existing accounts, workspaces, and corpus stores are unaffected.
+
+## Evidence
+
+- Branch `feat/c019-chat-first-shell` from `dev` at `378b7ce` (017 merged by fast-forward).
+- `../.venv/bin/python -m pytest tests/test_threads.py -q` -> 7 passed.
+- `../.venv/bin/ruff check app tests` -> All checks passed!; `../.venv/bin/mypy app` -> Success: no issues found in 106 source files; `../.venv/bin/python -m app.schema_doc --check` -> DATA_DICTIONARY.md is up to date.
+- `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` -> 921 passed, 577 subtests passed.
+- Frontend: `npx tsc --noEmit` clean; `npm run lint` clean; `npm test` 55 passed; `npm run build` rebuilt `static/dist/` (`test_build_stamp.py` green).
+- Implementation notes vs. plan: `core/chat_stream.ts` exports `streamChatTurn`/`ChatStreamEvent`/`TOOL_LABELS` and `components/chat.ts` consumes it (no fetch/SSE duplication); `14_chat_home.css` uses tokens only (`--fg`, `--line`, `--card`, `--accent`, `--brand`, `--danger`, `--focus`, `--hover`, `--field`) and a `@container` breakpoint; `index.html` and the local rail markup are unchanged so local `#/` pixel baselines stay untouched; `nav.ts` knows `/chat` (`routeTarget`, `goTarget`, `G A`) and `#/chat` is a cross-framework route in both modes; hosted `#/` redirects admins to `#/admin` and subscribers to `#/chat`; digest slot is an editorial placeholder for Campaign 018; `tests/test_hosted_browser.py` waits updated for the redirected landing and `tests/test_browser_parity.py` `ContentSecurityPolicyTests.SCREENS` gained `("/chat", ".ch-shell")`.

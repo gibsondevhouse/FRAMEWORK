@@ -62,7 +62,7 @@ Campaign plans are written when each campaign starts; Linear issues `DEV-150`–
 | 016 | M8 | [Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`DEV-150`) | merged | none |
 | 017 | M8 | [Section-Level Change Log & Upstream Routing](active/017-section-change-log/017-plan.md) (`DEV-151`) | pr-ready | 016 |
 | 018 | M8 | Whole-Title Follows, Subscriber Feed & Daily Digest (`DEV-152`) | draft | 017 |
-| 019 | M8 | [Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`DEV-153`) | ready | 016 |
+| 019 | M8 | [Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`DEV-153`) | pr-ready | 016 |
 | 020 | M8 | Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`DEV-154`) | draft | 019 |
 | 021 | M8 | Multi-Provider Assistant Adapter & BYOK (`DEV-155`) | draft | 016 |
 | 022 | M8 | Perplexity Web-Research Tool & Admin Research Console (`DEV-156`) | draft | 021 |

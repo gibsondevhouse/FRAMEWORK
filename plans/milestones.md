@@ -219,7 +219,7 @@ campaign plans are written when each campaign starts.
   - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`merged`, `DEV-150`)
   - [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log/017-plan.md) (`pr-ready`, `DEV-151`)
   - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`draft`, `DEV-152`)
-  - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`ready`, `DEV-153`)
+  - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`pr-ready`, `DEV-153`)
   - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`draft`, `DEV-154`)
   - 021 — Multi-Provider Assistant Adapter & BYOK (`draft`, `DEV-155`)
   - 022 — Perplexity Web-Research Tool & Admin Research Console (`draft`, `DEV-156`)

@@ -33,7 +33,7 @@ from `GET /api/auth/session`, login, signup and reset responses. Unauthenticated
 the app yet gets `402` with a `code`: `verify_email` (email not verified), `subscription_required`
 (billing is configured and there is no active/trialing subscription, comp access or running trial), or
 `account_disabled`; only the auth, billing and account routes stay reachable. Shared data management
-(unsafe `/api/` routes other than auth/billing/account/workspaces/chat and the FR document-body cache,
+(unsafe `/api/` routes other than auth/billing/account/workspaces/threads/chat and the FR document-body cache,
 `GET /api/settings/env`, `GET /api/integrity`, `/api/admin/*`, API docs) is administrator-only (`403`).
 
 ### `GET /api/auth/session`
@@ -961,6 +961,8 @@ Request:
 
 `section_id` (optional) is the CFR section open in the reader; its text is given to Claude as context. `open` (optional) does the same for a page of another framework: `{"corpus": "usc" | "constitution" | "plaw" | "fr" | "agenda", "key": "<the store's own id>", "collection": "<U.S.C. title, or Agenda edition YYYYMM>"}`, for example `{"corpus": "usc", "collection": "42", "key": "2000e–2"}` or `{"corpus": "constitution", "key": "amdt14-s1"}`. It is turned into a canonical id (`app/ids.py`); a value that is not one is ignored, and an unknown `corpus` is a `422`. When both are sent, `section_id` wins.
 
+`thread_id` (optional) persists the turn to one of the caller's threads (see Assistant threads below): the new user message is stored before streaming and the completed assistant reply after the stream finishes; a missing or foreign thread answers `404` before anything is stored. **Never send another user's thread id**: threads are scoped to the caller's account id (`local` in local mode).
+
 Claude may call six local, read-only tools: `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR-only work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search) and `search_enforcement` (reads locally cached `osha_news.sqlite3` only). No tool makes a network request or writes anything. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
 
 Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type`s:
@@ -972,6 +974,53 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 | `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
 | `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
+
+## Assistant threads
+
+The chat-first home (`#/chat`) keeps per-account threads in `data/chats.sqlite3` (`app/chats_store.py`).
+Reads never create the store; the first write does. `chats` is part of `python -m app.backup --only critical`,
+and a hosted account's threads are deleted with the account (`accounts.delete_user`). Every query is scoped
+to the caller's account id (`local` in local mode); an unknown or foreign thread answers `404` (never `403`).
+In hosted mode every unsafe method needs the session's `X-CSRF-Token`, and responses on this prefix carry
+`Cache-Control: no-store`.
+
+### `GET /api/threads`
+
+`{threads: [...], count: N}` — newest first with pinned threads first. Each summary is
+`{id, title, kind, pinned, context, created_at, updated_at, message_count}`.
+
+### `POST /api/threads`
+
+Body (all optional): `{title?, kind?, pinned?, context?}`. `title` defaults to `New thread` (≤ 200 chars),
+`kind` is a short lowercase word such as `chat` or `digest`, `context` is a small JSON object. Returns `201`
+with the thread summary; `422` for invalid input.
+
+### `GET /api/threads/{thread_id}`
+
+The summary plus `messages: [{id, thread_id, role: "user"|"assistant", content, meta, created_at}]` in order.
+`404` when missing or owned by another account.
+
+### `PATCH /api/threads/{thread_id}`
+
+Body: `{title?, pinned?, context?}` — rename, pin/unpin or update context. Returns the updated summary; `404`
+when missing, `422` on invalid input.
+
+### `DELETE /api/threads/{thread_id}`
+
+Deletes the thread and its messages; returns `{"deleted": true}` (`404` when missing).
+
+### `GET /api/threads/{thread_id}/export?format=json|md`
+
+Returns an attachment (`Content-Disposition: attachment`) — JSON (`{id, title, kind, pinned, created_at,
+updated_at, messages: [{role, content, created_at}]}`) or Markdown (`# title`, `## User` / `## Assistant`
+sections). `422` for any other format.
+
+### Thread persistence on chat
+
+`POST /api/{title}/chat` and the legacy `POST /api/chat` accept an optional `thread_id`: the new user message
+is stored before streaming and the assistant's visible reply when the stream finishes. A thread still titled
+`New thread` takes the first user message as its title (≤ 200 chars). The stored reply is best-effort: a
+persistence error is logged and never breaks an already-streamed answer.
 
 ## Workspaces
 
