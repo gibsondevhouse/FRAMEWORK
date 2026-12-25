@@ -51,7 +51,7 @@ export function integrityHtml(): string {
   const busy = loading ? ' disabled aria-busy="true"' : '';
   const s = report?.summary || {};
   const counts = report
-    ? [`${s.FAIL || 0} ${s.FAIL === 1 ? 'problem' : 'problems'}`, `${s.WARN || 0} to check`, `${s.OK || 0} OK`, `${s.INFO || 0} notes`].join(' · ')
+    ? [`${s.FAIL || 0} ${s.FAIL === 1 ? 'problem' : 'problems'}`, `${s.WARN || 0} to check`, `${s.OK || 0} OK`, `${s.INFO || 0} notes`].join(' — ')
     : '';
   const when = report?.checked_at ? new Date(report.checked_at).toLocaleString() : '';
   const bar = `<div class="int-bar">
@@ -60,7 +60,7 @@ export function integrityHtml(): string {
         <button type="button" class="btn" data-int-act="offline"${busy}>Check again</button>
         <button type="button" class="btn" data-int-act="online"${busy}>Compare with official sources</button>
       </div>
-      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` · checked ${escapeHtml(when)}` : ''}</p>` : ''}
+      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` — checked ${escapeHtml(when)}` : ''}</p>` : ''}
     </div>`;
   if (error) return `${bar}<div class="empty-state"><h2>The integrity check didn’t run</h2><p>${escapeHtml(error)}</p></div>`;
   if (!report) return `${bar}${skeletonHtml('list', 'Checking every store…')}`;

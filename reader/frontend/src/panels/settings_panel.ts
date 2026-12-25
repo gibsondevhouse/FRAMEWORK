@@ -12,7 +12,10 @@ import { drawerShown, mqMobile, navState, registerDrawerPanel, setNavMode } from
 import { drLabel, setPanel } from '../panels/shared';
 import { dom } from '../state_init';
 import { timeAgo } from '../usage';
-import { SEP, fmtBytes, segmentedHtml } from '../components/ui';
+import { fmtBytes, segmentedHtml } from '../components/ui';
+
+// Gate 63: Settings folio separators are editorial dashes, never `·` chains.
+const SET_SEP = '<span class="sep" aria-hidden="true"> — </span>';
 import { bindSwitchboardKeys, pageMastheadHtml, switchboardHtml } from '../components/page_shell';
 import { dataSourcesHtml, loadDataSources } from '../views/data_sources';
 import { integrityHtml, loadIntegrity } from '../views/integrity';
@@ -174,7 +177,7 @@ export async function renderDataSourcesPage(opts: { enter?: boolean } = {}): Pro
   const paint = () => {
     dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Data sources',
         subHtml: 'Choose, in plain checkboxes, what FRAMEWORK downloads and keeps up to date from each federal source.',
         tabsHtml: settingsTabsHtml(),
@@ -208,7 +211,7 @@ export async function renderIntegrityPage(opts: { enter?: boolean; online?: bool
     if (!onIntegrityPage()) return;
     dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Data integrity',
         subHtml: 'Is every downloaded framework intact, and where did its text come from? The same report as <code>python -m app.integrity</code>.',
         tabsHtml: settingsTabsHtml(),
@@ -236,7 +239,7 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
   dom.view.innerHTML = `
     <div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Settings',
         subHtml: 'Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href="#/settings/sources">Data sources</a>.',
         actionsHtml: isHosted() ? '' : `<button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>`,

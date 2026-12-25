@@ -53,7 +53,7 @@ export async function loadHelp(): Promise<void> {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Connections & API Keys · FRAMEWORK';
+  document.title = 'Connections & API Keys — FRAMEWORK';
   if (!state.navEnvStatus) {
     dom.view.innerHTML = skeletonHtml('cards', 'Loading setup guide…');
     enterView();
@@ -186,7 +186,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     <div class="help-front">
       <header class="help-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Settings · Help</div>
+          <div class="doc-kicker">FRAMEWORK Settings — Help</div>
           <h1 class="doc-title">Connections &amp; API Keys</h1>
           <p class="help-lead">Reading and search work offline out of the box. The optional keys below unlock more—each is saved locally and applies instantly, with no restart.</p>
         </div>
@@ -200,7 +200,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
         ${optionalCards.map(cardHtml).join('')}
       </section>
       <section class="help-group" aria-labelledby="help-group-included">
-        <h2 class="help-group-label" id="help-group-included">Included · already running</h2>
+        <h2 class="help-group-label" id="help-group-included">Included — already running</h2>
         ${includedCards.map(cardHtml).join('')}
       </section>
       <footer class="help-footnote">

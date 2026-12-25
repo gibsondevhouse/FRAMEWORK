@@ -90,12 +90,12 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 - **Explicitly deferred (belongs to M5):**
   - Final `sloplint` zero-gate sweep and Playwright visual baseline refresh.
 - **Exit criteria:**
-  - [x] Installed-corpus counts (titles, sections, bytes) match across Home, Library, Welcome, and Help. *(Canonical `installedCorpusSummary` in `core/library_meta.ts`; Library wired. Help counts follow in `008`.)*
-  - [ ] Double `<select>` arrow, `CLAUDE` layout void, green `0 titles` synced dot, sidebar `Home` search highlight, and legacy OSHA-only copy are resolved.
-  - [ ] Search, Workspaces, Settings, and Help all use the `.pg` serif masthead and hairline grid system.
+  - [x] Installed-corpus counts (titles, sections, bytes) match across Home, Library, Welcome, and Help. *(Canonical `installedCorpusSummary` in `core/library_meta.ts`; Library wired; Help status chips key off real counts.)*
+  - [x] Double `<select>` arrow, `CLAUDE` layout void, green `0 titles` synced dot, sidebar `Home` search highlight, and legacy OSHA-only copy are resolved. *(All verified fixed in `008`; several had already been fixed by the M1/M2 redesign.)*
+  - [x] Search, Workspaces, Settings, and Help all use the serif masthead and hairline grid system.
 - **Campaigns:**
   - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`merged`)
-  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`draft`)
+  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`merged`)
 
 ## M5 — Hallmark Zero-Gate Sweep & Baseline Lock
 

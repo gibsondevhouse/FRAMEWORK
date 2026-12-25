@@ -12620,7 +12620,7 @@ function integrityHtml() {
 		`${s.WARN || 0} to check`,
 		`${s.OK || 0} OK`,
 		`${s.INFO || 0} notes`
-	].join(" · ") : "";
+	].join(" — ") : "";
 	const when = report?.checked_at ? new Date(report.checked_at).toLocaleString() : "";
 	const bar = `<div class="int-bar">
       <p class="int-lead">Checks every installed store: that the database opens and is intact, that its counts match what was recorded, and where its text came from with the checksum taken when it was downloaded. ${report?.online ? "This run also compared editions with the official sources." : "This run stayed offline."}</p>
@@ -12628,7 +12628,7 @@ function integrityHtml() {
         <button type="button" class="btn" data-int-act="offline"${busy}>Check again</button>
         <button type="button" class="btn" data-int-act="online"${busy}>Compare with official sources</button>
       </div>
-      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` · checked ${escapeHtml(when)}` : ""}</p>` : ""}
+      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` — checked ${escapeHtml(when)}` : ""}</p>` : ""}
     </div>`;
 	if (error) return `${bar}<div class="empty-state"><h2>The integrity check didn’t run</h2><p>${escapeHtml(error)}</p></div>`;
 	if (!report) return `${bar}${skeletonHtml("list", "Checking every store…")}`;
@@ -12652,6 +12652,7 @@ async function loadIntegrity(online = false) {
 	}
 }
 // src/panels/settings_panel.ts
+var SET_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 state.navStorage = null;
 state.navNewsStatus = null;
 state.navEnvStatus = null;
@@ -12833,7 +12834,7 @@ async function renderDataSourcesPage(opts = {}) {
 	const paint = () => {
 		dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 			title: "Data sources",
 			subHtml: "Choose, in plain checkboxes, what FRAMEWORK downloads and keeps up to date from each federal source.",
 			tabsHtml: settingsTabsHtml()
@@ -12866,7 +12867,7 @@ async function renderIntegrityPage(opts = {}) {
 		if (!onIntegrityPage()) return;
 		dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 			title: "Data integrity",
 			subHtml: "Is every downloaded framework intact, and where did its text come from? The same report as <code>python -m app.integrity</code>.",
 			tabsHtml: settingsTabsHtml()
@@ -12893,7 +12894,7 @@ function renderSettingsPage(opts = {}) {
 	dom.view.innerHTML = `
     <div class="settings-front pg">
       ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+		folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 		title: "Settings",
 		subHtml: "Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
 		actionsHtml: isHosted() ? "" : `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
@@ -18408,7 +18409,7 @@ function renderProjects(id) {
 	const sections = list.reduce((a, p) => a + p.sections.length, 0);
 	const fresh = !dom.view.querySelector(`.proj-page[data-id="${id || ""}"]`);
 	if (!id) {
-		document.title = "Workspaces · FRAMEWORK";
+		document.title = "Workspaces — FRAMEWORK";
 		const cards = list.map((p) => {
 			const topTier = refTierForCorpus(p.sections[0]?.tier || "federal-reg");
 			const taskCount = (p.projects || []).length;
@@ -18428,7 +18429,6 @@ function renderProjects(id) {
 		}).join("");
 		const mod = isMac ? "⌘" : "Ctrl ";
 		dom.view.innerHTML = `<div class="lib lib-front proj-page" data-id="">
-      <div class="doc-kicker"><a href="#/">Home</a></div>
       <div class="lib-head">
         <div class="lib-head-text"><h1 class="doc-title">Workspaces</h1>
           <p class="lib-sub">${joinSep([
@@ -18448,7 +18448,7 @@ function renderProjects(id) {
 	}
 	const p = list.find((x) => x.id === id);
 	if (!p) {
-		document.title = "Workspaces · FRAMEWORK";
+		document.title = "Workspaces — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: "No such workspace",
 			body: "It may have been deleted, or it lives in another browser.",
@@ -18457,7 +18457,7 @@ function renderProjects(id) {
 		});
 		return;
 	}
-	document.title = `${p.name} · Workspaces · FRAMEWORK`;
+	document.title = `${p.name} — Workspaces — FRAMEWORK`;
 	const installed = new Set(state.installedTitles.map((t) => t.title));
 	const installedUsc = new Set((state.installedUscTitles || []).map((t) => t.title));
 	const constInstalled = constCached()?.installed !== false;
@@ -18517,7 +18517,6 @@ function renderProjects(id) {
       ${activeTabCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon("plus")} Save active tabs (${activeTabCount})</button>` : ""}
     </div>` : "";
 	dom.view.innerHTML = `<div class="lib proj-page proj-detail" data-id="${escapeHtml(p.id)}">
-    <div class="doc-kicker"><a href="#/projects">Workspaces</a></div>
     <div class="proj-head">
       <span class="proj-dot-lg" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>
       <input class="proj-name" value="${escapeHtml(p.name)}" maxlength="80" aria-label="Workspace name" spellcheck="false">
@@ -18588,7 +18587,7 @@ function commitProjectEdits(page) {
 	}, { quiet: true })) {
 		const upd = page.querySelector("[data-f=\"updated\"]");
 		if (upd) upd.textContent = "just now";
-		if (name) document.title = `${name.value.trim() || "Untitled workspace"} · Workspaces · FRAMEWORK`;
+		if (name) document.title = `${name.value.trim() || "Untitled workspace"} — Workspaces — FRAMEWORK`;
 	}
 }
 /** Commit any debounced workspace edits right now (navigation, export, blur). */
@@ -21208,7 +21207,7 @@ async function loadHelp() {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "Connections & API Keys · FRAMEWORK";
+	document.title = "Connections & API Keys — FRAMEWORK";
 	if (!state.navEnvStatus) {
 		dom.view.innerHTML = skeletonHtml("cards", "Loading setup guide…");
 		enterView();
@@ -21320,7 +21319,7 @@ function renderHelp(env, opts = {}) {
     <div class="help-front">
       <header class="help-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Settings · Help</div>
+          <div class="doc-kicker">FRAMEWORK Settings — Help</div>
           <h1 class="doc-title">Connections &amp; API Keys</h1>
           <p class="help-lead">Reading and search work offline out of the box. The optional keys below unlock more—each is saved locally and applies instantly, with no restart.</p>
         </div>
@@ -21334,7 +21333,7 @@ function renderHelp(env, opts = {}) {
         ${optionalCards.map(cardHtml).join("")}
       </section>
       <section class="help-group" aria-labelledby="help-group-included">
-        <h2 class="help-group-label" id="help-group-included">Included · already running</h2>
+        <h2 class="help-group-label" id="help-group-included">Included — already running</h2>
         ${includedCards.map(cardHtml).join("")}
       </section>
       <footer class="help-footnote">
@@ -26109,7 +26108,7 @@ function renderResultRow(r, showTitleInPart) {
       <a class="result-title" href="${cfrSectionHref(rTitle, r.id)}">
         <span class="result-num">${escapeHtml(r.label)}</span>
         <span class="result-name">${escapeHtml(r.title_label || r.title)}</span>
-        <span class="result-part">${showTitleInPart ? `Title ${rTitle} · ` : ""}Part ${escapeHtml(r.part || "")}</span>
+        <span class="result-part">${showTitleInPart ? `Title ${rTitle} — ` : ""}Part ${escapeHtml(r.part || "")}</span>
       </a>
       ${snippet ? `<div class="result-snippet">…${snippet}…</div>` : ""}
     </div>
@@ -26237,13 +26236,13 @@ function searchCoverageHtml(cov) {
 		});
 		if (names.length) parts.push(`CFR ${names.join(", ")}`);
 	} else parts.push(COVERAGE_LABELS[key] || key);
-	const scope = parts.length ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(" · "))}</span>` : "<span class=\"search-coverage-scope\">Nothing installed to search.</span>";
+	const scope = parts.length ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(" — "))}</span>` : "<span class=\"search-coverage-scope\">Nothing installed to search.</span>";
 	const notes = (cov.notes || []).length ? `<span class="search-coverage-notes">${cov.notes.map((n) => escapeHtml(n)).join(" ")}</span>` : "";
 	const sources = (cov.official_sources || []).map((s) => {
 		const url = safeHttpUrl(s.url);
 		return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.label)}</a>` : "";
 	}).filter(Boolean);
-	return `${scope}${notes}${sources.length ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(" · ")}</span>` : ""}`;
+	return `${scope}${notes}${sources.length ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(" — ")}</span>` : ""}`;
 }
 /** One framework's block: every row it returned, or a preview with "Show all" on the All view. */
 function frameworkSectionHtml(key, tier, total, rowsHtml, preview) {
@@ -26350,7 +26349,7 @@ function patchSearchDynamicSlots() {
 	}
 	if (!rawResults.length) {
 		if (filtersBox) filtersBox.hidden = true;
-		if (countSlot) countSlot.textContent = `0 results · ${data.ms} ms`;
+		if (countSlot) countSlot.textContent = `0 results — ${data.ms} ms`;
 		bodySlot.innerHTML = emptyStateHtml({
 			title: "No results",
 			body: `Nothing in ${allTitles ? "the installed titles" : "Title " + state.currentTitle} matches “${escapeHtml(query)}”. Try fewer or different words.`
@@ -26359,7 +26358,7 @@ function patchSearchDynamicSlots() {
 	}
 	const { filtered, hasActiveFilter, sortedTitleFacets, sortedPartFacets, hasAppendices } = buildFacetData(rawResults, filters);
 	const countText = view === "grouped" && hasActiveFilter ? `${filtered.length.toLocaleString()} of ${rawResults.length.toLocaleString()} shown (${total.toLocaleString()} total)` : `${total.toLocaleString()} ${total === 1 ? "result" : "results"}`;
-	if (countSlot) countSlot.textContent = `${countText} · ${data.ms} ms`;
+	if (countSlot) countSlot.textContent = `${countText} — ${data.ms} ms`;
 	if (filtersBox) filtersBox.hidden = view !== "grouped";
 	if (view === "grouped") {
 		if (kindSlot) kindSlot.innerHTML = hasAppendices ? `
@@ -26507,7 +26506,7 @@ async function loadSearchPage(query, scope, framework) {
 	state.currentPart = null;
 	clearTreeSelection();
 	updateChatContext();
-	document.title = "Search · FRAMEWORK";
+	document.title = "Search — FRAMEWORK";
 	setViewHead("");
 	if (!query.trim()) {
 		state.searchState = null;

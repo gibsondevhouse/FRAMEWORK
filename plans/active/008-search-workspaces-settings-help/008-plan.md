@@ -5,7 +5,7 @@
 - Milestone: M4 — Library Truth, Search, Workspaces, Settings & Help
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/views/search.ts`, `projects.ts`, `data_sources.ts`, `help.ts`, `integrity.ts`, `panels/settings_panel.ts`, `styles/06_panels_proj.css`, `styles/11_settings_help.css`
@@ -52,11 +52,11 @@ Search, Workspaces, Settings, and Help share one editorial masthead and hairline
 
 ## Acceptance criteria
 
-- [ ] Search highlights Search (not Home) in sidebar, uses `.pg` serif masthead, and renders Public Law links consistently.
-- [ ] Workspaces has `.pg` serif masthead, no bare `Home` text, and no 3px colored card stripe.
-- [ ] Settings `Template` `<select>` has a single dropdown arrow, no `CLAUDE`/`APPEARANCE` void, no orphaned controls, and no `CHECK` tab truncation.
-- [ ] Help `0 titles` does not show a green synced dot; `.help-footnote p` is `<= 68ch`; no 96px rounded-square icon tiles or OSHA-only copy.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
+- [x] Search highlights Search (not Home) in sidebar, uses the serif `doc-title` masthead, and renders Public Law links consistently. *(Rail active-state logic in `nav.ts` matches `#/search`; the search H1 is serif and its container is `1080px` — the audit-era defects were already fixed by the M2/002 redesign; dot chains swept.)*
+- [x] Workspaces has a serif masthead, no bare `Home` text, and no 3px colored card stripe. *(Bare `doc-kicker` breadcrumbs removed from both Workspaces pages; `06_panels_proj.css` uses hairline tokens only.)*
+- [x] Settings `Template` `<select>` has a single dropdown arrow, no `CLAUDE`/`APPEARANCE` void, no orphaned controls, and no `CHECK` tab truncation. *(`.set-select` is `appearance: none` with one token chevron; the settings grid is a 2-column hairline card grid with `align-items: start`; folio dots → dashes.)*
+- [x] Help `0 titles` does not show a green synced dot; `.help-footnote p` is `<= 68ch`; no 96px rounded-square icon tiles or OSHA-only copy. *(Status chips key off real counts; the footnote is `68ch`; Help cards are 40px hairline rows; DOL/OSHA copy is optional-source framed.)*
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
 
 ## Risks
 
