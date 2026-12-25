@@ -5,7 +5,7 @@
 - Milestone: M2 — Broadsheet Front Page & Editorial Newsroom
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`e63c491`, follow-up `dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/views/home.ts`, `views/welcome.ts`, `data/home_content.ts`, `styles/05_home_overview_lib.css` *(Home & Welcome rules)*
@@ -52,10 +52,10 @@ Recompose Home (`#/`) into an asymmetric broadsheet front page (Lead Briefing ac
 
 ## Acceptance criteria
 
-- [ ] No carousel-with-dots, Pause button, or `0 0 0 0` onboarding box on `#/`.
-- [ ] Zero card-inside-card nesting (`Gate 4`) and zero `opacity: 0` without `.js`/`@starting-style` (`Gate 62`) in Home/Welcome.
-- [ ] Home folio accurately reflects installed frameworks including Constitution.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
+- [x] No carousel-with-dots, Pause button, or `0 0 0 0` onboarding box on `#/`.
+- [x] Zero card-inside-card nesting (`Gate 4`) and zero `opacity: 0` without `.js`/`@starting-style` (`Gate 62`) in Home/Welcome.
+- [x] Home folio accurately reflects installed frameworks including Constitution.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
 
 ## Risks
 

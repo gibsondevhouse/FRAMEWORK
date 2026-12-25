@@ -19684,7 +19684,7 @@ function cfrCatalogDiscoveryHtml(titles) {
 		return `
             <article class="hm-catalog-card" data-ref-tier="uninstalled">
               <div class="hm-title-top">
-                <span class="hm-title-kicker">${c.title} CFR${c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.map(escapeHtml).join(" · ")}</span>` : ""}</span>
+                <span class="hm-title-kicker">${c.title} CFR${c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
                 ${busy ? statPill("busy", "Queued", { bare: true }) : statPill("uninstalled", "Available", { bare: true })}
               </div>
               <h3 class="hm-catalog-name"><a href="#/library/${c.title}">${escapeHtml(c.name)}</a></h3>
@@ -26534,7 +26534,7 @@ async function renderWelcome() {
 	state.currentPart = null;
 	clearTreeSelection();
 	updateChatContext();
-	document.title = "Welcome · FRAMEWORK";
+	document.title = "Welcome — FRAMEWORK";
 	setViewHead("");
 	if (!canManage()) {
 		dom.view.innerHTML = emptyStateHtml({

@@ -80,7 +80,7 @@ export async function renderWelcome(): Promise<void> {
   state.currentPart = null;
   clearTreeSelection();
   updateChatContext();
-  document.title = 'Welcome · FRAMEWORK';
+  document.title = 'Welcome — FRAMEWORK';
   setViewHead('');
   if (!canManage()) {
     dom.view.innerHTML = emptyStateHtml({

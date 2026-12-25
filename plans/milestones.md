@@ -54,9 +54,9 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - Legal reader typography/parsing (M3).
   - Library catalog counts and utility routes (M4).
 - **Exit criteria:**
-  - [ ] Home removes the carousel-with-dots and `0 0 0 0` onboarding box; folio and counts reflect installed frameworks accurately.
+  - [x] Home removes the carousel-with-dots and `0 0 0 0` onboarding box; folio and counts reflect installed frameworks accurately.
   - [ ] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
-  - [ ] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom.
+  - [ ] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom. *(Home done in `003`; Newsroom pending `004`.)*
 - **Campaigns:**
   - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`draft`)
   - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`draft`)
