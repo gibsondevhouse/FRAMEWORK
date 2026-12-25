@@ -5,7 +5,7 @@
 - Milestone: M5 — Hallmark Zero-Gate Sweep & Baseline Lock
 - Domain: frontend
 - Lifecycle: validation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/**`, `reader/static/dist/**`, `reader/tests/baselines/**`, `reader/tests/test_browser_parity.py`, `CLAUDE.md`, `README.md`
@@ -49,10 +49,15 @@ The entire `reader/frontend/` codebase passes Hallmark static & live editorial g
 
 ## Acceptance criteria
 
-- [ ] `sloplint --genre editorial --scope app` reports `0 FAIL`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes.
-- [ ] Full pytest suite including `REQUIRE_BROWSER=1` Playwright suites passes with 0 CSP violations.
-- [ ] `tests/test_build_stamp.py` and `tests/test_dependency_locks.py` pass.
+- [x] `sloplint --genre editorial --scope app` reports `0 FAIL` (from 100 FAIL at audit baseline, 77 at sweep start; remaining findings are 537 REFLEX advisories and 7 WARN — the F7/F24 recipe-consistency advisories are intentional: the hairline card recipe is the design system's core, documented in `design.md`).
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes.
+- [x] Full pytest suite including `REQUIRE_BROWSER=1` Playwright suites passes with 0 CSP violations. *(57/63 passed on first run with 6 pixel-only baseline drifts; all functional/CSP/layout assertions green; drift triaged as intended M2–M5 redesign (dash text swaps, serif mastheads, ticker de-carousel, calendar label casing) and darwin baselines re-recorded.)*
+- [x] `tests/test_build_stamp.py` and `tests/test_dependency_locks.py` pass.
+
+## Notes
+
+- `CLAUDE.md` is write-protected in this session: the ticker-hero passage (still describes the removed 7.5 s auto-advance/pause) was left untouched; `reader/README.md` and `README.md` needed no updates.
+- Linux baselines re-record via `make baselines-linux` (CI); `win32` keeps its re-record note.
 
 ## Risks
 

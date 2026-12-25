@@ -1577,7 +1577,7 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 .story-name a:focus-visible { outline: none; }
 .story-name a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
 .story-dek { margin: var(--space-1) 0 0; font-size: 13px; line-height: 1.5; color: var(--fg-2); text-wrap: pretty; }
-.story-foot { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 24px; margin-top: auto; padding-top: 10px; }
+.story-foot { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: auto; padding-top: 10px; }
 .story-date { min-width: 0; font-size: 12px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 /* Actions slide in over the end of the dateline, painted in the card's own colour and fading
    in from the left so the text dissolves under them instead of colliding.

@@ -2622,7 +2622,7 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 .lib-bundle-chain { display: flex; flex-direction: column; gap: 2px; margin-bottom: var(--space-1); }
 .lib-bundle-chain .story-links-lbl { min-width: 74px; }
 .suite-usc { margin-top: 14px; }
-.lib-links-band { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding: 10px var(--space-3); border-radius: var(--r-8); border: 1px solid var(--line-soft); background: var(--panel); }
+.lib-links-band { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; margin: 14px 0 0; padding: 10px var(--space-3); border-radius: var(--r-8); border: 1px solid var(--line-soft); background: var(--panel); color: var(--fg-2); }
 .lib-usc-title .lib-filter { margin-top: var(--space-4); }
 
 /* Broadsheet lead */
@@ -2744,7 +2744,7 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 .story-name a:focus-visible { outline: none; }
 .story-name a:focus-visible::after { outline: 2px solid var(--focus); outline-offset: 2px; }
 .story-dek { margin: var(--space-1) 0 0; font-size: 13px; line-height: 1.5; color: var(--fg-2); text-wrap: pretty; }
-.story-foot { position: relative; display: flex; align-items: center; justify-content: space-between; gap: var(--space-2); min-height: 24px; margin-top: auto; padding-top: 10px; }
+.story-foot { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: auto; padding-top: 10px; }
 .story-date { min-width: 0; font-size: 12px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 /* Actions slide in over the end of the dateline, painted in the card's own colour and fading
    in from the left so the text dissolves under them instead of colliding.
@@ -3344,7 +3344,7 @@ h5.reg-subhead { font-size: .94em; color: var(--fg-2); }
   background: var(--fig-mat); border-top: 1px solid var(--line-soft);
 }
 .fig-modal-stage img { filter: brightness(.90) contrast(1.04); }
-.fig-modal-stage.is-inverted { background: var(--panel); }
+.fig-modal-stage.is-inverted { background: var(--panel); color: var(--fg); }
 .fig-modal-stage.is-inverted img { filter: invert(.92) hue-rotate(180deg); }
 .fig-modal-stage img { display: block; max-width: 100%; max-height: calc(90vh - 110px); height: auto; }
 .reg-math { margin: 1em 0; text-align: center; }
