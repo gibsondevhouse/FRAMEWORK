@@ -61,6 +61,21 @@ class CalendarTestCase(HermeticTestCase):
                 for row in rows
             ],
         )
+        # A row may carry `run_date` (the edition's own run day) so the run-month
+        # placeholder can be recognised; without one the store holds no run date.
+        edition_dates: dict[str, str] = {}
+        for row in rows:
+            if row.get("run_date"):
+                edition_dates[row["edition"]] = row["run_date"]
+        con.executemany(
+            "INSERT OR REPLACE INTO editions (edition, title, entries, sha256, byte_len,"
+            " source_url, run_date, fetched_at) VALUES (?,?,?,?,?,?,?,?)",
+            [
+                (edition, "Unified Agenda", len(rows), "0" * 64, 0,
+                 "https://example.invalid/agenda", run_date, "2026-11-20T00:00:00+00:00")
+                for edition, run_date in edition_dates.items()
+            ],
+        )
         con.commit()
         con.close()
 
@@ -495,6 +510,42 @@ class AgendaSourceTests(CalendarTestCase):
                           types="agenda_nprm").json()["events"]
         self.assertEqual(hidden, [])
         self.assertEqual(self.get(start="2026-11-01", end="2026-11-30", source="plaw").json()["events"], [])
+
+    def test_run_month_placeholder_is_undated(self):
+        # QUIRK-008: this edition's run month is July 2026, so `07/00` is "date not set",
+        # while `08/00` is a real month projection and `08/15` a real day.
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Hazard Communication update",
+            "run_date": "2026-07-03",
+            "timetable": json.dumps([
+                {"action": "NPRM", "date": "07/00/2026", "fr_citation": None},
+                {"action": "Final Rule", "date": "08/00/2026", "fr_citation": None},
+                {"action": "Comment Period End", "date": "08/15/2026", "fr_citation": None},
+            ]),
+        }])
+        by_date = {e["date"]: e for e in self.agenda()}
+        undated = by_date["2026-07-01"]
+        month = by_date["2026-08-01"]
+        day = by_date["2026-08-15"]
+        self.assertTrue(undated["undated"])
+        self.assertEqual(undated["precision"], "month")
+        self.assertNotIn("undated", month)  # a real month projection is not flagged
+        self.assertNotIn("undated", day)
+        # The placeholder stays month precision and `.ics` leaves it out rather than invent a day.
+        ics = self.client.get("/api/calendar/export.ics", params={
+            "start": "2026-07-01", "end": "2026-07-31", "source": "agenda",
+        }).text
+        self.assertNotIn("1218-AC99", ics)
+
+    def test_no_run_date_leaves_projections_unflagged(self):
+        # An older store without an `editions` row keeps every month projection a plain month.
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Projection",
+            "timetable": json.dumps([{"action": "NPRM", "date": "07/00/2026", "fr_citation": None}]),
+        }])
+        event = self.agenda(start="2026-07-01", end="2026-07-31")[0]
+        self.assertEqual(event["precision"], "month")
+        self.assertNotIn("undated", event)
 
 
 class PlawSourceTests(CalendarTestCase):

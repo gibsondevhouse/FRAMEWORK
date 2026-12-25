@@ -33,7 +33,7 @@ AGENCY = "occupational-safety-and-health-administration"
 
 
 def seed_framework_dates() -> None:
-    """One Unified Agenda timetable (a day and a projected month) and one Public Law."""
+    """One Unified Agenda timetable (a day, a real month, a run-month placeholder) and a law."""
     con = sqlite3.connect(agenda.db_path())
     con.executescript(agenda.SCHEMA)
     con.execute(
@@ -43,8 +43,17 @@ def seed_framework_dates() -> None:
          "OSHA", "0900", "Department of Labor", "DOL", "Hazard Communication update",
          '["29 CFR 1910"]', json.dumps([
              {"action": "NPRM", "date": "11/00/2026", "fr_citation": None},
+             {"action": "Comment Period End", "date": "09/00/2026", "fr_citation": None},
              {"action": "Final Rule", "date": "08/30/2026", "fr_citation": None},
          ])),
+    )
+    # The edition's run month is November 2026, so `11/00` is its undated placeholder while
+    # `09/00` is a real month projection.
+    con.execute(
+        "INSERT INTO editions (edition, title, entries, sha256, byte_len, source_url,"
+        " run_date, fetched_at) VALUES (?,?,?,?,?,?,?,?)",
+        ("202610", "Unified Agenda", 1, "0" * 64, 0, "https://example.invalid/agenda",
+         "2026-11-03", "2026-11-20T00:00:00+00:00"),
     )
     con.commit()
     con.close()

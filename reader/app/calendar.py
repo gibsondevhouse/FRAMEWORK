@@ -10,7 +10,9 @@ disk — nothing is fetched, and a missing store yields no events rather than an
   `scheduled_on` is the day the filing will publish.
 - `agenda` — Unified Agenda timetable milestones in `agenda.sqlite3`, newest edition
   only. A `MM/00/YYYY` date is a month projection (`precision: "month"`, dated the 1st)
-  and never a day; `MM/DD/YYYY` is a day. Unparseable dates are skipped, never raised.
+  and never a day; `MM/DD/YYYY` is a day. A projection whose month is the edition's own
+  run month is the source's "date not yet set" placeholder, so it carries `undated: true`
+  and clients must not read it as that month. Unparseable dates are skipped, never raised.
 - `plaw` — Public Laws in `plaw.sqlite3` by `approved_date`: one enactment event each.
 
 The newsroom cache also holds `federal_register` rows. One contributes `fr` events only
@@ -493,8 +495,9 @@ def _event(
     rin: str | None = None,
     edition: str | None = None,
     law_id: str | None = None,
+    undated: bool = False,
 ) -> dict:
-    event = {
+    event: dict[str, object] = {
         "id": f"{source}:{document_number}:{kind}:{day}",
         "source": source,
         "kind": kind,
@@ -517,6 +520,8 @@ def _event(
         event["edition"] = edition
     if law_id is not None:
         event["law_id"] = law_id
+    if undated:
+        event["undated"] = True
     return event
 
 
@@ -596,7 +601,12 @@ def _cfr_match(refs: list[dict], title: int | None, part: str | None) -> bool:
 # ---------------------------------------------------------------------------
 
 def _agenda_events(start: date, end: date, kinds: set[str]) -> list[dict]:
-    """Milestones from the newest Unified Agenda edition; a month projection is a month."""
+    """Milestones from the newest Unified Agenda edition; a month projection is a month.
+
+    A `MM/00` projection whose month is the edition's own run month is the source's
+    undated placeholder (QUIRK-008), not a commitment to that month, so it carries
+    `undated: true`.
+    """
     if not kinds & {"agenda_nprm", "agenda_final_rule", "agenda_comment_end"}:
         return []
     out: list[dict] = []
@@ -606,6 +616,7 @@ def _agenda_events(start: date, end: date, kinds: set[str]) -> list[dict]:
         edition = con.execute("SELECT MAX(edition) FROM entries").fetchone()[0]
         if not edition:
             return []
+        run_month = _agenda_run_month(con, str(edition))
         rows = con.execute(
             "SELECT rin, edition, agency_acronym, title, cfr_json, timetable_json"
             " FROM entries WHERE edition = ? ORDER BY rin",
@@ -621,6 +632,7 @@ def _agenda_events(start: date, end: date, kinds: set[str]) -> list[dict]:
             day, precision = _agenda_date(str(item.get("date") or ""))
             if day is None or not _month_or_day_in_window(day, precision, start, end):
                 continue
+            undated = precision == "month" and run_month is not None and day[:7] == run_month
             out.append(_event(
                 source="agenda",
                 kind=kind,
@@ -643,8 +655,19 @@ def _agenda_events(start: date, end: date, kinds: set[str]) -> list[dict]:
                 precision=precision,
                 rin=row["rin"],
                 edition=row["edition"],
+                undated=undated,
             ))
     return out
+
+
+def _agenda_run_month(con: sqlite3.Connection, edition: str) -> str | None:
+    """The `YYYY-MM` run month of an edition, or None when the store records no run date."""
+    try:
+        row = con.execute("SELECT run_date FROM editions WHERE edition = ?", (edition,)).fetchone()
+    except sqlite3.OperationalError:
+        return None  # an older store without the `editions` row; no placeholder to flag
+    text = str((row[0] if row else "") or "")[:10]
+    return text[:7] if _ISO_DAY.match(text) else None
 
 
 def _plaw_events(lo: str, hi: str) -> list[dict]:

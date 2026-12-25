@@ -130,7 +130,9 @@ class CalendarLifecycle(BaseModel):
 
 class CalendarEvent(BaseModel):
     """`GET /api/calendar` event. A "month" precision event is dated the 1st of a month
-    the Unified Agenda projected, not a day; clients must not show it as a day."""
+    the Unified Agenda projected, not a day; clients must not show it as a day. An Agenda
+    projection in the edition's own run month is the source's undated placeholder and
+    carries `undated: true`."""
     id: str
     source: Literal["fr", "pi", "agenda", "plaw"]
     kind: Literal[
@@ -155,6 +157,8 @@ class CalendarEvent(BaseModel):
     rin: str | None = None
     edition: str | None = None
     law_id: str | None = None
+    # A month-precision Agenda step in the edition's run month: "date not yet set".
+    undated: bool = False
 
     @model_serializer(mode="wrap")
     def _drop_absent_source_fields(self, handler: object) -> dict:
@@ -162,6 +166,8 @@ class CalendarEvent(BaseModel):
         for key in ("rin", "edition", "law_id"):
             if data.get(key) is None:
                 data.pop(key, None)
+        if not data.get("undated"):
+            data.pop("undated", None)
         return data
 
 
