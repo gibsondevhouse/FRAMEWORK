@@ -24,7 +24,8 @@
   padding: 14px 0 16px;
 }
 .ts-title-copy { min-width: 0; flex: 1 1 360px; }
-.home-hero h1 { font: var(--w-semibold) 30px/1.15 var(--sans); letter-spacing: -.03em; margin: 0 0 6px; color: var(--fg); text-rendering: optimizeLegibility; }
+.ts-title { margin: 0; font: 400 28px/1.18 var(--serif); letter-spacing: -.02em; color: var(--fg); text-wrap: balance; text-rendering: optimizeLegibility; }
+.home-hero h1 { font: 400 30px/1.15 var(--serif); letter-spacing: -.02em; margin: 0 0 6px; color: var(--fg); text-rendering: optimizeLegibility; text-wrap: balance; }
 .home-hero p { margin: 0; color: var(--fg-2); font-size: 14.5px; line-height: 1.55; max-width: 66ch; text-wrap: pretty; }
 .home-hero-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; flex: 0 0 auto; margin-bottom: 2px; }
 .ts-double-rule { height: 4px; border-top: 2px solid var(--fg); border-bottom: 1px solid color-mix(in oklab, var(--editorial-crimson) 75%, transparent); }

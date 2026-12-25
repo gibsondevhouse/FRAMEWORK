@@ -72,12 +72,12 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - Library, Search, Workspaces, Settings, Help routes (M4).
   - Final cross-repo Hallmark sweep and baseline re-recording (M5).
 - **Exit criteria:**
-  - [ ] Serif display headings (`--serif`) across all readers; sticky table headers offset by `var(--view-head-h)` (Gate `56`).
+  - [x] Serif display headings (`--serif`) across all readers; sticky table headers offset by `var(--view-head-h)` (Gate `56`).
   - [ ] `Art. I, § 2` Clauses 1–5 parse distinctly with regression tests; raw GPO `* * * * * *` asterisks styled or cleaned.
   - [ ] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
   - [ ] All `AGENTS.md` #9 reader invariants preserved.
 - **Campaigns:**
-  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`draft`)
+  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`merged`)
   - [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`draft`)
 
 ## M4 — Library Truth, Search, Workspaces, Settings & Help

@@ -74,6 +74,7 @@
   /* Layout */
   --topbar-h: 48px;
   --bar-h: 52px;            /* the rail as a bottom bar, under 900px */
+  --reader-tabs-h: 36px;    /* in-app reader tab strip; the pinned .view-head offsets below it */
   --view-head-h: 48px;      /* pinned reader header; inner sticky elements offset by this */
   --sidebar-w: 288px;
   --chat-w: 420px;

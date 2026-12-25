@@ -5,7 +5,7 @@
 - Milestone: M3 — Publication-Grade Legal Readers
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/styles/07_reader.css`, `reader/frontend/src/views/reader.ts`, `reader_part.ts`, `reader_usc.ts`, `doc_utils.ts`, `components/view_head.ts`, `components/corpora.ts`
@@ -51,11 +51,11 @@ CFR, U.S.C., and Corpus Staging readers present serene, publication-grade serif-
 
 ## Acceptance criteria
 
-- [ ] Every reader view uses `--serif` display headings; zero bold sans-serif H1s.
-- [ ] Inner sticky headers offset by `var(--view-head-h)` (`Gate 56` = 0).
-- [ ] Zero color literals, `transition: all`, `100vw`, or tracked-caps eyebrows in `07_reader.css`.
-- [ ] Corpus Staging fixes (`FR FR`, bottom action margin, `Principal Enacted Acts` styling) verified.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
+- [x] Every reader view uses `--serif` display headings; zero bold sans-serif H1s.
+- [x] Inner sticky headers offset by `var(--view-head-h)` (`Gate 56` = 0).
+- [x] Zero color literals, `transition: all`, `100vw`, or tracked-caps eyebrows in `07_reader.css`.
+- [x] Corpus Staging fixes (`FR FR`, bottom action margin, `Principal Enacted Acts` styling) verified.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
 
 ## Risks
 

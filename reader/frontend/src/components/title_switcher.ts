@@ -139,7 +139,7 @@ export function fillTitleSelect(): void {
     dom.titleSelect.title = 'Federal Register — switch federal framework';
     if (dom.edition) {
       const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || '';
-      dom.edition.textContent = frDate ? `FR ${frDate}` : 'Federal Register';
+      dom.edition.textContent = frDate || 'Federal Register';
       dom.edition.title = 'Federal Register feed';
     }
   } else if (kind === 'usc' && state.currentUscTitle) {
@@ -364,10 +364,10 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
     </div>` : '';
 
   const jurText = corpus.jurisdiction_label || 'Federal';
-  document.title = `${corpus.code} — ${corpus.name} · FRAMEWORK`;
+  document.title = `${corpus.code} — ${corpus.name} — FRAMEWORK`;
   dom.view.innerHTML = `
     <div class="resolver-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ''}</div>
+      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">—</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ''}</div>
       <h1 class="doc-title">${escapeHtml(corpus.code)} — ${escapeHtml(corpus.name)}</h1>
       <p class="resolver-msg">${escapeHtml(corpus.summary || `This ${meta.label.toLowerCase()} framework is integrated into FRAMEWORK’s federal navigation and authority chain.`)}</p>
       ${frQuick}
@@ -386,7 +386,7 @@ export function renderCorpusStaging(corpus: CorpusSummary): void {
 
 export function renderNotFound(): void {
   clearTreeSelection();
-  document.title = 'Not found · FRAMEWORK';
+  document.title = 'Not found — FRAMEWORK';
   setViewHead('');
   const onTitleRoute = /^\/title\/\d+/.test(state.activeRoute || '');
   dom.view.innerHTML = `

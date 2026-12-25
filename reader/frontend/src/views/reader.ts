@@ -180,16 +180,16 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
     const current = unitIdx >= 0 ? outline[unitIdx] : null;
     const heading = cleanInlineLabel(data.section_title || data.title_label || '');
     const label = cleanInlineLabel(data.label);
-    document.title = `${label}${current ? ' ' + unitShort(current) : ''} · Title ${state.currentTitle}`;
+    document.title = `${label}${current ? ' ' + unitShort(current) : ''} — Title ${state.currentTitle}`;
     setViewHead((reading === 'units' ? unitStepHtml(data) : docStepHtml(data.part || '', data.prev, data.next)) + railHtml(data, reading));
 
     const partLink = data.part ? `<a href="#/part/${encodeURIComponent(data.part)}">Part ${escapeHtml(data.part)}</a>` : '';
     let unitBannerHtml = '';
     if (current) {
       const unitLabel = current.group && current.kind === 'chapter'
-        ? `${current.group_label} · ${current.group_title || ''}`
+        ? `${current.group_label} — ${current.group_title || ''}`
         : `${current.label ? `Clause ${current.label}` : (current.title || '')}`;
-      unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(unitLabel)}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
+      unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(unitLabel)}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
     }
 
     const fullPart = data.part ? `<a class="btn" href="#/part/${encodeURIComponent(data.part)}/full?from=${encodeURIComponent(data.id)}">${icon('list')} See full part</a>` : '';
@@ -202,7 +202,7 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
       ? `<div class="unknown-tags-note" role="note">Unrecognized markup (${unknownNames.map(escapeHtml).join(', ')}) — affected passages render as plain text.</div>`
       : '';
     dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ''} · unofficial eCFR text</span>` : ''}</div>
+      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` — downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ''} — unofficial eCFR text</span>` : ''}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
 
       <div class="doc-actions">

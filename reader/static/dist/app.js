@@ -7040,7 +7040,7 @@ function allSystemFrameworks(titles = state.installedTitles, snapshotRows = stat
 			agencies: ["U.S. Congress"],
 			edition: u.release_point || null,
 			section_count: u.section_count || 0,
-			summary: `${u.section_count || 0} sections${u.positive_law ? " · Positive law" : ""}`,
+			summary: `${u.section_count || 0} sections${u.positive_law ? " — Positive law" : ""}`,
 			installed: true,
 			linked_titles: [],
 			status_label: "Installed"
@@ -9691,7 +9691,7 @@ function fillTitleSelect() {
 		dom.titleSelect.title = "Federal Register — switch federal framework";
 		if (dom.edition) {
 			const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || "";
-			dom.edition.textContent = frDate ? `FR ${frDate}` : "Federal Register";
+			dom.edition.textContent = frDate || "Federal Register";
 			dom.edition.title = "Federal Register feed";
 		}
 	} else if (kind === "usc" && state.currentUscTitle) {
@@ -9899,10 +9899,10 @@ function renderCorpusStaging(corpus) {
       </div>
     </div>` : "";
 	const jurText = corpus.jurisdiction_label || "Federal";
-	document.title = `${corpus.code} — ${corpus.name} · FRAMEWORK`;
+	document.title = `${corpus.code} — ${corpus.name} — FRAMEWORK`;
 	dom.view.innerHTML = `
     <div class="resolver-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ""}</div>
+      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">—</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ""}</div>
       <h1 class="doc-title">${escapeHtml(corpus.code)} — ${escapeHtml(corpus.name)}</h1>
       <p class="resolver-msg">${escapeHtml(corpus.summary || `This ${meta.label.toLowerCase()} framework is integrated into FRAMEWORK’s federal navigation and authority chain.`)}</p>
       ${frQuick}
@@ -9920,7 +9920,7 @@ function renderCorpusStaging(corpus) {
 }
 function renderNotFound() {
 	clearTreeSelection();
-	document.title = "Not found · FRAMEWORK";
+	document.title = "Not found — FRAMEWORK";
 	setViewHead("");
 	const onTitleRoute = /^\/title\/\d+/.test(state.activeRoute || "");
 	dom.view.innerHTML = `
@@ -15399,7 +15399,7 @@ function mainBroadsheetHtml(titleNum, beat) {
 	const beatK = beatKey ?? null;
 	const flagHtml = beatInfo ? `
       <div class="ts-sec-flag">
-        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` · ${escapeHtml(beatInfo.name)}` : ""}</span>
+        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` — ${escapeHtml(beatInfo.name)}` : ""}</span>
         <span class="ts-flag-acts">
           <button type="button" class="hm-inline-link" data-ts-open-agency="${beatK}">Open in Contents ${icon("chevronRight")}</button>
           <button type="button" class="hm-inline-link" data-ts-beat="front">All beats</button>
@@ -15431,7 +15431,7 @@ function mainBroadsheetHtml(titleNum, beat) {
 		return `
           <article class="ts-brief">
             <div class="ts-brief-top">
-              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} · Part ${escapeHtml(c.part)}</span>
+              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} — Part ${escapeHtml(c.part)}</span>
               ${cCount ? `<span class="ts-brief-count">${fmt(cCount)} §</span>` : ""}
             </div>
             <h3 class="ts-brief-title"><a href="${pHref}">${escapeHtml(c.title)}</a></h3>
@@ -15449,7 +15449,7 @@ function mainBroadsheetHtml(titleNum, beat) {
       <article class="ts-lead has-tier-bar" data-ref-tier="cfr">
         <div class="ts-lead-top">
           <span class="ts-lead-kicker"><span class="ref-badge">Lead beat</span> — ${escapeHtml(lead.kicker)} — Part ${escapeHtml(lead.part)}</span>
-          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? "section" : "sections"}${subCount ? ` · ${plural(subCount, "subpart")}` : ""}</span>` : ""}
+          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? "section" : "sections"}${subCount ? ` — ${plural(subCount, "subpart")}` : ""}</span>` : ""}
         </div>
         <h2 class="ts-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h2>
         <p class="ts-lead-dek">${escapeHtml(lead.desc)}</p>
@@ -15624,7 +15624,7 @@ function departmentsDirectoryHtml() {
     <section class="ts-depts" id="ts-depts" aria-label="Departments and agencies">
       <div class="ts-sec-flag">
         <span class="ts-flag-label">Departments &amp; Agencies</span>
-        <span class="ts-flag-meta">${plural(beats.length, "chapter")} · Select a beat to focus the front page</span>
+        <span class="ts-flag-meta">${plural(beats.length, "chapter")} — Select a beat to focus the front page</span>
       </div>
       <div class="ts-dept-grid">
         ${beats.map((b) => {
@@ -15637,7 +15637,7 @@ function departmentsDirectoryHtml() {
                   ${b.info.range ? `<span class="ts-dept-range">Parts ${escapeHtml(b.info.range)}</span>` : ""}
                 </span>
                 <span class="ts-dept-name">${escapeHtml(b.info.name)}</span>
-                <span class="ts-dept-meta">${plural(b.node.partCount || 0, "part")} · ${fmt(b.node.n)} sections</span>
+                <span class="ts-dept-meta">${plural(b.node.partCount || 0, "part")} — ${fmt(b.node.n)} sections</span>
               </button>
               <button type="button" class="ts-dept-drawer" data-ts-open-agency="${b.k}" title="Browse ${escapeHtml(b.info.code)} in Contents" aria-label="Browse ${escapeHtml(b.info.code)} in Contents">Contents ${icon("chevronRight")}</button>
             </div>`;
@@ -15705,7 +15705,7 @@ async function renderHome() {
 		refUi.q = "";
 		refUi.expanded = false;
 	}
-	document.title = `Title ${titleNum} · FRAMEWORK`;
+	document.title = `Title ${titleNum} — FRAMEWORK`;
 	setViewHead("");
 	const snapRow = state.homeSnapshot?.titles?.find((x) => x.title === titleNum);
 	const name = state.metaInfo.name || snapRow?.name || "";
@@ -15715,17 +15715,17 @@ async function renderHome() {
 	const readCount = visitedCountFor(titleNum);
 	const edLabel = state.metaInfo.edition ? `Edition ${shortDate(state.metaInfo.edition) || state.metaInfo.edition}` : "";
 	const incomplete = incompleteTitleNotice(state.metaInfo);
-	const folioMeta = joinSep([
+	const folioMeta = [
 		edLabel,
 		count ? `${fmt(count)} sections` : "",
 		readCount ? `${fmt(readCount)} read` : ""
-	]);
+	].filter(Boolean).join(" — ");
 	dom.view.innerHTML = `
     <div class="ts-front">
       <header class="home-hero ts-masthead">
         <div class="ts-folio">
           <div class="doc-kicker" data-ref-tier="cfr">
-            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ""}</span>
+            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">—</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ""}</span>
           </div>
           <div class="ts-folio-right">
             ${folioMeta ? `<span class="ts-folio-meta">${folioMeta}</span>` : ""}
@@ -15757,7 +15757,7 @@ async function renderHome() {
 
       <section class="ref-hub ts-almanac" id="ts-almanac" aria-label="References and authorities">
         <div class="ts-sec-flag">
-          <span class="ts-flag-label">Almanac · References &amp; Authorities</span>
+          <span class="ts-flag-label">Almanac — References &amp; Authorities</span>
           <span class="ref-total-pill" id="ref-total-count">Indexing…</span>
         </div>
         <p class="ref-hub-sub">Standards organizations, incorporated consensus standards, federal portals, and external authorities cited across Title ${titleNum}.</p>
@@ -15789,7 +15789,7 @@ async function renderHome() {
 		const pEl = dom.view.querySelector(".ts-title-copy > p");
 		if (!content && row.summary && pEl) pEl.textContent = row.summary;
 		const crumbSpan = dom.view.querySelector(".ts-folio .doc-kicker > span:last-child");
-		if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR · ${row.desk}`;
+		if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR — ${row.desk}`;
 	}).catch(() => {});
 	let refData = null;
 	try {
@@ -24666,18 +24666,18 @@ async function loadSection(sectionId, params, view) {
 		const current = unitIdx >= 0 ? outline[unitIdx] : null;
 		const heading = cleanInlineLabel(data.section_title || data.title_label || "");
 		const label = cleanInlineLabel(data.label);
-		document.title = `${label}${current ? " " + unitShort(current) : ""} · Title ${state.currentTitle}`;
+		document.title = `${label}${current ? " " + unitShort(current) : ""} — Title ${state.currentTitle}`;
 		setViewHead((reading === "units" ? unitStepHtml(data) : docStepHtml(data.part || "", data.prev, data.next)) + railHtml(data, reading));
 		const partLink = data.part ? `<a href="#/part/${encodeURIComponent(data.part)}">Part ${escapeHtml(data.part)}</a>` : "";
 		let unitBannerHtml = "";
-		if (current) unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(current.group && current.kind === "chapter" ? `${current.group_label} · ${current.group_title || ""}` : `${current.label ? `Clause ${current.label}` : current.title || ""}`)}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
+		if (current) unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(current.group && current.kind === "chapter" ? `${current.group_label} — ${current.group_title || ""}` : `${current.label ? `Clause ${current.label}` : current.title || ""}`)}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
 		const fullPart = data.part ? `<a class="btn" href="#/part/${encodeURIComponent(data.part)}/full?from=${encodeURIComponent(data.id)}">${icon("list")} See full part</a>` : "";
 		const toggle = data.mode !== "units" ? "" : full ? `<a class="btn" href="${sectionHref(data.id)}" data-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${sectionHref(data.id, "full")}" data-mode-pref="full">${icon("expand")} See full section</a>`;
 		const ecfrHref = safeHttpUrl(data.ecfr_url);
 		const unknownNames = data.unknown_tags ? Object.keys(data.unknown_tags) : [];
 		const unknownNote = unknownNames.length ? `<div class="unknown-tags-note" role="note">Unrecognized markup (${unknownNames.map(escapeHtml).join(", ")}) — affected passages render as plain text.</div>` : "";
 		dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} · unofficial eCFR text</span>` : ""}</div>
+      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` — downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} — unofficial eCFR text</span>` : ""}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
 
       <div class="doc-actions">
@@ -24783,9 +24783,9 @@ async function loadPart(partId) {
 			isSplit: false
 		});
 		const viewMode = getTocViewMode();
-		document.title = `Part ${partId} · Title ${state.currentTitle}`;
+		document.title = `Part ${partId} — Title ${state.currentTitle}`;
 		setViewHead(docStepHtml(partId, null, firstSectionOf(partId)));
-		const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+		const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 		const toolsHtml = toc.sectionCount >= 2 ? `<div class="part-toc-tools">
           ${toc.sectionCount >= 6 ? `<input type="search" id="part-toc-filter" class="ui-input part-toc-filter" placeholder="Filter ${plural(toc.sectionCount, "section")} in Part ${escapeHtml(partId)}…" aria-label="Filter sections in part" autocomplete="off" spellcheck="false">` : "<span class=\"toc-tools-label\">Sections index</span>"}
           <span class="toc-filter-meta" id="part-toc-matches" aria-live="polite"></span>
@@ -24902,11 +24902,11 @@ async function loadPartFull(partId, params) {
         ${body}
       </article>`;
 		}).join("");
-		document.title = `Part ${partId} (full) · Title ${state.currentTitle}`;
+		document.title = `Part ${partId} (full) — Title ${state.currentTitle}`;
 		const [prevPart, nextPart] = partNeighbors(partId);
 		const partBtn = (node, dir) => node ? docStepBtn("part", dir, `#/part/${encodeURIComponent(String(node.id || ""))}/full`, `Part ${node.id || ""}`, node.d, `<span class="step-word">Part </span>${escapeHtml(node.id)}`) : "";
 		setViewHead(prevPart || nextPart ? `<nav class="doc-step" aria-label="Previous and next part">${partBtn(prevPart, -1)}<span class="spacer"></span>${partBtn(nextPart, 1)}</nav>` : "");
-		const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+		const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 		dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
         <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, "section")}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
@@ -24934,7 +24934,7 @@ async function loadPartFull(partId, params) {
 			title: state.currentTitle,
 			partId,
 			full: true,
-			label: `${state.currentTitle} CFR Part ${partId} · Full`,
+			label: `${state.currentTitle} CFR Part ${partId} — Full`,
 			heading: partNode.d || partNode.l || "",
 			href: window.location.hash || `#/title/${state.currentTitle}/part/${encodeURIComponent(partId)}/full`
 		});
@@ -25178,7 +25178,7 @@ async function ensureUscTitleData(titleNum, signal) {
 }
 function renderUscTitleStart(titleNum, meta, tree) {
 	setViewHead("");
-	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} — FRAMEWORK`;
 	const top = tree?.c || [];
 	const firstActive = tree ? nodeStats(tree).first : null;
 	const installedCfr = new Set(state.installedTitles.map((t) => t.title));
@@ -25205,12 +25205,12 @@ function renderUscTitleStart(titleNum, meta, tree) {
 	dom.view.innerHTML = `<div class="ts-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="usc">U.S.C. · TITLE ${escapeHtml(uscTitleLabel(titleNum).toUpperCase())}${isUscAppendix(titleNum) ? " APPENDIX" : ""}</span>
+        <span class="ref-badge" data-ref-tier="usc">U.S.C. — ${escapeHtml(uscTitleLabel(titleNum))}${isUscAppendix(titleNum) ? " appendix" : ""}</span>
         ${meta?.positive_law ? "<span class=\"ts-kicker-tag\">Positive law</span>" : ""}
         ${statPill("synced", "Installed")}
       </div>
       <h1 class="ts-title">${escapeHtml(meta?.title_name || `Title ${titleNum}`)}</h1>
-      <p class="ts-sub">${escapeHtml(subParts.join(" · ") || "United States Code")}</p>
+      <p class="ts-sub">${escapeHtml(subParts.join(" — ") || "United States Code")}</p>
       <div class="ts-actions">
         ${firstActive ? `<a class="btn btn-accent" href="${uscSectionHref(titleNum, firstActive)}">${icon("book")}<span>Start reading</span></a>` : ""}
         <a class="btn" href="${uscLibHref(titleNum)}">${icon("grid")}<span>Title in Library</span></a>
@@ -25237,7 +25237,7 @@ function renderUscNode(titleNum, _meta, tree, nodeId) {
 		return;
 	}
 	const { node, ancestors, siblings, index } = hit;
-	document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? " " + node.d : ""} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? " " + node.d : ""} — FRAMEWORK`;
 	const prevSib = index > 0 ? siblings[index - 1] : null;
 	const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
 	setViewHead(prevSib || nextSib ? `<div class="doc-step">${prevSib ? docStepBtn("part", -1, uscNodeHref(titleNum, prevSib.id), nodeDisplayLabel(prevSib), prevSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}<span class="doc-step-cur">${escapeHtml(nodeDisplayLabel(node))}</span>${nextSib ? docStepBtn("part", 1, uscNodeHref(titleNum, nextSib.id), nodeDisplayLabel(nextSib), nextSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}</div>` : "");
@@ -25254,7 +25254,7 @@ function renderUscNode(titleNum, _meta, tree, nodeId) {
       <span class="lib-status">${status}</span>
     </a>`;
 	}).join("");
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const counts = nodeStats(node);
 	dom.view.innerHTML = `<div class="usc-node-page">
     <div class="doc-kicker" data-ref-tier="usc">
@@ -25304,9 +25304,9 @@ function renderUscSection(titleNum, meta, d, full) {
 	const chapterLabel = chapter ? [chapter.l, chapter.d].filter(Boolean).join(" — ").trim() : "";
 	const chapterLink = chapter && chapterLabel ? chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterLabel)}</a>` : escapeHtml(chapterLabel) : "";
 	const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, "");
-	document.title = `${uscCite(titleNum)} ${label}${current ? " " + unitShort(current) : ""} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${label}${current ? " " + unitShort(current) : ""} — FRAMEWORK`;
 	const toggle = d.mode !== "units" ? "" : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${uscUnitHref(titleNum, d.id, "full")}">${icon("expand")} See full section</a>`;
-	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
+	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
 	const notes = d.notes || [];
 	const notesHtml = uscNotesHtml(notes, "usc-notes", "Notes");
 	dom.view.innerHTML = `
@@ -25425,7 +25425,7 @@ function openUscLaws(btn, rows) {
 			l.title || "",
 			l.approved_date ? shortDate(l.approved_date) : "",
 			how
-		].filter(Boolean).join(" · "));
+		].filter(Boolean).join(" — "));
 	}).join("");
 	citePop.open(btn, `
     <div class="pop-head-row">
@@ -25449,7 +25449,7 @@ function openUscCitedBy(btn, d) {
 	const group = (tier, label, rows) => rows.length ? `<div class="refs-ledger-group" data-ref-tier="${tier}"><div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(label)}</span><span class="refs-ledger-count">${rows.length}</span></div>${rows.slice(0, 60).join("")}</div>` : "";
 	const html = `<div class="refs-ledger-wrap">${[
 		group("cfr", "Regulations written under it (Authority)", d.authority.map((a) => citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, "Authority line cites this section"))),
-		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` · cites ${c.paragraphs.join(", ")}` : "")))),
+		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` — cites ${c.paragraphs.join(", ")}` : "")))),
 		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading)))
 	].join("")}</div>`;
 	citePop.open(btn, `
@@ -25476,7 +25476,7 @@ function renderUscDrawerHtml(titleNum) {
 		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
 		const active = curNode === n.id || curSection && n.t === "section" && curSection === n.id;
 		const label = nodeDisplayLabel(n);
-		const title = n.d ? ` · ${n.d}` : "";
+		const title = n.d ? ` — ${n.d}` : "";
 		return `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label + title)}">
       <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${n.d ? ` — ${escapeHtml(n.d)}` : ""}</span>

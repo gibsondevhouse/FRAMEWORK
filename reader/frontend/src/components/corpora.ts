@@ -480,7 +480,7 @@ export function allSystemFrameworks(
       agencies: ['U.S. Congress'],
       edition: u.release_point || null,
       section_count: u.section_count || 0,
-      summary: `${u.section_count || 0} sections${u.positive_law ? ' · Positive law' : ''}`,
+      summary: `${u.section_count || 0} sections${u.positive_law ? ' — Positive law' : ''}`,
       installed: true,
       linked_titles: [],
       status_label: 'Installed',
