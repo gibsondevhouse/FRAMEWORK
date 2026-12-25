@@ -131,13 +131,13 @@
   - Scheduled SMTP email digests for deadline alerts.
   - Indexes/migrations on `fr.sqlite3` date columns (queries scan `documents`; accepted unless profiling shows > ~150 ms).
 - **Exit criteria:**
-  - [ ] `GET /api/calendar` returns deterministic, filtered events with stable ids, zero network calls, and handles missing stores gracefully; `route_inventory.json` and `get_calendar.json` pin the route and payload.
-  - [ ] `#/calendar` renders Month Grid, Day Detail, and Upcoming Radar with keyboard navigation, `escapeHtml`, delegated listeners, CSS tokens, and 0 CSP violations; works with zero CFR titles installed.
-  - [ ] Cross-app jumps, the plain-text freshness note, the 7-day nav pill and the Home "Upcoming Deadlines" card work without violating `AGENTS.md` #9 (no badges in the Contents sidebar; `statPill` stays sync-state only).
-  - [ ] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar.
-  - [ ] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
-  - [ ] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
+  - [x] `GET /api/calendar` returns deterministic, filtered events with stable ids, zero network calls, and handles missing stores gracefully; `route_inventory.json` and `get_calendar.json` pin the route and payload.
+  - [x] `#/calendar` renders Month Grid, Day Detail, and Upcoming Radar with keyboard navigation, `escapeHtml`, delegated listeners, CSS tokens, and 0 CSP violations; works with zero CFR titles installed.
+  - [x] Cross-app jumps, the plain-text freshness note, the 7-day nav pill and the Home "Upcoming Deadlines" card work without violating `AGENTS.md` #9 (no badges in the Contents sidebar; `statPill` stays sync-state only).
+  - [ ] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar. *(Unit-level RFC 5545 conformance is verified by `tests/test_calendar_ics.py`; a live import into each vendor's calendar was not exercised.)*
+  - [x] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
+  - [x] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
 - **Campaigns:**
-  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`draft`, `DEV-144` + `DEV-145`)
-  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`draft`, `DEV-146` + `DEV-147`)
+  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`push-ready`, `DEV-144` + `DEV-145`)
+  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`push-ready`, `DEV-146` + `DEV-147`)
   - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`push-ready`, `DEV-148` + `DEV-149`)

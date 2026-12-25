@@ -10,7 +10,9 @@
 
 | Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| calendar | 010 — Calendar Backend API & Month Grid UI | 001 `push-ready` | — | `dev` | `reader/app/calendar.py`, `reader/app/routers/calendar.py`, `schemas.py`, `main.py`, tests, snapshots, docs | Start Stage 002 (Month Grid UI) |
+| calendar | 010 — Calendar Backend API & Month Grid UI | 002 `push-ready` | — | `claude/calendar-plans-10-11-12-28614d` | `reader/app/calendar.py`, `reader/app/routers/calendar.py`, `schemas.py`, `main.py`, tests, snapshots, docs, `frontend/src/{core,views}`, `13_calendar.css`, `static/dist/` | Open the PR and merge into `dev` |
+| calendar | 011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration | 002 `push-ready` | — | `claude/calendar-plans-10-11-12-28614d` | `calendar.py`, `schemas.py`, snapshots, nav/Home, `calendar_model.ts`, `calendar.ts`, `13_calendar.css`, baselines, docs | Open the PR and merge into `dev` |
+| calendar | 012 — iCalendar (.ics) Export & Multi-Framework Expansion | 002 `push-ready` | — | `claude/calendar-plans-10-11-12-28614d` | `calendar_ics.py`, `calendar.py`, snapshots, `calendar_model.ts`, `calendar.ts`, `13_calendar.css`, baselines, docs | Open the PR and merge into `dev` |
 
 ## Active campaigns
 
@@ -29,8 +31,6 @@ None yet.
 - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, depends on: `003`)
 - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, depends on: `002`)
 - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, depends on: `004, 006, 007, 008`)
-- [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`M6`, depends on: `010`)
-- [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`M6`, depends on: `011`)
 
 ## Done
 
