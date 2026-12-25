@@ -48,6 +48,7 @@ import './components/env_modal';
 import './panels/recent_panel';
 import './panels/drawer_width';
 import './components/chat';
+import './views/chat_home';
 import './components/selection_tool';
 import './components/popover';
 import './components/reader_tabs';

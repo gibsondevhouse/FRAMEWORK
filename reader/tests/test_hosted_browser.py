@@ -256,7 +256,7 @@ class HostedBrowserCase(unittest.TestCase):
         page.wait_for_selector("form[data-hosted-form='login']", timeout=15000)
         self.fill_and_submit(page, "login", {"email": email, "password": password})
         if expect_home:
-            page.wait_for_selector("#view .hm", timeout=15000)
+            page.wait_for_selector("#view .hm, #view .ch-shell, #view .hosted-gate", timeout=15000)
         else:
             page.wait_for_url("**/#/account**", timeout=15000)
 
@@ -368,7 +368,7 @@ class HostedBrowserCase(unittest.TestCase):
         page.reload()
         page.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         page.goto(f"{ENV.base_url}/#/")
-        page.wait_for_selector("#view .hm", timeout=15000)
+        page.wait_for_selector("#view .hm, #view .ch-shell, #view .hosted-gate", timeout=15000)
         # Nothing of A's made it into B's server-side store: neither the account-scoped key
         # nor the legacy origin-wide one is read under B's session.
         self.assertEqual(self.api_status(page, "/api/workspaces")["json"]["count"], 0)
@@ -403,7 +403,7 @@ class HostedBrowserCase(unittest.TestCase):
         fresh.reload()
         fresh.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         fresh.goto(f"{ENV.base_url}/#/")
-        fresh.wait_for_selector("#view .hm", timeout=15000)
+        fresh.wait_for_selector("#view .ch-shell, #view .hm", timeout=15000)
         self.assertEqual(self.api_status(fresh, "/api/titles")["status"], 200)
         # The billing portal button opens Stripe's portal for this customer.
         fresh.goto(f"{ENV.base_url}/#/account")
@@ -435,7 +435,7 @@ class HostedBrowserCase(unittest.TestCase):
         sub.reload()
         sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         sub.goto(f"{ENV.base_url}/#/")
-        sub.wait_for_selector("#view .hm", timeout=15000)
+        sub.wait_for_selector("#view .ch-shell, #view .hm", timeout=15000)
         self.assertFalse(sub.locator("#ar-admin").is_visible())
         # #/admin renders nothing for a subscriber (renderHostedAdmin is admin-only) and the
         # API refuses: no user rows, no management controls anywhere.

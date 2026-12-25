@@ -1,5 +1,7 @@
 import { ChatMessage, state } from '../state';
 import { on } from '../core/events';
+import { ChatStreamEvent, TOOL_LABELS, streamChatTurn } from '../core/chat_stream';
+export { TOOL_LABELS };
 import { OpenItem, openItemFromHash } from '../core/chat_context';
 import { escapeHtml, icon, renderMarkdown, showToast } from '../dom';
 import { anyFrameworkInstalled } from '../core/search_frameworks';
@@ -177,25 +179,6 @@ export function renderChatWelcome(): void {
   });
 }
 
-export const TOOL_LABELS: Record<string, string> = {
-  search_regulations: 'Searching the regulations…',
-  read_section: 'Reading a section…',
-  list_part: 'Looking through a part…',
-  search_federal: 'Searching federal law…',
-  read_provision: 'Reading a provision…',
-  search_enforcement: 'Searching local enforcement records…',
-};
-
-interface ChatStreamEvent {
-  type: 'tool' | 'tool_result' | 'text' | 'error' | 'context_manifest';
-  name?: string;
-  summary?: string;
-  text?: string;
-  message?: string;
-  open?: { urri: string; citation: string; edition?: string | null; fetched_at?: string | null } | null;
-  workspace_notes_sent?: boolean;
-}
-
 export async function submitChat(): Promise<void> {
   const text = dom.chatText.value.trim();
   if (!text || state.isGenerating) return;
@@ -219,7 +202,7 @@ export async function submitChat(): Promise<void> {
   state.isGenerating = true;
   dom.chatSend.disabled = true;
 
-  const model = dom.modelSelect.value || state.chatConfig.default;
+  const model = dom.modelSelect.value || state.chatConfig.default || '';
   const includeContext = dom.contextToggle.checked;
   const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
   const openItem = includeContext ? currentOpenItem() : null;
@@ -249,84 +232,56 @@ export async function submitChat(): Promise<void> {
     if (!renderRaf) renderRaf = requestAnimationFrame(flushMarkdown);
   };
 
-  try {
-    const res = await fetch('/api/' + state.currentTitle + '/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      signal: chatAbort?.signal,
-      body: JSON.stringify({
-        messages: state.chatHistory,
-        section_id: sectionId,
-        open,
-        model,
-      }),
-    });
+  let toolsEl: HTMLDivElement | null = null;
 
-    if (!res.ok) {
-      const err = (await res.json()) as { detail?: string };
-      assistantMsgEl.innerHTML = `<div class="msg-error">${escapeHtml(err.detail || 'Request failed')}</div>`;
-      return;
+  const handleEvent = (ev: ChatStreamEvent) => {
+    if (ev.type === 'context_manifest') {
+      const audit = document.createElement('details');
+      audit.className = 'chat-audit';
+      const openEv = ev.open;
+      const body = openEv
+        ? `${escapeHtml(openEv.citation)} — edition ${escapeHtml(openEv.edition || 'unknown')}${openEv.fetched_at ? ` — downloaded ${escapeHtml(openEv.fetched_at.slice(0, 10))}` : ''}`
+        : 'No section or document was included as context for this turn.';
+      audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${body}${legalNoticeHtml('chat-legal')}</div>`;
+      assistantMsgEl.prepend(audit);
+    } else if (ev.type === 'tool') {
+      if (!toolsEl) {
+        toolsEl = document.createElement('div');
+        toolsEl.className = 'tool-activity';
+        assistantMsgEl.prepend(toolsEl);
+      }
+      const chip = document.createElement('span');
+      chip.className = 'tool-chip running';
+      chip.id = `tool-${Date.now()}`;
+      chip.textContent = (ev.name && TOOL_LABELS[ev.name]) || `Using ${ev.name || 'tool'}…`;
+      toolsEl.appendChild(chip);
+    } else if (ev.type === 'tool_result') {
+      if (toolsEl && toolsEl.lastElementChild) {
+        toolsEl.lastElementChild.className = 'tool-chip';
+        toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || 'tool'}`;
+      }
+    } else if (ev.type === 'text') {
+      replyText += ev.text || '';
+      scheduleMarkdown();
+    } else if (ev.type === 'error') {
+      const errDiv = document.createElement('div');
+      errDiv.className = 'msg-error';
+      errDiv.textContent = ev.message || 'Chat error';
+      assistantMsgEl.appendChild(errDiv);
     }
+  };
 
-    const reader = res.body?.getReader();
-    if (!reader) return;
-    const decoder = new TextDecoder();
-    let buffer = '';
-    let toolsEl: HTMLDivElement | null = null;
-
-    const handleEvent = (line: string) => {
-      if (!line.startsWith('data: ')) return;
-      const ev = JSON.parse(line.slice(6)) as ChatStreamEvent;
-      if (ev.type === 'context_manifest') {
-        const audit = document.createElement('details');
-        audit.className = 'chat-audit';
-        const open = ev.open;
-        const body = open
-          ? `${escapeHtml(open.citation)} — edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` — downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
-          : 'No section or document was included as context for this turn.';
-        audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${body}${legalNoticeHtml('chat-legal')}</div>`;
-        assistantMsgEl.prepend(audit);
-      } else if (ev.type === 'tool') {
-        if (!toolsEl) {
-          toolsEl = document.createElement('div');
-          toolsEl.className = 'tool-activity';
-          assistantMsgEl.prepend(toolsEl);
-        }
-        const chip = document.createElement('span');
-        chip.className = 'tool-chip running';
-        chip.id = `tool-${Date.now()}`;
-        chip.textContent = (ev.name && TOOL_LABELS[ev.name]) || `Using ${ev.name || 'tool'}…`;
-        toolsEl.appendChild(chip);
-      } else if (ev.type === 'tool_result') {
-        if (toolsEl && toolsEl.lastElementChild) {
-          toolsEl.lastElementChild.className = 'tool-chip';
-          toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || 'tool'}`;
-        }
-      } else if (ev.type === 'text') {
-        replyText += ev.text || '';
-        scheduleMarkdown();
-      } else if (ev.type === 'error') {
-        const errDiv = document.createElement('div');
-        errDiv.className = 'msg-error';
-        errDiv.textContent = ev.message || 'Chat error';
-        assistantMsgEl.appendChild(errDiv);
-      }
-    };
-
-    while (true) {
-      const { done, value } = await reader.read();
+  try {
+    for await (const ev of streamChatTurn({
+      title: state.currentTitle,
+      messages: state.chatHistory,
+      model,
+      sectionId,
+      open,
+      signal: chatAbort?.signal,
+    })) {
       if (seq !== chatGenSeq) break;
-      if (done) {
-        buffer += decoder.decode();
-        for (const line of buffer.split('\n\n')) {
-          if (line.trim()) handleEvent(line.trim());
-        }
-        break;
-      }
-      buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n\n');
-      buffer = lines.pop() ?? '';
-      for (const line of lines) handleEvent(line);
+      handleEvent(ev);
     }
     if (renderRaf) {
       cancelAnimationFrame(renderRaf);

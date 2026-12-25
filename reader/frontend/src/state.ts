@@ -196,6 +196,39 @@ export interface ChatMessage {
   content: string;
 }
 
+export interface ChatThreadSummary {
+  id: string;
+  title: string;
+  kind: string;
+  pinned: boolean;
+  context: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ChatThreadMessage {
+  id?: number;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at?: string;
+}
+
+export interface ChatShellState {
+  loaded: boolean;
+  threads: ChatThreadSummary[];
+  activeId: string | null;
+  messages: ChatThreadMessage[];
+  streaming: boolean;
+  error: string | null;
+  notice: string | null;
+  configured: boolean;
+  defaultModel: string | null;
+  draft: string;
+  frame: number;
+  abort: AbortController | null;
+}
+
 export interface SearchResultItem {
   id: string;
   kind?: string;
@@ -730,6 +763,7 @@ export interface AppState {
   chatConfig: ChatConfig;
   chatHistory: ChatMessage[];
   isGenerating: boolean;
+  chatShell: ChatShellState;
   routeSeq: number;
   jobs: JobsSnapshot;
   jobsTimer: ReturnType<typeof setTimeout> | null | undefined;
@@ -824,6 +858,10 @@ export const state: AppState = {
   chatConfig: { configured: false, models: [], default: null },
   chatHistory: [],
   isGenerating: false,
+  chatShell: {
+    loaded: false, threads: [], activeId: null, messages: [], streaming: false,
+    error: null, notice: null, configured: false, defaultModel: null, draft: '', frame: 0, abort: null,
+  },
   routeSeq: 0,
   jobs: { current: null, queued: [], recent: [] },
   jobsTimer: undefined,

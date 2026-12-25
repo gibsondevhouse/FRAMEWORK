@@ -1,5 +1,5 @@
 {
-  "sha256": "c4fe7372dcb0607a091242827d6554b8c32ce62399850d6b5bb28c9f9b6c2974",
+  "sha256": "d30c674fb761986dbf9356c69f98383bdd4de706e812b6b3b8e64d959cabe4d8",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -34,6 +34,7 @@
     "src/core/agenda.ts",
     "src/core/calendar_model.ts",
     "src/core/chat_context.ts",
+    "src/core/chat_stream.ts",
     "src/core/constitution.ts",
     "src/core/constitution_text.ts",
     "src/core/events.ts",
@@ -77,9 +78,11 @@
     "src/styles/11_settings_help.css",
     "src/styles/12_hosted.css",
     "src/styles/13_calendar.css",
+    "src/styles/14_chat_home.css",
     "src/styles/styles.css",
     "src/usage.ts",
     "src/views/calendar.ts",
+    "src/views/chat_home.ts",
     "src/views/core.ts",
     "src/views/data_sources.ts",
     "src/views/doc_utils.ts",

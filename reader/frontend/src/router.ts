@@ -15,6 +15,7 @@ import { renderAuthPage, renderHostedAccount, renderHostedAdmin } from './views/
 import { renderLegalPage } from './views/legal';
 import { renderHome } from './views/core';
 import { renderHomeScreen } from './views/home';
+import { renderChatHome } from './views/chat_home';
 import { loadHelp } from './views/help';
 import { loadLibrary, loadPlawTab } from './views/library';
 import { loadInspection, loadNews } from './views/news';
@@ -123,6 +124,19 @@ export async function handleRoute(): Promise<void> {
       applyNav();
       return;
     }
+    // Role-aware landing: administrators land on the subscriber console, subscribers on the
+    // chat-first home. `#/chat` itself is reachable by both.
+    if (path === '/' || path === '') {
+      history.replaceState(null, '', isHostedAdmin() ? '#/admin' : '#/chat');
+      await handleRoute();
+      return;
+    }
+    if (path === '/chat' || path === '/chat/') {
+      hideMainTabs();
+      await renderChatHome();
+      applyNav();
+      return;
+    }
     if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
       history.replaceState(null, '', '#/settings');
       state.activeRoute = '/settings';
@@ -136,7 +150,7 @@ export async function handleRoute(): Promise<void> {
   // No CFR title: cross-framework pages always open. With another framework installed, Home
   // and search do too, and only the CFR reader routes show the profile picker; with nothing
   // installed at all, Home is the picker.
-  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)
+  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat)(\/|$)/.test(path)
     || (otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path));
   if (state.noTitles && !crossFramework) {
     emit('route:changed', { path });
@@ -306,6 +320,9 @@ export async function handleRoute(): Promise<void> {
     else if (cfr) await loadLibrary('cfr', cfr[1] ? parseInt(cfr[1], 10) : null, cfr[2] ? decode(cfr[2]) : null);
     else if (/^\/library\/?$/.test(checkPath)) await loadLibrary('overview', null, null);
     else renderNotFound();
+  } else if (!titleMatch && (checkPath === '/chat' || checkPath === '/chat/')) {
+    hideMainTabs();
+    await renderChatHome();
   } else if (!titleMatch && (checkPath === '/projects' || checkPath.startsWith('/projects/'))) {
     hideMainTabs();
     const id = checkPath.slice('/projects/'.length);

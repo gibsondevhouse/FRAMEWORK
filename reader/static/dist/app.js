@@ -43,6 +43,20 @@ var state = {
 	},
 	chatHistory: [],
 	isGenerating: false,
+	chatShell: {
+		loaded: false,
+		threads: [],
+		activeId: null,
+		messages: [],
+		streaming: false,
+		error: null,
+		notice: null,
+		configured: false,
+		defaultModel: null,
+		draft: "",
+		frame: 0,
+		abort: null
+	},
 	routeSeq: 0,
 	jobs: {
 		current: null,
@@ -5762,7 +5776,7 @@ var titleHref = (t, rest) => `#/title/${t}/${rest || ""}`;
 // src/components/ui.ts
 var SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 var joinSep = (xs) => xs.filter(Boolean).join(SEP);
-var fmtDate$1 = (iso) => {
+var fmtDate$2 = (iso) => {
 	if (!iso) return "";
 	const d = /* @__PURE__ */ new Date(iso + "T00:00:00");
 	return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(void 0, {
@@ -5839,7 +5853,7 @@ function titleStatus(t) {
 	if (isStale(t)) return {
 		state: "stale",
 		text: "Update available",
-		title: `eCFR has a newer edition (${fmtDate$1(t.latest)})`
+		title: `eCFR has a newer edition (${fmtDate$2(t.latest)})`
 	};
 	if (!inst.whole) {
 		const what = [inst.parts ? pluralWord(inst.parts, "part") : "", inst.sections ? pluralWord(inst.sections, "section") : ""].filter(Boolean).join(", ");
@@ -5852,7 +5866,7 @@ function titleStatus(t) {
 	return {
 		state: "synced",
 		text: "Installed",
-		title: `Edition ${fmtDate$1(inst.edition)}`
+		title: `Edition ${fmtDate$2(inst.edition)}`
 	};
 }
 function amendedWeek(d) {
@@ -6469,7 +6483,7 @@ function newsKicker(a) {
 }
 function newsBylineHtml(a) {
 	const src = a.source || "";
-	return `<div class="news-byline">${escapeHtml(fmtDate$1(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
+	return `<div class="news-byline">${escapeHtml(fmtDate$2(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
 }
 function newsStatusPillHtml(status) {
 	if (!status) return "";
@@ -6478,7 +6492,7 @@ function newsStatusPillHtml(status) {
 	const enabled = Object.values(status.sources || {}).filter((s) => s.enabled);
 	const lastOk = enabled.map((s) => s.last_ok_at).filter(Boolean).sort().pop();
 	const failed = enabled.find((s) => s.last_error);
-	if (failed && lastOk) return statPill("stale", `Last update failed — showing data from ${fmtDate$1(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
+	if (failed && lastOk) return statPill("stale", `Last update failed — showing data from ${fmtDate$2(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
 function linkifyNewsText(text) {
@@ -7697,6 +7711,7 @@ var drawerShown = () => {
 function routeTarget(path = state.activeRoute) {
 	const p = (path || "/").split("?")[0] || "/";
 	if (p === "/") return "overview";
+	if (p === "/chat" || p.startsWith("/chat/")) return "chat";
 	if (p.startsWith("/calendar")) return "calendar";
 	if (p.startsWith("/corpus/")) return "corpus";
 	if (/^\/usc\/\d+/.test(p)) return "corpus";
@@ -7876,6 +7891,7 @@ function toggleDrawer(focus = true) {
 function goTarget(t) {
 	if (t === "overview") window.location.hash = "#/";
 	else if (t === "projects") window.location.hash = "#/projects";
+	else if (t === "chat") window.location.hash = "#/chat";
 	else if (t === "calendar") window.location.hash = "#/calendar";
 	else if (t === "library") window.location.hash = "#/library";
 	else if (t === "settings") window.location.hash = "#/settings";
@@ -8169,7 +8185,8 @@ var GO_KEYS = {
 	d: "calendar",
 	n: "news",
 	l: "library",
-	s: "settings"
+	s: "settings",
+	a: "chat"
 };
 if (HAS_DOC) document.addEventListener("keydown", (e) => {
 	const active = document.activeElement;
@@ -9286,7 +9303,7 @@ function resolverBodyHtml(target, { info = null, error = null, loading = false, 
 	const job = activeJobForTarget(target);
 	const reserved = Boolean(info && info.reserved);
 	const titleName = info && info.name || installedMeta && installedMeta.name || `Title ${titleNum}`;
-	const edition = info && info.latest ? ` — Edition ${fmtDate$1(info.latest)}` : "";
+	const edition = info && info.latest ? ` — Edition ${fmtDate$2(info.latest)}` : "";
 	const statusMsg = reserved ? `Title ${titleNum} is reserved on eCFR and contains no regulatory text.` : installedMeta?.partial ? `Title ${titleNum} is partially installed — this ${target.section ? "section" : "part"} hasn’t been downloaded yet.` : `Title ${titleNum} is not installed in the local reader.`;
 	let jobHtml = "";
 	if (job) {
@@ -10321,6 +10338,83 @@ if (dom.mainTabs) dom.mainTabs.addEventListener("click", (e) => {
 	const saveBtn = t?.closest("[data-tabs-act=\"save-group\"]");
 	if (saveBtn) emit("tabs:save-group", { anchor: saveBtn });
 });
+// src/core/chat_stream.ts
+var TOOL_LABELS = {
+	search_framework: "Searching the frameworks…",
+	search_cfr: "Searching the CFR…",
+	search_usc: "Searching the U.S. Code…",
+	search_fr: "Searching the Federal Register…",
+	search_plaw: "Searching Public Laws…",
+	search_agenda: "Searching the Unified Agenda…",
+	search_constitution: "Searching the Constitution…",
+	read_section: "Reading a CFR section…",
+	read_ref: "Reading a provision…",
+	read_provision: "Reading a provision…",
+	search_enforcement: "Searching local enforcement records…"
+};
+var ChatStreamError = class extends Error {
+	status;
+	constructor(message, status) {
+		super(message);
+		this.name = "ChatStreamError";
+		this.status = status;
+	}
+};
+function parseFrame(frame) {
+	const line = frame.trim();
+	if (!line.startsWith("data: ")) return null;
+	try {
+		return JSON.parse(line.slice(6));
+	} catch {
+		return null;
+	}
+}
+/** POST one turn to `/api/{title}/chat` and yield each parsed SSE event in order.
+*  Throws `ChatStreamError` (with the server's `detail`) when the response is not ok. */
+async function* streamChatTurn(opts) {
+	const res = await fetch(`/api/${opts.title}/chat`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		signal: opts.signal,
+		body: JSON.stringify({
+			messages: opts.messages,
+			section_id: opts.sectionId ?? null,
+			open: opts.open ?? null,
+			model: opts.model,
+			...opts.threadId ? { thread_id: opts.threadId } : {}
+		})
+	});
+	if (!res.ok) {
+		let detail = "Request failed";
+		try {
+			const body = await res.json();
+			if (body.detail) detail = body.detail;
+		} catch {}
+		throw new ChatStreamError(detail, res.status);
+	}
+	const reader = res.body?.getReader();
+	if (!reader) return;
+	const decoder = new TextDecoder();
+	let buffer = "";
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) {
+			buffer += decoder.decode();
+			for (const frame of buffer.split("\n\n")) {
+				const ev = parseFrame(frame);
+				if (ev) yield ev;
+			}
+			return;
+		}
+		buffer += decoder.decode(value, { stream: true });
+		const frames = buffer.split("\n\n");
+		buffer = frames.pop() ?? "";
+		for (const frame of frames) {
+			const ev = parseFrame(frame);
+			if (ev) yield ev;
+		}
+	}
+}
 // src/core/chat_context.ts
 /**
 * What Claude should know is open when the reader is on a non-CFR page (TL-09).
@@ -10556,14 +10650,6 @@ function renderChatWelcome() {
 		});
 	});
 }
-var TOOL_LABELS = {
-	search_regulations: "Searching the regulations…",
-	read_section: "Reading a section…",
-	list_part: "Looking through a part…",
-	search_federal: "Searching federal law…",
-	read_provision: "Reading a provision…",
-	search_enforcement: "Searching local enforcement records…"
-};
 async function submitChat() {
 	const text = dom.chatText.value.trim();
 	if (!text || state.isGenerating) return;
@@ -10585,7 +10671,7 @@ async function submitChat() {
 	const assistantMsgEl = appendChatMessage("assistant", "");
 	state.isGenerating = true;
 	dom.chatSend.disabled = true;
-	const model = dom.modelSelect.value || state.chatConfig.default;
+	const model = dom.modelSelect.value || state.chatConfig.default || "";
 	const includeContext = dom.contextToggle.checked;
 	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
 	const openItem = includeContext ? currentOpenItem() : null;
@@ -10614,74 +10700,51 @@ async function submitChat() {
 	const scheduleMarkdown = () => {
 		if (!renderRaf) renderRaf = requestAnimationFrame(flushMarkdown);
 	};
-	try {
-		const res = await fetch("/api/" + state.currentTitle + "/chat", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			signal: chatAbort?.signal,
-			body: JSON.stringify({
-				messages: state.chatHistory,
-				section_id: sectionId,
-				open,
-				model
-			})
-		});
-		if (!res.ok) {
-			assistantMsgEl.innerHTML = `<div class="msg-error">${escapeHtml((await res.json()).detail || "Request failed")}</div>`;
-			return;
+	let toolsEl = null;
+	const handleEvent = (ev) => {
+		if (ev.type === "context_manifest") {
+			const audit = document.createElement("details");
+			audit.className = "chat-audit";
+			const openEv = ev.open;
+			audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${openEv ? `${escapeHtml(openEv.citation)} — edition ${escapeHtml(openEv.edition || "unknown")}${openEv.fetched_at ? ` — downloaded ${escapeHtml(openEv.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
+			assistantMsgEl.prepend(audit);
+		} else if (ev.type === "tool") {
+			if (!toolsEl) {
+				toolsEl = document.createElement("div");
+				toolsEl.className = "tool-activity";
+				assistantMsgEl.prepend(toolsEl);
+			}
+			const chip = document.createElement("span");
+			chip.className = "tool-chip running";
+			chip.id = `tool-${Date.now()}`;
+			chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
+			toolsEl.appendChild(chip);
+		} else if (ev.type === "tool_result") {
+			if (toolsEl && toolsEl.lastElementChild) {
+				toolsEl.lastElementChild.className = "tool-chip";
+				toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
+			}
+		} else if (ev.type === "text") {
+			replyText += ev.text || "";
+			scheduleMarkdown();
+		} else if (ev.type === "error") {
+			const errDiv = document.createElement("div");
+			errDiv.className = "msg-error";
+			errDiv.textContent = ev.message || "Chat error";
+			assistantMsgEl.appendChild(errDiv);
 		}
-		const reader = res.body?.getReader();
-		if (!reader) return;
-		const decoder = new TextDecoder();
-		let buffer = "";
-		let toolsEl = null;
-		const handleEvent = (line) => {
-			if (!line.startsWith("data: ")) return;
-			const ev = JSON.parse(line.slice(6));
-			if (ev.type === "context_manifest") {
-				const audit = document.createElement("details");
-				audit.className = "chat-audit";
-				const open = ev.open;
-				audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} — edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` — downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
-				assistantMsgEl.prepend(audit);
-			} else if (ev.type === "tool") {
-				if (!toolsEl) {
-					toolsEl = document.createElement("div");
-					toolsEl.className = "tool-activity";
-					assistantMsgEl.prepend(toolsEl);
-				}
-				const chip = document.createElement("span");
-				chip.className = "tool-chip running";
-				chip.id = `tool-${Date.now()}`;
-				chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
-				toolsEl.appendChild(chip);
-			} else if (ev.type === "tool_result") {
-				if (toolsEl && toolsEl.lastElementChild) {
-					toolsEl.lastElementChild.className = "tool-chip";
-					toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
-				}
-			} else if (ev.type === "text") {
-				replyText += ev.text || "";
-				scheduleMarkdown();
-			} else if (ev.type === "error") {
-				const errDiv = document.createElement("div");
-				errDiv.className = "msg-error";
-				errDiv.textContent = ev.message || "Chat error";
-				assistantMsgEl.appendChild(errDiv);
-			}
-		};
-		while (true) {
-			const { done, value } = await reader.read();
+	};
+	try {
+		for await (const ev of streamChatTurn({
+			title: state.currentTitle,
+			messages: state.chatHistory,
+			model,
+			sectionId,
+			open,
+			signal: chatAbort?.signal
+		})) {
 			if (seq !== chatGenSeq) break;
-			if (done) {
-				buffer += decoder.decode();
-				for (const line of buffer.split("\n\n")) if (line.trim()) handleEvent(line.trim());
-				break;
-			}
-			buffer += decoder.decode(value, { stream: true });
-			const lines = buffer.split("\n\n");
-			buffer = lines.pop() ?? "";
-			for (const line of lines) handleEvent(line);
+			handleEvent(ev);
 		}
 		if (renderRaf) {
 			cancelAnimationFrame(renderRaf);
@@ -13906,18 +13969,18 @@ function eventCardHtml(event, reference, editions) {
       ${cfr ? `<div class="cal-chips">${cfr}</div>` : ""}
       ${tags ? `<p class="cal-tags">${tags}</p>` : ""}
       ${freshNoteHtml(event, editions)}
-      ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$1(step.date))}</span></li>`).join("")}</ol>` : ""}
+      ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$2(step.date))}</span></li>`).join("")}</ol>` : ""}
       ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>${icsLinkHtml(event)}` : event.kind === "plaw_enacted" && event.law_id ? `<a class="cal-ev-open" href="${escapeHtml(lawHref(event.law_id))}">Read the law</a>${icsLinkHtml(event)}` : event.source === "agenda" && event.rin ? `<a class="cal-ev-open" href="${escapeHtml(agendaHref(event.rin, event.edition))}">Read the rulemaking</a>${icsLinkHtml(event)}` : `<p class="cal-ev-note">On public inspection — the published text appears once it prints.</p>${icsLinkHtml(event)}`}
     </li>`;
 }
 function detailHtml(data, cal, events, editions) {
 	const list = eventsByDay(events).get(cal.selected) || [];
 	const countdown = countdownLabel(cal.selected, data.reference_date);
-	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$1(cal.selected))} deadlines">
+	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$2(cal.selected))} deadlines">
       <div class="cal-detail-head">
         <div>
           <div class="cal-detail-kicker">${escapeHtml(weekdayName(cal.selected))}</div>
-          <h2 class="cal-detail-date">${escapeHtml(fmtDate$1(cal.selected))}</h2>
+          <h2 class="cal-detail-date">${escapeHtml(fmtDate$2(cal.selected))}</h2>
         </div>
         ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
       </div>
@@ -13999,7 +14062,7 @@ function enactedHtml(events) {
         <h2 class="cal-enacted-h" id="cal-enacted-h">Enacted this month</h2>
         <ul class="cal-enacted-list">${events.map((event) => `<li class="cal-enacted-row">
           ${event.law_id ? `<a class="cal-enacted-title" href="${escapeHtml(lawHref(event.law_id))}">${escapeHtml(event.title)}</a>` : `<span class="cal-enacted-title">${escapeHtml(event.title)}</span>`}
-          <span class="cal-enacted-meta">${escapeHtml([event.citation, fmtDate$1(event.date)].filter(Boolean).join(" — "))}</span>
+          <span class="cal-enacted-meta">${escapeHtml([event.citation, fmtDate$2(event.date)].filter(Boolean).join(" — "))}</span>
         </li>`).join("")}</ul>
       </section>`;
 }
@@ -14068,7 +14131,7 @@ function radarRowHtml(event, reference, editions) {
 	const agency = agencyText(event);
 	const title = eventTitleHtml(event, "cal-radar-title");
 	return `<li class="cal-radar-row" data-k="${event.kind}">
-      <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$1(event.date))}</time>
+      <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$2(event.date))}</time>
       <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
       <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}${freshNoteHtml(event, editions)}${icsLinkHtml(event)}</div>
       ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
@@ -14108,7 +14171,7 @@ function radarHtml(data, events, editions) {
         <h3 class="cal-radar-h" id="cal-radar-projected">Projected<span class="cal-radar-n">${escapeHtml(plural(projected.length, "projection"))}</span></h3>
         ${projectedBodyHtml(projectedPlan(projected), true)}
       </section>` : ""}
-      <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$1(data.reference_date))} in Washington to days 1–90 ahead. The bands hold day-precision deadlines; Agenda month-only steps sit under Projected until an agency prints a date.</p>
+      <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$2(data.reference_date))} in Washington to days 1–90 ahead. The bands hold day-precision deadlines; Agenda month-only steps sit under Projected until an agency prints a date.</p>
     </div>`;
 }
 function monthHtml(data, cal, events, editions) {
@@ -14126,7 +14189,7 @@ function monthHtml(data, cal, events, editions) {
 		const selected = key === cal.selected;
 		const today = key === data.reference_date;
 		const focused = key === cal.focused;
-		const label = `${fmtDate$1(key)}${list.length ? `, ${plural(list.length, "deadline")}` : ""}`;
+		const label = `${fmtDate$2(key)}${list.length ? `, ${plural(list.length, "deadline")}` : ""}`;
 		return `<td role="gridcell" class="${[
 			"cal-day",
 			inMonth ? "" : "is-outside",
@@ -14167,7 +14230,7 @@ function calendarHtml(data, cal, events) {
       <div>
         <div class="doc-kicker">Federal deadlines — Eastern time</div>
         <h1 class="doc-title">Calendar</h1>
-        <p class="cal-sub">Comment deadlines, effective dates, public-inspection filings and enacted laws assembled from stores already on this computer. Switch a source on to widen the net. “Today” is ${escapeHtml(fmtDate$1(data.reference_date))} in Washington.</p>
+        <p class="cal-sub">Comment deadlines, effective dates, public-inspection filings and enacted laws assembled from stores already on this computer. Switch a source on to widen the net. “Today” is ${escapeHtml(fmtDate$2(data.reference_date))} in Washington.</p>
       </div>
       ${legend ? `<ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>` : ""}
     </header>
@@ -14478,7 +14541,7 @@ function errText(err) {
 function fmtInt(n) {
 	return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("en-US");
 }
-function fmtDate(iso) {
+function fmtDate$1(iso) {
 	if (!iso) return "";
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return iso;
@@ -14666,12 +14729,12 @@ function planCard(session, user) {
 	if (!billing?.billing_enabled) parts.push("<p class=\"hg-hint\">Online billing is not configured on this server. Access is managed by the administrator.</p>");
 	else parts.push(`<dl class="hg-dl">
         <dt>Subscription</dt><dd>${escapeHtml(status)}</dd>
-        ${user.current_period_end ? `<dt>Renews / ends</dt><dd>${escapeHtml(fmtDate(user.current_period_end))}</dd>` : ""}
-        ${user.trial_ends_at ? `<dt>Trial ends</dt><dd>${escapeHtml(fmtDate(user.trial_ends_at))}</dd>` : ""}
+        ${user.current_period_end ? `<dt>Renews / ends</dt><dd>${escapeHtml(fmtDate$1(user.current_period_end))}</dd>` : ""}
+        ${user.trial_ends_at ? `<dt>Trial ends</dt><dd>${escapeHtml(fmtDate$1(user.trial_ends_at))}</dd>` : ""}
         <dt>This month's chat usage</dt><dd>${session.usage ? `${fmtInt(session.usage.total_tokens)} tokens` : "—"}</dd>
       </dl>`);
 	if (user.comp_access) parts.push("<p class=\"hg-hint\">Complimentary access has been granted to this account.</p>");
-	if (user.trial_ends_at && !activeSub && user.trial_ends_at > (/* @__PURE__ */ new Date()).toISOString()) parts.push(`<p class="hg-hint">Your trial is active until ${escapeHtml(fmtDate(user.trial_ends_at))}.</p>`);
+	if (user.trial_ends_at && !activeSub && user.trial_ends_at > (/* @__PURE__ */ new Date()).toISOString()) parts.push(`<p class="hg-hint">Your trial is active until ${escapeHtml(fmtDate$1(user.trial_ends_at))}.</p>`);
 	const actions = [];
 	if (billing?.billing_enabled) {
 		if (billing.portal_available) actions.push(`<button type="button" class="btn" data-hosted-act="portal">${icon("external")} Manage billing</button>`);
@@ -14801,8 +14864,8 @@ function adminInviteRow(invite) {
 	return `<tr>
     <td>${escapeHtml(invite.email || "Any email")}</td>
     <td>${escapeHtml(invite.note || "—")}</td>
-    <td>${escapeHtml(fmtDate(invite.created_at))}</td>
-    <td>${escapeHtml(fmtDate(invite.expires_at))}</td>
+    <td>${escapeHtml(fmtDate$1(invite.created_at))}</td>
+    <td>${escapeHtml(fmtDate$1(invite.expires_at))}</td>
     <td><span class="hg-pill${active ? "" : " is-danger"}">${status}</span></td>
     <td>${active ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="admin-revoke" data-invite-id="${escapeHtml(invite.id)}">Revoke</button>` : ""}</td>
   </tr>`;
@@ -15991,14 +16054,14 @@ function newsTimelineHtml(ctx) {
 	const label = ctx.kind === "part" ? `Part ${ctx.id}` : `§ ${ctx.id}`;
 	const articles = ctx.data.articles || [];
 	const nodes = articles.map((a) => {
-		let meta = fmtDate$1(a.published_at);
+		let meta = fmtDate$2(a.published_at);
 		let second = "";
 		if (a.category === "rules") {
 			meta += ` — Final rule${a.citation ? " — " + a.citation : ""}`;
 			if (a.effective_status === "Delayed") meta += " — Effective date delayed";
-			else if (a.effective_status === "Scheduled") meta += ` — Scheduled ${a.effective_on ? fmtDate$1(a.effective_on) : ""}`;
-		} else if (a.category === "rulemaking") meta += " — Proposed rule" + (a.comments_close_on ? ` — comments close ${fmtDate$1(a.comments_close_on)}` : "");
-		else if (a.category === "public_inspection") meta += " — Public inspection" + (a.scheduled_on ? ` — publishes ${fmtDate$1(a.scheduled_on)}` : "");
+			else if (a.effective_status === "Scheduled") meta += ` — Scheduled ${a.effective_on ? fmtDate$2(a.effective_on) : ""}`;
+		} else if (a.category === "rulemaking") meta += " — Proposed rule" + (a.comments_close_on ? ` — comments close ${fmtDate$2(a.comments_close_on)}` : "");
+		else if (a.category === "public_inspection") meta += " — Public inspection" + (a.scheduled_on ? ` — publishes ${fmtDate$2(a.scheduled_on)}` : "");
 		else if (a.category === "enforcement") {
 			meta += " — Citation" + (a.penalty_usd ? ` — ${fmtMoney(a.penalty_usd)}` : "");
 			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" — ");
@@ -18542,7 +18605,7 @@ function renderProjects(id) {
     <div class="proj-meta-bar">
       <div class="proj-meta-row proj-meta-facts">
         <span>${plural(p.sections.length, "section")}${scopeLabel ? ` in ${escapeHtml(scopeLabel)}` : ""}</span>
-        <span>Created ${escapeHtml(fmtDate$1((p.created_at || "").slice(0, 10)))}</span>
+        <span>Created ${escapeHtml(fmtDate$2((p.created_at || "").slice(0, 10)))}</span>
         <span>Updated <span data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</span></span>
       </div>
       <input id="proj-tags-input" class="proj-tags-input" value="${escapeHtml((p.tags || []).join(", "))}" placeholder="+ Add tags" aria-label="Tags">
@@ -22224,6 +22287,530 @@ on$1("jobs:updated", () => {
 on$1("jobs:finished", () => {
 	refreshHomeIfActive();
 });
+// src/views/chat_home.ts
+var SUGGESTIONS = [
+	"What changed in the latest Federal Register?",
+	"Explain 29 CFR 1910.134 in plain language.",
+	"Which U.S.C. sections cite 29 CFR 1910?",
+	"Summarize the newest Unified Agenda entries."
+];
+function chatTitle() {
+	if (state.currentTitle) return state.currentTitle;
+	const first = state.installedTitles[0];
+	return first ? first.title : 29;
+}
+function activeThread() {
+	const shell = state.chatShell;
+	return shell.threads.find((t) => t.id === shell.activeId) ?? null;
+}
+function fmtDate(iso) {
+	if (!iso) return "";
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	return d.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric"
+	});
+}
+async function parseError(res, fallback) {
+	try {
+		return (await res.json()).detail || fallback;
+	} catch {
+		return fallback;
+	}
+}
+async function createThread(title = "New thread") {
+	try {
+		const res = await fetch("/api/threads", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title })
+		});
+		if (!res.ok) {
+			state.chatShell.error = await parseError(res, "Could not create a thread.");
+			return null;
+		}
+		return await res.json();
+	} catch {
+		state.chatShell.error = "Could not create a thread.";
+		return null;
+	}
+}
+async function patchThread(id, body) {
+	try {
+		const res = await fetch(`/api/threads/${encodeURIComponent(id)}`, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body)
+		});
+		if (!res.ok) {
+			state.chatShell.error = await parseError(res, "Could not update the thread.");
+			return null;
+		}
+		return await res.json();
+	} catch {
+		state.chatShell.error = "Could not update the thread.";
+		return null;
+	}
+}
+async function removeThread(id) {
+	try {
+		const res = await fetch(`/api/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+		if (!res.ok && res.status !== 404) {
+			state.chatShell.error = await parseError(res, "Could not delete the thread.");
+			return false;
+		}
+		return true;
+	} catch {
+		state.chatShell.error = "Could not delete the thread.";
+		return false;
+	}
+}
+function paintThreads(root) {
+	const box = root.querySelector(".ch-threads");
+	if (!box) return;
+	const shell = state.chatShell;
+	if (!shell.threads.length) {
+		box.innerHTML = "<div class=\"ch-rail-empty\">No conversations yet. Ask a question to start one.</div>";
+		return;
+	}
+	box.innerHTML = shell.threads.map((t) => {
+		const active = t.id === shell.activeId;
+		return `<div class="ch-thread-row${active ? " is-active" : ""}">
+      <button type="button" class="ch-thread" data-ch="open" data-id="${escapeHtml(t.id)}"${active ? " aria-current=\"true\"" : ""}>
+        <span class="ch-thread-title">${escapeHtml(t.title)}</span>
+        <span class="ch-thread-meta">${t.message_count} ${t.message_count === 1 ? "turn" : "turns"}${t.updated_at ? ` · ${escapeHtml(fmtDate(t.updated_at))}` : ""}</span>
+      </button>
+      <button type="button" class="ch-thread-pin${t.pinned ? " is-pinned" : ""}" data-ch="pin" data-id="${escapeHtml(t.id)}"
+        aria-label="${t.pinned ? "Unpin thread" : "Pin thread"}" title="${t.pinned ? "Unpin" : "Pin"}">${icon(t.pinned ? "bookmarkFilled" : "bookmark")}</button>
+    </div>`;
+	}).join("");
+}
+function paintHeader(root) {
+	const thread = activeThread();
+	const input = root.querySelector(".ch-title-input");
+	if (input) {
+		input.value = thread ? thread.title : "New thread";
+		input.disabled = !thread;
+		input.setAttribute("aria-label", "Thread title");
+	}
+	const pin = root.querySelector("[data-ch=\"pin-active\"]");
+	if (pin) {
+		pin.hidden = !thread;
+		pin.classList.toggle("is-pinned", Boolean(thread?.pinned));
+		pin.title = thread?.pinned ? "Unpin thread" : "Pin thread";
+		pin.setAttribute("aria-label", pin.title);
+	}
+	const del = root.querySelector("[data-ch=\"delete\"]");
+	if (del) del.hidden = !thread;
+	const exp = root.querySelector(".ch-export");
+	if (exp) {
+		exp.hidden = !thread;
+		if (thread) exp.href = `/api/threads/${encodeURIComponent(thread.id)}/export?format=md`;
+	}
+}
+function paintMessages(root) {
+	const shell = state.chatShell;
+	const box = root.querySelector(".ch-messages");
+	if (!box) return;
+	if (!shell.messages.length) {
+		box.innerHTML = `<div class="ch-empty">
+      <h2>Ask the federal frameworks</h2>
+      <p>Every answer is grounded in the installed corpora — the Constitution, U.S. Code, CFR, Federal Register, Public Laws and the Unified Agenda — with citations back to the source. Conversations are saved to your account.</p>
+      <div class="ch-suggestions">
+        ${SUGGESTIONS.map((p) => `<button type="button" class="ch-suggestion" data-ch="suggest" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
+      </div>
+    </div>`;
+		return;
+	}
+	box.innerHTML = shell.messages.map((m) => {
+		if (m.role === "user") return `<div class="ch-msg is-user">${escapeHtml(m.content)}</div>`;
+		return `<div class="ch-msg is-assistant">${m.content ? `<div class="md">${renderMarkdown(m.content)}</div>` : "<div class=\"ch-thinking\">Thinking…</div>"}</div>`;
+	}).join("");
+	box.scrollTop = box.scrollHeight;
+}
+function paintComposer(root) {
+	const shell = state.chatShell;
+	const input = root.querySelector(".ch-input");
+	const send = root.querySelector(".ch-send");
+	const stop = root.querySelector("[data-ch=\"stop\"]");
+	if (input) {
+		input.disabled = !shell.configured || shell.streaming;
+		if (input.value !== shell.draft && document.activeElement !== input) input.value = shell.draft;
+	}
+	if (send) {
+		send.disabled = shell.streaming || !shell.configured || !shell.defaultModel || !shell.draft.trim();
+		send.textContent = shell.streaming ? "Sending…" : "Send";
+	}
+	if (stop) stop.hidden = !shell.streaming;
+	const configNote = root.querySelector(".ch-config-note");
+	if (configNote) configNote.hidden = shell.configured && Boolean(shell.defaultModel);
+	const notice = root.querySelector(".ch-notice");
+	if (notice) {
+		notice.hidden = !shell.notice;
+		if (shell.notice) notice.textContent = shell.notice;
+	}
+	const errBox = root.querySelector(".ch-error");
+	if (errBox) {
+		errBox.hidden = !shell.error;
+		errBox.textContent = shell.error || "";
+	}
+}
+function paint(root) {
+	paintThreads(root);
+	paintHeader(root);
+	paintMessages(root);
+	paintComposer(root);
+}
+function schedulePaint(root) {
+	const shell = state.chatShell;
+	if (shell.frame) return;
+	shell.frame = requestAnimationFrame(() => {
+		shell.frame = 0;
+		paintMessages(root);
+		paintComposer(root);
+	});
+}
+async function refreshThreads(root) {
+	const seq = state.routeSeq;
+	const shell = state.chatShell;
+	try {
+		const list = await getJSON("/api/threads", { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || state.chatShell !== shell) return;
+		shell.threads = list.threads || [];
+		if (shell.activeId && !shell.threads.some((t) => t.id === shell.activeId)) shell.activeId = shell.threads[0]?.id ?? null;
+		paintThreads(root);
+		paintHeader(root);
+	} catch {}
+}
+async function openThread(root, id) {
+	const shell = state.chatShell;
+	if (shell.streaming) shell.abort?.abort();
+	const seq = state.routeSeq;
+	shell.activeId = id;
+	shell.error = null;
+	paintThreads(root);
+	paintHeader(root);
+	try {
+		const detail = await getJSON(`/api/threads/${encodeURIComponent(id)}`, { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || shell.activeId !== id) return;
+		shell.messages = detail.messages.map((m) => ({
+			id: m.id,
+			role: m.role,
+			content: m.content,
+			created_at: m.created_at
+		}));
+		const summary = {
+			id: detail.id,
+			title: detail.title,
+			kind: detail.kind,
+			pinned: detail.pinned,
+			context: detail.context,
+			created_at: detail.created_at,
+			updated_at: detail.updated_at,
+			message_count: detail.message_count
+		};
+		shell.threads = shell.threads.map((t) => t.id === id ? summary : t);
+		paintThreads(root);
+		paintHeader(root);
+		paintMessages(root);
+		paintComposer(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		shell.error = err instanceof Error ? err.message : "Could not open the thread.";
+		paintComposer(root);
+	}
+}
+async function sendMessage(root) {
+	const shell = state.chatShell;
+	const text = shell.draft.trim();
+	if (!text || shell.streaming) return;
+	if (!shell.configured || !shell.defaultModel) {
+		shell.error = "The assistant is not configured on this server yet.";
+		paintComposer(root);
+		return;
+	}
+	shell.error = null;
+	let thread = activeThread();
+	if (!thread) {
+		const created = await createThread(text.slice(0, 80));
+		if (!created) {
+			paintComposer(root);
+			return;
+		}
+		shell.threads.unshift(created);
+		shell.activeId = created.id;
+		shell.messages = [];
+		thread = created;
+	}
+	const threadId = thread.id;
+	shell.draft = "";
+	const input = root.querySelector(".ch-input");
+	if (input) {
+		input.value = "";
+		input.style.height = "auto";
+	}
+	const history = shell.messages.map((m) => ({
+		role: m.role,
+		content: m.content
+	})).filter((m) => m.content.trim());
+	history.push({
+		role: "user",
+		content: text
+	});
+	const userMsg = {
+		role: "user",
+		content: text
+	};
+	const assistantMsg = {
+		role: "assistant",
+		content: ""
+	};
+	shell.messages.push(userMsg, assistantMsg);
+	shell.streaming = true;
+	const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+	shell.abort = controller;
+	paintHeader(root);
+	paintMessages(root);
+	paintComposer(root);
+	let reply = "";
+	try {
+		for await (const ev of streamChatTurn({
+			title: chatTitle(),
+			messages: history,
+			model: shell.defaultModel,
+			threadId,
+			signal: controller?.signal
+		})) {
+			if (state.chatShell !== shell) break;
+			if (state.activeRoute !== "/chat" && state.activeRoute !== "/chat/") break;
+			if (ev.type === "text") {
+				reply += ev.text || "";
+				assistantMsg.content = reply;
+				schedulePaint(root);
+			} else if (ev.type === "tool") {
+				shell.notice = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
+				schedulePaint(root);
+			} else if (ev.type === "tool_result") {
+				shell.notice = ev.summary || null;
+				schedulePaint(root);
+			} else if (ev.type === "error") {
+				shell.error = ev.message || "Chat error";
+				paintComposer(root);
+			}
+		}
+	} catch (err) {
+		if (!(err instanceof Error && err.name === "AbortError")) shell.error = err instanceof Error ? err.message : "Chat error";
+	} finally {
+		shell.streaming = false;
+		shell.abort = null;
+		shell.notice = null;
+		if (!reply.trim()) {
+			const idx = shell.messages.indexOf(assistantMsg);
+			if (idx >= 0) shell.messages.splice(idx, 1);
+		}
+		if (shell.frame) {
+			cancelAnimationFrame(shell.frame);
+			shell.frame = 0;
+		}
+		paintHeader(root);
+		paintMessages(root);
+		paintComposer(root);
+		refreshThreads(root);
+	}
+}
+function bind(root) {
+	root.addEventListener("click", (e) => {
+		const btn = e.target?.closest("[data-ch]");
+		if (!btn || !root.contains(btn)) return;
+		const act = btn.dataset.ch;
+		const shell = state.chatShell;
+		if (act === "new") {
+			if (shell.streaming) shell.abort?.abort();
+			shell.activeId = null;
+			shell.messages = [];
+			shell.error = null;
+			shell.draft = "";
+			paint(root);
+			root.querySelector(".ch-input")?.focus();
+		} else if (act === "open") {
+			const id = btn.dataset.id;
+			if (id && id !== shell.activeId) openThread(root, id);
+		} else if (act === "suggest") {
+			shell.draft = btn.dataset.prompt || "";
+			const input = root.querySelector(".ch-input");
+			if (input) {
+				input.value = shell.draft;
+				input.focus();
+			}
+			paintComposer(root);
+		} else if (act === "stop") shell.abort?.abort();
+		else if (act === "pin") {
+			const id = btn.dataset.id;
+			const thread = shell.threads.find((t) => t.id === id);
+			if (!thread) return;
+			patchThread(thread.id, { pinned: !thread.pinned }).then((updated) => {
+				if (!updated) return;
+				shell.threads = shell.threads.map((t) => t.id === updated.id ? updated : t).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+				paintThreads(root);
+				paintHeader(root);
+			});
+		} else if (act === "pin-active") {
+			const thread = activeThread();
+			if (!thread) return;
+			patchThread(thread.id, { pinned: !thread.pinned }).then((updated) => {
+				if (!updated) return;
+				shell.threads = shell.threads.map((t) => t.id === updated.id ? updated : t).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+				paintThreads(root);
+				paintHeader(root);
+			});
+		} else if (act === "delete") {
+			const thread = activeThread();
+			if (!thread) return;
+			removeThread(thread.id).then((ok) => {
+				if (!ok) {
+					paintComposer(root);
+					return;
+				}
+				shell.threads = shell.threads.filter((t) => t.id !== thread.id);
+				if (shell.activeId === thread.id) {
+					shell.activeId = shell.threads[0]?.id ?? null;
+					shell.messages = [];
+					if (shell.activeId) openThread(root, shell.activeId);
+				}
+				paint(root);
+			});
+		}
+	});
+	root.addEventListener("submit", (e) => {
+		const form = e.target;
+		if (form && form.matches?.("form.ch-composer")) {
+			e.preventDefault();
+			sendMessage(root);
+		}
+	});
+	root.addEventListener("input", (e) => {
+		const target = e.target;
+		if (target instanceof HTMLTextAreaElement && target.classList.contains("ch-input")) {
+			state.chatShell.draft = target.value;
+			target.style.height = "auto";
+			target.style.height = `${Math.min(target.scrollHeight, 180)}px`;
+			paintComposer(root);
+		}
+	});
+	root.addEventListener("keydown", (e) => {
+		const target = e.target;
+		if (e.key === "Enter" && !e.shiftKey && target instanceof HTMLTextAreaElement && target.classList.contains("ch-input")) {
+			e.preventDefault();
+			sendMessage(root);
+		} else if (e.key === "Enter" && target instanceof HTMLInputElement && target.classList.contains("ch-title-input")) target.blur();
+	});
+	root.addEventListener("change", (e) => {
+		const target = e.target;
+		if (!(target instanceof HTMLInputElement) || !target.classList.contains("ch-title-input")) return;
+		const thread = activeThread();
+		const title = target.value.trim();
+		if (!thread || !title || title === thread.title) {
+			target.value = thread ? thread.title : "New thread";
+			return;
+		}
+		patchThread(thread.id, { title }).then((updated) => {
+			if (!updated) {
+				paintHeader(root);
+				return;
+			}
+			state.chatShell.threads = state.chatShell.threads.map((t) => t.id === updated.id ? updated : t);
+			paintThreads(root);
+			paintHeader(root);
+		});
+	});
+}
+async function renderChatHome() {
+	const seq = state.routeSeq;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	document.title = "Assistant — FRAMEWORK";
+	const shell = state.chatShell;
+	shell.error = null;
+	shell.notice = null;
+	dom.view.innerHTML = `<div class="ch-shell">
+    <aside class="ch-rail">
+      <div class="ch-rail-head">
+        <span class="ch-rail-label">Threads</span>
+        <button type="button" class="btn btn-sm" data-ch="new">${icon("plus")} New</button>
+      </div>
+      <div class="ch-threads" role="list" aria-label="Threads"><div class="loading">Loading threads…</div></div>
+      <div class="ch-digest"><strong>Digest</strong><br>Your followed frameworks will land here as a daily brief once the feed goes live. Follows are not configured yet.</div>
+    </aside>
+    <section class="ch-main" aria-label="Assistant conversation">
+      <header class="ch-head">
+        <input class="ch-title-input" type="text" maxlength="200" placeholder="New thread">
+        <div class="ch-head-actions">
+          <button type="button" class="ch-icon-btn" data-ch="pin-active" aria-label="Pin thread" title="Pin" hidden>${icon("bookmark")}</button>
+          <a class="ch-icon-btn ch-export" href="#" download title="Export thread as Markdown" aria-label="Export thread" hidden>${icon("download")}</a>
+          <button type="button" class="ch-icon-btn is-danger" data-ch="delete" aria-label="Delete thread" title="Delete thread" hidden>${icon("close")}</button>
+        </div>
+      </header>
+      <div class="ch-messages" aria-live="polite"><div class="loading">Loading…</div></div>
+      <p class="ch-config-note" hidden>The assistant is not configured on this server yet, so threads cannot generate answers. You can still browse your saved threads.</p>
+      <p class="ch-notice" role="status" hidden></p>
+      <p class="ch-error" role="alert" hidden></p>
+      <form class="ch-composer">
+        <textarea class="ch-input" rows="1" placeholder="Ask about the federal frameworks…" aria-label="Message"></textarea>
+        <button type="button" class="btn btn-sm" data-ch="stop" hidden>Stop</button>
+        <button type="submit" class="ch-send">Send</button>
+      </form>
+      <div class="ch-footnote">Not legal advice. Answers are built from the installed federal corpora with citations back to the source.</div>
+    </section>
+  </div>`;
+	const root = dom.view.querySelector(".ch-shell");
+	if (!root) return;
+	bind(root);
+	try {
+		const [list, cfg] = await Promise.all([getJSON("/api/threads", { signal: state.routeAbort?.signal }), fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null)]);
+		if (seq !== state.routeSeq) return;
+		shell.threads = list.threads || [];
+		shell.configured = Boolean(cfg?.configured);
+		shell.defaultModel = cfg?.default || null;
+		if (!shell.activeId || !shell.threads.some((t) => t.id === shell.activeId)) {
+			shell.activeId = shell.threads[0]?.id ?? null;
+			shell.messages = [];
+		}
+		if (shell.activeId) {
+			const detail = await getJSON(`/api/threads/${encodeURIComponent(shell.activeId)}`, { signal: state.routeAbort?.signal });
+			if (seq !== state.routeSeq) return;
+			shell.messages = detail.messages.map((m) => ({
+				id: m.id,
+				role: m.role,
+				content: m.content,
+				created_at: m.created_at
+			}));
+			const summary = {
+				id: detail.id,
+				title: detail.title,
+				kind: detail.kind,
+				pinned: detail.pinned,
+				context: detail.context,
+				created_at: detail.created_at,
+				updated_at: detail.updated_at,
+				message_count: detail.message_count
+			};
+			shell.threads = shell.threads.map((t) => t.id === summary.id ? summary : t);
+		}
+		shell.loaded = true;
+		paint(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		shell.error = err instanceof Error ? err.message : "Could not load threads.";
+		paint(root);
+		const box = root.querySelector(".ch-messages");
+		if (box) box.innerHTML = "";
+	}
+}
 // src/views/help.ts
 var HELP_LOGOS = {
 	dol: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -22946,7 +23533,7 @@ function titleActions(t) {
 	if (t.reserved || jobFor(t.title, "title")) return "";
 	const inst = t.installed;
 	if (!inst) return canManage() ? actBtn("download", `${icon("download")}Download`, `data-title="${t.title}"`, "is-primary") : "";
-	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$1(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
+	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$2(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
 }
 function libStory(t) {
 	const inst = t.installed;
@@ -23472,7 +24059,7 @@ function renderLibrary(fresh) {
 		const inst = d.installed;
 		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a>`;
 		heading = `Title ${title} — ${d.name || ""}`;
-		sub = inst ? inst.whole ? `Installed — ${fmtDate$1(inst.edition)} — ${fmt(inst.section_count)} sections` : `Partly installed — ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed — eCFR edition ${fmtDate$1(d.latest)}`;
+		sub = inst ? inst.whole ? `Installed — ${fmtDate$2(inst.edition)} — ${fmt(inst.section_count)} sections` : `Partly installed — ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed — eCFR edition ${fmtDate$2(d.latest)}`;
 		placeholder = "Filter parts";
 		const j = jobFor(title, "title");
 		head = d.reserved ? "" : j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : inst && inst.whole ? `<a class="btn" href="#/title/${title}/">Open in reader</a>` : canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}">${icon("download")} Download whole title</button>` : "";
@@ -23798,10 +24385,10 @@ function clipCurrentInspection() {
 }
 function citationStatusText(v) {
 	const bits = [];
-	if (v.contest_date) bits.push(`Contested ${fmtDate$1(v.contest_date)}`);
-	if (v.final_order_date) bits.push(`Final ${fmtDate$1(v.final_order_date)}`);
+	if (v.contest_date) bits.push(`Contested ${fmtDate$2(v.contest_date)}`);
+	if (v.final_order_date) bits.push(`Final ${fmtDate$2(v.final_order_date)}`);
 	if (v.abate_complete === "X" || v.abate_complete === "3" || v.abate_complete === "Y") bits.push("Abated");
-	else if (v.abate_date) bits.push(`Abate due ${fmtDate$1(v.abate_date)}`);
+	else if (v.abate_date) bits.push(`Abate due ${fmtDate$2(v.abate_date)}`);
 	return bits.join(" — ") || "Issued";
 }
 function violationStandardHtml(v) {
@@ -24023,8 +24610,8 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	})}
         ${metricCardHtml({
 		label: "Case dates",
-		value: art.published_at ? escapeHtml(fmtDate$1(art.published_at)) : "—",
-		sub: escapeHtml([openDt && `Opened ${fmtDate$1(openDt)}`, closeDt ? `Closed ${fmtDate$1(closeDt)}` : modDt ? `Modified ${fmtDate$1(modDt)}` : "Open"].filter(Boolean).join(" — "))
+		value: art.published_at ? escapeHtml(fmtDate$2(art.published_at)) : "—",
+		sub: escapeHtml([openDt && `Opened ${fmtDate$2(openDt)}`, closeDt ? `Closed ${fmtDate$2(closeDt)}` : modDt ? `Modified ${fmtDate$2(modDt)}` : "Open"].filter(Boolean).join(" — "))
 	})}
         ${metricCardHtml({
 		label: "Exposure",
@@ -24072,7 +24659,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
           ${accidents.map((ac) => `
             <div class="ins-narrative">
               <div class="ins-narrative-kicker">${escapeHtml([
-		ac.event_date && fmtDate$1(ac.event_date),
+		ac.event_date && fmtDate$2(ac.event_date),
 		ac.fatality ? "Fatality" : "",
 		ac.event_desc
 	].filter(Boolean).join(" — "))}</div>
@@ -24097,7 +24684,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
               <ol class="ins-events">
                 ${events.map((ev) => `
                   <li>
-                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$1(ev.date) : "—")}</span>
+                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$2(ev.date) : "—")}</span>
                     <span class="ins-ev-body">
                       <strong>${escapeHtml(ev.event_label)}</strong> — Cit. ${escapeHtml(ev.citation_id)}
                       ${ev.penalty != null ? ` — ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
@@ -24443,7 +25030,7 @@ async function loadNews(params) {
 }
 function markNewsOffline(cachedAt) {
 	const slot = document.getElementById("news-head-status");
-	if (slot) slot.innerHTML = statPill("stale", `Offline — showing saved news from ${fmtDate$1(new Date(cachedAt).toISOString().slice(0, 10))}`);
+	if (slot) slot.innerHTML = statPill("stale", `Offline — showing saved news from ${fmtDate$2(new Date(cachedAt).toISOString().slice(0, 10))}`);
 }
 function watchNewsSync(seq, view) {
 	const token = ++newsState.watchToken;
@@ -24530,7 +25117,7 @@ function newsBreakingHtml(articles) {
 	const ext = pi && href ? " target=\"_blank\" rel=\"noopener\"" : "";
 	if (!href) return "";
 	return `<a class="news-breaking" href="${escapeHtml(href)}"${ext}>
-    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate$1(hit.published_at))}</span>
+    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate$2(hit.published_at))}</span>
     <span class="news-breaking-text">${escapeHtml(hit.title)}</span>${icon("chevronRight")}</a>`;
 }
 function newsChipsHtml(a) {
@@ -24781,7 +25368,7 @@ function dolArchiveHtml(view, status) {
 				r.insp_type_label || "OSHA inspection",
 				loc,
 				r.naics_code ? `NAICS ${r.naics_code}` : "",
-				r.open_date ? fmtDate$1(r.open_date) : "",
+				r.open_date ? fmtDate$2(r.open_date) : "",
 				r.matched_standard || "",
 				r.current_penalty ? fmtMoney(r.current_penalty) : "",
 				(r.hazsubs || []).length ? r.hazsubs.join(", ") : ""
@@ -25177,12 +25764,12 @@ function renderFrDocument(data) {
 	const link = safeHttpUrl(art?.link);
 	const pdf = safeHttpUrl(art?.pdf_url || "");
 	const metaBits = [];
-	if (art?.published_at) metaBits.push(`Published ${fmtDate$1(art.published_at)}`);
+	if (art?.published_at) metaBits.push(`Published ${fmtDate$2(art.published_at)}`);
 	if (art?.effective_on) {
 		if (art.effective_status === "Delayed") metaBits.push("Effective date delayed");
-		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate$1(art.effective_on)}`);
+		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate$2(art.effective_on)}`);
 	}
-	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate$1(art.comments_close_on)}`);
+	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate$2(art.comments_close_on)}`);
 	if (art?.docket_ids?.length) {
 		const docket = String(art.docket_ids[0] || "").trim();
 		if (docket) metaBits.push(/^docket/i.test(docket) ? docket : `Docket ${docket}`);
@@ -25479,7 +26066,7 @@ function frDocsHtml(e) {
           <span class="agenda-frdoc-kicker">${escapeHtml(joinPlain([
 		d.type,
 		d.citation,
-		d.publication_date ? fmtDate$1(d.publication_date) : ""
+		d.publication_date ? fmtDate$2(d.publication_date) : ""
 	]))}</span>
           <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings — Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
 	return `<section class="agenda-sec" aria-labelledby="agenda-fr-h">
@@ -27846,6 +28433,17 @@ async function handleRoute() {
 			applyNav();
 			return;
 		}
+		if (path === "/" || path === "") {
+			history.replaceState(null, "", isHostedAdmin() ? "#/admin" : "#/chat");
+			await handleRoute();
+			return;
+		}
+		if (path === "/chat" || path === "/chat/") {
+			hideMainTabs();
+			await renderChatHome();
+			applyNav();
+			return;
+		}
 		if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
 			history.replaceState(null, "", "#/settings");
 			state.activeRoute = "/settings";
@@ -27855,7 +28453,7 @@ async function handleRoute() {
 			return;
 		}
 	}
-	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
+	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
 	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
 		await renderWelcome();
@@ -28044,6 +28642,9 @@ async function handleRoute() {
 		else if (cfr) await loadLibrary("cfr", cfr[1] ? parseInt(cfr[1], 10) : null, cfr[2] ? decode(cfr[2]) : null);
 		else if (/^\/library\/?$/.test(checkPath)) await loadLibrary("overview", null, null);
 		else renderNotFound();
+	} else if (!titleMatch && (checkPath === "/chat" || checkPath === "/chat/")) {
+		hideMainTabs();
+		await renderChatHome();
 	} else if (!titleMatch && (checkPath === "/projects" || checkPath.startsWith("/projects/"))) {
 		hideMainTabs();
 		const id = checkPath.slice(10);
