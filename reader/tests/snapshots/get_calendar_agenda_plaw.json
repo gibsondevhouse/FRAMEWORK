@@ -1,0 +1,98 @@
+{
+  "end": "2026-11-30",
+  "events": [
+    {
+      "agencies": [
+        "OSHA"
+      ],
+      "agency": "OSHA",
+      "cfr_refs": [
+        {
+          "part": "1910",
+          "section": "",
+          "title": 29
+        }
+      ],
+      "citation": null,
+      "date": "2026-08-30",
+      "doc_type": null,
+      "docket_ids": [],
+      "document_number": "1218-AC99",
+      "edition": "202610",
+      "id": "agenda:1218-AC99:agenda_final_rule:2026-08-30",
+      "kind": "agenda_final_rule",
+      "lifecycle": {
+        "comments_close_on": null,
+        "effective_on": null,
+        "publication_date": null,
+        "scheduled_on": "2026-08-30"
+      },
+      "precision": "day",
+      "rin": "1218-AC99",
+      "rins": [
+        "1218-AC99"
+      ],
+      "source": "agenda",
+      "title": "Hazard Communication update"
+    },
+    {
+      "agencies": [],
+      "agency": null,
+      "cfr_refs": [],
+      "citation": "139 Stat. 1",
+      "date": "2026-09-30",
+      "doc_type": null,
+      "docket_ids": [],
+      "document_number": "119-1",
+      "id": "plaw:119-1:enacted:2026-09-30",
+      "kind": "plaw_enacted",
+      "law_id": "119-1",
+      "lifecycle": {
+        "comments_close_on": null,
+        "effective_on": null,
+        "publication_date": "2026-09-30",
+        "scheduled_on": null
+      },
+      "precision": "day",
+      "rins": [],
+      "source": "plaw",
+      "title": "An Act to improve workplace safety"
+    },
+    {
+      "agencies": [
+        "OSHA"
+      ],
+      "agency": "OSHA",
+      "cfr_refs": [
+        {
+          "part": "1910",
+          "section": "",
+          "title": 29
+        }
+      ],
+      "citation": null,
+      "date": "2026-11-01",
+      "doc_type": null,
+      "docket_ids": [],
+      "document_number": "1218-AC99",
+      "edition": "202610",
+      "id": "agenda:1218-AC99:agenda_nprm:2026-11-01",
+      "kind": "agenda_nprm",
+      "lifecycle": {
+        "comments_close_on": null,
+        "effective_on": null,
+        "publication_date": null,
+        "scheduled_on": "2026-11-01"
+      },
+      "precision": "month",
+      "rin": "1218-AC99",
+      "rins": [
+        "1218-AC99"
+      ],
+      "source": "agenda",
+      "title": "Hazard Communication update"
+    }
+  ],
+  "reference_date": "«normalized»",
+  "start": "2026-08-01"
+}
