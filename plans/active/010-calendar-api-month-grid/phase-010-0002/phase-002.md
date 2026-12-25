@@ -2,7 +2,7 @@
 
 - Campaign: [010](../010-plan.md)
 - Linear issue: `DEV-145` (`[CAL-2]`)
-- Status: draft
+- Status: push-ready
 - Depends on: [Stage 001](../phase-010-0001/phase-001.md)
 - Line budget: 1,290 changed lines (270 + 700 + 320)
 
@@ -55,7 +55,16 @@ Add `Calendar` to the primary sidebar `Navigate` group (`G D`), register `#/cale
 
 ## Evidence
 
-Pending execution.
+Executed 2026-12-25: frontend gates on Node 26 / Chromium (Playwright), linux baselines in the project Docker image.
+
+- Frontend gates: `npx tsc --noEmit` clean, `npm run lint` (oxlint, deny-warnings) clean, `npm test` **34 passed**, `npm run build` rebuilt `static/dist/app.js`/`app.css`/`index.html`/`build-stamp.json`.
+- `pytest tests/test_build_stamp.py -q` → **2 passed** at each frontend commit.
+- Non-browser backend suite: **838 passed, 564 subtests** (16.1 s); `ruff check app tests` clean; `mypy app` no issues in 92 source files.
+- Browser parity, darwin: `REQUIRE_BROWSER=1 pytest tests/test_browser_parity.py -q` → **39 passed, 8 subtests**, zero CSP violations, zero external requests. New coverage: `("/calendar", ".cal-front")` in `ContentSecurityPolicyTests.SCREENS`; `test_calendar_grid_aria_and_keyboard` (42 cells, 7 column headers, exactly one `tabindex="0"`, one `aria-selected="true"` and no `aria-selected="false"`, `aria-current="date"` on 2026-09-15, 3 pills + `+N more`, day detail, `?date=` hash, PageUp/PageDown month, Shift+PageUp/PageDown year, arrow focus without selection, Home/End, Enter selects); `test_calendar_empty_month_and_chord` (empty month links, no detail panel, `G D` from `#/section/1910.135` lands with the drawer retracted); `test_calendar_opens_without_a_cfr_title` (empty `/api/titles` still renders the grid, no welcome screen); `DarkDesktopScreens.test_calendar`.
+- Baselines re-recorded, never refreshed blindly: new `calendar-dark-desktop.png`; `library`, `news`, `overview` and `section-units` (desktop + mobile) changed only by the fifth `Navigate` row. `darwin` recorded locally, `linux` recorded and verified through `make baselines-linux` (`6 passed` twice on the screen subset). `tests/baselines/win32/` still needs the Windows re-record — noted on the PR.
+- The stage surfaced two stale assertions outside its scope, fixed here: `test_sidebar_rail.py` now expects the `calendar` target, and `test_secrets.py` accepts the Anthropic client logging its relative `/v1/messages` path (current SDK) as well as the absolute host (verified pre-existing at `34abc43`).
+- `fetchWindow` now writes `?date=` after any cross-month fetch, so keyboard month/year stepping and outside-cell clicks keep the hash truthful.
+- Line actuals vs budget: **1,050 source lines** against 1,290 (Parts 001 `1d8a47b`, 002 `b58dd6c`, 003 `f685152` + this baseline commit). The 1,669-line raw diff counts the generated `static/dist/`, excluded from the accounting as in Stage 001.
 
 ## Risks and rollback
 
@@ -66,6 +75,6 @@ Pending execution.
 
 Parts register: [010-0002-parts.md](010-0002-parts.md)
 
-- [ ] 001: Pure calendar model (`core/calendar_model.ts`) and unit tests
-- [ ] 002: Month Grid + Day Detail view, `13_calendar.css`, sidebar entry, `#/calendar` route & `G D`
-- [ ] 003: Browser parity coverage, baseline re-record and verification pass
+- [x] 001: Pure calendar model (`core/calendar_model.ts`) and unit tests
+- [x] 002: Month Grid + Day Detail view, `13_calendar.css`, sidebar entry, `#/calendar` route & `G D`
+- [x] 003: Browser parity coverage, baseline re-record and verification pass
