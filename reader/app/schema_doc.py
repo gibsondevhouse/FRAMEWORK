@@ -89,6 +89,14 @@ STORES: dict[str, dict[str, str]] = {
         "built": "Created on the first account write (signup, admin CLI, invite); sessions and usage are "
                  "added as accounts sign in and use the assistant.",
     },
+    "changes": {
+        "about": "The global append-only change log: section-level diffs of CFR, U.S.C. and Constitution "
+                 "editions (`added` / `amended` / `removed`), and Federal Register, Public Law and Unified "
+                 "Agenda documents routed to the titles they cite (`routed`). One shared computation for "
+                 "every future follower.",
+        "built": "Created by the corpus builders as they promote an edition (or by `python -m "
+                 "app.ingest_schedule`): the first build of a unit writes only its baseline.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -180,6 +188,19 @@ TABLES: dict[str, dict[str, str]] = {
         "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens "
                  "and request count.",
         "billing_events": "Stripe webhook event ids already processed, so a retried delivery is ignored.",
+    },
+    "changes": {
+        "corpus_baselines": "The last recorded edition per `(corpus, unit)`, with its section count and when "
+                            "it was baselined. The first build of a unit writes this alone (zero change rows).",
+        "section_baselines": "The content hash, label, part, edition and paragraph markers of every section "
+                             "at the recorded edition, keyed by `(corpus, unit, section_id)`.",
+        "changes": "One row per detected change, newest first by `detected_at`: `added` / `amended` / "
+                   "`removed` section rows (`source_corpus = 'corpus'`) and `routed` upstream documents "
+                   "(`source_corpus` `fr` | `plaw` | `agenda`). `UNIQUE` over the key/source columns with "
+                   "non-NULL sentinels makes `INSERT OR IGNORE` idempotent.",
+        "upstream_seen": "Upstream source rows (`fr` document number, `plaw` law id, `agenda` "
+                         "`rin:edition`) whose routing has been recorded, plus a `*` baseline row per source "
+                         "so the first run records no historical flood.",
     },
 }
 

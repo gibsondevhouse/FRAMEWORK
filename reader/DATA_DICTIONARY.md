@@ -18,6 +18,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
 | [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
 | [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 3 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
+| [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -981,3 +982,73 @@ Stripe webhook event ids already processed, so a retried delivery is ignored.
 | `id` | TEXT | primary key |  |
 | `type` | TEXT | required, default `''` |  |
 | `received_at` | TEXT | required |  |
+
+## Section change log: `changes.sqlite3`
+
+The global append-only change log: section-level diffs of CFR, U.S.C. and Constitution editions (`added` / `amended` / `removed`), and Federal Register, Public Law and Unified Agenda documents routed to the titles they cite (`routed`). One shared computation for every future follower.
+
+- **Built by:** Created by the corpus builders as they promote an edition (or by `python -m app.ingest_schedule`): the first build of a unit writes only its baseline.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("changes")`)
+- **Migrations:**
+  - Version 1: Baseline (schema version 1)
+
+### `corpus_baselines`
+
+The last recorded edition per `(corpus, unit)`, with its section count and when it was baselined. The first build of a unit writes this alone (zero change rows).
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `corpus` | TEXT | primary key, part 1 of 2, required | cfr \| usc \| constitution |
+| `unit` | TEXT | primary key, part 2 of 2, required | title number, or 'constitution' |
+| `edition` | TEXT | required, default `''` | the edition the baselines were recorded from |
+| `section_count` | INTEGER | required, default `0` |  |
+| `baselined_at` | TEXT | required |  |
+
+### `section_baselines`
+
+The content hash, label, part, edition and paragraph markers of every section at the recorded edition, keyed by `(corpus, unit, section_id)`.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `corpus` | TEXT | primary key, part 1 of 3, required |  |
+| `unit` | TEXT | primary key, part 2 of 3, required |  |
+| `section_id` | TEXT | primary key, part 3 of 3, required |  |
+| `content_hash` | TEXT | required | SHA-256 of the normalized section text |
+| `heading` | TEXT | required, default `''` | display label at baseline time |
+| `part_id` | TEXT | required, default `''` | part / chapter, for display |
+| `edition` | TEXT | required, default `''` |  |
+| `markers` | TEXT | required, default `''` | ", "-joined paragraph markers seen in the text |
+
+### `changes`
+
+One row per detected change, newest first by `detected_at`: `added` / `amended` / `removed` section rows (`source_corpus = 'corpus'`) and `routed` upstream documents (`source_corpus` `fr` | `plaw` | `agenda`). `UNIQUE` over the key/source columns with non-NULL sentinels makes `INSERT OR IGNORE` idempotent.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | INTEGER | primary key |  |
+| `corpus` | TEXT | required | the followed corpus: cfr \| usc \| constitution |
+| `unit` | TEXT | required | title number, or 'constitution' |
+| `section_id` | TEXT | required, default `''` | '' for routed upstream documents |
+| `part_id` | TEXT | required, default `''` |  |
+| `kind` | TEXT | required | added \| amended \| removed \| routed |
+| `edition_from` | TEXT | required, default `''` |  |
+| `edition_to` | TEXT | required, default `''` |  |
+| `source_corpus` | TEXT | required, default `''` | 'corpus' for section rows; fr \| plaw \| agenda for routed |
+| `source_id` | TEXT | required, default `''` | section id, or the upstream document/law/RIN id |
+| `route` | TEXT | required, default `''` | app deep link (#/title/... or #/news/fr/...) |
+| `summary` | TEXT | required | deterministic one-line summary (no LLM) |
+| `detected_at` | TEXT | required |  |
+
+- **Index** `idx_changes_section`: corpus, unit, section_id
+- **Index** `idx_changes_unit_time`: corpus, unit, detected_at DESC
+
+### `upstream_seen`
+
+Upstream source rows (`fr` document number, `plaw` law id, `agenda` `rin:edition`) whose routing has been recorded, plus a `*` baseline row per source so the first run records no historical flood.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `source_corpus` | TEXT | primary key, part 1 of 2, required | fr \| plaw \| agenda |
+| `source_id` | TEXT | primary key, part 2 of 2, required | document number \| law id \| rin:edition; '*' = baseline recorded |
+| `first_seen_at` | TEXT | required |  |

@@ -120,5 +120,16 @@
    "CREATE TABLE IF NOT EXISTS usage (\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    month TEXT NOT NULL,\n    input_tokens INTEGER NOT NULL DEFAULT 0,\n    output_tokens INTEGER NOT NULL DEFAULT 0,\n    requests INTEGER NOT NULL DEFAULT 0,\n    updated_at TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (user_id, month)\n);",
    "CREATE TABLE IF NOT EXISTS billing_events (\n    id TEXT PRIMARY KEY,\n    type TEXT NOT NULL DEFAULT '',\n    received_at TEXT NOT NULL\n);"
   ]
+ },
+ "changes": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS corpus_baselines (\n    corpus TEXT NOT NULL,               -- cfr | usc | constitution\n    unit TEXT NOT NULL,                 -- title number, or 'constitution'\n    edition TEXT NOT NULL DEFAULT '',   -- the edition the baselines were recorded from\n    section_count INTEGER NOT NULL DEFAULT 0,\n    baselined_at TEXT NOT NULL,\n    PRIMARY KEY (corpus, unit)\n)",
+   "CREATE TABLE IF NOT EXISTS section_baselines (\n    corpus TEXT NOT NULL,\n    unit TEXT NOT NULL,\n    section_id TEXT NOT NULL,\n    content_hash TEXT NOT NULL,         -- SHA-256 of the normalized section text\n    heading TEXT NOT NULL DEFAULT '',   -- display label at baseline time\n    part_id TEXT NOT NULL DEFAULT '',   -- part / chapter, for display\n    edition TEXT NOT NULL DEFAULT '',\n    markers TEXT NOT NULL DEFAULT '',   -- \", \"-joined paragraph markers seen in the text\n    PRIMARY KEY (corpus, unit, section_id)\n)",
+   "CREATE TABLE IF NOT EXISTS changes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    corpus TEXT NOT NULL,               -- the followed corpus: cfr | usc | constitution\n    unit TEXT NOT NULL,                 -- title number, or 'constitution'\n    section_id TEXT NOT NULL DEFAULT '',-- '' for routed upstream documents\n    part_id TEXT NOT NULL DEFAULT '',\n    kind TEXT NOT NULL,                 -- added | amended | removed | routed\n    edition_from TEXT NOT NULL DEFAULT '',\n    edition_to TEXT NOT NULL DEFAULT '',\n    source_corpus TEXT NOT NULL DEFAULT '', -- 'corpus' for section rows; fr | plaw | agenda for routed\n    source_id TEXT NOT NULL DEFAULT '',     -- section id, or the upstream document/law/RIN id\n    route TEXT NOT NULL DEFAULT '',     -- app deep link (#/title/... or #/news/fr/...)\n    summary TEXT NOT NULL,              -- deterministic one-line summary (no LLM)\n    detected_at TEXT NOT NULL,\n    UNIQUE (corpus, unit, section_id, kind, edition_to, source_corpus, source_id)\n)",
+   "CREATE INDEX IF NOT EXISTS idx_changes_unit_time ON changes(corpus, unit, detected_at DESC)",
+   "CREATE INDEX IF NOT EXISTS idx_changes_section ON changes(corpus, unit, section_id)",
+   "CREATE TABLE IF NOT EXISTS upstream_seen (\n    source_corpus TEXT NOT NULL,        -- fr | plaw | agenda\n    source_id TEXT NOT NULL,            -- document number | law id | rin:edition; '*' = baseline recorded\n    first_seen_at TEXT NOT NULL,\n    PRIMARY KEY (source_corpus, source_id)\n)"
+  ]
  }
 }
