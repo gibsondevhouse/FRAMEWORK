@@ -570,6 +570,7 @@ import {
   defaultQueryState,
   eventDayKey,
   eventsByDay,
+  exportHref,
   facetCounts,
   filterEvents,
   filtersActive,
@@ -863,4 +864,39 @@ test('calendar model: Home deadline rows carry a month-day stamp and a day link'
   assert.deepEqual(deadlineRows(many).map(row => row.date), ['2026-12-15', '2026-12-16', '2026-12-17']);
   assert.deepEqual(deadlineRows([{ ...item, date: 'next week' }]), []);
   assert.deepEqual(deadlineRows([]), []);
+});
+
+test('calendar model: .ics export links a single deadline or the filtered window', () => {
+  // One deadline: the id keeps its colons encoded, so the server sees one query value.
+  assert.equal(
+    exportHref({ id: 'fr:2026-17726:comment_deadline:2027-01-12' }),
+    '/api/calendar/export.ics?id=fr%3A2026-17726%3Acomment_deadline%3A2027-01-12',
+  );
+  // The default filter bar adds nothing, so the export matches the plain window.
+  assert.equal(
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: defaultFilters() }),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31',
+  );
+  // A narrowed bar carries each field the server understands, in a stable order.
+  assert.equal(
+    exportHref({
+      start: '2026-12-15',
+      end: '2027-03-15',
+      filters: { types: ['comment_deadline'], agency: ' osha ', title: '29', part: '1910', doctype: 'Rule' },
+    }),
+    '/api/calendar/export.ics?start=2026-12-15&end=2027-03-15&types=comment_deadline&agency=osha&title=29&part=1910&doc_type=Rule',
+  );
+  // An empty kind set is a real choice (no kinds), so it still travels.
+  assert.equal(
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: { ...defaultFilters(), types: [] } }),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&types=',
+  );
+  // The default source pair adds nothing; a narrowed set travels after the kinds.
+  const sources = (list: Array<'fr' | 'pi'>) =>
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: defaultFilters(), sources: list });
+  assert.equal(sources(['fr', 'pi']), '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31');
+  assert.equal(
+    sources(['fr']),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=fr',
+  );
 });

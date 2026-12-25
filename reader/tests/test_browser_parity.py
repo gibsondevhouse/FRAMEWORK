@@ -441,6 +441,32 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").get_attribute("data-day"), "2026-10-25")
         self.assert_no_external_requests()
 
+    def test_calendar_ics_export_links(self):
+        # The toolbar export carries the month on screen; the filter bar travels with it.
+        page = self.open_page("/calendar?date=2026-09-30&title=29", ".cal-detail .cal-ev")
+        export_href = page.get_attribute("a[data-cal-export]", "href")
+        self.assertIn("/api/calendar/export.ics?", export_href)
+        self.assertIn("start=2026-09-01", export_href)
+        self.assertIn("end=2026-09-30", export_href)
+        self.assertIn("title=29", export_href)
+        self.assertNotIn("types=", export_href)
+        # One deadline on the card is its own calendar file, its id kept as one encoded value.
+        single = page.locator(".cal-detail a[data-cal-ics]").first
+        href = single.get_attribute("href")
+        self.assertTrue(href.startswith("/api/calendar/export.ics?id="))
+        self.assertIn("%3A", href)
+        self.assertEqual(single.get_attribute("download"), "")
+        page.route("**/api/calendar/export.ics*", lambda route: route.fulfill(
+            status=200,
+            content_type="text/calendar; charset=utf-8",
+            body="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n",
+        ))
+        with page.expect_download() as downloaded:
+            single.click()
+        # The server names the file; the link itself only says `download`.
+        self.assertEqual(downloaded.value.suggested_filename, "framework-event.ics")
+        self.assert_no_external_requests()
+
     def test_calendar_empty_month_and_chord(self):
         # A month with no seeded deadline shows the empty state with its two source links.
         page = self.open_page("/calendar?date=2026-01-15", ".cal-front")

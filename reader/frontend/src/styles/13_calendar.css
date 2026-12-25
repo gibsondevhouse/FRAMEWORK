@@ -94,6 +94,12 @@
 .cal-life li.is-today .cal-life-date { color: var(--accent); }
 .cal-ev-open { display: inline-block; margin-top: var(--space-2); color: var(--fg-3); font: var(--w-medium) 12px/1.3 var(--sans); text-decoration: none; }
 .cal-ev-open:hover, .cal-ev-open:focus-visible { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+/* .ics export: one deadline on a card or radar row, the whole view in the toolbar. */
+.cal-ics { display: inline-block; margin-top: var(--space-2); color: var(--fg-3); font: var(--w-medium) 12px/1.3 var(--sans); text-decoration: none; }
+.cal-ev-open + .cal-ics { margin-left: var(--space-3); }
+.cal-ics:hover, .cal-ics:focus-visible { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.cal-radar-main .cal-ics { margin-top: 0; }
+.cal-export { flex: none; }
 .cal-ev-note { margin: var(--space-2) 0 0; color: var(--fg-4); font-size: 11.5px; line-height: 1.45; }
 
 .cal-day-empty { padding: var(--space-3) 0; }

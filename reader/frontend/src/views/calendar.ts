@@ -10,6 +10,7 @@ import {
   decodeCalendarQuery,
   defaultFilters,
   eventsByDay,
+  exportHref,
   facetCounts,
   filterEvents,
   filtersActive,
@@ -153,6 +154,14 @@ function freshNoteHtml(event: CalendarEvent, editions: Map<number, string>): str
     : '';
 }
 
+/** One deadline as a calendar file, for a phone or a desktop calendar app. */
+const icsLinkHtml = (event: CalendarEvent): string =>
+  `<a class="cal-ics" data-cal-ics href="${escapeHtml(exportHref({ id: event.id }))}" download>Add to Calendar (.ics)</a>`;
+
+/** The toolbar's whole-view export, carrying the same filters the page is showing. */
+const exportViewLink = (data: CalendarResponse): string =>
+  `<a class="btn cal-export" data-cal-export href="${escapeHtml(exportHref({ start: data.start, end: data.end, filters: state.calendarFilters }))}" download>Export view (.ics)</a>`;
+
 function eventCardHtml(event: CalendarEvent, reference: string, editions: Map<number, string>): string {
   const steps = lifecycleSteps(event);
   const countdown = countdownLabel(event.date, reference);
@@ -188,8 +197,8 @@ function eventCardHtml(event: CalendarEvent, reference: string, editions: Map<nu
         `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate(step.date))}</span></li>`
       ).join('')}</ol>` : ''}
       ${event.source === 'fr'
-        ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>`
-        : '<p class="cal-ev-note">On public inspection — the published text appears once it prints.</p>'}
+        ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>${icsLinkHtml(event)}`
+        : `<p class="cal-ev-note">On public inspection — the published text appears once it prints.</p>${icsLinkHtml(event)}`}
     </li>`;
 }
 
@@ -299,7 +308,7 @@ function radarRowHtml(event: CalendarEvent, reference: string, editions: Map<num
   return `<li class="cal-radar-row" data-k="${event.kind}">
       <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate(event.date))}</time>
       <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
-      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ''}${freshNoteHtml(event, editions)}</div>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ''}${freshNoteHtml(event, editions)}${icsLinkHtml(event)}</div>
       ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ''}
     </li>`;
 }
@@ -317,6 +326,7 @@ function radarHtml(data: CalendarResponse, events: CalendarEvent[], editions: Ma
       <div class="cal-toolbar is-radar">
         <h2 class="cal-month">Next 90 days</h2>
         <p class="cal-count">${escapeHtml(plural(total, 'deadline'))} ahead</p>
+        ${exportViewLink(data)}
       </div>
       ${RADAR_BANDS.map(band => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
         <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, 'deadline'))}</span></h3>
@@ -368,6 +378,7 @@ function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: Calen
       </div>
       <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
       <p class="cal-count">${escapeHtml(plural(events.length, 'deadline'))} this month</p>
+      ${exportViewLink(data)}
     </div>
     <div class="cal-body${empty ? ' is-empty' : ''}">
       <div class="cal-gridwrap">

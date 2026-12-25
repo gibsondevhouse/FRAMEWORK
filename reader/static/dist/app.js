@@ -13272,10 +13272,11 @@ function decodeCalendarQuery(params) {
 		preset: preset === "installed" || preset === "workspaces" ? preset : null
 	};
 }
+var isDefaultTypeSet = (types) => types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
 /** The query record, defaults and empties dropped. */
 function calendarQueryRecord(state) {
 	const types = state.filters.types;
-	const defaultTypes = types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+	const defaultTypes = isDefaultTypeSet(types);
 	return {
 		view: state.view === "radar" ? "radar" : void 0,
 		date: isIsoDay(state.date) ? state.date : void 0,
@@ -13298,6 +13299,30 @@ function calendarHash(state) {
 function writeCalendarHash(state) {
 	if (typeof history === "undefined") return;
 	history.replaceState(null, "", calendarHash(state));
+}
+var DEFAULT_EXPORT_SOURCES = ["fr", "pi"];
+/**
+* The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
+* the active filter bar so the file matches what the page shows. Only the
+* fields that narrow the window are sent; the server's defaults fill the rest.
+*/
+function exportHref(target) {
+	if ("id" in target) return `/api/calendar/export.ics?id=${encodeURIComponent(target.id)}`;
+	const params = new URLSearchParams();
+	params.set("start", target.start);
+	params.set("end", target.end);
+	if (!isDefaultTypeSet(target.filters.types)) params.set("types", target.filters.types.join(","));
+	const sources = target.sources;
+	if (sources && !(sources.length === DEFAULT_EXPORT_SOURCES.length && DEFAULT_EXPORT_SOURCES.every((source) => sources.includes(source)))) params.set("source", sources.join(","));
+	const agency = target.filters.agency.trim();
+	if (agency) params.set("agency", agency);
+	const title = target.filters.title.trim();
+	if (title) params.set("title", title);
+	const part = target.filters.part.trim();
+	if (part) params.set("part", part);
+	const doctype = target.filters.doctype.trim();
+	if (doctype) params.set("doc_type", doctype);
+	return `/api/calendar/export.ics?${params.toString()}`;
 }
 /**
 * The APG date-grid keys: arrows move a day/week, Home/End the week's
@@ -13622,6 +13647,14 @@ function freshNoteHtml(event, editions) {
 	const notes = staleEditionNotes(event, editions);
 	return notes.length ? `<ul class="cal-fresh">${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>` : "";
 }
+/** One deadline as a calendar file, for a phone or a desktop calendar app. */
+var icsLinkHtml = (event) => `<a class="cal-ics" data-cal-ics href="${escapeHtml(exportHref({ id: event.id }))}" download>Add to Calendar (.ics)</a>`;
+/** The toolbar's whole-view export, carrying the same filters the page is showing. */
+var exportViewLink = (data) => `<a class="btn cal-export" data-cal-export href="${escapeHtml(exportHref({
+	start: data.start,
+	end: data.end,
+	filters: state.calendarFilters
+}))}" download>Export view (.ics)</a>`;
 function eventCardHtml(event, reference, editions) {
 	const steps = lifecycleSteps(event);
 	const countdown = countdownLabel(event.date, reference);
@@ -13649,7 +13682,7 @@ function eventCardHtml(event, reference, editions) {
       ${tags ? `<p class="cal-tags">${tags}</p>` : ""}
       ${freshNoteHtml(event, editions)}
       ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$1(step.date))}</span></li>`).join("")}</ol>` : ""}
-      ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>` : "<p class=\"cal-ev-note\">On public inspection — the published text appears once it prints.</p>"}
+      ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>${icsLinkHtml(event)}` : `<p class="cal-ev-note">On public inspection — the published text appears once it prints.</p>${icsLinkHtml(event)}`}
     </li>`;
 }
 function detailHtml(data, cal, events, editions) {
@@ -13739,7 +13772,7 @@ function radarRowHtml(event, reference, editions) {
 	return `<li class="cal-radar-row" data-k="${event.kind}">
       <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$1(event.date))}</time>
       <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
-      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}${freshNoteHtml(event, editions)}</div>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}${freshNoteHtml(event, editions)}${icsLinkHtml(event)}</div>
       ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
     </li>`;
 }
@@ -13766,6 +13799,7 @@ function radarHtml(data, events, editions) {
       <div class="cal-toolbar is-radar">
         <h2 class="cal-month">Next 90 days</h2>
         <p class="cal-count">${escapeHtml(plural(buckets.week.length + buckets.days30.length + buckets.days90.length, "deadline"))} ahead</p>
+        ${exportViewLink(data)}
       </div>
       ${RADAR_BANDS.map((band) => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
         <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, "deadline"))}</span></h3>
@@ -13805,6 +13839,7 @@ function monthHtml(data, cal, events, editions) {
       </div>
       <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
       <p class="cal-count">${escapeHtml(plural(events.length, "deadline"))} this month</p>
+      ${exportViewLink(data)}
     </div>
     <div class="cal-body${empty ? " is-empty" : ""}">
       <div class="cal-gridwrap">

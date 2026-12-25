@@ -436,11 +436,13 @@ export function decodeCalendarQuery(params: URLSearchParams): CalendarQueryState
   };
 }
 
+const isDefaultTypeSet = (types: readonly CalendarKind[]): boolean =>
+  types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+
 /** The query record, defaults and empties dropped. */
 export function calendarQueryRecord(state: CalendarQueryState): Record<string, string | undefined> {
   const types = state.filters.types;
-  const defaultTypes =
-    types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+  const defaultTypes = isDefaultTypeSet(types);
   return {
     view: state.view === 'radar' ? 'radar' : undefined,
     date: isIsoDay(state.date) ? state.date : undefined,
@@ -467,6 +469,44 @@ export function calendarHash(state: CalendarQueryState): string {
 export function writeCalendarHash(state: CalendarQueryState): void {
   if (typeof history === 'undefined') return;
   history.replaceState(null, '', calendarHash(state));
+}
+
+export interface CalendarExportTarget {
+  /** The window on screen: the month bounds or the radar's 90 days. */
+  start: string;
+  end: string;
+  filters: CalendarFilters;
+  /** The source chips, when the page has them; the server defaults to FR and PI. */
+  sources?: readonly CalendarSource[];
+}
+
+const DEFAULT_EXPORT_SOURCES: readonly CalendarSource[] = ['fr', 'pi'];
+
+/**
+ * The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
+ * the active filter bar so the file matches what the page shows. Only the
+ * fields that narrow the window are sent; the server's defaults fill the rest.
+ */
+export function exportHref(target: { id: string } | CalendarExportTarget): string {
+  if ('id' in target) return `/api/calendar/export.ics?id=${encodeURIComponent(target.id)}`;
+  const params = new URLSearchParams();
+  params.set('start', target.start);
+  params.set('end', target.end);
+  if (!isDefaultTypeSet(target.filters.types)) params.set('types', target.filters.types.join(','));
+  const sources = target.sources;
+  if (sources && !(sources.length === DEFAULT_EXPORT_SOURCES.length
+    && DEFAULT_EXPORT_SOURCES.every((source) => sources.includes(source)))) {
+    params.set('source', sources.join(','));
+  }
+  const agency = target.filters.agency.trim();
+  if (agency) params.set('agency', agency);
+  const title = target.filters.title.trim();
+  if (title) params.set('title', title);
+  const part = target.filters.part.trim();
+  if (part) params.set('part', part);
+  const doctype = target.filters.doctype.trim();
+  if (doctype) params.set('doc_type', doctype);
+  return `/api/calendar/export.ics?${params.toString()}`;
 }
 
 export interface GridMove {
