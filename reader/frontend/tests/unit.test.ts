@@ -586,11 +586,16 @@ import {
   parseSources,
   pinMatchesEvent,
   pinPart,
+  PROJECTED_MAX_GROUPS,
+  PROJECTED_PREVIEW_ROWS,
   projectedEvents,
+  projectedPlan,
   radarBuckets,
   scopeEvents,
   shiftMonth,
   staleEditionNotes,
+  visibleProjectedGroups,
+  visibleProjectedRows,
   writeCalendarHash,
 } from '../src/core/calendar_model';
 import type { CalendarEvent } from '../src/core/calendar_model';
@@ -700,6 +705,64 @@ test('calendar model: projected Agenda months and enacted laws stay off the day 
   const bands = radarBuckets([projected, enacted, day], '2026-12-24');
   assert.deepEqual([...bands.week, ...bands.days30, ...bands.days90].map(e => e.id), ['d']);
   assert.deepEqual([projected, enacted].filter(e => e.precision === 'month').map(e => e.id), ['ag']);
+});
+
+test('calendar model: projected milestones group by agency, cap their preview and split undated', () => {
+  const step = (agency: string, n: number, over: Partial<CalendarEvent> = {}) => calEvent({
+    id: `agenda:${agency || 'none'}:${n}`,
+    source: 'agenda',
+    kind: 'agenda_nprm',
+    precision: 'month',
+    date: '2026-08-01',
+    agency,
+    agencies: agency ? [agency] : [],
+    title: `Step ${n}`,
+    document_number: `RIN-${agency || 'none'}-${n}`,
+    rin: `RIN-${agency || 'none'}-${n}`,
+    edition: '202510',
+    lifecycle: { publication_date: null, comments_close_on: null, effective_on: null, scheduled_on: null },
+    ...over,
+  });
+
+  const osha = [1, 2, 3, 4, 5].map(n => step('osha', n));
+  const epa = [1, 2].map(n => step('epa', n));
+  const msha = [step('msha', 1, { kind: 'agenda_final_rule' })];
+  const undated = [1, 2, 3].map(n => step('osha', n, { date: '2026-07-01', undated: true }));
+
+  const plan = projectedPlan([...msha, ...epa, ...osha, ...undated]);
+  assert.equal(plan.dated.length, 3);
+  assert.deepEqual(plan.dated.map(g => [g.key, g.events.length]), [['osha', 5], ['epa', 2], ['msha', 1]]);
+  assert.deepEqual(plan.dated.map(g => g.label), ['OSHA', 'EPA', 'MSHA']);
+  assert.deepEqual(plan.dated[0].events.map(e => e.title), ['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5']);
+  // A run-month placeholder never joins a real month group.
+  assert.ok(!plan.dated.some(g => g.events.some(e => e.undated)));
+  assert.equal(plan.undated.key, 'undated');
+  assert.equal(plan.undated.label, 'Date not yet set');
+  assert.equal(plan.undated.events.length, 3);
+  assert.equal(plan.undated.events[0].date, '2026-07-01');
+
+  // Rows: three previewed per group, the rest behind the reveal.
+  const busy = plan.dated[0];
+  assert.deepEqual(visibleProjectedRows(busy, false), { rows: busy.events.slice(0, PROJECTED_PREVIEW_ROWS), more: 2 });
+  assert.deepEqual(visibleProjectedRows(busy, true), { rows: busy.events, more: 0 });
+  const short = plan.dated[1];
+  assert.deepEqual(visibleProjectedRows(short, false), { rows: short.events, more: 0 });
+  assert.equal(visibleProjectedRows(plan.undated, false).more, 0);
+
+  // Groups: the busiest PROJECTED_MAX_GROUPS lead, the rest behind one reveal.
+  const many = Array.from({ length: PROJECTED_MAX_GROUPS + 2 }, (_, i) => step(`agency-${i}`, i));
+  const crowded = projectedPlan(many).dated;
+  assert.equal(crowded.length, PROJECTED_MAX_GROUPS + 2);
+  const capped = visibleProjectedGroups(crowded, false);
+  assert.equal(capped.groups.length, PROJECTED_MAX_GROUPS);
+  assert.equal(capped.more, 2);
+  assert.equal(visibleProjectedGroups(crowded, true).groups.length, crowded.length);
+  assert.equal(visibleProjectedGroups(crowded.slice(0, 2), false).more, 0);
+
+  // A step naming no agency still lands somewhere readable.
+  const bare = projectedPlan([step('', 1)]).dated;
+  assert.deepEqual(bare.map(g => [g.key, g.label]), [['', 'Other agencies']]);
+  assert.deepEqual(projectedPlan([]), { dated: [], undated: { key: 'undated', label: 'Date not yet set', events: [] } });
 });
 
 test('calendar model: source chips ride the query and refetch only when they narrow it', () => {

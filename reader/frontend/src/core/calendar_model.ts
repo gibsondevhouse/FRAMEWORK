@@ -43,6 +43,11 @@ export interface CalendarEvent {
   /** Unified Agenda milestones only: the RIN and the edition it came from. */
   rin?: string;
   edition?: string;
+  /**
+   * A month-precision Agenda step that falls in the edition's run month — the source's
+   * "date not yet set" placeholder, never a commitment to that month.
+   */
+  undated?: boolean;
   /** A Public Law event only: the law's id, for `#/law/{id}`. */
   law_id?: string;
 }
@@ -352,6 +357,78 @@ export function filtersActive(filters: CalendarFilters): boolean {
 /** Month-precision milestones dated in `monthKey` (`YYYY-MM`), in stored order. */
 export function projectedEvents(events: CalendarEvent[], monthKey: string): CalendarEvent[] {
   return events.filter((event) => event.precision === 'month' && event.date.slice(0, 7) === monthKey);
+}
+
+export interface ProjectedGroup {
+  /** The agency slug, `''` when the event names no agency, or `undated`. */
+  key: string;
+  /** A readable heading: the agency's name, or "Date not yet set". */
+  label: string;
+  events: CalendarEvent[];
+}
+
+export interface ProjectedPlan {
+  /** Real month projections, grouped by agency and largest group first. */
+  dated: ProjectedGroup[];
+  /** The edition's run-month placeholders: one group, "Date not yet set". */
+  undated: ProjectedGroup;
+}
+
+/** Rows a collapsed agency group previews before "Show N more". */
+export const PROJECTED_PREVIEW_ROWS = 3;
+/** Agency groups a collapsed banner previews before "Show N more groups". */
+export const PROJECTED_MAX_GROUPS = 6;
+
+const byKindThenTitle = (a: CalendarEvent, b: CalendarEvent): number =>
+  KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind)
+  || a.title.localeCompare(b.title)
+  || a.document_number.localeCompare(b.document_number);
+
+/**
+ * Split month-precision Agenda steps into the real month projections (grouped by agency,
+ * largest first so the busiest desk leads) and the edition's run-month placeholders, which
+ * share one "Date not yet set" group rather than reading as a claim about that month.
+ */
+export function projectedPlan(events: CalendarEvent[]): ProjectedPlan {
+  const dated = new Map<string, CalendarEvent[]>();
+  const undated: CalendarEvent[] = [];
+  for (const event of events) {
+    if (event.undated) {
+      undated.push(event);
+      continue;
+    }
+    const key = event.agency || event.agencies[0] || '';
+    const group = dated.get(key);
+    if (group) group.push(event);
+    else dated.set(key, [event]);
+  }
+  const groups: ProjectedGroup[] = [...dated.entries()]
+    .map(([key, list]) => ({ key, label: agencyLabel(key) || 'Other agencies', events: list.sort(byKindThenTitle) }))
+    .sort((a, b) => b.events.length - a.events.length || a.label.localeCompare(b.label));
+  undated.sort(byKindThenTitle);
+  return { dated: groups, undated: { key: 'undated', label: 'Date not yet set', events: undated } };
+}
+
+/** The rows a group shows: its preview slice, or all of them once revealed. */
+export function visibleProjectedRows(
+  group: ProjectedGroup,
+  expanded: boolean,
+): { rows: CalendarEvent[]; more: number } {
+  if (expanded || group.events.length <= PROJECTED_PREVIEW_ROWS) {
+    return { rows: group.events, more: 0 };
+  }
+  return { rows: group.events.slice(0, PROJECTED_PREVIEW_ROWS), more: group.events.length - PROJECTED_PREVIEW_ROWS };
+}
+
+/** The agency groups a banner shows: the largest few, or all of them once revealed. */
+export function visibleProjectedGroups(
+  groups: ProjectedGroup[],
+  expanded: boolean,
+): { groups: ProjectedGroup[]; more: number } {
+  if (expanded || groups.length <= PROJECTED_MAX_GROUPS) {
+    return { groups, more: 0 };
+  }
+  return { groups: groups.slice(0, PROJECTED_MAX_GROUPS), more: groups.length - PROJECTED_MAX_GROUPS };
 }
 
 /** Enacted Public Laws of `monthKey` — a list, never a day cell. */

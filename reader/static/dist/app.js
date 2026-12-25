@@ -383,7 +383,7 @@ var HOME_CONTENT = {
 		]
 	}
 };
-// ../../../../../reader/frontend/node_modules/marked/lib/marked.esm.js
+// node_modules/marked/lib/marked.esm.js
 /**
 * marked v18.4.0 - a markdown parser
 * Copyright (c) 2018-2026, MarkedJS. (MIT License)
@@ -2418,7 +2418,7 @@ O.walkTokens;
 O.parseInline;
 S.parse;
 y.lex;
-// ../../../../../reader/frontend/node_modules/dompurify/dist/purify.es.mjs
+// node_modules/dompurify/dist/purify.es.mjs
 /*! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE */
 function _OverloadYield(e, d) {
 	this.v = e, this.k = d;
@@ -13219,6 +13219,62 @@ function filtersActive(filters) {
 function projectedEvents(events, monthKey) {
 	return events.filter((event) => event.precision === "month" && event.date.slice(0, 7) === monthKey);
 }
+var byKindThenTitle = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title) || a.document_number.localeCompare(b.document_number);
+/**
+* Split month-precision Agenda steps into the real month projections (grouped by agency,
+* largest first so the busiest desk leads) and the edition's run-month placeholders, which
+* share one "Date not yet set" group rather than reading as a claim about that month.
+*/
+function projectedPlan(events) {
+	const dated = /* @__PURE__ */ new Map();
+	const undated = [];
+	for (const event of events) {
+		if (event.undated) {
+			undated.push(event);
+			continue;
+		}
+		const key = event.agency || event.agencies[0] || "";
+		const group = dated.get(key);
+		if (group) group.push(event);
+		else dated.set(key, [event]);
+	}
+	const groups = [...dated.entries()].map(([key, list]) => ({
+		key,
+		label: agencyLabel(key) || "Other agencies",
+		events: list.sort(byKindThenTitle)
+	})).sort((a, b) => b.events.length - a.events.length || a.label.localeCompare(b.label));
+	undated.sort(byKindThenTitle);
+	return {
+		dated: groups,
+		undated: {
+			key: "undated",
+			label: "Date not yet set",
+			events: undated
+		}
+	};
+}
+/** The rows a group shows: its preview slice, or all of them once revealed. */
+function visibleProjectedRows(group, expanded) {
+	if (expanded || group.events.length <= 3) return {
+		rows: group.events,
+		more: 0
+	};
+	return {
+		rows: group.events.slice(0, 3),
+		more: group.events.length - 3
+	};
+}
+/** The agency groups a banner shows: the largest few, or all of them once revealed. */
+function visibleProjectedGroups(groups, expanded) {
+	if (expanded || groups.length <= 6) return {
+		groups,
+		more: 0
+	};
+	return {
+		groups: groups.slice(0, 6),
+		more: groups.length - 6
+	};
+}
 /** Enacted Public Laws of `monthKey` — a list, never a day cell. */
 function enactedEvents(events, monthKey) {
 	return events.filter((event) => event.kind === "plaw_enacted" && event.date.slice(0, 7) === monthKey);
@@ -13715,6 +13771,13 @@ function focusCell(day) {
 	if (!day) return;
 	dom.view.querySelector(`td[data-day="${day}"]`)?.focus();
 }
+/** Keep focus on a Projected reveal button across the in-place repaint. */
+function focusProjRow(key) {
+	[...dom.view.querySelectorAll("[data-cal-proj-more]")].find((el) => el.dataset.calProjMore === key)?.focus();
+}
+function focusProjAll() {
+	dom.view.querySelector("[data-cal-proj-all]")?.focus();
+}
 function lifecycleClass(date, reference) {
 	if (date < reference) return "is-past";
 	return date === reference ? "is-today" : "is-next";
@@ -13800,27 +13863,60 @@ function emptyMonthHtml() {
 		actionsHtml: "<a class=\"btn\" href=\"#/news\">Open the Newsroom</a><a class=\"btn\" href=\"#/library\">Open the Library</a>"
 	})}</div>`;
 }
-/** Agenda milestones the source knows only to the month — a banner, never a day cell. */
-function projectedRowsHtml(events) {
-	return `<ul class="cal-projected-list">${events.map((event) => {
-		const meta = [agencyText(event), event.rin ? `RIN ${event.rin}` : ""].filter(Boolean).join(" · ");
-		const href = event.rin ? agendaHref(event.rin, event.edition) : "";
-		return `<li class="cal-projected-row" data-k="${event.kind}">
+var projectedExpanded = /* @__PURE__ */ new Set();
+var projectedGroupsExpanded = false;
+/** One month-precision Agenda step: a title link, its kind and its RIN (and month, in the radar). */
+function projectedRowHtml(event, showMonth) {
+	const href = event.rin ? agendaHref(event.rin, event.edition) : "";
+	const meta = [event.rin ? `RIN ${event.rin}` : "", showMonth && !event.undated ? monthLabel(event.date) : ""].filter(Boolean).join(" · ");
+	return `<li class="cal-projected-row" data-k="${event.kind}">
           <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
           ${href ? `<a class="cal-projected-title" href="${escapeHtml(href)}">${escapeHtml(event.title)}</a>` : `<span class="cal-projected-title">${escapeHtml(event.title)}</span>`}
-          ${meta ? `<span class="cal-projected-meta">${escapeHtml(meta)}</span>` : ""}
-          <span class="cal-projected-when">${escapeHtml(monthLabel(event.date))}</span>
+          <span class="cal-projected-meta">${escapeHtml(meta)}</span>
         </li>`;
-	}).join("")}</ul>`;
 }
+/** A group's rows, capped with a "Show N more" reveal; the button stays put so focus holds. */
+function projectedListHtml(group, expanded, showMonth) {
+	const { rows, more } = visibleProjectedRows(group, expanded);
+	const button = group.events.length > 3 ? `<button type="button" class="cal-proj-more" data-cal-proj-more="${escapeHtml(group.key)}">${expanded ? "Show fewer" : `Show ${more} more`}</button>` : "";
+	return `<ul class="cal-projected-list">${rows.map((event) => projectedRowHtml(event, showMonth)).join("")}</ul>${button}`;
+}
+function projectedGroupHtml(group, expanded, showMonth) {
+	return `<div class="cal-proj-group" data-proj-group="${escapeHtml(group.key)}">
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">${escapeHtml(group.label)}</span>
+            <span class="cal-proj-group-n">${group.events.length}</span>
+          </div>
+          ${projectedListHtml(group, expanded, showMonth)}
+        </div>`;
+}
+/** The grouped body shared by the month banner and the radar's Projected section. */
+function projectedBodyHtml(plan, showMonth) {
+	const parts = [];
+	if (plan.dated.length) {
+		const { groups, more } = visibleProjectedGroups(plan.dated, projectedGroupsExpanded);
+		parts.push(`<div class="cal-proj-groups">${groups.map((group) => projectedGroupHtml(group, projectedExpanded.has(group.key), showMonth)).join("")}</div>`);
+		if (plan.dated.length > 6) parts.push(`<button type="button" class="cal-proj-more cal-proj-all" data-cal-proj-all>${projectedGroupsExpanded ? "Show fewer agency groups" : `Show ${more} more agency groups`}</button>`);
+	}
+	if (plan.undated.events.length) parts.push(`<div class="cal-proj-undated" data-proj-undated>
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">Date not yet set</span>
+            <span class="cal-proj-group-n">${plan.undated.events.length}</span>
+          </div>
+          <p class="cal-proj-note">This edition of the Unified Agenda lists these steps with no date. They are not tied to any day or month until the agency prints one.</p>
+          ${projectedListHtml(plan.undated, projectedExpanded.has(plan.undated.key), false)}
+        </div>`);
+	return parts.join("");
+}
+/** Agenda milestones the source knows only to the month — a grouped banner, never a day cell. */
 function projectedHtml(events) {
 	if (!events.length) return "";
 	return `<section class="cal-projected" data-cal-projected aria-labelledby="cal-projected-h">
       <div class="cal-projected-head">
-        <h2 class="cal-projected-h" id="cal-projected-h">Projected this month</h2>
+        <h2 class="cal-projected-h" id="cal-projected-h">Projected milestones</h2>
         <p class="cal-projected-note">The Unified Agenda names the month, not the day, for these agency steps.</p>
       </div>
-      ${projectedRowsHtml(events)}
+      ${projectedBodyHtml(projectedPlan(events), false)}
     </section>`;
 }
 /** Laws signed in the shown month: a list under the grid, because a signing has no deadline duty. */
@@ -13937,7 +14033,7 @@ function radarHtml(data, events, editions) {
       </section>`).join("")}
       ${projected.length ? `<section class="cal-radar-sec is-projected" data-cal-bucket="projected" aria-labelledby="cal-radar-projected">
         <h3 class="cal-radar-h" id="cal-radar-projected">Projected<span class="cal-radar-n">${escapeHtml(plural(projected.length, "projection"))}</span></h3>
-        ${projectedRowsHtml(projected)}
+        ${projectedBodyHtml(projectedPlan(projected), true)}
       </section>` : ""}
       <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$1(data.reference_date))} in Washington to days 1–90 ahead. The bands hold day-precision deadlines; Agenda month-only steps sit under Projected until an agency prints a date.</p>
     </div>`;
@@ -14033,6 +14129,8 @@ async function fetchWindow(day, opts = {}) {
 	const cal = state.calendar;
 	const token = cal.token + 1;
 	const explicit = Boolean(day) && isIsoDay(day);
+	projectedExpanded = /* @__PURE__ */ new Set();
+	projectedGroupsExpanded = false;
 	state.calendar = {
 		...cal,
 		loading: true,
@@ -14233,6 +14331,21 @@ onView("click", (ev) => {
 	const more = target.closest("[data-cal-more]");
 	if (more?.dataset.calMore) {
 		selectDay(more.dataset.calMore, true);
+		return;
+	}
+	const projMore = target.closest("[data-cal-proj-more]");
+	if (projMore?.dataset.calProjMore) {
+		const key = projMore.dataset.calProjMore;
+		if (projectedExpanded.has(key)) projectedExpanded.delete(key);
+		else projectedExpanded.add(key);
+		paintCalendar();
+		focusProjRow(key);
+		return;
+	}
+	if (target.closest("[data-cal-proj-all]")) {
+		projectedGroupsExpanded = !projectedGroupsExpanded;
+		paintCalendar();
+		focusProjAll();
 		return;
 	}
 	if (target.closest("[data-cal-retry]")) {

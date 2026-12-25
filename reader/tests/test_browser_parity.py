@@ -518,10 +518,12 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.get_attribute("[data-cal-source='fr']", "aria-pressed"), "false")
         self.assertEqual(page.locator("[data-cal-kind='agenda_nprm']").count(), 1)
         self.assertEqual(page.locator("[data-cal-kind='comment_deadline']").count(), 0)
-        # Projected month-only Agenda step: a banner with a link to its RIN, never a day pill.
+        # Projected month-only Agenda step: a grouped banner with a link to its RIN, never a day pill.
         banner = page.locator(".cal-projected")
-        self.assertIn("Projected this month", banner.inner_text())
+        self.assertIn("Projected milestones", banner.inner_text())
         self.assertEqual(banner.locator(".cal-projected-row").count(), 1)
+        self.assertEqual(banner.locator(".cal-proj-group-label").first.inner_text(), "OSHA")
+        self.assertEqual(banner.locator("[data-proj-undated]").count(), 0)
         self.assertIn("Powered industrial trucks standard", banner.inner_text())
         self.assertEqual(
             banner.locator("a.cal-projected-title").get_attribute("href"),
@@ -546,6 +548,91 @@ class BehaviorTests(BrowserCase):
         self.assertIn("types=comment_deadline", page.evaluate("location.hash"))
         # Enacted laws never become a pill, even with the source on in the same payload.
         self.assertEqual(page.locator(".cal-grid .cal-pill[data-k='plaw_enacted']").count(), 0)
+        self.assert_no_external_requests()
+
+    def test_calendar_dense_projection_month_stays_readable(self):
+        import json as _json
+        # A real edition's run month: the Agenda carries the whole backlog as `MM/00/YYYY`, so one
+        # July can hold over a thousand month-precision steps. The banner groups them by agency,
+        # caps each group's preview and sets the run-month placeholders aside as undated.
+        def step(n, agency, title, date="2026-07-01", undated=False):
+            event = {
+                "id": f"agenda:RIN-{n}:agenda_nprm:{date}", "source": "agenda",
+                "kind": "agenda_nprm", "date": date, "precision": "month",
+                "title": title, "agency": agency, "agencies": [agency] if agency else [],
+                "doc_type": None, "document_number": f"RIN-{n}", "citation": None,
+                "cfr_refs": [], "docket_ids": [], "rins": [f"RIN-{n}"],
+                "lifecycle": {"publication_date": None, "comments_close_on": None,
+                              "effective_on": None, "scheduled_on": None},
+                "rin": f"RIN-{n}", "edition": "202510",
+            }
+            if undated:
+                event["undated"] = True
+            return event
+
+        agencies = ["osha", "epa", "msha", "fda", "uscis", "aphis", "nrc", "fhwa"]
+        events = [step(n, "osha", f"OSHA step {n}") for n in range(1, 7)]
+        events += [step(100 + i, agency, f"{agency} step") for i, agency in enumerate(agencies[1:])]
+        events += [step(1000 + n, "osha", f"Undated step {n}", undated=True) for n in range(1, 41)]
+        payload = {"reference_date": "2026-07-15", "start": "2026-07-01", "end": "2026-07-31",
+                   "events": events}
+
+        def handle(route):
+            if "/export.ics" in route.request.url:
+                return route.continue_()
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps(payload))
+
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/calendar", handle)
+        page.route("**/api/calendar?*", handle)
+        page.goto(f"{ENV.base_url}/#/calendar?date=2026-07-15&source=agenda")
+        page.wait_for_selector(".cal-projected .cal-proj-group", timeout=15000)
+
+        banner = page.locator(".cal-projected")
+        self.assertIn("Projected milestones", banner.inner_text())
+        # Six agency groups lead; the rest wait behind one reveal.
+        self.assertEqual(banner.locator(".cal-proj-group").count(), 6)
+        self.assertIn("OSHA", banner.locator(".cal-proj-group-label").first.inner_text())
+        show_all = banner.locator("[data-cal-proj-all]")
+        self.assertIn("Show 2 more agency groups", show_all.inner_text())
+        show_all.click()
+        page.wait_for_function(
+            "() => document.querySelectorAll('.cal-projected .cal-proj-group').length === 8",
+            timeout=15000)
+        self.assertIn("Show fewer agency groups", page.inner_text("[data-cal-proj-all]"))
+        self.assertTrue(page.evaluate(
+            "() => document.activeElement?.hasAttribute('data-cal-proj-all')"))
+
+        # Each group previews three rows; the busiest reveals the rest in place.
+        osha_group = banner.locator(".cal-proj-group").first
+        self.assertEqual(osha_group.locator(".cal-projected-row").count(), 3)
+        more = osha_group.locator("[data-cal-proj-more]")
+        self.assertIn("Show 3 more", more.inner_text())
+        more.click()
+        page.wait_for_function(
+            "() => document.querySelector('.cal-projected .cal-proj-group')"
+            ".querySelectorAll('.cal-projected-row').length === 6", timeout=15000)
+        self.assertTrue(page.evaluate(
+            "() => document.activeElement?.dataset?.calProjMore === 'osha'"))
+
+        # The run-month placeholders read as undated, not as a July claim.
+        undated = banner.locator("[data-proj-undated]")
+        self.assertEqual(undated.locator(".cal-proj-group-label").text_content(), "Date not yet set")
+        self.assertEqual(undated.locator(".cal-proj-group-n").inner_text(), "40")
+        self.assertIn("no date", undated.inner_text())
+        self.assertEqual(undated.locator(".cal-projected-row").count(), 3)
+        undated.locator("[data-cal-proj-more]").click()
+        page.wait_for_function(
+            "() => document.querySelectorAll('[data-proj-undated] .cal-projected-row').length === 40",
+            timeout=15000)
+        self.assertTrue(
+            undated.locator("a.cal-projected-title").first.get_attribute("href")
+            .startswith("#/news/agenda/RIN-"))
+
+        # Month steps never become a day pill, however many the month holds.
+        self.assertEqual(page.locator(".cal-grid .cal-pill").count(), 0)
+        self.assertEqual(page.locator("[data-cal-kind='agenda_nprm']").count(), 1)
         self.assert_no_external_requests()
 
     def test_calendar_empty_month_and_chord(self):

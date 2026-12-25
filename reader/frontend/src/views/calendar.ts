@@ -28,11 +28,16 @@ import {
   monthMatrix,
   monthOf,
   monthWindow,
+  PROJECTED_MAX_GROUPS,
+  PROJECTED_PREVIEW_ROWS,
   projectedEvents,
+  projectedPlan,
   radarBuckets,
   scopeEvents,
   shiftMonth,
   staleEditionNotes,
+  visibleProjectedGroups,
+  visibleProjectedRows,
   writeCalendarHash,
 } from '../core/calendar_model';
 import type { LibraryTitleRow } from '../core/library_meta';
@@ -47,6 +52,8 @@ import type {
   CalendarViewState,
   Countdown,
   GridMove,
+  ProjectedGroup,
+  ProjectedPlan,
 } from '../core/calendar_model';
 import { newsPartHref, newsSectionHref } from '../core/news_format';
 import { loadProjects } from '../core/projects_store';
@@ -158,6 +165,18 @@ function focusCell(day: string): void {
   if (!day) return;
   const el = dom.view.querySelector(`td[data-day="${day}"]`) as HTMLElement | null;
   el?.focus();
+}
+
+/** Keep focus on a Projected reveal button across the in-place repaint. */
+function focusProjRow(key: string): void {
+  const button = [...dom.view.querySelectorAll<HTMLElement>('[data-cal-proj-more]')]
+    .find(el => el.dataset.calProjMore === key);
+  button?.focus();
+}
+
+function focusProjAll(): void {
+  const button = dom.view.querySelector('[data-cal-proj-all]') as HTMLElement | null;
+  button?.focus();
 }
 
 function lifecycleClass(date: string, reference: string): string {
@@ -282,30 +301,79 @@ function emptyMonthHtml(): string {
   })}</div>`;
 }
 
-/** Agenda milestones the source knows only to the month — a banner, never a day cell. */
-function projectedRowsHtml(events: CalendarEvent[]): string {
-  return `<ul class="cal-projected-list">${events.map((event) => {
-    const meta = [agencyText(event), event.rin ? `RIN ${event.rin}` : ''].filter(Boolean).join(' · ');
-    const href = event.rin ? agendaHref(event.rin, event.edition) : '';
-    return `<li class="cal-projected-row" data-k="${event.kind}">
+// Which agency groups and rows the Projected banner has revealed this month; cleared
+// whenever a new window is fetched so a fresh month starts collapsed.
+let projectedExpanded = new Set<string>();
+let projectedGroupsExpanded = false;
+
+/** One month-precision Agenda step: a title link, its kind and its RIN (and month, in the radar). */
+function projectedRowHtml(event: CalendarEvent, showMonth: boolean): string {
+  const href = event.rin ? agendaHref(event.rin, event.edition) : '';
+  const meta = [
+    event.rin ? `RIN ${event.rin}` : '',
+    showMonth && !event.undated ? monthLabel(event.date) : '',
+  ].filter(Boolean).join(' · ');
+  return `<li class="cal-projected-row" data-k="${event.kind}">
           <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
           ${href
             ? `<a class="cal-projected-title" href="${escapeHtml(href)}">${escapeHtml(event.title)}</a>`
             : `<span class="cal-projected-title">${escapeHtml(event.title)}</span>`}
-          ${meta ? `<span class="cal-projected-meta">${escapeHtml(meta)}</span>` : ''}
-          <span class="cal-projected-when">${escapeHtml(monthLabel(event.date))}</span>
+          <span class="cal-projected-meta">${escapeHtml(meta)}</span>
         </li>`;
-  }).join('')}</ul>`;
 }
 
+/** A group's rows, capped with a "Show N more" reveal; the button stays put so focus holds. */
+function projectedListHtml(group: ProjectedGroup, expanded: boolean, showMonth: boolean): string {
+  const { rows, more } = visibleProjectedRows(group, expanded);
+  const button = group.events.length > PROJECTED_PREVIEW_ROWS
+    ? `<button type="button" class="cal-proj-more" data-cal-proj-more="${escapeHtml(group.key)}">${expanded ? 'Show fewer' : `Show ${more} more`}</button>`
+    : '';
+  return `<ul class="cal-projected-list">${rows.map((event) => projectedRowHtml(event, showMonth)).join('')}</ul>${button}`;
+}
+
+function projectedGroupHtml(group: ProjectedGroup, expanded: boolean, showMonth: boolean): string {
+  return `<div class="cal-proj-group" data-proj-group="${escapeHtml(group.key)}">
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">${escapeHtml(group.label)}</span>
+            <span class="cal-proj-group-n">${group.events.length}</span>
+          </div>
+          ${projectedListHtml(group, expanded, showMonth)}
+        </div>`;
+}
+
+/** The grouped body shared by the month banner and the radar's Projected section. */
+function projectedBodyHtml(plan: ProjectedPlan, showMonth: boolean): string {
+  const parts: string[] = [];
+  if (plan.dated.length) {
+    const { groups, more } = visibleProjectedGroups(plan.dated, projectedGroupsExpanded);
+    parts.push(`<div class="cal-proj-groups">${groups
+      .map((group) => projectedGroupHtml(group, projectedExpanded.has(group.key), showMonth)).join('')}</div>`);
+    if (plan.dated.length > PROJECTED_MAX_GROUPS) {
+      parts.push(`<button type="button" class="cal-proj-more cal-proj-all" data-cal-proj-all>${projectedGroupsExpanded ? 'Show fewer agency groups' : `Show ${more} more agency groups`}</button>`);
+    }
+  }
+  if (plan.undated.events.length) {
+    parts.push(`<div class="cal-proj-undated" data-proj-undated>
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">Date not yet set</span>
+            <span class="cal-proj-group-n">${plan.undated.events.length}</span>
+          </div>
+          <p class="cal-proj-note">This edition of the Unified Agenda lists these steps with no date. They are not tied to any day or month until the agency prints one.</p>
+          ${projectedListHtml(plan.undated, projectedExpanded.has(plan.undated.key), false)}
+        </div>`);
+  }
+  return parts.join('');
+}
+
+/** Agenda milestones the source knows only to the month — a grouped banner, never a day cell. */
 function projectedHtml(events: CalendarEvent[]): string {
   if (!events.length) return '';
   return `<section class="cal-projected" data-cal-projected aria-labelledby="cal-projected-h">
       <div class="cal-projected-head">
-        <h2 class="cal-projected-h" id="cal-projected-h">Projected this month</h2>
+        <h2 class="cal-projected-h" id="cal-projected-h">Projected milestones</h2>
         <p class="cal-projected-note">The Unified Agenda names the month, not the day, for these agency steps.</p>
       </div>
-      ${projectedRowsHtml(events)}
+      ${projectedBodyHtml(projectedPlan(events), false)}
     </section>`;
 }
 
@@ -427,7 +495,7 @@ function radarHtml(data: CalendarResponse, events: CalendarEvent[], editions: Ma
       </section>`).join('')}
       ${projected.length ? `<section class="cal-radar-sec is-projected" data-cal-bucket="projected" aria-labelledby="cal-radar-projected">
         <h3 class="cal-radar-h" id="cal-radar-projected">Projected<span class="cal-radar-n">${escapeHtml(plural(projected.length, 'projection'))}</span></h3>
-        ${projectedRowsHtml(projected)}
+        ${projectedBodyHtml(projectedPlan(projected), true)}
       </section>` : ''}
       <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate(data.reference_date))} in Washington to days 1–90 ahead. The bands hold day-precision deadlines; Agenda month-only steps sit under Projected until an agency prints a date.</p>
     </div>`;
@@ -559,6 +627,9 @@ async function fetchWindow(day: string, opts: { initial?: boolean; focus?: boole
   const cal = state.calendar;
   const token = cal.token + 1;
   const explicit = Boolean(day) && isIsoDay(day);
+  // A fresh window starts the Projected banner collapsed again.
+  projectedExpanded = new Set<string>();
+  projectedGroupsExpanded = false;
   state.calendar = { ...cal, loading: true, error: '', token };
   if (state.calendar.data || state.calendar.error) paintCalendar();
   const stale = () => seq !== state.routeSeq || state.calendar.token !== token;
@@ -747,6 +818,21 @@ onView<MouseEvent>('click', (ev) => {
   const more = target.closest('[data-cal-more]') as HTMLElement | null;
   if (more?.dataset.calMore) {
     selectDay(more.dataset.calMore, true);
+    return;
+  }
+  const projMore = target.closest('[data-cal-proj-more]') as HTMLElement | null;
+  if (projMore?.dataset.calProjMore) {
+    const key = projMore.dataset.calProjMore;
+    if (projectedExpanded.has(key)) projectedExpanded.delete(key);
+    else projectedExpanded.add(key);
+    paintCalendar();
+    focusProjRow(key);
+    return;
+  }
+  if (target.closest('[data-cal-proj-all]')) {
+    projectedGroupsExpanded = !projectedGroupsExpanded;
+    paintCalendar();
+    focusProjAll();
     return;
   }
   const retry = target.closest('[data-cal-retry]') as HTMLElement | null;

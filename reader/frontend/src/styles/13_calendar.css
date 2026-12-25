@@ -172,18 +172,32 @@
 .cal-field input::placeholder { color: var(--fg-4); }
 .cal-field select:focus-visible, .cal-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 
-/* Projected Agenda milestones: a banner above the grid — month precision, never a day cell. */
+/* Projected Agenda milestones: a banner above the grid — month precision, never a day cell.
+   Grouped by agency with a count and a capped preview, so a month of hundreds stays readable. */
 .cal-projected { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--panel); }
 .cal-projected-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-2); }
 .cal-projected-h { margin: 0; font: var(--w-medium) 15px/1.25 var(--serif); letter-spacing: -.006em; }
 .cal-projected-note { margin: 0; color: var(--fg-4); font-size: 11.5px; }
+.cal-proj-groups { display: flex; flex-direction: column; gap: var(--space-2); }
+.cal-proj-group { display: flex; flex-direction: column; gap: 2px; }
+.cal-proj-group + .cal-proj-group { padding-top: var(--space-2); border-top: 1px solid var(--line-soft); }
+.cal-proj-group-h { display: flex; align-items: baseline; gap: 6px; }
+.cal-proj-group-label { color: var(--fg-2); font: var(--w-semibold) 11px/1.3 var(--sans); text-transform: uppercase; letter-spacing: .05em; }
+.cal-proj-group-n { color: var(--fg-4); font: 11px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
 .cal-projected-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
-.cal-projected-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; gap: 2px var(--space-3); align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.cal-projected-row { display: grid; grid-template-columns: 92px minmax(0, 1fr) auto; gap: 2px var(--space-3); align-items: baseline; padding: 5px 0; border-top: 1px solid var(--line-soft); }
 .cal-projected-row:first-child { border-top: 0; }
 .cal-projected-title { min-width: 0; color: var(--fg); font: 13.5px/1.4 var(--serif); text-decoration: none; }
 .cal-projected-title[href]:hover, .cal-projected-title[href]:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
-.cal-projected-meta { color: var(--fg-3); font-size: 11.5px; }
-.cal-projected-when { color: var(--fg-4); font: 11px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
+.cal-projected-meta { color: var(--fg-3); font: 11.5px/1.3 var(--sans); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.cal-proj-more { align-self: flex-start; margin-top: 4px; padding: 0; border: 0; background: none; color: var(--fg-3); font: var(--w-medium) 11.5px/1.3 var(--sans); cursor: pointer; }
+.cal-proj-more:hover, .cal-proj-more:focus-visible { color: var(--fg); text-decoration: underline; text-underline-offset: 2px; }
+.cal-proj-more:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.cal-proj-all { margin-top: var(--space-2); }
+.cal-proj-undated { margin-top: var(--space-3); padding-top: var(--space-2); border-top: 1px solid var(--line); }
+.cal-proj-undated .cal-proj-group-label { color: var(--editorial-gold); }
+.cal-proj-note { margin: 2px 0 6px; color: var(--fg-4); font-size: 11.5px; line-height: 1.45; max-width: 64ch; }
+.cal-radar-sec.is-projected .cal-projected-list { margin-top: 2px; }
 
 /* Enacted laws: a monthly list under the grid — a signing has no deadline duty. */
 .cal-enacted { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
@@ -223,6 +237,6 @@
   .cal-radar-row { grid-template-columns: 84px minmax(0, 1fr) auto; }
   .cal-radar-row .cal-kind { display: none; }
   .cal-projected { padding: var(--space-3); }
-  .cal-projected-row { grid-template-columns: 88px minmax(0, 1fr) auto; }
+  .cal-projected-row { grid-template-columns: 84px minmax(0, 1fr); }
   .cal-projected-meta { display: none; }
 }
