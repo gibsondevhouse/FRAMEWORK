@@ -13,13 +13,14 @@
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `done` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 | [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
+| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `draft` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
 
 ## Execution sequencing
 
-Milestones land in order **M2 → M3 → M4 → M6 close-out → M5 → M7**. **M7 is deferred** until all
-other work is stable: M2–M4 must be merged, M6 campaigns closed out, and the M5 Hallmark
-zero-gate sweep + responsive QA + Playwright baseline lock must be green before Campaign `013`
-starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
+M1–M7 are complete (M7 closed 2026-12-25). **M8 is the current milestone**: the hosted feed
+service — automated ingest, section-level change log, whole-title follows, chat-first shell with
+corpus mini apps, multi-provider assistant and BYOK. M8 campaigns `016`–`022` land in order;
+campaign plans are written when each campaign starts.
 
 ## M1 — Design System Foundation & Global Chrome
 
@@ -82,7 +83,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M4 — Library Truth, Search, Workspaces, Settings & Help
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Working toward:** Installed-corpus counts agree everywhere, and all catalog and utility routes match the unified masthead and hairline editorial grid system.
 - **In scope:**
   - Canonical installed-corpus count helper and Library (`#/library*`) editorial overhaul, including Part 1910 duplicate headings and dropped glyph fix.
@@ -116,7 +117,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M6 — Calendar · Federal Deadlines & Regulatory Timeline
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Linear milestone:** [Calendar · Federal Deadlines & Regulatory Timeline](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-985fadce-787b-4129-9aea-2f43e3809f74) (`985fadce-787b-4129-9aea-2f43e3809f74`, `DEV-144`–`DEV-149`)
 - **Working toward:** An open-source, self-hosted regulatory deadline calendar that aggregates dates already stored locally across federal frameworks and exports standard `.ics` files for Google Calendar, Microsoft Outlook, and Apple Calendar with zero OAuth or vendor lock-in.
 - **Campaign map:**
@@ -181,3 +182,44 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
   - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`merged`, budget: `1,450` lines)
   - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`merged`, budget: `1,050` lines)
+
+## M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
+
+- **Status:** `draft`
+- **Linear milestone:** [Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-122a068d-4036-40cf-b65a-f87489f9c75b) (`122a068d-4036-40cf-b65a-f87489f9c75b`, `DEV-150`–`DEV-156`)
+- **Working toward:** One hosted server refreshes every served federal corpus on a schedule behind an integrity gate, so subscribers never download or update anything: they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on the operator's keys or their own (BYOK).
+- **Campaign map:**
+  ```text
+  016 Ingest ──► 017 Change log ──► 018 Follows & feed ──► 019 Chat-first shell ──► 020 Mini-app contract ──► 021 Providers & BYOK ──► 022 Perplexity web tool
+   DEV-150        DEV-151             DEV-152                DEV-153                DEV-154                 DEV-155                DEV-156
+  ```
+- **In scope:**
+  - **Automated hosted ingest:** a compose sidecar or host timer refreshes served corpora (FR incremental daily; CFR/U.S.C./PLAW/Agenda only on a new upstream edition), runs `python -m app.integrity --offline`, promotes on success or alerts and keeps the last good edition. Manual daily loading is not a plan.
+  - **Section-level change log:** per-section content hash at build time, diffed against the previous edition, appended to one global `changes(corpus, unit, section_id, kind added|amended|removed, edition_from, edition_to, summary, detected_at)` table; first build writes a baseline; failed/partial builds emit nothing. Upstream documents route to followed titles: FR document → cited CFR titles, Public Law → cited U.S.C. titles, Agenda entry → target CFR title.
+  - **Whole-title follows:** a follow is one CFR title, one U.S.C. title, or the Constitution (one unit) — no part/section granularity, so nothing is missed; noise is filtered at the reading layer. `follows`, global `changes`, `follow_seen` watermark; Follow buttons on title page + library cards; subscriber feed grouped by day/part with one-line section diffs and deep links; only what the server serves can be followed; follows start from now.
+  - **Chat-first end-user shell:** global persistent threads per account (stored server-side, in backups, deletable/exportable); home = suggestion chips + pinned daily follows digest; role-aware landing (operator console vs subscriber feed); the structured reader/navigator stays; no second frontend yet.
+  - **Corpus mini apps:** each corpus exposes a tool pack (search/list/read/diff/follow), a canonical deep-link route and result cards; one orchestrator with corpus-scoped tool packs, never six agents; prose narrates and every claim deep-links into the reader at the exact section.
+  - **Providers & BYOK:** one OpenAI-compatible adapter for Ollama Cloud and OpenRouter (Anthropic optional); capability-gated model picker; operator keys metered against `HOSTED_MONTHLY_TOKEN_CAP`; per-account BYOK keys encrypted at rest, masked, never logged, resolution account → platform → error, BYOK uncapped, fixed base-URL allowlist.
+  - **Perplexity web tool:** opt-in, cached, quota'd external-web search / link summarizer / operator research console — labeled non-corpus, never the chat brain.
+  - **Reuse already-built launch pieces:** hosted mode, Docker/Caddy, accounts, Stripe, backups, alerts, legal pages and the restore drill (`LRNCH` phases `DEV-136`–`DEV-143`).
+- **Explicitly deferred (out of scope for M8):**
+  - Case law corpus (CourtListener / CAP) until the product-direction line and Contract 8 source allowlist are amended.
+  - Part/section-granularity follows, per-follow mute filters, and email digests of follows (in-app feed first; SMTP exists).
+  - FR, Public Laws and Unified Agenda as follow units (they route to followed titles instead).
+  - A separate admin and subscriber frontend; multi-worker/horizontal scaling.
+- **Exit criteria:**
+  - [ ] A scheduled run with no manual step keeps every served corpus current; a failed or partial build never promotes and raises an alert.
+  - [ ] Updating a title records added/amended/removed rows per section; first builds emit zero change rows; a killed-and-rerun update yields exactly one set; "what changed in Title 29 since a date" is one query.
+  - [ ] A subscriber following 29 CFR sees section-level changes grouped by day/part with one-line summaries and deep links, plus FR rules citing the title; unread state is a per-follow watermark.
+  - [ ] Chat-first home: persistent per-account threads survive reload, backup and restore; suggestion chips + digest thread; citations open the corpus mini app card/reader; zero CSP violations.
+  - [ ] The assistant answers with tools on Ollama Cloud and OpenRouter through one adapter; the model picker hides non-tool-capable models; BYOK keys are encrypted, masked, never logged and uncapped; platform-key usage counts against the cap.
+  - [ ] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
+  - [ ] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
+- **Campaigns:**
+  - 016 — Automated Hosted Ingest & Integrity Gate (`draft`, `DEV-150`)
+  - 017 — Section-Level Change Log & Upstream Routing (`draft`, `DEV-151`)
+  - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`draft`, `DEV-152`)
+  - 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`draft`, `DEV-153`)
+  - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`draft`, `DEV-154`)
+  - 021 — Multi-Provider Assistant Adapter & BYOK (`draft`, `DEV-155`)
+  - 022 — Perplexity Web-Research Tool & Admin Research Console (`draft`, `DEV-156`)

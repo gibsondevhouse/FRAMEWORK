@@ -4,42 +4,50 @@
 
 ## Sequencing
 
-Milestones land in order **M2 → M3 → M4 → M6 close-out → M5 → M7**. **M7 is deferred** until
-M2–M4 are merged, M6 is closed out, and the M5 stability gate (sloplint zero-gate, responsive
-QA, Playwright baselines) is green. No M7 code lands while any M2–M5 campaign is open.
+Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7**; M1–M7 are complete (2026-12-25).
+**M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell** is the current
+milestone; campaigns `016`–`022` run in order (plans are written when each campaign starts).
 
 ## Current milestone
 
-- **M2 — Broadsheet Front Page & Editorial Newsroom:** recompose Home (`#/`) as an asymmetric broadsheet front page (Lead Briefing, Regulatory Wire, Frameworks shelf, work footprint) and Newsroom (`#/news`) as a ranked editorial desk. First campaign: `003`.
+- **M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell:** one hosted server refreshes every served corpus on a schedule behind an integrity gate; subscribers follow whole titles (one CFR title, one U.S.C. title, the Constitution), read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on operator keys or BYOK. First campaign: `016`.
 
 ## In progress now
 
-| Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
-| --- | --- | --- | --- | --- | --- | --- |
-| broadsheet | 003 — Home Broadsheet Front Page & First-Run Welcome | draft → ready | — | `dev` (local, commit per stage) | `views/home.ts`, `views/welcome.ts`, `data/home_content.ts`, `styles/05_home_overview_lib.css` (Home/Welcome rules), `static/dist/` | Stage 1: broadsheet hero + Regulatory Wire + Frameworks shelf; remove carousel + `0 0 0 0` onboarding |
+None.
 
 ## Active campaigns
 
-None yet.
+None.
 
 ## Ready to start
 
-None yet.
+None.
 
 ## Draft campaigns
 
-- [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`M2`, depends on: `002`)
-- [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`M2`, depends on: `002`)
-- [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`M3`, depends on: `002`)
-- [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`M3`, depends on: `005`)
-- [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, depends on: `003`)
-- [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, depends on: `002`)
-- [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, depends on: `004, 006, 007, 008`)
-- [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`M7` **deferred**, depends on: `002`; starts after M2–M4 merged + M5 gate green)
-- [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`M7` **deferred**, depends on: `013`)
-- [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`M7` **deferred**, depends on: `014`)
+- 016 — Automated Hosted Ingest & Integrity Gate (`M8`, `DEV-150`)
+- 017 — Section-Level Change Log & Upstream Routing (`M8`, `DEV-151`)
+- 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`)
+- 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`M8`, `DEV-153`)
+- 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`M8`, `DEV-154`)
+- 021 — Multi-Provider Assistant Adapter & BYOK (`M8`, `DEV-155`)
+- 022 — Perplexity Web-Research Tool & Admin Research Console (`M8`, `DEV-156`)
 
 ## Done
 
-- [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `merged` in `298682c`, stages: `2`, budget: `1,100` lines)
-- [002 — Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `merged` in `69789ee`, stages: `2`, budget: `1,050` lines)
+- [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `merged` in `298682c`)
+- [002 — Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `merged` in `69789ee`)
+- [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`M2`, `merged`)
+- [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`M2`, `merged`)
+- [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`M3`, `merged`)
+- [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`M3`, `merged`)
+- [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, `merged`)
+- [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, `merged`)
+- [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, `merged`)
+- [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`M6`, `merged`)
+- [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`M6`, `merged`)
+- [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`M6`, `merged`)
+- [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`M7`, `merged`)
+- [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`M7`, `merged`)
+- [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`M7`, `merged`)

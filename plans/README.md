@@ -17,7 +17,7 @@
 
 | Unit | Maps to | Sizing & Rule |
 | --- | --- | --- |
-| **Milestone** | Goal / release slice | A general "working toward" outcome (`M1`..`M5`) that bounds scope across campaigns and prevents scope creep. |
+| **Milestone** | Goal / release slice | A general "working toward" outcome (`M1`..`M8`) that bounds scope across campaigns and prevents scope creep. |
 | **Campaign** | One PR | Independently reviewable and mergeable. Belongs to one active Milestone. Target **1,000–2,500 changed lines** (code + tests). Split larger work into dependent campaigns. |
 | **Stage** | One push | A coherent state with its own validation pass. Up to ~3 substantial commits, **≤ 1,500 changed lines**. |
 | **Part** | One commit | Single objective, small explainable diff, and its own verification command/check. |
