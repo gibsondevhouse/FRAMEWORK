@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-150` (`[HOST-1]`)
 - Domain: backend + ops
-- Lifecycle: validation
-- Status: pr-ready
+- Lifecycle: release
+- Status: merged (`dev` in `f0d1f45`)
 - Owner: TBD
 - Source revision: `1ee0bf0`
 - Target: `reader/app/alerts.py`, `reader/app/ingest_schedule.py` *(new)*, `reader/app/library/disk.py` (if reload helper needed), `docker-compose.yml`, `hosted.env.example`, `reader/tests/test_ingest_schedule.py` *(new)*, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`

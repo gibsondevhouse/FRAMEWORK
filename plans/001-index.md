@@ -19,7 +19,7 @@ providers & BYOK → Perplexity web tool).
 | M5 | Hallmark Zero-Gate Sweep & Baseline Lock | done |
 | M6 | Calendar · Federal Deadlines & Regulatory Timeline | done |
 | M7 | Home Hero · Linear × Split-Flap Dispatch Board | done |
-| M8 | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | draft |
+| M8 | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | active |
 
 Next free campaign ID: **023**
 
@@ -29,29 +29,29 @@ Next free campaign ID: **023**
 | --- | --- | --- | --- | --- |
 | 001 | M1 | [Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) | merged | none |
 | 002 | M1 | [Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) | merged | 001 |
-| 003 | M2 | [Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) | merged | 002 |
-| 004 | M2 | [Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) | merged | 002 |
-| 005 | M3 | [Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) | merged | 002 |
-| 006 | M3 | [Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) | merged | 005 |
-| 007 | M4 | [Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) | merged | 003 |
-| 008 | M4 | [Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) | merged | 002 |
-| 009 | M5 | [Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) | merged | 004, 006, 007, 008 |
+| 003 | M2 | [Home Broadsheet Front Page & First-Run Welcome](merged/003-home-broadsheet-welcome/003-plan.md) | merged | 002 |
+| 004 | M2 | [Ranked Editorial Newsroom](merged/004-editorial-newsroom/004-plan.md) | merged | 002 |
+| 005 | M3 | [Serif Reader System, Sticky Offsets & Corpus Staging](merged/005-serif-readers-staging/005-plan.md) | merged | 002 |
+| 006 | M3 | [Constitution & Public Law Text Integrity and Reader Craft](merged/006-constitution-plaw-craft/006-plan.md) | merged | 005 |
+| 007 | M4 | [Canonical Corpus Counts & Library Editorial Overhaul](merged/007-corpus-counts-library/007-plan.md) | merged | 003 |
+| 008 | M4 | [Search, Workspaces, Settings & Help/Data Sources Unification](merged/008-search-workspaces-settings-help/008-plan.md) | merged | 002 |
+| 009 | M5 | [Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](merged/009-hallmark-sweep-baselines/009-plan.md) | merged | 004, 006, 007, 008 |
 
 ## Calendar (Full-Stack)
 
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
-| 010 | M6 | [Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) | merged | 002 |
-| 011 | M6 | [Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) | merged | 010 |
-| 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) | merged | 011 |
+| 010 | M6 | [Calendar Backend API & Month Grid UI](merged/010-calendar-api-month-grid/010-plan.md) | merged | 002 |
+| 011 | M6 | [Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](merged/011-calendar-radar-filters-integration/011-plan.md) | merged | 010 |
+| 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](merged/012-calendar-ics-multiframework/012-plan.md) | merged | 011 |
 
 ## Home Hero (M7)
 
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
-| 013 | M7 | [Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) | merged | 002 |
-| 014 | M7 | [Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) | merged | 013 |
-| 015 | M7 | [Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) | merged | 014 |
+| 013 | M7 | [Split-Flap Engine, Character Diffing & Motion Primitives](merged/013-hero-split-flap-engine/013-plan.md) | merged | 002 |
+| 014 | M7 | [Home Hero Dispatch Board & Live Telemetry Cluster](merged/014-hero-dispatch-board-telemetry/014-plan.md) | merged | 013 |
+| 015 | M7 | [Hero Micro-Interactions, A11y, Perf & Baseline Lock](merged/015-hero-microinteractions-hardening/015-plan.md) | merged | 014 |
 
 ## Hosted Feed Service (M8)
 
@@ -59,8 +59,8 @@ Campaign plans are written when each campaign starts; Linear issues `DEV-150`–
 
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
-| 016 | M8 | [Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`DEV-150`) | pr-ready | none |
-| 017 | M8 | Section-Level Change Log & Upstream Routing (`DEV-151`) | draft | 016 |
+| 016 | M8 | [Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`DEV-150`) | merged | none |
+| 017 | M8 | [Section-Level Change Log & Upstream Routing](active/017-section-change-log-routing/017-plan.md) (`DEV-151`) | ready | 016 |
 | 018 | M8 | Whole-Title Follows, Subscriber Feed & Daily Digest (`DEV-152`) | draft | 017 |
 | 019 | M8 | Chat-First Shell, Persistent Threads & Role-Aware Landing (`DEV-153`) | draft | 016 |
 | 020 | M8 | Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`DEV-154`) | draft | 019 |

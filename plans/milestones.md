@@ -13,7 +13,7 @@
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `done` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 | [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
-| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `draft` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
+| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `active` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
 
 ## Execution sequencing
 
@@ -59,8 +59,8 @@ campaign plans are written when each campaign starts.
   - [x] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
   - [x] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom.
 - **Campaigns:**
-  - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`merged`)
-  - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`merged`)
+  - [003 — Home Broadsheet Front Page & First-Run Welcome](merged/003-home-broadsheet-welcome/003-plan.md) (`merged`)
+  - [004 — Ranked Editorial Newsroom](merged/004-editorial-newsroom/004-plan.md) (`merged`)
 
 ## M3 — Publication-Grade Legal Readers
 
@@ -78,8 +78,8 @@ campaign plans are written when each campaign starts.
   - [x] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
   - [x] All `AGENTS.md` #9 reader invariants preserved.
 - **Campaigns:**
-  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`merged`)
-  - [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`merged`)
+  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](merged/005-serif-readers-staging/005-plan.md) (`merged`)
+  - [006 — Constitution & Public Law Text Integrity and Reader Craft](merged/006-constitution-plaw-craft/006-plan.md) (`merged`)
 
 ## M4 — Library Truth, Search, Workspaces, Settings & Help
 
@@ -95,8 +95,8 @@ campaign plans are written when each campaign starts.
   - [x] Double `<select>` arrow, `CLAUDE` layout void, green `0 titles` synced dot, sidebar `Home` search highlight, and legacy OSHA-only copy are resolved. *(All verified fixed in `008`; several had already been fixed by the M1/M2 redesign.)*
   - [x] Search, Workspaces, Settings, and Help all use the serif masthead and hairline grid system.
 - **Campaigns:**
-  - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`merged`)
-  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`merged`)
+  - [007 — Canonical Corpus Counts & Library Editorial Overhaul](merged/007-corpus-counts-library/007-plan.md) (`merged`)
+  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](merged/008-search-workspaces-settings-help/008-plan.md) (`merged`)
 
 ## M5 — Hallmark Zero-Gate Sweep & Baseline Lock
 
@@ -113,7 +113,7 @@ campaign plans are written when each campaign starts.
   - [x] `REQUIRE_BROWSER=1` Playwright suites pass with 0 CSP/policy violations.
   - [x] `tests/test_build_stamp.py`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and full `pytest` pass.
 - **Campaigns:**
-  - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`merged`)
+  - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](merged/009-hallmark-sweep-baselines/009-plan.md) (`merged`)
 
 ## M6 — Calendar · Federal Deadlines & Regulatory Timeline
 
@@ -147,9 +147,9 @@ campaign plans are written when each campaign starts.
   - [x] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
   - [x] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
 - **Campaigns:**
-  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`merged`, `DEV-144` + `DEV-145`)
-  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`merged`, `DEV-146` + `DEV-147`)
-  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`merged`, `DEV-148` + `DEV-149`)
+  - [010 — Calendar Backend API & Month Grid UI](merged/010-calendar-api-month-grid/010-plan.md) (`merged`, `DEV-144` + `DEV-145`)
+  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](merged/011-calendar-radar-filters-integration/011-plan.md) (`merged`, `DEV-146` + `DEV-147`)
+  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](merged/012-calendar-ics-multiframework/012-plan.md) (`merged`, `DEV-148` + `DEV-149`)
 
 ## M7 — Home Hero · Linear × Split-Flap Dispatch Board
 
@@ -179,13 +179,13 @@ campaign plans are written when each campaign starts.
   - [x] Real local data only (no fabricated counters or fake chart bars); works cleanly with zero CFR titles installed.
   - [x] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules; Playwright E2E, unit tests, `test_build_stamp.py`, and `make check` pass; `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`). *(66/66 browser tests incl. 3 new hero E2E tests; darwin re-recorded, linux via CI.)*
 - **Campaigns:**
-  - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
-  - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`merged`, budget: `1,450` lines)
-  - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`merged`, budget: `1,050` lines)
+  - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](merged/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
+  - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](merged/014-hero-dispatch-board-telemetry/014-plan.md) (`merged`, budget: `1,450` lines)
+  - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](merged/015-hero-microinteractions-hardening/015-plan.md) (`merged`, budget: `1,050` lines)
 
 ## M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 
-- **Status:** `draft`
+- **Status:** `active`
 - **Linear milestone:** [Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-122a068d-4036-40cf-b65a-f87489f9c75b) (`122a068d-4036-40cf-b65a-f87489f9c75b`, `DEV-150`–`DEV-156`)
 - **Working toward:** One hosted server refreshes every served federal corpus on a schedule behind an integrity gate, so subscribers never download or update anything: they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on the operator's keys or their own (BYOK).
 - **Campaign map:**
@@ -216,8 +216,8 @@ campaign plans are written when each campaign starts.
   - [ ] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
   - [ ] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
 - **Campaigns:**
-  - [016 — Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`ready`, `DEV-150`)
-  - 017 — Section-Level Change Log & Upstream Routing (`draft`, `DEV-151`)
+  - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`merged`, `DEV-150`)
+  - [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log-routing/017-plan.md) (`ready`, `DEV-151`)
   - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`draft`, `DEV-152`)
   - 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`draft`, `DEV-153`)
   - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`draft`, `DEV-154`)
