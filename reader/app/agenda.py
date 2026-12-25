@@ -32,7 +32,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, migrate
+from . import config, gov_http, migrate, safe_xml
 
 LIST_URL = "https://www.reginfo.gov/public/do/eAgendaXmlReport"
 FILE_URL = "https://www.reginfo.gov/public/do/XMLViewFileAction?f={name}"
@@ -203,7 +203,7 @@ def _ingest_edition(con, c, ed: dict, filters: dict, work: Path) -> int:
         con.execute("DELETE FROM entries_fts WHERE edition = ?", (ed["edition"],))
         con.execute("DELETE FROM entries WHERE edition = ?", (ed["edition"],))
         n, title, run_date = 0, None, None
-        for ev, e in ET.iterparse(xml_tmp, events=("start", "end")):
+        for ev, e in safe_xml.iterparse(xml_tmp, events=("start", "end")):
             if ev == "start":
                 if e.tag == "REGINFO_RIN_DATA":
                     run_date = e.get("RUN_DATE")

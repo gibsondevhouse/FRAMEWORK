@@ -164,9 +164,7 @@ def _is_ibr_catalog_section(sec_title: str, sec_id: str) -> bool:
         "reference material",
     )):
         return True
-    if sec_id == "Appendix D to Subpart L of Part 1910":
-        return True
-    return False
+    return sec_id == "Appendix D to Subpart L of Part 1910"
 
 
 def _clip(text: str, limit: int = 240) -> str:

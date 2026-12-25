@@ -1,5 +1,5 @@
 {
-  "sha256": "f3932b7880a68452398ea3675b733e6a685ba4933e46e9920acc1f6ffda49de1",
+  "sha256": "c4fe7372dcb0607a091242827d6554b8c32ce62399850d6b5bb28c9f9b6c2974",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -84,7 +84,12 @@
     "src/views/data_sources.ts",
     "src/views/doc_utils.ts",
     "src/views/help.ts",
-    "src/views/home.ts",
+    "src/views/home/cfr_tab.ts",
+    "src/views/home/fr_tab.ts",
+    "src/views/home/index.ts",
+    "src/views/home/overview.ts",
+    "src/views/home/shared.ts",
+    "src/views/home/usc_tab.ts",
     "src/views/hosted.ts",
     "src/views/integrity.ts",
     "src/views/legal.ts",

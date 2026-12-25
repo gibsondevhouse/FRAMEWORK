@@ -31,7 +31,7 @@
 .doc-step-btn .step-label { max-width: 18ch; overflow: hidden; text-overflow: ellipsis; }
 .doc-step-btn .tip {
   position: absolute; top: calc(100% + 6px); left: 0; z-index: 5; width: max-content; max-width: min(300px, 72vw);
-  padding: 7px 10px var(--space-2); border-radius: var(--r-6); background: var(--pop); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+  padding: 7px 10px var(--space-2); border-radius: var(--r-6); background: var(--pop); border: 0; box-shadow: var(--shadow-pop);
   font-size: 12px; font-weight: var(--w-regular); line-height: 1.45; color: var(--fg); white-space: normal; text-align: left;
   opacity: 1; visibility: visible; transform: none; pointer-events: none;
   transition: opacity var(--t-base) var(--ease), transform var(--t-base) var(--ease), visibility 0s linear;
@@ -356,7 +356,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
   position: absolute; left: 32px; top: 0; z-index: 6;
   display: inline-flex; align-items: baseline; gap: 6px; max-width: 340px;
   padding: 5px 10px; border-radius: var(--r-6);
-  background: var(--pop); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+  background: var(--pop); border: 0; box-shadow: var(--shadow-pop);
   color: var(--fg); font: var(--w-medium) 12px/1.4 var(--sans); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   opacity: 1; visibility: visible; pointer-events: auto; transform: translate(0, -50%);
   transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease), visibility 0s linear var(--t-quick);
@@ -385,7 +385,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .cite-pop {
   position: fixed; z-index: var(--z-cite-pop); width: min(440px, calc(100% - 20px)); max-height: min(460px, 68vh);
   overflow-y: auto; padding: var(--space-3) 14px;
-  background: var(--pop); border: 1px solid var(--line-strong); border-radius: var(--r-8); box-shadow: var(--shadow-pop);
+  background: var(--pop); border: 0; border-radius: var(--r-8); box-shadow: var(--shadow-pop);
   transform-origin: top left; animation: pop-in var(--t-base) var(--ease-calm);
 }
 .cite-pop[data-ref-tier] {

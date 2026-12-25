@@ -27,7 +27,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, migrate, usc_client, usc_store
+from . import config, migrate, safe_xml, usc_client, usc_store
 from .ingest import uslm
 
 
@@ -71,27 +71,13 @@ def tmp_files(title: int) -> list[Path]:
 
 def _extract_xml(zip_path: Path, dest: Path) -> tuple[str, str]:
     """Extract the title's XML member, returning (member name, SHA-256 of the XML)."""
-    import hashlib
     with zipfile.ZipFile(zip_path) as zf:
         members = [i for i in zf.infolist() if i.filename.lower().endswith(".xml") and "/" not in i.filename.strip("/")]
         if len(members) != 1:
             raise ValueError(f"Expected one XML file in {zip_path.name}, found {[m.filename for m in members]}")
         info = members[0]
-        if info.file_size > usc_client.MAX_XML_BYTES:
-            raise ValueError(f"{info.filename} is larger than expected ({info.file_size} bytes)")
-        h = hashlib.sha256()
-        written = 0
-        with zf.open(info) as src, open(dest, "wb") as out:
-            while True:
-                chunk = src.read(1024 * 1024)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > usc_client.MAX_XML_BYTES:
-                    raise ValueError(f"{info.filename} exceeded the size limit while extracting")
-                h.update(chunk)
-                out.write(chunk)
-    return info.filename, h.hexdigest()
+        sha = safe_xml.extract_zip_member(zf, info, dest, max_bytes=usc_client.MAX_XML_BYTES)
+    return info.filename, sha
 
 
 def build(

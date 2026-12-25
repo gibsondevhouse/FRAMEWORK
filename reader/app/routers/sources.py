@@ -104,7 +104,7 @@ def import_templates(response: Response, payload: dict = Body(...)) -> dict:
     try:
         return sources.import_templates(payload)
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
 
 
 @sources_router.post("/api/sources/templates")
@@ -113,7 +113,7 @@ def create_template(body: TemplateBody, response: Response) -> dict:
     try:
         return sources.create_template(body.name, body.description, body.selection)
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
 
 
 @sources_router.get("/api/sources/templates/{tid}")
@@ -133,7 +133,7 @@ def update_template(tid: str, body: TemplatePatch, response: Response) -> dict:
     try:
         t = sources.update_template(tid, body.name, body.description, body.selection)
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
     if t is None:
         raise HTTPException(404, "No such template.")
     return t

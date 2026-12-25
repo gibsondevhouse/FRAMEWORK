@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, migrate
+from . import config, gov_http, migrate, safe_xml
 
 BULK_JSON = "https://www.govinfo.gov/bulkdata/json/HMAN"
 NS = "{http://xml.house.gov/schemas/uslm/1.0}"
@@ -126,7 +126,7 @@ def _num(el: ET.Element) -> str:
 
 def parse(xml_bytes: bytes) -> list[dict]:
     """[{id, ord, kind, article, amendment, section, label, text, notes[]}] in reading order."""
-    root = ET.fromstring(xml_bytes)
+    root = safe_xml.fromstring(xml_bytes)
     units: list[dict] = []
 
     def add(uid, kind, label, el, article=None, amendment=None, section=None):
@@ -206,18 +206,7 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
             member = next((n for n in zf.namelist() if n.lower().endswith("-constitution.xml")), None)
             if member is None:
                 raise ValueError("The House Manual zip has no Constitution file")
-            # Cap the decompressed bytes as they stream out; the ZIP header's `file_size` is
-            # untrusted and a forged one would bypass a header-only check.
-            buf = bytearray()
-            with zf.open(member) as src:
-                while True:
-                    chunk = src.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    buf += chunk
-                    if len(buf) > MAX_XML_BYTES:
-                        raise ValueError("The Constitution file is unexpectedly large")
-            raw = bytes(buf)
+            raw = safe_xml.read_zip_member(zf, member, max_bytes=MAX_XML_BYTES)
         report("Parsing", None, None)
         units = parse(raw)
         db_tmp.unlink(missing_ok=True)

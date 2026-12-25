@@ -82,13 +82,13 @@
 .md th { background: var(--hover); font-weight: var(--w-medium); color: var(--fg); }
 
 /* Floating "ask about this" */
-.ask-float { position: fixed; z-index: var(--z-dock); display: flex; gap: 2px; padding: var(--space-1); background: var(--pop); border: 1px solid var(--line); border-radius: var(--r-8); box-shadow: var(--shadow-pop); animation: pop-in .12s var(--ease-out); }
+.ask-float { position: fixed; z-index: var(--z-dock); display: flex; gap: 2px; padding: var(--space-1); background: var(--pop); border: 0; border-radius: var(--r-8); box-shadow: var(--shadow-pop); animation: pop-in .12s var(--ease-out); }
 .ask-float .btn { border-color: transparent; background: transparent; }
 .ask-float .btn:hover { background: var(--active); }
 .toast {
   position: fixed; bottom: var(--space-6); left: 50%; translate: -50% 0; z-index: var(--z-toast); max-width: min(92vw, 480px);
   padding: var(--space-2) var(--space-3); border-radius: var(--r-8); font-size: 13px; color: var(--fg);
-  background: var(--pop); border: 1px solid var(--line); box-shadow: var(--shadow-pop);
+  background: var(--pop); border: 0; box-shadow: var(--shadow-pop);
   animation: toast-in .2s var(--ease-out);
 }
 @keyframes toast-in { from { opacity: 0; transform: translateY(8px) scale(.98); } to { opacity: 1; transform: none; } }

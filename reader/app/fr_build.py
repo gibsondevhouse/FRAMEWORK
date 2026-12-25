@@ -44,7 +44,7 @@ import xml.etree.ElementTree as ET
 from contextlib import closing
 from datetime import date, datetime, timedelta, timezone
 
-from . import config, fr_client, fr_store, news_schedule as sched
+from . import config, fr_client, fr_store, safe_xml, news_schedule as sched
 
 FR_JOB_TITLE = 0                      # library queue key for corpus jobs (no CFR title 0)
 FR_JOB_KINDS = ("fr-build", "fr-update")
@@ -414,7 +414,7 @@ _TAG = re.compile(r"<[^>]+>")
 
 def xml_to_text(content: str) -> str:
     try:
-        root = ET.fromstring(content)
+        root = safe_xml.fromstring(content)
         return _WS.sub(" ", " ".join(root.itertext())).strip()
     except ET.ParseError:
         return _WS.sub(" ", html.unescape(_TAG.sub(" ", content))).strip()

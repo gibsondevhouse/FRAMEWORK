@@ -26,4 +26,4 @@ async def get_integrity(
     try:
         return await asyncio.to_thread(integrity.run, corpus, title, not offline, govinfo_date)
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc

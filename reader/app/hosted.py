@@ -79,9 +79,7 @@ def is_admin_path(method: str, path: str) -> bool:
             return False
         if path == "/api/account" or path.startswith("/api/account/"):
             return False
-        if _USER_CHAT.match(path) or _FR_BODY.match(path):
-            return False
-        return True
+        return not (_USER_CHAT.match(path) or _FR_BODY.match(path))
     return False
 
 
@@ -305,11 +303,14 @@ class HostedAuthMiddleware:
         else:
             # The SPA shell, static bundle and liveness probe are public; any other page
             # (the standalone U.S.C. page) needs a session or goes back to the app root.
-            if path not in ("/", "/healthz") and not path.startswith("/static/"):
-                if _session_from_headers(headers) is None:
-                    response = Response(status_code=302, headers={"Location": "/", "Cache-Control": "no-store"})
-                    await response(scope, receive, send)
-                    return
+            if (
+                path not in ("/", "/healthz")
+                and not path.startswith("/static/")
+                and _session_from_headers(headers) is None
+            ):
+                response = Response(status_code=302, headers={"Location": "/", "Cache-Control": "no-store"})
+                await response(scope, receive, send)
+                return
         await self.app(scope, receive, send)
 
 

@@ -8,6 +8,7 @@ import sqlite3
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
+from .. import safe_xml
 from ..render import element_to_text
 
 def ecfr_path(el: ET.Element) -> str | None:
@@ -49,7 +50,7 @@ def stream_parse_xml(
     )
 
     with open(xml_path, "rb") as xml_file:
-        context = ET.iterparse(xml_file, events=("start", "end"))
+        context = safe_xml.iterparse(xml_file, events=("start", "end"))
         for event, elem in context:
             if event == "start":
                 stack.append(elem)
@@ -83,8 +84,8 @@ def stream_parse_xml(
                     if parent is not None:
                         parent.remove(elem)
                 elif elem.tag == "DIV5":
-                    part = elem.get("N")
-                    front[f"part/{part}"] = front_matter_xml(elem)
+                    part_id = elem.get("N")
+                    front[f"part/{part_id}"] = front_matter_xml(elem)
                     elem.clear()
                     if parent is not None:
                         parent.remove(elem)

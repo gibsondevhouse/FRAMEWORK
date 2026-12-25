@@ -46,10 +46,7 @@ def _normalize_dataset_row(raw: dict, now_iso: str) -> dict | None:
     dataset = str(raw.get("api_url") or raw.get("dataset") or "").strip()
     if not dataset:
         tname = str(raw.get("tablename") or "").strip()
-        if agency and tname.upper().startswith(f"{agency}_"):
-            dataset = tname[len(agency) + 1:]
-        else:
-            dataset = tname
+        dataset = tname[len(agency) + 1:] if agency and tname.upper().startswith(f"{agency}_") else tname
     if not agency or not dataset:
         return None
     slug = f"{agency}/{dataset}"
@@ -150,7 +147,7 @@ def fetch_dol_catalog(
                     entry["probe_status"] = "empty_204"
                 else:
                     entry["probe_status"] = "healthy_200"
-                    entry["fields"] = sorted(str(k) for k in rows[0].keys())
+                    entry["fields"] = sorted(str(k) for k in rows[0])
             except news.SourceUnavailable as e:
                 msg = str(e)
                 if "429" in msg:

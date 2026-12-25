@@ -109,7 +109,7 @@ CFR_PROVENANCE = ("edition", "built_at", "fetched_at", "source_url", "xml_sha256
 def check_cfr(titles: list[int] | None = None, online: bool = True) -> list[dict]:
     items: list[dict] = []
     installed = config.installed_titles()
-    todo = [t for t in (titles or installed)]
+    todo = list(titles or installed)
     if not todo:
         return [_item("cfr", "-", "installed", INFO, "no CFR titles installed")]
     upstream: dict[int, str | None] = {}

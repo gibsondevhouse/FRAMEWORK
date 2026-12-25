@@ -35,7 +35,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, ids, migrate
+from . import config, gov_http, ids, migrate, safe_xml
 
 BULK_JSON = "https://www.govinfo.gov/bulkdata/json/PLAW"
 FIRST_CONGRESS = 113
@@ -103,7 +103,7 @@ def _usc_title(num: str, appendix: str) -> int:
 
 def parse_law(raw: bytes) -> dict:
     """One law's metadata, text and U.S. Code links from its USLM XML."""
-    root = ET.fromstring(raw)
+    root = safe_xml.fromstring(raw)
     meta = next((e for e in root if _local(e.tag) == "meta"), None)
     info: dict = {"citations": []}
     if meta is not None:
@@ -244,23 +244,11 @@ def _ingest_chunk(con: sqlite3.Connection, c, congress: int, law_type: str, work
             for name in sorted(zf.namelist()):
                 if not name.lower().endswith(".xml"):
                     continue
-                # Stream the member and cap the decompressed bytes; the ZIP header's
-                # `file_size` is untrusted (a forged one would bypass a header-only check).
-                buf = bytearray()
-                oversized = False
-                with zf.open(name) as src:
-                    while True:
-                        chunk = src.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        buf += chunk
-                        if len(buf) > MAX_XML_BYTES:
-                            oversized = True
-                            break
-                if oversized:
+                try:
+                    raw = safe_xml.read_zip_member(zf, name, max_bytes=MAX_XML_BYTES)
+                except safe_xml.ArchiveLimitError:
                     log(f"skipping oversized {name}")
                     continue
-                raw = bytes(buf)
                 try:
                     law = parse_law(raw)
                 except ET.ParseError as exc:

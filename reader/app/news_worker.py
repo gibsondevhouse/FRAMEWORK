@@ -178,7 +178,11 @@ def sync_sources(sources: list[str], now: datetime | None = None) -> dict[str, i
                     continue
                 since = sched.fr_since(last_ok, now, news_store.retention_days())
 
-                def _fetch_fr(ags=agencies, titles=follow, sc=since):
+                def _fetch_fr(
+                    ags: list[str] | None = agencies,
+                    titles: list[int] = follow,
+                    sc: str = since,
+                ) -> list[dict]:
                     by_guid: dict[str, dict] = {}
                     if ags is None:              # every agency: one feed, titles add nothing
                         for it in news.fetch_federal_register_documents(c, None, sc):
@@ -200,7 +204,7 @@ def sync_sources(sources: list[str], now: datetime | None = None) -> dict[str, i
                     results[s] = "No news agencies configured"
                     continue
 
-                def _fetch_pi(ags=agencies):
+                def _fetch_pi(ags: list[str] | None = agencies) -> list[dict]:
                     by_guid: dict[str, dict] = {}
                     for ag in (ags if ags is not None else [None]):
                         for it in news.fetch_public_inspection(c, ag):

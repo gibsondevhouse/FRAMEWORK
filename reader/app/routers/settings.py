@@ -57,7 +57,7 @@ def update_settings_env(req: EnvUpdateRequest, response: Response) -> dict:
     try:
         status = config.write_env_updates(updates)
     except ValueError as exc:
-        raise HTTPException(400, str(exc))
+        raise HTTPException(400, str(exc)) from exc
 
     if "ANTHROPIC_API_KEY" in updates:
         chat.clear_models_cache()

@@ -20396,7 +20396,7 @@ function stepTickerTab(key) {
 	document.getElementById(`hm-tk-tab-${next}`)?.focus();
 	return true;
 }
-// src/views/home.ts
+// src/views/home/shared.ts
 var HOME_NEWS_CACHE = "newsCache:v1:all";
 var HOME_STATUS_CACHE = "newsCache:v1:status";
 var HOME_TAB_ORDER = [
@@ -20618,6 +20618,183 @@ function articleDateNoteHtml(a) {
 	if (a.scheduled_on) return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
 	return "";
 }
+function titleLivingSignalHtml(t, recent, projects) {
+	const lastInTitle = recent.find((e) => e.ti === t.title);
+	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${HM_SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
+	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg"));
+	if (ws) return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
+	if (t.news && t.news.count > 0) return `<a class="hm-signal-link" href="#/news">${escapeHtml(plural(t.news.count, "recent update"))}</a>`;
+	return `<span class="hm-signal-muted">${t.section_count ? `${fmt(t.section_count)} sections ready` : "Ready offline"}</span>`;
+}
+function titleStatusHtml(t, staleSet) {
+	if (t.unreadable) return statPill("stale", "Needs rebuild", { bare: true });
+	const j = jobFor(t.title, "title");
+	if (j) return statPill("busy", j.state === "running" ? "Updating" : "Queued", { bare: true });
+	if (staleSet.has(t.title)) return statPill("stale", "Update available", { bare: true });
+	if (t.partial) {
+		const parts = (t.scope_parts || []).length;
+		return statPill("partial", parts ? `Partial, ${plural(parts, "part")}` : "Partial", { bare: true });
+	}
+	return `<span class="hm-title-ed">${escapeHtml(shortDate(t.edition) || "Ready")}</span>`;
+}
+function titlePartsHtml(t) {
+	if (t.partial && t.scope_parts && t.scope_parts.length) return `
+      <div class="hm-title-parts">
+        ${t.scope_parts.slice(0, 3).map((p) => `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(p))}"><span class="hm-part-num">Part ${escapeHtml(p)}</span></a>`).join("")}
+        ${t.scope_parts.length > 3 ? `<span class="hm-part-more">+${t.scope_parts.length - 3} more</span>` : ""}
+      </div>`;
+	const parts = ((HOME_CONTENT[t.title] || { cards: [] }).cards || []).slice(0, 3);
+	if (parts.length) return `
+      <div class="hm-title-parts">
+        ${parts.map((c) => {
+		const label = c.title.replace(/^Part\s+\d+\s*[—–-]\s*/, "");
+		return `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(c.part))}"><span class="hm-part-num">${escapeHtml(c.part)}</span><span>${escapeHtml(label)}</span></a>`;
+	}).join("")}
+      </div>`;
+	return `
+    <div class="hm-title-parts">
+      <a class="hm-part-chip" href="${titleHref(t.title)}">Browse contents</a>
+    </div>`;
+}
+function cfrCardHtml(t, staleSet, recent, projects, usage) {
+	const read = readCountForTitle(t.title, usage);
+	const count = Number(t.section_count || 0);
+	const pct = count ? Math.min(100, read / count * 100) : 0;
+	const agencies = (t.agencies || []).slice(0, 2);
+	const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg").length, 0);
+	const isTitleStale = staleSet.has(t.title) || Boolean(t.unreadable);
+	const busy = Boolean(jobFor(t.title, "title"));
+	return `
+    <article class="hm-title-card has-tier-bar" data-ref-tier="cfr">
+      <div class="hm-title-top">
+        <span class="hm-title-kicker">${t.title} CFR${agencies.length ? `${HM_SEP}<span class="hm-title-ag">${agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
+        ${titleStatusHtml(t, staleSet)}
+      </div>
+      <h3 class="hm-title-name"><a href="${titleHref(t.title)}">${escapeHtml(t.name)}</a></h3>
+      ${t.summary ? `<p class="hm-title-desc">${escapeHtml(t.summary)}</p>` : !(state.homeSnapshot && Array.isArray(state.homeSnapshot.titles)) ? skeletonHtml("summary") : ""}
+      ${titlePartsHtml(t)}
+      <div class="hm-title-foot">
+        <div class="hm-title-signal-row">
+          ${titleLivingSignalHtml(t, recent, projects)}
+          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="${t.unreadable ? "download-title" : "update-title"}" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
+        </div>
+        <div class="hm-prog-meta">
+          <span>${fmt(read)} of ${fmt(count)} read</span>
+          ${pinnedInTitle ? `<span>${plural(pinnedInTitle, "saved")}</span>` : ""}
+        </div>
+        <div class="hm-prog-track" title="${fmt(read)} of ${fmt(count)} sections read" aria-hidden="true"><span style="width:${read ? Math.max(3, Math.round(pct)) : 0}%"></span></div>
+      </div>
+    </article>`;
+}
+function extraFrameworkCardHtml(c, status) {
+	const refTier = refTierForCorpus(c);
+	const meta = TIER_META[c.tier] || TIER_META["federal-statute"];
+	const href = corpusHashFor(c);
+	const isInstalled = c.installed !== false;
+	let statusPill;
+	let chipsHtml;
+	let footLeft;
+	let footRight = `<a class="hm-inline-link" href="${escapeHtml(href)}">Open framework ${icon("chevronRight")}</a>`;
+	if (c.tier === "federal-register") {
+		const frReason = frAttentionReason(status);
+		const frSyncing = Boolean(status?.syncing);
+		const articles = Number(status?.articles || c.section_count || 0);
+		statusPill = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frReason ? statPill("stale", "Sync due", { bare: true }) : articles > 0 ? statPill("synced", "Synced", { bare: true }) : statPill("partial", "Ready", { bare: true });
+		chipsHtml = `
+      <div class="hm-title-parts">
+        <a class="hm-part-chip" href="#/news?cat=rules"><span class="hm-part-num">Final Rules</span></a>
+        <a class="hm-part-chip" href="#/news?cat=rulemaking"><span class="hm-part-num">Proposed</span></a>
+        <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
+      </div>`;
+		footLeft = `<span class="hm-signal-muted">${escapeHtml(articles ? `${fmt(articles)} filings cached` : "Federal Register API v1")}</span>`;
+		footRight = frSyncing ? "<span class=\"hm-signal-muted\">Syncing…</span>" : frReason ? canManage() ? "<button type=\"button\" class=\"hm-inline-link is-warn\" data-hm-act=\"sync-fr\">Sync now</button>" : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`;
+	} else {
+		statusPill = isInstalled ? statPill("synced", "Installed", { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
+		const ext = safeHttpUrl(c.external_url);
+		const provChips = (authorityForCorpus(c)?.provisions || []).slice(0, 2).map((p) => {
+			const targetHref = titleInstalled(p.cfrTitle) ? p.cfrSection ? `#/title/${p.cfrTitle}/section/${encodeURIComponent(p.cfrSection)}` : `#/title/${p.cfrTitle}/part/${encodeURIComponent(p.cfrPart || "")}` : `#/library/${p.cfrTitle}`;
+			const label = p.cfrSection ? `${p.cfrTitle} CFR § ${p.cfrSection}` : `${p.cfrTitle} CFR Part ${p.cfrPart}`;
+			return `<a class="hm-part-chip" href="${targetHref}"><span class="hm-part-num">${escapeHtml(p.cite.replace(/^\d+\s+U\.S\.C\.\s*/, ""))}</span><span>${escapeHtml(label)}</span></a>`;
+		}).join("");
+		const linked = !provChips ? (c.linked_titles || []).filter((n) => titleInstalled(n)).slice(0, 2).map((n) => `<a class="hm-part-chip" href="#/title/${n}/"><span class="hm-part-num">${n} CFR</span><span>Implementing rules</span></a>`).join("") : "";
+		chipsHtml = `
+      <div class="hm-title-parts">
+        ${provChips || linked}
+        ${ext ? `<a class="hm-part-chip" href="${escapeHtml(ext)}" target="_blank" rel="noopener noreferrer">Official U.S.C. ${icon("external")}</a>` : ""}
+      </div>`;
+		footLeft = `<span class="hm-signal-muted">${escapeHtml(c.status_label || "Federal statutory authority")}</span>`;
+	}
+	return `
+    <article class="hm-title-card has-tier-bar" data-ref-tier="${refTier}">
+      <div class="hm-title-top">
+        <span class="hm-title-kicker">${escapeHtml(c.tier === "federal-register" ? "Federal Register" : c.tier === "federal-statute" ? c.code : `${c.code} — ${meta.short}`)}${c.tier !== "federal-statute" && c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.slice(0, 2).map(escapeHtml).join(", ")}</span>` : ""}</span>
+        ${statusPill}
+      </div>
+      <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
+      ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
+      ${chipsHtml}
+      <div class="hm-title-foot">
+        <div class="hm-title-signal-row">
+          ${footLeft}
+          ${footRight}
+        </div>
+        <div class="hm-prog-track is-tier" aria-hidden="true"><span style="width:${isInstalled ? 100 : 28}%"></span></div>
+      </div>
+    </article>`;
+}
+function pulseChipsHtml(a) {
+	const chips = [];
+	for (const r of (a.cfr_parts || []).slice(0, 2)) {
+		const ok = titleInstalled(r.title);
+		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(r.title, r.part)}">${r.title} CFR Part ${escapeHtml(String(r.part))}</a>`);
+	}
+	for (const s of (a.sections || []).slice(0, Math.max(0, 3 - chips.length))) {
+		const ok = titleInstalled(29);
+		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsSectionHref(29, s)}">§ ${escapeHtml(s)}</a>`);
+	}
+	return chips.length ? `<div class="hm-news-chips">${chips.join("")}</div>` : "";
+}
+function newsSkeletonHtml(heading = "Federal Register Pulse") {
+	return `
+    <div class="hm-panel-head">
+      <h2 class="hm-panel-title">${icon("news")} ${escapeHtml(heading)}</h2>
+      <div class="hm-panel-acts">
+        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
+      </div>
+    </div>
+    <div class="hm-news-skel" aria-busy="true" aria-label="Loading Federal Register updates…">
+      ${[
+		1,
+		2,
+		3
+	].map(() => `<div class="hm-news-skel-item">${skeletonHtml("pulse")}</div>`).join("")}
+    </div>`;
+}
+function newsDispatchCardHtml(a) {
+	const href = articlePrimaryHref(a);
+	const docNum = frDocumentNumber(a);
+	const dateBadge = articleDateNoteHtml(a);
+	const takeaway = a.takeaways?.[0]?.text || a.action || "";
+	return `
+    <article class="hm-news-item">
+      <div class="hm-news-top">
+        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>
+        <span class="hm-news-right">
+          ${a.penalty_usd ? `<span class="hm-news-fig">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : ""}
+          <time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>
+        </span>
+      </div>
+      <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
+      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ""}
+      <div class="hm-news-foot">
+        ${pulseChipsHtml(a)}
+        <div class="hm-news-meta-row">
+          ${dateBadge}
+          <a class="hm-inline-link hm-news-open" href="${href}">${docNum ? "Read preamble" : "Open filing"} ${icon("chevronRight")}</a>
+        </div>
+      </div>
+    </article>`;
+}
 function updatesBannerHtml(attention, titles) {
 	const checkedAt = state.navLibData?.checked_at;
 	const frSyncing = Boolean(cachedNewsStatus()?.syncing);
@@ -20661,6 +20838,35 @@ function updatesBannerHtml(attention, titles) {
       </div>
     </section>`;
 }
+function newsSectionHtml(data, status, opts = {}) {
+	const articles = data && data.articles || [];
+	const pill = newsStatusPillHtml(status);
+	const limit = opts.limit || 3;
+	const heading = opts.heading || "Federal Register Pulse";
+	if (!articles.length) {
+		const canSync = status?.sync_enabled !== false && canManage();
+		const syncing = Boolean(status?.syncing);
+		return `
+      <div class="hm-news-quiet">
+        <span class="hm-news-quiet-label">${icon("news")} No Federal Register filings cached yet</span>
+        <div class="hm-panel-acts">
+          ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? " disabled" : ""}>${syncing ? "Syncing…" : "Sync now"}</button>` : ""}
+          <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
+        </div>
+      </div>`;
+	}
+	const items = articles.slice(0, limit).map(newsDispatchCardHtml).join("");
+	return `
+    <div class="hm-panel-head">
+      <h2 class="hm-panel-title">${escapeHtml(heading)}</h2>
+      <div class="hm-panel-acts">
+        <span id="hm-news-pill">${pill}</span>
+        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
+      </div>
+    </div>
+    <div class="hm-news-grid">${items}</div>`;
+}
+// src/views/home/overview.ts
 function workFootprintHtml(titles, usage, projects, totalRead) {
 	const installedSet = new Set(titles.map((t) => t.title));
 	const visitsByTitle = /* @__PURE__ */ new Map();
@@ -20915,130 +21121,6 @@ function workspacesCardHtml(projects) {
       ${body}
     </section>`;
 }
-function titleLivingSignalHtml(t, recent, projects) {
-	const lastInTitle = recent.find((e) => e.ti === t.title);
-	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${HM_SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
-	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg"));
-	if (ws) return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
-	if (t.news && t.news.count > 0) return `<a class="hm-signal-link" href="#/news">${escapeHtml(plural(t.news.count, "recent update"))}</a>`;
-	return `<span class="hm-signal-muted">${t.section_count ? `${fmt(t.section_count)} sections ready` : "Ready offline"}</span>`;
-}
-function titleStatusHtml(t, staleSet) {
-	if (t.unreadable) return statPill("stale", "Needs rebuild", { bare: true });
-	const j = jobFor(t.title, "title");
-	if (j) return statPill("busy", j.state === "running" ? "Updating" : "Queued", { bare: true });
-	if (staleSet.has(t.title)) return statPill("stale", "Update available", { bare: true });
-	if (t.partial) {
-		const parts = (t.scope_parts || []).length;
-		return statPill("partial", parts ? `Partial, ${plural(parts, "part")}` : "Partial", { bare: true });
-	}
-	return `<span class="hm-title-ed">${escapeHtml(shortDate(t.edition) || "Ready")}</span>`;
-}
-function titlePartsHtml(t) {
-	if (t.partial && t.scope_parts && t.scope_parts.length) return `
-      <div class="hm-title-parts">
-        ${t.scope_parts.slice(0, 3).map((p) => `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(p))}"><span class="hm-part-num">Part ${escapeHtml(p)}</span></a>`).join("")}
-        ${t.scope_parts.length > 3 ? `<span class="hm-part-more">+${t.scope_parts.length - 3} more</span>` : ""}
-      </div>`;
-	const parts = ((HOME_CONTENT[t.title] || { cards: [] }).cards || []).slice(0, 3);
-	if (parts.length) return `
-      <div class="hm-title-parts">
-        ${parts.map((c) => {
-		const label = c.title.replace(/^Part\s+\d+\s*[—–-]\s*/, "");
-		return `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(c.part))}"><span class="hm-part-num">${escapeHtml(c.part)}</span><span>${escapeHtml(label)}</span></a>`;
-	}).join("")}
-      </div>`;
-	return `
-    <div class="hm-title-parts">
-      <a class="hm-part-chip" href="${titleHref(t.title)}">Browse contents</a>
-    </div>`;
-}
-function cfrCardHtml(t, staleSet, recent, projects, usage) {
-	const read = readCountForTitle(t.title, usage);
-	const count = Number(t.section_count || 0);
-	const pct = count ? Math.min(100, read / count * 100) : 0;
-	const agencies = (t.agencies || []).slice(0, 2);
-	const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg").length, 0);
-	const isTitleStale = staleSet.has(t.title) || Boolean(t.unreadable);
-	const busy = Boolean(jobFor(t.title, "title"));
-	return `
-    <article class="hm-title-card has-tier-bar" data-ref-tier="cfr">
-      <div class="hm-title-top">
-        <span class="hm-title-kicker">${t.title} CFR${agencies.length ? `${HM_SEP}<span class="hm-title-ag">${agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
-        ${titleStatusHtml(t, staleSet)}
-      </div>
-      <h3 class="hm-title-name"><a href="${titleHref(t.title)}">${escapeHtml(t.name)}</a></h3>
-      ${t.summary ? `<p class="hm-title-desc">${escapeHtml(t.summary)}</p>` : !(state.homeSnapshot && Array.isArray(state.homeSnapshot.titles)) ? skeletonHtml("summary") : ""}
-      ${titlePartsHtml(t)}
-      <div class="hm-title-foot">
-        <div class="hm-title-signal-row">
-          ${titleLivingSignalHtml(t, recent, projects)}
-          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="${t.unreadable ? "download-title" : "update-title"}" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
-        </div>
-        <div class="hm-prog-meta">
-          <span>${fmt(read)} of ${fmt(count)} read</span>
-          ${pinnedInTitle ? `<span>${plural(pinnedInTitle, "saved")}</span>` : ""}
-        </div>
-        <div class="hm-prog-track" title="${fmt(read)} of ${fmt(count)} sections read" aria-hidden="true"><span style="width:${read ? Math.max(3, Math.round(pct)) : 0}%"></span></div>
-      </div>
-    </article>`;
-}
-function extraFrameworkCardHtml(c, status) {
-	const refTier = refTierForCorpus(c);
-	const meta = TIER_META[c.tier] || TIER_META["federal-statute"];
-	const href = corpusHashFor(c);
-	const isInstalled = c.installed !== false;
-	let statusPill;
-	let chipsHtml;
-	let footLeft;
-	let footRight = `<a class="hm-inline-link" href="${escapeHtml(href)}">Open framework ${icon("chevronRight")}</a>`;
-	if (c.tier === "federal-register") {
-		const frReason = frAttentionReason(status);
-		const frSyncing = Boolean(status?.syncing);
-		const articles = Number(status?.articles || c.section_count || 0);
-		statusPill = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frReason ? statPill("stale", "Sync due", { bare: true }) : articles > 0 ? statPill("synced", "Synced", { bare: true }) : statPill("partial", "Ready", { bare: true });
-		chipsHtml = `
-      <div class="hm-title-parts">
-        <a class="hm-part-chip" href="#/news?cat=rules"><span class="hm-part-num">Final Rules</span></a>
-        <a class="hm-part-chip" href="#/news?cat=rulemaking"><span class="hm-part-num">Proposed</span></a>
-        <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
-      </div>`;
-		footLeft = `<span class="hm-signal-muted">${escapeHtml(articles ? `${fmt(articles)} filings cached` : "Federal Register API v1")}</span>`;
-		footRight = frSyncing ? "<span class=\"hm-signal-muted\">Syncing…</span>" : frReason ? canManage() ? "<button type=\"button\" class=\"hm-inline-link is-warn\" data-hm-act=\"sync-fr\">Sync now</button>" : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`;
-	} else {
-		statusPill = isInstalled ? statPill("synced", "Installed", { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
-		const ext = safeHttpUrl(c.external_url);
-		const provChips = (authorityForCorpus(c)?.provisions || []).slice(0, 2).map((p) => {
-			const targetHref = titleInstalled(p.cfrTitle) ? p.cfrSection ? `#/title/${p.cfrTitle}/section/${encodeURIComponent(p.cfrSection)}` : `#/title/${p.cfrTitle}/part/${encodeURIComponent(p.cfrPart || "")}` : `#/library/${p.cfrTitle}`;
-			const label = p.cfrSection ? `${p.cfrTitle} CFR § ${p.cfrSection}` : `${p.cfrTitle} CFR Part ${p.cfrPart}`;
-			return `<a class="hm-part-chip" href="${targetHref}"><span class="hm-part-num">${escapeHtml(p.cite.replace(/^\d+\s+U\.S\.C\.\s*/, ""))}</span><span>${escapeHtml(label)}</span></a>`;
-		}).join("");
-		const linked = !provChips ? (c.linked_titles || []).filter((n) => titleInstalled(n)).slice(0, 2).map((n) => `<a class="hm-part-chip" href="#/title/${n}/"><span class="hm-part-num">${n} CFR</span><span>Implementing rules</span></a>`).join("") : "";
-		chipsHtml = `
-      <div class="hm-title-parts">
-        ${provChips || linked}
-        ${ext ? `<a class="hm-part-chip" href="${escapeHtml(ext)}" target="_blank" rel="noopener noreferrer">Official U.S.C. ${icon("external")}</a>` : ""}
-      </div>`;
-		footLeft = `<span class="hm-signal-muted">${escapeHtml(c.status_label || "Federal statutory authority")}</span>`;
-	}
-	return `
-    <article class="hm-title-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="hm-title-top">
-        <span class="hm-title-kicker">${escapeHtml(c.tier === "federal-register" ? "Federal Register" : c.tier === "federal-statute" ? c.code : `${c.code} — ${meta.short}`)}${c.tier !== "federal-statute" && c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.slice(0, 2).map(escapeHtml).join(", ")}</span>` : ""}</span>
-        ${statusPill}
-      </div>
-      <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
-      ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
-      ${chipsHtml}
-      <div class="hm-title-foot">
-        <div class="hm-title-signal-row">
-          ${footLeft}
-          ${footRight}
-        </div>
-        <div class="hm-prog-track is-tier" aria-hidden="true"><span style="width:${isInstalled ? 100 : 28}%"></span></div>
-      </div>
-    </article>`;
-}
 function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage) {
 	const staleSet = new Set((state.navLibData && state.navLibData.titles || []).filter(isStale).map((t) => t.title));
 	syncCorporaState();
@@ -21098,87 +21180,7 @@ function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, 
       <div class="hm-title-grid">${cards}</div>
     </section>`;
 }
-function pulseChipsHtml(a) {
-	const chips = [];
-	for (const r of (a.cfr_parts || []).slice(0, 2)) {
-		const ok = titleInstalled(r.title);
-		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(r.title, r.part)}">${r.title} CFR Part ${escapeHtml(String(r.part))}</a>`);
-	}
-	for (const s of (a.sections || []).slice(0, Math.max(0, 3 - chips.length))) {
-		const ok = titleInstalled(29);
-		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsSectionHref(29, s)}">§ ${escapeHtml(s)}</a>`);
-	}
-	return chips.length ? `<div class="hm-news-chips">${chips.join("")}</div>` : "";
-}
-function newsSkeletonHtml(heading = "Federal Register Pulse") {
-	return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${icon("news")} ${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-      </div>
-    </div>
-    <div class="hm-news-skel" aria-busy="true" aria-label="Loading Federal Register updates…">
-      ${[
-		1,
-		2,
-		3
-	].map(() => `<div class="hm-news-skel-item">${skeletonHtml("pulse")}</div>`).join("")}
-    </div>`;
-}
-function newsDispatchCardHtml(a) {
-	const href = articlePrimaryHref(a);
-	const docNum = frDocumentNumber(a);
-	const dateBadge = articleDateNoteHtml(a);
-	const takeaway = a.takeaways?.[0]?.text || a.action || "";
-	return `
-    <article class="hm-news-item">
-      <div class="hm-news-top">
-        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>
-        <span class="hm-news-right">
-          ${a.penalty_usd ? `<span class="hm-news-fig">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : ""}
-          <time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>
-        </span>
-      </div>
-      <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
-      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ""}
-      <div class="hm-news-foot">
-        ${pulseChipsHtml(a)}
-        <div class="hm-news-meta-row">
-          ${dateBadge}
-          <a class="hm-inline-link hm-news-open" href="${href}">${docNum ? "Read preamble" : "Open filing"} ${icon("chevronRight")}</a>
-        </div>
-      </div>
-    </article>`;
-}
-function newsSectionHtml(data, status, opts = {}) {
-	const articles = data && data.articles || [];
-	const pill = newsStatusPillHtml(status);
-	const limit = opts.limit || 3;
-	const heading = opts.heading || "Federal Register Pulse";
-	if (!articles.length) {
-		const canSync = status?.sync_enabled !== false && canManage();
-		const syncing = Boolean(status?.syncing);
-		return `
-      <div class="hm-news-quiet">
-        <span class="hm-news-quiet-label">${icon("news")} No Federal Register filings cached yet</span>
-        <div class="hm-panel-acts">
-          ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? " disabled" : ""}>${syncing ? "Syncing…" : "Sync now"}</button>` : ""}
-          <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-        </div>
-      </div>`;
-	}
-	const items = articles.slice(0, limit).map(newsDispatchCardHtml).join("");
-	return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <span id="hm-news-pill">${pill}</span>
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-      </div>
-    </div>
-    <div class="hm-news-grid">${items}</div>`;
-}
+// src/views/home/usc_tab.ts
 function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	const auth = authorityForCorpus(c);
 	const href = corpusHashFor(c);
@@ -21340,6 +21342,7 @@ function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage
 	})}
     </section>`;
 }
+// src/views/home/cfr_tab.ts
 function cfrCatalogDiscoveryHtml(titles) {
 	const installedSet = new Set(titles.map((t) => t.title));
 	const libRows = (state.navLibData?.titles || []).filter((r) => !r.reserved && !installedSet.has(r.title));
@@ -21539,6 +21542,7 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
     </section>
     ${cfrCatalogDiscoveryHtml(titles)}`;
 }
+// src/views/home/fr_tab.ts
 function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
 	if (!allFrArticles.length) return "";
 	const lead = filteredArticles.find((a) => a.category === "rules") || filteredArticles[0] || allFrArticles[0];
@@ -21712,6 +21716,7 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
       ${feedHtml}
     </section>`;
 }
+// src/views/home/index.ts
 function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, hasCachedNews, frameworkCount) {
 	const tab = state.homeTab || "overview";
 	if (tab === "usc") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;

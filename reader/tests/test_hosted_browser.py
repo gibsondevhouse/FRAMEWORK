@@ -119,8 +119,8 @@ class _Env:
             self.playwright.stop()
             if REQUIRE_BROWSER:
                 raise RuntimeError("REQUIRE_BROWSER=1 but Chromium failed to launch. "
-                                   "Run: python -m playwright install chromium")
-            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)")
+                                   "Run: python -m playwright install chromium") from None
+            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)") from None
 
     def _fake_stripe_post(self, path: str, data: dict) -> dict:
         if path == "/checkout/sessions":
