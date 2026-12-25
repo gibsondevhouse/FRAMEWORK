@@ -42,13 +42,14 @@ def get_calendar(
 ) -> schemas.CalendarResponse:
     """Federal deadlines in `[start, end]` (default: the ET month containing today).
 
-    `types` defaults to `comment_deadline,effective_date,scheduled_pi`; `source` to `fr,pi`;
-    `publication` events are opt-in through `types`. `title` and `part` filter documents by
+    `source` defaults to `fr,pi` and `types` to every kind those sources can emit (minus
+    `publication`, which stays opt-in), so asking for `agenda` or `plaw` alone needs no
+    `types` argument. `title` and `part` filter documents by
     their CFR links (`document_cfr`, or a newsroom row's `cfr_parts`).
     """
     try:
-        kinds = calendar.parse_kinds(types)
         sources = calendar.parse_sources(source)
+        kinds = calendar.parse_kinds(types, sources)
         reference, lo, hi = calendar.resolve_window(start, end)
     except ValueError as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
@@ -91,8 +92,8 @@ def get_calendar_ics(
         events = _single_event(id.strip())
     else:
         try:
-            kinds = calendar.parse_kinds(types)
             sources = calendar.parse_sources(source)
+            kinds = calendar.parse_kinds(types, sources)
             _, lo, hi = calendar.resolve_window(start, end)
         except ValueError as exc:
             raise HTTPException(status_code=422, detail=str(exc)) from None

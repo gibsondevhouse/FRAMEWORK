@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_serializer
 
 
 class TitleSummary(BaseModel):
@@ -129,11 +129,14 @@ class CalendarLifecycle(BaseModel):
 
 
 class CalendarEvent(BaseModel):
-    """`GET /api/calendar` event. `precision` is "day" now; 012 adds month-precision
-    timetable events, so clients must treat any other value as not day-anchored."""
+    """`GET /api/calendar` event. A "month" precision event is dated the 1st of a month
+    the Unified Agenda projected, not a day; clients must not show it as a day."""
     id: str
-    source: Literal["fr", "pi"]
-    kind: Literal["comment_deadline", "effective_date", "scheduled_pi", "publication"]
+    source: Literal["fr", "pi", "agenda", "plaw"]
+    kind: Literal[
+        "comment_deadline", "effective_date", "scheduled_pi", "publication",
+        "agenda_nprm", "agenda_final_rule", "agenda_comment_end", "plaw_enacted",
+    ]
     date: str
     precision: Literal["day", "month"]
     title: str
@@ -146,6 +149,20 @@ class CalendarEvent(BaseModel):
     docket_ids: list[str]
     rins: list[str]
     lifecycle: CalendarLifecycle
+    # Unified Agenda milestones carry their RIN and edition; a Public Law its own id.
+    # They stay out of the payload for the sources that have none, so an FR event's shape
+    # is unchanged.
+    rin: str | None = None
+    edition: str | None = None
+    law_id: str | None = None
+
+    @model_serializer(mode="wrap")
+    def _drop_absent_source_fields(self, handler: object) -> dict:
+        data = handler(self)  # type: ignore[operator]
+        for key in ("rin", "edition", "law_id"):
+            if data.get(key) is None:
+                data.pop(key, None)
+        return data
 
 
 class CalendarResponse(BaseModel):

@@ -5,6 +5,8 @@ open with zero titles (it is registered ahead of /api/{title}, or "calendar" wou
 captured as a title number and answer 422) and must never touch the network — the
 `HermeticTestCase` transport guards fail any real request.
 """
+import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
@@ -14,7 +16,7 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app import calendar, config, fr_store, news, news_store
+from app import agenda, calendar, config, fr_store, news, news_store, plaw
 from app.main import app
 from tests.base import HermeticTestCase
 from tests.news_fixtures import (FR_DOC_NOTICE, FR_DOC_PROPOSED, FR_DOC_RULE, PI_DOC_ONLY,
@@ -45,6 +47,39 @@ class CalendarTestCase(HermeticTestCase):
         with closing(fr_store.connect()) as con:
             fr_store.upsert_documents(con, docs, SOURCE_URL, fetched_at="2026-11-20T00:00:00+00:00")
             con.commit()
+
+    def seed_agenda(self, rows):
+        con = sqlite3.connect(agenda.db_path())
+        con.executescript(agenda.SCHEMA)
+        con.executemany(
+            "INSERT INTO entries (rin, edition, agency_code, agency, agency_acronym, parent_code,"
+            " parent, parent_acronym, title, cfr_json, timetable_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (row["rin"], row["edition"], "0900", row.get("agency", "OHSA"),
+                 row.get("acronym", "OSHA"), "0900", "Department of Labor", "DOL",
+                 row["title"], '["29 CFR 1910"]', row["timetable"])
+                for row in rows
+            ],
+        )
+        con.commit()
+        con.close()
+
+    def seed_plaw(self, rows):
+        con = sqlite3.connect(plaw.db_path())
+        con.executescript(plaw.SCHEMA)
+        con.executemany(
+            "INSERT INTO laws (id, congress, law_type, number, citation, statute, title,"
+            " approved_date, bill, text, xml_z, sha256, byte_len, source_url, fetched_at)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            [
+                (row["id"], 119, "public", row.get("number", 1), row.get("citation"),
+                 row.get("statute"), row.get("title", "A public law"), row["approved_date"],
+                 None, "", b"", "0" * 64, 0, "https://example.invalid/law", "2026-11-20T00:00:00+00:00")
+                for row in rows
+            ],
+        )
+        con.commit()
+        con.close()
 
     def seed_news(self, items):
         with closing(news_store.connect()) as con:
@@ -358,6 +393,160 @@ class ApiTests(CalendarTestCase):
                 f"{event['source']}:{event['document_number']}:{event['kind']}:{event['date']}")
         self.assertEqual(events, sorted(
             events, key=lambda e: (e["date"], e["source"], e["document_number"], e["kind"])))
+
+
+class AgendaSourceTests(CalendarTestCase):
+    """Unified Agenda milestones: newest edition only, and never an invented day."""
+
+    def seed(self, rows):
+        self.seed_agenda(rows)
+
+    def agenda(self, **params):
+        params.setdefault("source", "agenda")
+        params.setdefault("types", "agenda_nprm,agenda_final_rule,agenda_comment_end")
+        params.setdefault("start", "2026-01-01")
+        params.setdefault("end", "2026-12-31")
+        return self.get(**params).json()["events"]
+
+    def test_day_and_month_dates(self):
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Hazard Communication update",
+            "timetable": json.dumps([
+                {"action": "NPRM", "date": "11/00/2026", "fr_citation": None},
+                {"action": "Final Rule", "date": "08/30/2026", "fr_citation": None},
+            ]),
+        }])
+        events = self.agenda()
+        self.assertEqual([e["id"] for e in events], [
+            "agenda:1218-AC99:agenda_final_rule:2026-08-30",
+            "agenda:1218-AC99:agenda_nprm:2026-11-01",
+        ])
+        month, day = events[1], events[0]
+        self.assertEqual(month["precision"], "month")
+        self.assertEqual(month["kind"], "agenda_nprm")
+        self.assertEqual(day["precision"], "day")
+        self.assertEqual(day["kind"], "agenda_final_rule")
+        self.assertEqual(day["source"], "agenda")
+        self.assertEqual(day["document_number"], "1218-AC99")
+        self.assertEqual(day["rin"], "1218-AC99")
+        self.assertEqual(day["edition"], "202610")
+        self.assertEqual(day["agency"], "OSHA")
+        self.assertEqual(day["cfr_refs"], [{"title": 29, "part": "1910", "section": ""}])
+        self.assertEqual(day["title"], "Hazard Communication update")
+
+    def test_newest_edition_wins(self):
+        self.seed([
+            {"rin": "1218-AC99", "edition": "202604", "title": "Old edition",
+             "timetable": json.dumps([{"action": "NPRM", "date": "06/01/2026", "fr_citation": None}])},
+            {"rin": "1218-AC99", "edition": "202610", "title": "New edition",
+             "timetable": json.dumps([{"action": "NPRM", "date": "11/01/2026", "fr_citation": None}])},
+        ])
+        events = self.agenda()
+        self.assertEqual([e["title"] for e in events], ["New edition"])
+
+    def test_noise_dates_and_actions_are_skipped(self):
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Noisy timetable",
+            "timetable": json.dumps([
+                {"action": "NPRM", "date": "To Be Determined", "fr_citation": None},
+                {"action": "NPRM", "date": "", "fr_citation": None},
+                {"action": "NPRM", "date": "00/2026", "fr_citation": None},
+                {"action": "NPRM", "date": "02/30/2026", "fr_citation": None},
+                {"action": "NPRM", "date": "13/01/2026", "fr_citation": None},
+                {"action": "Completed Actions", "date": "03/01/2026", "fr_citation": None},
+                {"action": "Other", "date": "04/01/2026", "fr_citation": None},
+                {"action": "nprm", "date": "10/02/2026", "fr_citation": None},
+            ]),
+        }])
+        self.assertEqual([e["id"] for e in self.agenda()], ["agenda:1218-AC99:agenda_nprm:2026-10-02"])
+
+    def test_action_map(self):
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Actions",
+            "timetable": json.dumps([
+                {"action": "ANPRM", "date": "02/02/2026", "fr_citation": None},
+                {"action": "SNPRM", "date": "03/03/2026", "fr_citation": None},
+                {"action": "Interim Final Rule", "date": "04/04/2026", "fr_citation": None},
+                {"action": "Direct Final Rule", "date": "05/05/2026", "fr_citation": None},
+                {"action": "Comment Period End", "date": "06/06/2026", "fr_citation": None},
+            ]),
+        }])
+        self.assertEqual(
+            [(e["kind"], e["date"]) for e in self.agenda()],
+            [("agenda_nprm", "2026-02-02"), ("agenda_nprm", "2026-03-03"),
+             ("agenda_final_rule", "2026-04-04"), ("agenda_final_rule", "2026-05-05"),
+             ("agenda_comment_end", "2026-06-06")],
+        )
+
+    def test_month_event_matches_any_window_in_its_month(self):
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Projection",
+            "timetable": json.dumps([{"action": "Final Rule", "date": "11/00/2026", "fr_citation": None}]),
+        }])
+        self.assertEqual(len(self.agenda(start="2026-11-20", end="2026-11-25")), 1)
+        self.assertEqual(self.agenda(start="2026-12-01", end="2026-12-31"), [])
+
+    def test_agenda_is_off_by_default_and_a_missing_store_is_empty(self):
+        self.seed([{
+            "rin": "1218-AC99", "edition": "202610", "title": "Projection",
+            "timetable": json.dumps([{"action": "NPRM", "date": "11/01/2026", "fr_citation": None}]),
+        }])
+        hidden = self.get(start="2026-11-01", end="2026-11-30",
+                          types="agenda_nprm").json()["events"]
+        self.assertEqual(hidden, [])
+        self.assertEqual(self.get(start="2026-11-01", end="2026-11-30", source="plaw").json()["events"], [])
+
+
+class PlawSourceTests(CalendarTestCase):
+    """Public-law enactments as a peer source, one day each, never a projected month."""
+
+    def seed(self, rows):
+        self.seed_plaw(rows)
+
+    def test_enactment_events(self):
+        self.seed([
+            {"id": "119-1", "title": "An Act to improve workplace safety",
+             "citation": "139 Stat. 1", "approved_date": "2026-09-30"},
+            {"id": "119-2", "title": "Malformed", "approved_date": "2026-09-xx"},
+            {"id": "119-3", "title": "Missing", "approved_date": None},
+        ])
+        events = self.get(start="2026-09-01", end="2026-09-30", source="plaw").json()["events"]
+        self.assertEqual([e["id"] for e in events], ["plaw:119-1:enacted:2026-09-30"])
+        event = events[0]
+        self.assertEqual(event["source"], "plaw")
+        self.assertEqual(event["kind"], "plaw_enacted")
+        self.assertEqual(event["precision"], "day")
+        self.assertEqual(event["law_id"], "119-1")
+        self.assertEqual(event["document_number"], "119-1")
+        self.assertEqual(event["citation"], "139 Stat. 1")
+        self.assertEqual(event["title"], "An Act to improve workplace safety")
+        self.assertIsNone(event["agency"])
+
+    def test_plaw_is_off_by_default(self):
+        self.seed([{"id": "119-1", "title": "A law", "approved_date": "2026-09-30"}])
+        self.assertEqual(self.get(start="2026-09-01", end="2026-09-30").json()["events"], [])
+        self.assertEqual(len(self.get(start="2026-09-01", end="2026-09-30", source="plaw").json()["events"]), 1)
+
+
+class SourceAwareDefaultsTests(CalendarTestCase):
+    def test_parse_sources_accepts_every_framework(self):
+        self.assertEqual(calendar.parse_sources("fr,agenda,plaw"), ("fr", "agenda", "plaw"))
+        self.assertEqual(calendar.parse_sources("pi"), ("pi",))
+
+    def test_default_kinds_follow_the_requested_sources(self):
+        self.assertEqual(calendar.parse_kinds(None), calendar.DEFAULT_KINDS)
+        self.assertEqual(
+            calendar.parse_kinds(None, sources=("agenda",)),
+            ("agenda_nprm", "agenda_final_rule", "agenda_comment_end"),
+        )
+        self.assertEqual(
+            calendar.parse_kinds(None, sources=("fr", "plaw")),
+            ("comment_deadline", "effective_date", "plaw_enacted"),
+        )
+        self.assertEqual(
+            calendar.parse_kinds("agenda_nprm,plaw_enacted"),
+            ("agenda_nprm", "plaw_enacted"),
+        )
 
 
 if __name__ == "__main__":

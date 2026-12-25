@@ -455,13 +455,14 @@ strict union over `outcome`:
 
 ### `GET /api/calendar`
 
-The deadlines and dates the installed federal corpora already hold, aggregated into one typed timeline (backed by `app/calendar`). Read-only and local: the Federal Register corpus supplies each document's publication, comment-close and effective dates; the newsroom cache supplies pre-publication filings still on inspection. Nothing is downloaded, and a missing store simply contributes no events.
+The deadlines and dates the installed federal corpora already hold, aggregated into one typed timeline (backed by `app/calendar`). Read-only and local: the Federal Register corpus supplies each document's publication, comment-close and effective dates; the newsroom cache supplies pre-publication filings still on inspection; the Unified Agenda supplies its timetable milestones; Public Laws supply their enactment dates. Nothing is downloaded, and a missing store simply contributes no events.
 
 Params (all optional):
 
 - `start`, `end` — ISO dates, inclusive. With neither, the current month in Eastern time; with only one, the other end of that date's month. `start` after `end` is `422`.
-- `types` — comma-separated kinds: `comment_deadline`, `effective_date`, `scheduled_pi`, `publication`. Default the first three; `publication` is opt-in because every document has one.
-- `source` — `fr` (the local corpus, plus newsroom rows for documents the corpus does not have), `pi` (filings still on public inspection), or `fr,pi`. Default both. When a document number exists in the corpus, its own dates win and its filing row is dropped; OSHA enforcement records never become calendar events.
+- `types` — comma-separated kinds: `comment_deadline`, `effective_date`, `scheduled_pi`, `publication` (Federal Register / Public Inspection), `agenda_nprm`, `agenda_final_rule`, `agenda_comment_end` (Unified Agenda timetable milestones) and `plaw_enacted` (a Public Law's approval date). Omitted means every kind the requested `source` values can emit, minus `publication`, which stays opt-in because every document has one — so `source=agenda` alone already asks for the three agenda kinds.
+- `source` — `fr` (the local corpus, plus newsroom rows for documents the corpus does not have), `pi` (filings still on public inspection), `agenda` (the newest Unified Agenda edition only), `plaw` (Public Laws by `approved_date`), or any comma list of them. Default `fr,pi`. When a document number exists in the corpus, its own dates win and its filing row is dropped; OSHA enforcement records never become calendar events.
+- `agency` / `title` / `part` — the FR slug (agenda milestones match their agency acronym), a CFR title and a CFR part. Agenda and Public Law events honour `title`/`part` (agenda through its cited CFR parts) and ignore `doc_type`, which only Federal Register documents have.
 - `agency` (FR slug, exact), `title` (1–50) and `part` (a document citing that CFR part, via its stored CFR links), `doc_type` (`Rule`, `Proposed Rule`, `Notice`, …).
 
 An unknown `types`/`source` value, a malformed date or `start` after `end` is `422` with the reason in `detail`. The response:
@@ -498,9 +499,15 @@ An unknown `types`/`source` value, a malformed date or `start` after `end` is `4
 }
 ```
 
-- `id` is stable across requests: `{source}:{document_number}:{kind}:{date}`. `precision` is `day`
-  (the later calendar sources add `month` for projected dates). `agency` is the primary FR slug;
-  `agencies` lists every agency slug the record carries (de-duplicated, `agency` first).
+- `id` is stable across requests: `{source}:{document_number}:{kind}:{date}` (the Unified Agenda uses
+  its RIN as the document number; a Public Law its law id, with `enacted` as the kind word).
+  `agency` is the primary FR slug (agenda: the agency acronym); `agencies` lists every agency slug
+  the record carries (de-duplicated, `agency` first).
+- `precision` is `day` except for a Unified Agenda `MM/00/YYYY` projection, which is `month` and
+  dated the 1st of that month — the card must not show it as a day. A month event matches any
+  window that overlaps its month. Unparseable or `TBD` timetable dates are skipped, never raised.
+- Agenda events also carry `rin` and `edition`; a Public Law event carries `law_id`. Those keys are
+  absent on every other source.
 - `lifecycle` echoes the document's own dates whether or not each one falls inside the window, so a
   card can draw the rulemaking timeline; `scheduled_on` is set only on `scheduled_pi` filings.
 - Events sort by `(date, source, document_number, kind)`; a document can appear several times (a

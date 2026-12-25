@@ -8,6 +8,10 @@ disk — nothing is fetched, and a missing store yields no events rather than an
 - `pi` — Public Inspection rows in `osha_news.sqlite3` whose `source` is
   `federal_register_pi`; `guid` minus the `fr:` prefix is the document number and
   `scheduled_on` is the day the filing will publish.
+- `agenda` — Unified Agenda timetable milestones in `agenda.sqlite3`, newest edition
+  only. A `MM/00/YYYY` date is a month projection (`precision: "month"`, dated the 1st)
+  and never a day; `MM/DD/YYYY` is a day. Unparseable dates are skipped, never raised.
+- `plaw` — Public Laws in `plaw.sqlite3` by `approved_date`: one enactment event each.
 
 The newsroom cache also holds `federal_register` rows. One contributes `fr` events only
 when its document number is absent from `fr.sqlite3` — the corpus is the system of record
@@ -27,15 +31,41 @@ import sqlite3
 from typing import Sequence
 from zoneinfo import ZoneInfo
 
-from . import fr_store, news_store
+from . import agenda, fr_store, news_store, plaw
 
 ET = ZoneInfo("America/New_York")
 
 # Every kind the calendar can emit; `publication` is opt-in, the other three are default.
-KINDS = ("comment_deadline", "effective_date", "publication", "scheduled_pi")
+KINDS = (
+    "comment_deadline", "effective_date", "publication", "scheduled_pi",
+    "agenda_nprm", "agenda_final_rule", "agenda_comment_end", "plaw_enacted",
+)
 DEFAULT_KINDS = ("comment_deadline", "effective_date", "scheduled_pi")
-SOURCES = ("fr", "pi")
+SOURCES = ("fr", "pi", "agenda", "plaw")
 DEFAULT_SOURCES = ("fr", "pi")
+# Which kinds a source can contribute; `publication` stays out of every default.
+SOURCE_KINDS = {
+    "fr": ("comment_deadline", "effective_date", "publication"),
+    "pi": ("scheduled_pi",),
+    "agenda": ("agenda_nprm", "agenda_final_rule", "agenda_comment_end"),
+    "plaw": ("plaw_enacted",),
+}
+
+# Unified Agenda timetable actions, lower-cased; anything else (completed actions, prose
+# the data sometimes carries) contributes no event rather than a guess.
+_AGENDA_ACTIONS = {
+    "nprm": "agenda_nprm",
+    "anprm": "agenda_nprm",
+    "snprm": "agenda_nprm",
+    "final rule": "agenda_final_rule",
+    "final action": "agenda_final_rule",
+    "interim final rule": "agenda_final_rule",
+    "direct final rule": "agenda_final_rule",
+    "comment period": "agenda_comment_end",
+    "comment period end": "agenda_comment_end",
+}
+_AGENDA_DATE = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+_AGENDA_CFR = re.compile(r"^(\d+)\s+CFR\s+(?:part\s+)?([0-9]+[A-Za-z]*)(?:\.([0-9A-Za-z.]+))?$", re.IGNORECASE)
 
 # An fr event kind is one date column of `documents`; `scheduled_pi` comes from PI rows only.
 _FR_COLUMNS = {
@@ -100,9 +130,19 @@ def resolve_window(
 # Filter parsing (the router turns a ValueError into 422)
 # ---------------------------------------------------------------------------
 
-def parse_kinds(raw: str | None) -> tuple[str, ...]:
-    """The `types` comma list (default: comment deadline, effective date, PI schedule)."""
-    return _parse_list(raw, KINDS, DEFAULT_KINDS, "type")
+def default_kinds(sources: Sequence[str]) -> tuple[str, ...]:
+    """Every kind the chosen sources can emit, minus the opt-in `publication`."""
+    out: list[str] = []
+    for source in sources:
+        for kind in SOURCE_KINDS.get(source, ()):
+            if kind != "publication" and kind not in out:
+                out.append(kind)
+    return tuple(out) or DEFAULT_KINDS
+
+
+def parse_kinds(raw: str | None, sources: Sequence[str] = DEFAULT_SOURCES) -> tuple[str, ...]:
+    """The `types` comma list; omitted means every kind those sources can emit."""
+    return _parse_list(raw, KINDS, default_kinds(sources), "type")
 
 
 def parse_sources(raw: str | None) -> tuple[str, ...]:
@@ -138,7 +178,7 @@ def events(
     start: date,
     end: date,
     *,
-    types: Sequence[str] = DEFAULT_KINDS,
+    types: Sequence[str] | None = None,
     sources: Sequence[str] = DEFAULT_SOURCES,
     agency: str | None = None,
     title: int | None = None,
@@ -150,7 +190,7 @@ def events(
     Sorted by `(date, source, document_number, kind)` so API goldens are deterministic.
     """
     lo, hi = start.isoformat(), end.isoformat()
-    kinds = {kind for kind in types if kind in KINDS}
+    kinds = {kind for kind in (types or default_kinds(sources)) if kind in KINDS}
     if not kinds:
         return []
     by_id: dict[str, dict] = {}
@@ -231,6 +271,14 @@ def events(
                 lifecycle=lifecycle,
             )
             by_id[event["id"]] = event
+
+    if "agenda" in sources:
+        for event in _agenda_events(start, end, kinds):
+            by_id.setdefault(event["id"], event)
+
+    if "plaw" in sources and "plaw_enacted" in kinds:
+        for event in _plaw_events(lo, hi):
+            by_id.setdefault(event["id"], event)
 
     return sorted(by_id.values(), key=lambda e: (e["date"], e["source"], e["document_number"], e["kind"]))
 
@@ -441,13 +489,17 @@ def _event(
     docket_ids: list[str],
     rins: list[str],
     lifecycle: dict,
+    precision: str = "day",
+    rin: str | None = None,
+    edition: str | None = None,
+    law_id: str | None = None,
 ) -> dict:
-    return {
+    event = {
         "id": f"{source}:{document_number}:{kind}:{day}",
         "source": source,
         "kind": kind,
         "date": day,
-        "precision": "day",
+        "precision": precision,
         "title": title or "",
         "agency": agency,
         "agencies": agencies,
@@ -459,6 +511,13 @@ def _event(
         "rins": rins,
         "lifecycle": lifecycle,
     }
+    if rin is not None:
+        event["rin"] = rin
+    if edition is not None:
+        event["edition"] = edition
+    if law_id is not None:
+        event["law_id"] = law_id
+    return event
 
 
 def _day(value: object) -> str | None:
@@ -530,3 +589,154 @@ def _cfr_match(refs: list[dict], title: int | None, part: str | None) -> bool:
             continue
         return True
     return False
+
+
+# ---------------------------------------------------------------------------
+# Unified Agenda and Public Laws
+# ---------------------------------------------------------------------------
+
+def _agenda_events(start: date, end: date, kinds: set[str]) -> list[dict]:
+    """Milestones from the newest Unified Agenda edition; a month projection is a month."""
+    if not kinds & {"agenda_nprm", "agenda_final_rule", "agenda_comment_end"}:
+        return []
+    out: list[dict] = []
+    with agenda.read_con() as con:
+        if con is None:
+            return []
+        edition = con.execute("SELECT MAX(edition) FROM entries").fetchone()[0]
+        if not edition:
+            return []
+        rows = con.execute(
+            "SELECT rin, edition, agency_acronym, title, cfr_json, timetable_json"
+            " FROM entries WHERE edition = ? ORDER BY rin",
+            (edition,),
+        ).fetchall()
+    for row in rows:
+        refs = _agenda_cfr(row["cfr_json"])
+        for item in _json_objects(row["timetable_json"]):
+            action = " ".join(str(item.get("action") or "").split()).lower()
+            kind = _AGENDA_ACTIONS.get(action)
+            if kind is None or kind not in kinds:
+                continue
+            day, precision = _agenda_date(str(item.get("date") or ""))
+            if day is None or not _month_or_day_in_window(day, precision, start, end):
+                continue
+            out.append(_event(
+                source="agenda",
+                kind=kind,
+                day=day,
+                title=row["title"],
+                agency=row["agency_acronym"] or None,
+                agencies=[row["agency_acronym"]] if row["agency_acronym"] else [],
+                doc_type=None,
+                document_number=row["rin"],
+                citation=item.get("fr_citation") or None,
+                cfr_refs=refs,
+                docket_ids=[],
+                rins=[row["rin"]],
+                lifecycle={
+                    "publication_date": None,
+                    "comments_close_on": None,
+                    "effective_on": None,
+                    "scheduled_on": day,
+                },
+                precision=precision,
+                rin=row["rin"],
+                edition=row["edition"],
+            ))
+    return out
+
+
+def _plaw_events(lo: str, hi: str) -> list[dict]:
+    """One enactment event per Public Law approved inside the window."""
+    out: list[dict] = []
+    with plaw.read_con() as con:
+        if con is None:
+            return []
+        rows = con.execute(
+            "SELECT id, title, citation, approved_date FROM laws"
+            " WHERE substr(approved_date, 1, 10) BETWEEN ? AND ? ORDER BY id",
+            (lo, hi),
+        ).fetchall()
+    for row in rows:
+        day = _day(row["approved_date"])
+        if day is None:
+            continue
+        event = _event(
+            source="plaw",
+            kind="plaw_enacted",
+            day=day,
+            title=row["title"],
+            agency=None,
+            agencies=[],
+            doc_type=None,
+            document_number=row["id"],
+            citation=row["citation"],
+            cfr_refs=[],
+            docket_ids=[],
+            rins=[],
+            lifecycle={
+                "publication_date": day,
+                "comments_close_on": None,
+                "effective_on": None,
+                "scheduled_on": None,
+            },
+            law_id=row["id"],
+        )
+        event["id"] = f"plaw:{row['id']}:enacted:{day}"
+        out.append(event)
+    return out
+
+
+def _agenda_date(raw: str) -> tuple[str | None, str]:
+    """`11/30/2026` is a day; `11/00/2026` is that month, dated the 1st. Anything else is no date."""
+    match = _AGENDA_DATE.match(raw.strip())
+    if not match:
+        return None, "day"
+    month, day, year = int(match.group(1)), int(match.group(2)), int(match.group(3))
+    if not 1 <= month <= 12:
+        return None, "day"
+    if day == 0:
+        return f"{year:04d}-{month:02d}-01", "month"
+    try:
+        return date(year, month, day).isoformat(), "day"
+    except ValueError:
+        return None, "day"
+
+
+def _month_or_day_in_window(day: str, precision: str, start: date, end: date) -> bool:
+    """A month projection matches any window that overlaps its month."""
+    if precision == "day":
+        return start.isoformat() <= day <= end.isoformat()
+    year, month = int(day[:4]), int(day[5:7])
+    return start.isoformat() <= _month_last_day(year, month) and end.isoformat() >= day
+
+
+def _month_last_day(year: int, month: int) -> str:
+    if month == 12:
+        return f"{year:04d}-12-31"
+    return (date(year, month + 1, 1) - timedelta(days=1)).isoformat()
+
+
+def _agenda_cfr(raw: object) -> list[dict]:
+    """`cfr_json` holds strings like `29 CFR 1910` / `29 CFR 1910.1200`."""
+    out: list[dict] = []
+    seen: set[tuple[int, str, str]] = set()
+    for value in _json_list(raw):
+        match = _AGENDA_CFR.match(value.strip())
+        if not match:
+            continue
+        ref = (int(match.group(1)), match.group(2), (match.group(3) or "").rstrip("."))
+        if ref in seen:
+            continue
+        seen.add(ref)
+        out.append({"title": ref[0], "part": ref[1], "section": ref[2]})
+    return out
+
+
+def _json_objects(raw: object) -> list[dict]:
+    try:
+        items = json.loads(str(raw or "[]"))
+    except (TypeError, ValueError):
+        return []
+    return [item for item in items if isinstance(item, dict)] if isinstance(items, list) else []
