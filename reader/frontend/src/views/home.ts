@@ -20,7 +20,8 @@ import { setViewHead } from '../components/view_head';
 import {
   enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, safeHttpUrl, showToast, skeletonHtml,
 } from '../dom';
-import { routeTarget, updateRailBadge } from '../nav';
+import { loadCalendarSummary, routeTarget, updateRailBadge } from '../nav';
+import { countdownLabel, deadlineRows } from '../core/calendar_model';
 import { ensureNavLibrary } from '../panels/library_panel';
 import { canManage } from '../core/hosted';
 import { dom } from '../state_init';
@@ -528,6 +529,43 @@ function resumeCardHtml(
             </a>`).join('')}
         </div>` : ''}
       ${footprint}
+    </section>`;
+}
+
+const deadlineDaysText = (days: number): string => {
+  if (days === 0) return 'Closes today';
+  if (days === 1) return 'Closes tomorrow';
+  return `Closes in ${days} days`;
+};
+
+/** The next comment deadlines, or nothing: the card is absent when there are none. */
+function deadlinesCardHtml(): string {
+  const summary = state.calendarSummary;
+  if (!summary) {
+    // The same request feeds the sidebar pill; its `calendar:summary` event repaints this slot.
+    void loadCalendarSummary();
+    return '';
+  }
+  const rows = deadlineRows(summary.upcoming);
+  if (!rows.length) return '';
+  return `
+    <section class="hm-ws hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
+      <div class="hm-panel-head">
+        <h2 class="hm-panel-title">Upcoming deadlines <span class="hm-count">${rows.length}</span></h2>
+        <a class="hm-inline-link" href="#/calendar">Open calendar ${icon('chevronRight')}</a>
+      </div>
+      <div class="hm-trail-list">
+        ${rows.map(row => {
+          const countdown = countdownLabel(row.date, summary.reference_date);
+          const when = countdown && countdown.state !== 'past' ? deadlineDaysText(countdown.days) : '';
+          return `
+            <a class="hm-trail-row" href="${escapeHtml(row.href)}">
+              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
+              <span class="hm-row-text">${escapeHtml(row.title)}</span>
+              <span class="hm-row-val">${joinSep([escapeHtml(row.agency), when])}</span>
+            </a>`;
+        }).join('')}
+      </div>
     </section>`;
 }
 
@@ -2262,6 +2300,7 @@ function renderHomeTabBody(
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
     </div>
+    ${deadlinesCardHtml()}
     <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
       ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
     </section>`;
@@ -2806,6 +2845,17 @@ onView('click', async (e) => {
 
 on('projects:changed', ({ quiet }) => { if (!quiet) refreshHomeIfActive(); });
 on('env:saved', () => refreshHomeIfActive());
+on('calendar:summary', () => {
+  if (routeTarget() !== 'overview' || !dom.view.querySelector('.hm')) return;
+  const html = deadlinesCardHtml();
+  const slot = document.getElementById('hm-deadlines');
+  if (slot) {
+    if (html) slot.outerHTML = html;
+    else slot.remove();
+  } else if (html) {
+    document.getElementById('hm-news')?.insertAdjacentHTML('beforebegin', html);
+  }
+});
 on('jobs:updated', () => {
   if (routeTarget() === 'overview' && dom.view.querySelector('.hm')) {
     const existing = dom.view.querySelector('.hm-transfer');

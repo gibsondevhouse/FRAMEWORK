@@ -2,7 +2,7 @@
 
 - Campaign: [011](../011-plan.md)
 - Linear issue: `DEV-147` (`[CAL-4]`)
-- Status: draft
+- Status: push-ready
 - Depends on: [Stage 001](../phase-011-0001/phase-001.md)
 - Line budget: 700 changed lines (230 + 280 + 190)
 
@@ -55,7 +55,12 @@ Connect `#/calendar` to the rest of FRAMEWORK: preamble and CFR-section jumps, a
 
 ## Evidence
 
-Pending execution.
+- Part 001 — `c0777ef` `feat(calendar): add reader/CFR jumps and edition freshness note`: every Day Detail card and Radar row links the FR preamble reader and each `cfr_refs[]` entry (section, else part); `installedEditionMap` / `staleEditionNotes` unit-tested for not-installed, equal, older and newer editions and non-effective kinds.
+- Part 002 — `b4a9639` `feat(calendar): add summary endpoint and urgent nav pill`: `calendar.summary()` + `GET /api/calendar/summary`, `CalendarSummary` schema, snapshot `get_calendar_summary.json`, `route_inventory.json`, `reader/API.md`; `loadCalendarSummary()` hides the pill at 0 and sets "N deadlines closing in 7 days".
+- Part 003 — `feat(home): add Upcoming Deadlines card linking to #/calendar`: `deadlinesCardHtml` reads `state.calendarSummary` (fetching it via `loadCalendarSummary()` when null and repainting on `calendar:summary`), at most three rows from `deadlineRows` with a month-day stamp, agency label and "Closes in N days", each linking `#/calendar?date=YYYY-MM-DD`, and the band disappears when `upcoming` is empty.
+- Checks: `npx tsc --noEmit`, `npm run lint`, `npm test` (41 pass) and `npm run build` clean; `pytest tests/test_browser_parity.py` (REQUIRE_BROWSER=1) 48 passed on `darwin`; `make baselines-linux` (Docker, record then verify) 7/7 passed both passes; non-browser suite 862 passed, 564 subtests.
+- Baselines: `darwin` and `linux` `overview-dark-desktop` are unchanged — at the frozen browser clock (2026-09-15 12:00 UTC) the seeded FR comment deadline (2026-12-15) is more than 30 days out, so the card does not render on the seeded Home. The new `test_home_upcoming_deadlines_card` pins the rendered state by mocking `/api/calendar/summary` (three rows, row click to `#/calendar?date=2026-09-20`, absent card when `upcoming` is empty). `tests/baselines/win32/overview-dark-desktop.png` needs no re-record for the same reason; it still awaits the general Windows baseline refresh.
+- `make check`'s steps pass when run directly (`ruff check app tests`, `mypy app`, non-browser suite); `make` itself needs the repo-root `.venv`, which this worktree does not carry.
 
 ## Risks and rollback
 
@@ -65,6 +70,6 @@ Pending execution.
 
 Parts register: [011-0002-parts.md](011-0002-parts.md)
 
-- [ ] 001: FR preamble / CFR section jumps and plain-text edition freshness note
-- [ ] 002: `GET /api/calendar/summary` endpoint and the 7-day urgent pill on the primary `Calendar` nav item
-- [ ] 003: Compact Home "Upcoming Deadlines" card, Home baseline re-record and verification pass
+- [x] 001: FR preamble / CFR section jumps and plain-text edition freshness note
+- [x] 002: `GET /api/calendar/summary` endpoint and the 7-day urgent pill on the primary `Calendar` nav item
+- [x] 003: Compact Home "Upcoming Deadlines" card, Home baseline re-record and verification pass

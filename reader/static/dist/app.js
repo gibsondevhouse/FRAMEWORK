@@ -13370,6 +13370,40 @@ function staleEditionNotes(event, editions) {
 	}
 	return notes;
 }
+var MONTHS_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** The Home card's rows: at most `limit`, each opening its own day in `#/calendar`. */
+function deadlineRows(items, limit = 3) {
+	const rows = [];
+	for (const item of items) {
+		if (rows.length >= limit) break;
+		if (!isIsoDay(item.date)) continue;
+		const date = item.date.slice(0, 10);
+		const month = MONTHS_SHORT[Number(date.slice(5, 7)) - 1] || "";
+		rows.push({
+			id: item.id,
+			date,
+			label: `${month} ${Number(date.slice(8, 10))}`.trim(),
+			href: `#/calendar?date=${date}`,
+			title: item.title,
+			agency: agencyLabel(item.agency),
+			citation: item.citation || ""
+		});
+	}
+	return rows;
+}
 // src/panels/library_panel.ts
 var navLib = {
 	data: null,
@@ -18780,6 +18814,40 @@ function resumeCardHtml(recent, titles, usage, projects, totalRead) {
       ${footprint}
     </section>`;
 }
+var deadlineDaysText = (days) => {
+	if (days === 0) return "Closes today";
+	if (days === 1) return "Closes tomorrow";
+	return `Closes in ${days} days`;
+};
+/** The next comment deadlines, or nothing: the card is absent when there are none. */
+function deadlinesCardHtml() {
+	const summary = state.calendarSummary;
+	if (!summary) {
+		loadCalendarSummary();
+		return "";
+	}
+	const rows = deadlineRows(summary.upcoming);
+	if (!rows.length) return "";
+	return `
+    <section class="hm-ws hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
+      <div class="hm-panel-head">
+        <h2 class="hm-panel-title">Upcoming deadlines <span class="hm-count">${rows.length}</span></h2>
+        <a class="hm-inline-link" href="#/calendar">Open calendar ${icon("chevronRight")}</a>
+      </div>
+      <div class="hm-trail-list">
+        ${rows.map((row) => {
+		const countdown = countdownLabel(row.date, summary.reference_date);
+		const when = countdown && countdown.state !== "past" ? deadlineDaysText(countdown.days) : "";
+		return `
+            <a class="hm-trail-row" href="${escapeHtml(row.href)}">
+              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
+              <span class="hm-row-text">${escapeHtml(row.title)}</span>
+              <span class="hm-row-val">${joinSep([escapeHtml(row.agency), when])}</span>
+            </a>`;
+	}).join("")}
+      </div>
+    </section>`;
+}
 function workspacesCardHtml(projects) {
 	const sorted = [...projects].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
 	const body = sorted.length ? `
@@ -20304,6 +20372,7 @@ function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSection
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
     </div>
+    ${deadlinesCardHtml()}
     <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
       ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
     </section>`;
@@ -20801,6 +20870,15 @@ on$1("projects:changed", ({ quiet }) => {
 	if (!quiet) refreshHomeIfActive();
 });
 on$1("env:saved", () => refreshHomeIfActive());
+on$1("calendar:summary", () => {
+	if (routeTarget() !== "overview" || !dom.view.querySelector(".hm")) return;
+	const html = deadlinesCardHtml();
+	const slot = document.getElementById("hm-deadlines");
+	if (slot) {
+		if (html) slot.outerHTML = html;
+		else slot.remove();
+	} else if (html) document.getElementById("hm-news")?.insertAdjacentHTML("beforebegin", html);
+});
 on$1("jobs:updated", () => {
 	if (routeTarget() === "overview" && dom.view.querySelector(".hm")) {
 		const existing = dom.view.querySelector(".hm-transfer");

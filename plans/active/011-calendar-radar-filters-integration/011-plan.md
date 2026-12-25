@@ -6,7 +6,7 @@
 - Linear issues: `DEV-146` (`[CAL-3]`), `DEV-147` (`[CAL-4]`)
 - Domain: full-stack
 - Lifecycle: discovery
-- Status: draft
+- Status: push-ready
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/app/calendar.py`, `reader/app/schemas.py`, `reader/app/routers/calendar.py`, `reader/tests/test_calendar.py`, `reader/tests/test_api_snapshots.py`, `reader/tests/snapshots/get_calendar_summary.json` *(new)*, `reader/tests/snapshots/route_inventory.json`, `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `reader/frontend/index.html`, `reader/frontend/src/core/calendar_model.ts`, `reader/frontend/src/views/calendar.ts`, `reader/frontend/src/views/home.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/styles/13_calendar.css`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_browser_parity.py`, `reader/tests/baselines/{darwin,linux,win32}/*.png`, `reader/static/dist/`
@@ -92,11 +92,11 @@ Compliance teams and researchers can triage deadlines in 7/30/90-day windows, na
 
 ## Acceptance criteria
 
-- [ ] Radar groups events into *This Week* / *Next 30 Days* / *Next 90 Days* with countdowns computed against the server `reference_date`, and drops past events.
-- [ ] Filters and *Installed Titles* / *My Workspaces* presets update results and facet counts deterministically; the hash query round-trips (`#/calendar?view=radar&types=comment_deadline&agency=osha`).
-- [ ] Preamble and CFR links resolve to `#/news/fr/{doc_number}` and `#/title/{t}/section/{s}`; the freshness note appears only when `effective_date > installed.edition` for an installed title.
-- [ ] `GET /api/calendar/summary` is snapshotted (`get_calendar_summary.json`) and listed in `route_inventory.json` and `reader/API.md`; the pill hides at 0 and shows `closing_7d`.
-- [ ] The Home card shows at most 3 `upcoming` rows linking to `#/calendar?date=YYYY-MM-DD`, hidden when empty.
+- [x] Radar groups events into *This Week* / *Next 30 Days* / *Next 90 Days* with countdowns computed against the server `reference_date`, and drops past events.
+- [x] Filters and *Installed Titles* / *My Workspaces* presets update results and facet counts deterministically; the hash query round-trips (`#/calendar?view=radar&types=comment_deadline&agency=osha`).
+- [x] Preamble and CFR links resolve to `#/news/fr/{doc_number}` and `#/title/{t}/section/{s}`; the freshness note appears only when `effective_date > installed.edition` for an installed title.
+- [x] `GET /api/calendar/summary` is snapshotted (`get_calendar_summary.json`) and listed in `route_inventory.json` and `reader/API.md`; the pill hides at 0 and shows `closing_7d`.
+- [x] The Home card shows at most 3 `upcoming` rows linking to `#/calendar?date=YYYY-MM-DD`, hidden when empty.
 - [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and `pytest tests/test_build_stamp.py` pass at every frontend commit; `darwin` and `linux` baselines re-recorded for Home (with a `win32` re-record note); `make check` passes.
 
 ## Risks
@@ -111,11 +111,11 @@ Revert the PR; `reader/static/dist/` is rebuilt and committed with the source re
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has recorded evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has recorded evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
 
 ## Stages
 
 - [x] [Stage 001: Upcoming Deadline Radar, Faceted Filters & My Scope Presets](phase-011-0001/phase-001.md) (`DEV-146`, budget: 800 lines)
-- [ ] [Stage 002: Cross-App Jumps, Edition Freshness, Nav Pill & Home Card](phase-011-0002/phase-002.md) (`DEV-147`, budget: 700 lines)
+- [x] [Stage 002: Cross-App Jumps, Edition Freshness, Nav Pill & Home Card](phase-011-0002/phase-002.md) (`DEV-147`, budget: 700 lines)

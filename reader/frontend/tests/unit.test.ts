@@ -564,6 +564,7 @@ import {
   calendarQueryRecord,
   countdownLabel,
   daysBetween,
+  deadlineRows,
   decodeCalendarQuery,
   defaultFilters,
   defaultQueryState,
@@ -831,4 +832,35 @@ test('calendar model: installed editions and effective-date freshness notes', ()
     ],
   });
   assert.deepEqual(staleEditionNotes(multi, editions), ['29 CFR local edition is 2026-09-14 — this effective date is newer']);
+});
+
+test('calendar model: Home deadline rows carry a month-day stamp and a day link', () => {
+  const item = {
+    id: 'fr:2026-0001:comment_deadline:2026-12-15',
+    date: '2026-12-15',
+    title: 'Hazard Communication: Proposed Amendments',
+    agency: 'osha',
+    document_number: '2026-0001',
+    citation: '91 FR 60123',
+  };
+  assert.deepEqual(deadlineRows([item]), [{
+    id: item.id,
+    date: '2026-12-15',
+    label: 'Dec 15',
+    href: '#/calendar?date=2026-12-15',
+    title: item.title,
+    agency: 'OSHA',
+    citation: '91 FR 60123',
+  }]);
+  // Leading zeros drop from the day, an unknown agency leaves its label blank, and a
+  // hyphenated slug is title-cased.
+  const second = deadlineRows([{ ...item, id: 'x', date: '2027-01-05', agency: 'labor-stats', citation: null }])[0]!;
+  assert.equal(second.label, 'Jan 5');
+  assert.equal(second.agency, 'Labor Stats');
+  assert.equal(second.citation, '');
+  // At most three rows, malformed dates skipped, and an empty list stays empty.
+  const many = [item, { ...item, date: '2026-12-16' }, { ...item, date: '2026-12-17' }, { ...item, date: '2026-12-18' }];
+  assert.deepEqual(deadlineRows(many).map(row => row.date), ['2026-12-15', '2026-12-16', '2026-12-17']);
+  assert.deepEqual(deadlineRows([{ ...item, date: 'next week' }]), []);
+  assert.deepEqual(deadlineRows([]), []);
 });

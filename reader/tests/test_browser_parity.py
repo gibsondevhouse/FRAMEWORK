@@ -624,6 +624,55 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.get_attribute('a[data-target="calendar"]', "aria-label"), "Calendar")
         self.assert_no_external_requests()
 
+    def test_home_upcoming_deadlines_card(self):
+        import json as _json
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        rows = [{
+            "id": f"fr:2026-2000{n}:comment_deadline:2026-09-{18 + n}",
+            "date": f"2026-09-{18 + n}",
+            "title": f"Proposed rule {n}",
+            "agency": "osha",
+            "document_number": f"2026-2000{n}",
+            "citation": f"91 FR 6012{n}",
+        } for n in range(1, 5)]
+        page.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=_json.dumps({
+                "reference_date": "2026-09-15",
+                "closing_7d": 4,
+                "closing_30d": 4,
+                "upcoming": rows,
+            })))
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector("#hm-deadlines .hm-trail-row", timeout=15000)
+        links = page.locator("#hm-deadlines .hm-trail-row")
+        self.assertEqual(links.count(), 3)
+        self.assertIn("Proposed rule 1", links.nth(0).inner_text())
+        self.assertIn("Sep 19", links.nth(0).inner_text())
+        self.assertIn("Closes in 4 days", links.nth(0).inner_text())
+        self.assertIn("OSHA", links.nth(0).inner_text())
+        links.nth(1).click()
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-09-20")
+        self.assert_no_external_requests()
+
+        empty = self.context.new_page()
+        empty.clock.set_fixed_time(FROZEN)
+        empty.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=_json.dumps({
+                "reference_date": "2026-09-15",
+                "closing_7d": 0,
+                "closing_30d": 0,
+                "upcoming": [],
+            })))
+        with empty.expect_response("**/api/calendar/summary"):
+            empty.goto(f"{ENV.base_url}/#/")
+        empty.wait_for_selector("#hm-news", timeout=15000)
+        self.assertEqual(empty.locator("#hm-deadlines").count(), 0)
+        self.assert_no_external_requests()
+
     def test_secondary_drawer_scoped_to_legal_frameworks_and_home_updates(self):
         import json as _json
         page = self.context.new_page()

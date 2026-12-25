@@ -541,3 +541,46 @@ export function staleEditionNotes(event: CalendarEvent, editions: Map<number, st
   }
   return notes;
 }
+
+export interface DeadlineSummaryItem {
+  id: string;
+  date: string;
+  title: string;
+  agency: string | null;
+  document_number: string;
+  citation: string | null;
+}
+
+export interface DeadlineRow {
+  id: string;
+  date: string;
+  /** "Dec 15" — the month-day stamp a Home row shows. */
+  label: string;
+  href: string;
+  title: string;
+  agency: string;
+  citation: string;
+}
+
+const MONTHS_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+/** The Home card's rows: at most `limit`, each opening its own day in `#/calendar`. */
+export function deadlineRows(items: DeadlineSummaryItem[], limit = 3): DeadlineRow[] {
+  const rows: DeadlineRow[] = [];
+  for (const item of items) {
+    if (rows.length >= limit) break;
+    if (!isIsoDay(item.date)) continue;
+    const date = item.date.slice(0, 10);
+    const month = MONTHS_SHORT[Number(date.slice(5, 7)) - 1] || '';
+    rows.push({
+      id: item.id,
+      date,
+      label: `${month} ${Number(date.slice(8, 10))}`.trim(),
+      href: `#/calendar?date=${date}`,
+      title: item.title,
+      agency: agencyLabel(item.agency),
+      citation: item.citation || '',
+    });
+  }
+  return rows;
+}
