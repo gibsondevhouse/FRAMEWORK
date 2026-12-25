@@ -2,7 +2,7 @@
 
 - Campaign: [016](../016-plan.md)
 - Linear issue: `DEV-150` (`[HOST-1]`)
-- Status: ready
+- Status: push-ready
 - Depends on: [Stage 001](../phase-016-0001/phase-001.md)
 - Line budget: 650 changed lines (180 + 320 + 150)
 
@@ -40,3 +40,7 @@ Wire the scheduled ingest runner into `docker-compose.yml` and `hosted.env.examp
 - `cd reader && ../.venv/bin/ruff check app tests && ../.venv/bin/mypy app && ../.venv/bin/python -m app.schema_doc --check`
 - `cd reader && ../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py`
 - `docker compose config` (if Docker CLI is installed; otherwise verify YAML syntax cleanly with Python/PyYAML or note it)
+
+## Evidence
+
+- Part commits `160809b`, `0e5ea68` and the docs close-out commit; `tests/test_ingest_schedule.py` (21 passed), ruff, mypy, `schema_doc --check`, the full non-browser suite (900 passed) and `docker compose config` pass.

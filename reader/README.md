@@ -93,7 +93,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ## Getting started
 
-> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console, plus encrypted off-box backups, operator alerting and Terms/Privacy pages — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`).
+> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console, plus encrypted off-box backups, operator alerting and Terms/Privacy pages — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`). The compose stack includes an `ingest` sidecar that refreshes served corpora on a schedule behind the offline integrity gate (see **Automated hosted ingest** in `docs/operations.md`).
 
 ### 1. What you'll need
 - **Python 3.10 or newer** (the code uses `X | None` type annotations). No Node.js is needed to run the app: the frontend ships pre-built in `reader/static/dist/` with self-hosted fonts.
@@ -169,6 +169,8 @@ cd reader
 ../.venv/bin/python -m app.fr_build                   # Build/update the Federal Register archive
 ../.venv/bin/python -m app.agenda                     # Build the Unified Agenda (reginfo.gov)
 ../.venv/bin/python -m app.integrity --offline      # Check local database integrity across all corpora
+../.venv/bin/python -m app.ingest_schedule --once   # Scheduled refresh: edition checks, offline integrity gate, reload stamp
+../.venv/bin/python -m app.ingest_schedule --dry-run  # Show what is due without building or writing anything
 ../.venv/bin/python -m app.migrate --status         # Show each local database's schema version (omit --status to migrate)
 ../.venv/bin/python -m app.reindex --offline        # Rebuild derived data (the CFR citation graph) from local data, no download
 ../.venv/bin/python -m app.schema_doc               # Regenerate DATA_DICTIONARY.md after a schema change
@@ -180,7 +182,7 @@ cd reader
 
 Backups never include `reader/.env` or the access token. Stop the server before restoring. The [operations guide](../docs/operations.md) covers the data folder, `FRAMEWORK_DATA_DIR`, upgrades, reverse-proxy setup and diagnostics; the [security model](../docs/security-model.md) lists exactly what data leaves the machine.
 
-Note that a CLI build isn't picked up by an already-running server until you restart it or call `POST /api/library/reload`. Downloads started inside the app's **Library** take effect right away.
+Note that a CLI build isn't picked up by an already-running server until you restart it or call `POST /api/library/reload`. Downloads started inside the app's **Library** take effect right away, and the hosted `ingest` sidecar writes a reload stamp that the running app picks up automatically.
 
 ### 6. Running the tests
 
@@ -233,6 +235,7 @@ FRAMEWORK/
     │   ├── plaw.py            # Public Laws ingest & store (GovInfo PLAW USLM)
     │   ├── agenda.py          # Unified Agenda ingest & store (reginfo.gov XML)
     │   ├── sources/           # Federal source registry, selection, presets, plans, schedules & status
+    │   ├── ingest_schedule.py # Hosted ingest runner: lock, edition checks, snapshot/rollback, integrity gate, reload stamp
     │   ├── integrity.py       # Cross-corpus integrity checks (SQLite, SHA-256, coverage, freshness)
     │   ├── govinfo.py         # Optional GovInfo FR cross-check helper
     │   ├── news.py            # Federal Register + DOL fetchers, DOL standard decoder, inspection case files, takeaway bullets

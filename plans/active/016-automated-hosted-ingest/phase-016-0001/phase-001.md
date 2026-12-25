@@ -2,7 +2,7 @@
 
 - Campaign: [016](../016-plan.md)
 - Linear issue: `DEV-150` (`[HOST-1]`)
-- Status: ready
+- Status: push-ready
 - Depends on: none
 - Line budget: 750 changed lines (300 + 280 + 170)
 
@@ -34,3 +34,7 @@ Build the standalone hosted ingest runner (`reader/app/ingest_schedule.py`) with
 
 - `cd reader && ../.venv/bin/ruff check app/alerts.py app/ingest_schedule.py && ../.venv/bin/mypy app`
 - `cd reader && ../.venv/bin/python -m app.ingest_schedule --help`
+
+## Evidence
+
+- Part commits `4645782`, `614fe16`; `ruff check app/alerts.py app/ingest_schedule.py`, `mypy app` and `python -m app.ingest_schedule --help` pass.

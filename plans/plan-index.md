@@ -14,7 +14,9 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 
 ## In progress now
 
-None.
+| Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
+| --- | --- | --- | --- | --- | --- | --- |
+| ingest | 016 — Automated Hosted Ingest & Integrity Gate (`M8`, `DEV-150`) | push-ready | — | `feat/c016-automated-hosted-ingest` (local commits, no PR yet) | `reader/app/alerts.py`, `reader/app/ingest_schedule.py`, `reader/app/config.py`, `reader/app/main.py`, `docker-compose.yml`, `hosted.env.example`, `reader/tests/test_ingest_schedule.py`, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `plans/active/016-automated-hosted-ingest/` | PR review and merge; then start 017 (`DEV-151`) |
 
 ## Active campaigns
 
@@ -22,7 +24,7 @@ None.
 
 ## Ready to start
 
-- [016 — Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`M8`, `DEV-150`)
+None.
 
 ## Draft campaigns
 

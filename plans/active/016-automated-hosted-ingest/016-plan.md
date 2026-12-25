@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-150` (`[HOST-1]`)
 - Domain: backend + ops
-- Lifecycle: architecture
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `1ee0bf0`
 - Target: `reader/app/alerts.py`, `reader/app/ingest_schedule.py` *(new)*, `reader/app/library/disk.py` (if reload helper needed), `docker-compose.yml`, `hosted.env.example`, `reader/tests/test_ingest_schedule.py` *(new)*, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`
@@ -76,12 +76,12 @@ Running `docker compose up -d` on a hosted deployment refreshes every served fed
 
 ## Acceptance criteria
 
-- [ ] `python -m app.ingest_schedule --once` refreshes served corpora (FR daily incremental; others only on new upstream edition), skips locked concurrent runs, and writes `DATA_DIR/ingest-status.json`.
-- [ ] A build error or `app.integrity.run(online=False)` failure never promotes, restores the last good edition, and delivers a secret-redacted `ingest_failed` alert (flushed before process exit).
-- [ ] `docker-compose.yml` defines the `ingest` service sharing `framework-data:/data`, `hosted.env.example` documents the new env knobs, and `docker compose config` passes cleanly.
-- [ ] The serving `app` automatically calls `library.reload_installed()` when `DATA_DIR/ingest-reload.stamp` advances, with zero new unauthenticated routes.
-- [ ] `reader/tests/test_ingest_schedule.py` passes hermetically; `ruff check app tests`, `mypy app`, `python -m app.schema_doc --check`, and the full non-browser pytest suite pass.
-- [ ] `docs/operations.md`, `CLAUDE.md`, `README.md`, and `reader/README.md` are updated.
+- [x] `python -m app.ingest_schedule --once` refreshes served corpora (FR daily incremental; others only on new upstream edition), skips locked concurrent runs, and writes `DATA_DIR/ingest-status.json`.
+- [x] A build error or `app.integrity.run(online=False)` failure never promotes, restores the last good edition, and delivers a secret-redacted `ingest_failed` alert (flushed before process exit).
+- [x] `docker-compose.yml` defines the `ingest` service sharing `framework-data:/data`, `hosted.env.example` documents the new env knobs, and `docker compose config` passes cleanly.
+- [x] The serving `app` automatically calls `library.reload_installed()` when `DATA_DIR/ingest-reload.stamp` advances, with zero new unauthenticated routes.
+- [x] `reader/tests/test_ingest_schedule.py` passes hermetically; `ruff check app tests`, `mypy app`, `python -m app.schema_doc --check`, and the full non-browser pytest suite pass.
+- [x] `docs/operations.md`, `CLAUDE.md`, `README.md`, and `reader/README.md` are updated.
 
 ## Risks
 
@@ -93,3 +93,12 @@ Running `docker compose up -d` on a hosted deployment refreshes every served fed
 ## Rollback
 
 Revert the PR and run `docker compose up -d --remove-orphans` to drop the `ingest` service. No SQLite migrations exist to unwind; `DATA_DIR/ingest.*` runtime files are safe to remove.
+
+## Evidence
+
+- Branch `feat/c016-automated-hosted-ingest` from `1ee0bf0`: `d37ca84` (scaffold), `4645782` (alert flush, lock, discovery), `614fe16` (CLI, status file, reload stamp), `160809b` (compose sidecar, reload watcher), `0e5ea68` (hermetic tests), plus this docs close-out commit.
+- `../.venv/bin/python -m pytest tests/test_ingest_schedule.py -q` -> 21 passed.
+- `../.venv/bin/ruff check app tests` -> All checks passed!; `../.venv/bin/mypy app` -> Success: no issues found in 102 source files; `../.venv/bin/python -m app.schema_doc --check` -> DATA_DICTIONARY.md is up to date.
+- `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` -> 900 passed, 570 subtests passed.
+- `../.venv/bin/python -m app.ingest_schedule --help` -> lists `--once`, `--loop`, `--interval`, `--dry-run`, `--corpus`.
+- `docker compose config` -> exit 0 with the `ingest` service sharing `framework-data:/data` (validated with a temporary `hosted.env` copied from `hosted.env.example`, then removed, because the gitignored `hosted.env` is required by `env_file`).
