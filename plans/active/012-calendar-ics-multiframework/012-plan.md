@@ -6,7 +6,7 @@
 - Linear issues: `DEV-148` (`[CAL-5]`), `DEV-149` (`[CAL-6]`)
 - Domain: full-stack
 - Lifecycle: discovery
-- Status: draft
+- Status: push-ready
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/app/calendar_ics.py` *(new)*, `reader/app/calendar.py`, `reader/app/schemas.py`, `reader/app/routers/calendar.py`, `reader/tests/test_calendar_ics.py` *(new)*, `reader/tests/test_calendar.py`, `reader/tests/test_api_snapshots.py`, `reader/tests/snapshots/get_calendar.json`, `reader/tests/snapshots/route_inventory.json`, `reader/API.md`, `docs/bugs,quirks/README.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `reader/frontend/src/core/calendar_model.ts`, `reader/frontend/src/views/calendar.ts`, `reader/frontend/src/styles/13_calendar.css`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_browser_parity.py`, `reader/static/dist/`
@@ -142,11 +142,11 @@ Any user can export a single federal deadline or a filtered calendar view as a v
 
 ## Acceptance criteria
 
-- [ ] `reader/tests/test_calendar_ics.py` passes escaping, 75-octet UTF-8-safe folding, CRLF, `VALUE=DATE` with exclusive next-day `DTEND`, `VERSION`/`PRODID`/`CALSCALE`, UTC `DTSTAMP`, stable `UID`, month-precision exclusion and empty-list output.
-- [ ] `GET /api/calendar/export.ics` works for a single `id` (404 on unknown) and for filtered views, and is recorded in `route_inventory.json` and `reader/API.md`.
-- [ ] Agenda reads the newest edition only; `MM/00/YYYY` entries become `precision: "month"` with `date: YYYY-MM-01`, never a day `01` pill; malformed/TBD/`00/…` dates are skipped; public law enactments link to `#/law/{id}` and never appear as day pills.
-- [ ] Source chips toggle `source=` in the hash query; `docs/bugs,quirks/README.md` records the Agenda date and edition quirks.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `pytest tests/test_build_stamp.py`, and `make check` pass at every frontend commit.
+- [x] `reader/tests/test_calendar_ics.py` passes escaping, 75-octet UTF-8-safe folding, CRLF, `VALUE=DATE` with exclusive next-day `DTEND`, `VERSION`/`PRODID`/`CALSCALE`, UTC `DTSTAMP`, stable `UID`, month-precision exclusion and empty-list output.
+- [x] `GET /api/calendar/export.ics` works for a single `id` (404 on unknown) and for filtered views, and is recorded in `route_inventory.json` and `reader/API.md`.
+- [x] Agenda reads the newest edition only; `MM/00/YYYY` entries become `precision: "month"` with `date: YYYY-MM-01`, never a day `01` pill; malformed/TBD/`00/…` dates are skipped; public law enactments link to `#/law/{id}` and never appear as day pills.
+- [x] Source chips toggle `source=` in the hash query; `docs/bugs,quirks/README.md` records the Agenda date and edition quirks.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `pytest tests/test_build_stamp.py`, and `make check` pass at every frontend commit.
 
 ## Risks
 
@@ -159,11 +159,11 @@ Revert the PR; `reader/static/dist/` is rebuilt and committed with the source re
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has recorded evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has recorded evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
 
 ## Stages
 
-- [ ] [Stage 001: RFC 5545 iCalendar (.ics) Export](phase-012-0001/phase-001.md) (`DEV-148`, budget: 750 lines)
-- [ ] [Stage 002: Multi-Framework Expansion — Unified Agenda & Public Laws](phase-012-0002/phase-002.md) (`DEV-149`, budget: 800 lines)
+- [x] [Stage 001: RFC 5545 iCalendar (.ics) Export](phase-012-0001/phase-001.md) (`DEV-148`, budget: 750 lines)
+- [x] [Stage 002: Multi-Framework Expansion — Unified Agenda & Public Laws](phase-012-0002/phase-002.md) (`DEV-149`, budget: 800 lines)

@@ -140,4 +140,4 @@
 - **Campaigns:**
   - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`draft`, `DEV-144` + `DEV-145`)
   - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`draft`, `DEV-146` + `DEV-147`)
-  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`draft`, `DEV-148` + `DEV-149`)
+  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`push-ready`, `DEV-148` + `DEV-149`)

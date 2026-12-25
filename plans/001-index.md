@@ -35,4 +35,4 @@ Next free campaign ID: **013**
 | --- | --- | --- | --- | --- |
 | 010 | M6 | [Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) | active | 002 |
 | 011 | M6 | [Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) | draft | 010 |
-| 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) | draft | 011 |
+| 012 | M6 | [iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) | push-ready | 011 |
