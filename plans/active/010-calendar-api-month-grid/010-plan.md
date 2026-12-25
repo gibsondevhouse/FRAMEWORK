@@ -121,11 +121,11 @@ Revert the PR; `reader/static/dist/` is rebuilt in each frontend commit, so it r
 
 ## Definition of done
 
-- [ ] Every acceptance criterion has recorded evidence.
-- [ ] No placeholder or stub is presented as complete behavior.
-- [ ] No secrets or sensitive evidence are committed.
+- [x] Every acceptance criterion has recorded evidence.
+- [x] No placeholder or stub is presented as complete behavior.
+- [x] No secrets or sensitive evidence are committed.
 
 ## Stages
 
 - [x] [Stage 001: Calendar Backend API & Federal Register Date Aggregation](phase-010-0001/phase-001.md) (`DEV-144`, budget: 1,000 lines)
-- [ ] [Stage 002: Sidebar Navigate Entry, #/calendar Route & Month Grid UI](phase-010-0002/phase-002.md) (`DEV-145`, budget: 1,290 lines)
+- [x] [Stage 002: Sidebar Navigate Entry, #/calendar Route & Month Grid UI](phase-010-0002/phase-002.md) (`DEV-145`, budget: 1,290 lines)
