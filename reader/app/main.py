@@ -16,7 +16,7 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, config, hosted, library, news_store, news_worker, observability, security, store
+from . import __version__, config, hosted, ingest_schedule, library, news_store, news_worker, observability, security, store
 from .routers import admin as admin_routes
 from .routers import auth as auth_routes
 from .routers import billing as billing_routes
@@ -55,12 +55,22 @@ async def lifespan(_: FastAPI):
     if news_enabled:
         news_store.init_db()
         news_worker.start()
+    # The hosted ingest sidecar bumps DATA_DIR/ingest-reload.stamp after a promoted edition;
+    # the watcher reloads stores so subscribers see it without a restart. Off in tests and
+    # when INGEST_ENABLED=0 (config.ingest_reload_watch_enabled).
+    reload_watcher: ingest_schedule.ReloadWatcher | None = None
+    reload_watch = config.ingest_reload_watch_enabled()
+    if reload_watch:
+        reload_watcher = ingest_schedule.ReloadWatcher()
+        reload_watcher.start()
     build = observability.build_info() or {}
-    logger.info("FRAMEWORK %s started: data_dir=%s build=%s titles=%s news_sync=%s",
+    logger.info("FRAMEWORK %s started: data_dir=%s build=%s titles=%s news_sync=%s ingest_watch=%s",
                 __version__, config.DATA_DIR, build.get("sha256") or "unknown",
-                config.installed_titles(), news_enabled)
+                config.installed_titles(), news_enabled, reload_watch)
     yield
     news_worker.stop()
+    if reload_watcher is not None:
+        reload_watcher.stop()
     store.reset_connections()
     logger.info("FRAMEWORK stopped")
 

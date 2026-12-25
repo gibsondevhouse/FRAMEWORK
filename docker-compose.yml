@@ -46,6 +46,39 @@ services:
         max-size: "10m"
         max-file: "5"
 
+  # Automated hosted ingest: one process, same image and data volume as the app. Refreshes
+  # served corpora on a schedule (FR incremental daily; edition-gated for the rest), runs the
+  # offline integrity gate, and promotes only passing editions (reload stamp picked up by the
+  # app). Opt out with INGEST_ENABLED=0 in hosted.env. See docs/operations.md.
+  ingest:
+    image: framework-app:local
+    restart: unless-stopped
+    env_file:
+      - hosted.env
+    environment:
+      FRAMEWORK_DATA_DIR: /data
+    volumes:
+      - framework-data:/data
+    depends_on:
+      app:
+        condition: service_healthy
+    mem_limit: ${FRAMEWORK_INGEST_MEM_LIMIT:-1g}
+    stop_grace_period: 30s
+    command:
+      - sh
+      - -c
+      - |
+        if [ "$${INGEST_ENABLED:-1}" = "0" ]; then
+          echo "ingest sidecar disabled (INGEST_ENABLED=0)"; sleep infinity;
+        else
+          exec python -m app.ingest_schedule --loop;
+        fi
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "5"
+
   # Off-box encrypted backups (see docs/operations.md, "Off-site encrypted backups").
   # Enabled with `docker compose --profile backup up -d --build`. Configure the rclone remote
   # once with `docker compose --profile backup run --rm backup rclone config`.
