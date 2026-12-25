@@ -41,7 +41,7 @@ except ImportError:
 
 import uvicorn
 
-from app import news_store, news_worker, workspaces_store
+from app import calendar as calendar_api, news_store, news_worker, workspaces_store
 from app.routers import news as news_api
 from app.sources import selection as sources_selection
 from app.main import app
@@ -105,6 +105,8 @@ class _Env:
             mock.patch.object(news_worker, "start", lambda: None),
             mock.patch.object(news_worker, "request_sync", lambda force=False: []),
             mock.patch.object(news_api, "datetime", _FrozenDatetime),
+            # The calendar's "today" is the server's Eastern date; freeze it with the page clock.
+            mock.patch.object(calendar_api, "datetime", _FrozenDatetime),
         ]
         for p in self.patches:
             p.start()
@@ -380,6 +382,95 @@ class BehaviorTests(BrowserCase):
         page.keyboard.press("Alt+Digit3")
         page.wait_for_selector("#news-q", timeout=15000)
         self.assertTrue(page.evaluate("location.hash").startswith("#/news"))
+        self.assert_no_external_requests()
+
+    def test_calendar_grid_aria_and_keyboard(self):
+        # The frozen server "now" is 2026-09-15 in Eastern time.
+        page = self.open_page("/calendar", ".cal-front")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.locator(".cal-grid th[role='columnheader']").count(), 7)
+        self.assertEqual(page.locator(".cal-grid td[data-day]").count(), 42)
+        self.assertIn("September 2026", page.inner_text("#cal-month"))
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        # Exactly one day cell is in the Tab sequence and it is the selected day; aria-selected
+        # appears only on that cell and aria-current only on today (never aria-selected="false").
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").count(), 1)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").count(), 1)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='false']").count(), 0)
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-09-15")
+        today = page.locator(".cal-grid td[aria-current='date']")
+        self.assertEqual(today.count(), 1)
+        self.assertEqual(today.get_attribute("data-day"), "2026-09-15")
+        # The seeded rule's effective date is a pill; clicking the day opens its detail panel.
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        page.locator("td[data-day='2026-09-30']").click()
+        page.wait_for_selector(".cal-detail .cal-ev", timeout=15000)
+        self.assertGreaterEqual(page.locator(".cal-detail .cal-ev[data-k='effective_date']").count(), 1)
+        self.assertIn("Sep 30, 2026", page.inner_text(".cal-detail"))
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-09-30")
+        # PageDown steps a month (same day), moving focus and the hash with it.
+        page.locator("td[data-day='2026-09-30']").focus()
+        page.keyboard.press("PageDown")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2026')",
+            timeout=15000,
+        )
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-10-30")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-30")
+        # Shift+PageUp/PageDown step a year without touching the day of the month.
+        page.keyboard.press("Shift+PageUp")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2025')",
+            timeout=15000,
+        )
+        page.keyboard.press("Shift+PageDown")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2026')",
+            timeout=15000,
+        )
+        # Arrows move the roving focus only; the selected day stays put until Enter.
+        page.locator("td[data-day='2026-10-30']").focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-31")
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").get_attribute("data-day"), "2026-10-30")
+        # Home goes to the week's Sunday; Enter selects the focused day.
+        page.keyboard.press("Home")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-25")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => location.hash === '#/calendar?date=2026-10-25'", timeout=15000)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").get_attribute("data-day"), "2026-10-25")
+        self.assert_no_external_requests()
+
+    def test_calendar_empty_month_and_chord(self):
+        # A month with no seeded deadline shows the empty state with its two source links.
+        page = self.open_page("/calendar?date=2026-01-15", ".cal-front")
+        page.wait_for_selector(".cal-empty", timeout=15000)
+        empty = page.inner_text(".cal-empty")
+        self.assertIn("No federal deadlines this month", empty)
+        self.assertIn("Open the Newsroom", empty)
+        self.assertIn("Open the Library", empty)
+        self.assertEqual(page.locator(".cal-detail").count(), 0)
+        # G D reaches the calendar from inside a legal framework and retracts the drawer.
+        page.goto(f"{ENV.base_url}/#/section/1910.135")
+        page.wait_for_selector("#activity-rail", timeout=15000)
+        page.keyboard.press("g")
+        page.keyboard.press("d")
+        page.wait_for_selector(".cal-front", timeout=15000)
+        self.assertTrue(page.evaluate("location.hash").startswith("#/calendar"))
+        self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
+        self.assert_no_external_requests()
+
+    def test_calendar_opens_without_a_cfr_title(self):
+        # It is a cross-framework route: zero installed CFR titles still renders the grid,
+        # not the reader's welcome screen.
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/titles", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='[]'))
+        page.goto(f"{ENV.base_url}/#/calendar")
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        self.assertEqual(page.locator("#view .welcome").count(), 0)
+        self.assertEqual(page.locator(".cal-grid td[data-day]").count(), 42)
         self.assert_no_external_requests()
 
     def test_secondary_drawer_scoped_to_legal_frameworks_and_home_updates(self):
@@ -1131,6 +1222,7 @@ class ContentSecurityPolicyTests(BrowserCase):
         ("/section/1910.1200", "#view-head"),                          # a section, clause by clause
         ("/section/1910.1200/full", ".reg-figure"),                    # the same section in full, with its figure
         ("/library", "#lib-tabs"),
+        ("/calendar", ".cal-front"),
         ("/news", "#news-q"),
         ("/search?q=hazard&scope=all", ".search-view-toggle button"),
         ("/settings", "[data-open-env]"),
@@ -1326,6 +1418,12 @@ class DarkDesktopScreens(ScreenshotCase):
         page = self.open_page("/library", "#view")
         page.wait_for_selector(".lib-front, .lib-story, .lib-metrics", timeout=15000)
         self.assert_baseline(page, "library-dark-desktop")
+        self.assert_no_external_requests()
+
+    def test_calendar(self):
+        page = self.open_page("/calendar", ".cal-front")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assert_baseline(page, "calendar-dark-desktop")
         self.assert_no_external_requests()
 
 

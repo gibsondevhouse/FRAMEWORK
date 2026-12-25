@@ -271,6 +271,7 @@ async function fetchWindow(day: string, opts: { initial?: boolean; focus?: boole
       error: '',
       token,
     };
+    if (explicit) writeHash(day);
     paintCalendar({ enter: Boolean(opts.initial), focus: Boolean(opts.focus && explicit) });
   } catch (err) {
     if (seq !== state.routeSeq || state.calendar.token !== token) return;

@@ -372,7 +372,9 @@ class NoKeyInLogsOrErrorsTests(SecretsCase):
         self.assertTrue(sent and all(any(ANT in value for value in r.headers.values()) for r in sent))
         said = "\n".join(lines)
         self.assert_no_key(said)
-        self.assertIn("api.anthropic.com", said)                            # the client did log its requests
+        # The client did log its requests. Newer SDKs log the relative path rather than
+        # the absolute URL, so accept either form.
+        self.assertTrue("api.anthropic.com" in said or "/v1/messages" in said)
 
 
 if __name__ == "__main__":

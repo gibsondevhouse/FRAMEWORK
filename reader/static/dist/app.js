@@ -367,7 +367,7 @@ var HOME_CONTENT = {
 		]
 	}
 };
-// node_modules/marked/lib/marked.esm.js
+// ../../../../../reader/frontend/node_modules/marked/lib/marked.esm.js
 /**
 * marked v18.4.0 - a markdown parser
 * Copyright (c) 2018-2026, MarkedJS. (MIT License)
@@ -2402,7 +2402,7 @@ O.walkTokens;
 O.parseInline;
 S.parse;
 y.lex;
-// node_modules/dompurify/dist/purify.es.mjs
+// ../../../../../reader/frontend/node_modules/dompurify/dist/purify.es.mjs
 /*! @license DOMPurify 3.5.0 | (c) Cure53 and other contributors | Released under the Apache license 2.0 and Mozilla Public License 2.0 | github.com/cure53/DOMPurify/blob/3.5.0/LICENSE */
 function _OverloadYield(e, d) {
 	this.v = e, this.k = d;
@@ -13365,6 +13365,7 @@ async function fetchWindow(day, opts = {}) {
 			error: "",
 			token
 		};
+		if (explicit) writeHash(day);
 		paintCalendar({
 			enter: Boolean(opts.initial),
 			focus: Boolean(opts.focus && explicit)
