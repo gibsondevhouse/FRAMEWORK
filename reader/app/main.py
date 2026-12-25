@@ -31,6 +31,7 @@ from .routers import reader as reader_routes
 from .routers import resolve as resolve_routes
 from .routers import settings as settings_routes
 from .routers import sources as sources_routes
+from .routers import threads as threads_routes
 from .routers import usc as usc_routes
 from .routers import workspaces as workspaces_routes
 from .routers.deps import NO_STORE
@@ -147,6 +148,8 @@ app.include_router(calendar_routes.router)
 app.include_router(resolve_routes.router)
 # Same reason: /api/workspaces before /api/{title}.
 app.include_router(workspaces_routes.router)
+# /api/threads is a fixed prefix: before /api/{title}, or its path would be captured as a title.
+app.include_router(threads_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)

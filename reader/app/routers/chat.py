@@ -4,14 +4,25 @@
 In hosted mode a subscriber's assistant tokens (input + output) are metered per UTC month and
 capped by `HOSTED_MONTHLY_TOKEN_CAP`; the cap is checked before the request and the usage from
 the finished stream is recorded against the signed-in account.
+
+When `thread_id` is supplied (Campaign 019), the turn is persisted to the caller's thread in
+`chats.sqlite3`: the new user message before streaming and the completed assistant reply after
+the stream finishes. A missing or foreign thread answers 404 and never leaks another account's
+thread.
 """
 from __future__ import annotations
+
+import json
+import logging
+from typing import AsyncIterator
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from .. import accounts, chat, config, hosted
+from .. import accounts, chat, chats_store, config, hosted
 from . import deps
+
+logger = logging.getLogger("framework.chat_api")
 
 title_router = APIRouter(prefix="/api/{title}")
 legacy_router = APIRouter()
@@ -46,6 +57,31 @@ def _usage_cap_check(request: Request) -> int | None:
     return user_id
 
 
+async def _persisting_stream(stream: AsyncIterator[str], owner: str, thread_id: str) -> AsyncIterator[str]:
+    """Tee the SSE stream and persist the assistant's visible text when the reply completes."""
+    parts: list[str] = []
+    try:
+        async for chunk in stream:
+            for frame in str(chunk).split("\n\n"):
+                frame = frame.strip()
+                if not frame.startswith("data: "):
+                    continue
+                try:
+                    event = json.loads(frame[6:])
+                except ValueError:
+                    continue
+                if isinstance(event, dict) and event.get("type") == "text" and isinstance(event.get("text"), str):
+                    parts.append(event["text"])
+            yield chunk
+    finally:
+        reply = "".join(parts).strip()
+        if reply:
+            try:
+                chats_store.append_message(owner, thread_id, "assistant", reply)
+            except Exception as exc:      # persistence must never break an already-streamed reply
+                logger.warning("chat turn persistence failed: %s", type(exc).__name__)
+
+
 @title_router.post("/chat")
 async def post_title_chat(req: deps.ChatRequest, request: Request,
                           title: int = Depends(deps.title_number)) -> StreamingResponse:
@@ -55,6 +91,12 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
     if not (req.messages[-1].content or "").strip():
         raise HTTPException(400, "The message is empty.")
     user_id = _usage_cap_check(request)
+    owner = hosted.account_id(request)
+    thread_id = (req.thread_id or "").strip() or None
+    if thread_id is not None:
+        if chats_store.get_thread(owner, thread_id) is None:
+            raise HTTPException(404, "Thread not found.")
+        chats_store.append_message(owner, thread_id, "user", req.messages[-1].content)
 
     def on_usage(input_tokens: int, output_tokens: int) -> None:
         if user_id is not None:
@@ -68,6 +110,8 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
         open_item=req.open.model_dump() if req.open else None,
         on_usage=on_usage if user_id is not None else None,
     )
+    if thread_id is not None:
+        stream = _persisting_stream(stream, owner, thread_id)
     return StreamingResponse(stream, media_type="text/event-stream", headers=deps.STREAM_HEADERS)
 
 

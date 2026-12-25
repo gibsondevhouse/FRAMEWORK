@@ -195,3 +195,43 @@ class CalendarSummary(BaseModel):
     closing_7d: int
     closing_30d: int
     upcoming: list[CalendarSummaryItem]
+
+
+class ThreadMessage(BaseModel):
+    """One turn in an assistant thread."""
+    id: int
+    thread_id: str
+    role: Literal["user", "assistant"]
+    content: str
+    meta: dict = Field(default_factory=dict)
+    created_at: str
+
+
+class ThreadSummary(BaseModel):
+    """A thread as listed by `GET /api/threads`."""
+    id: str
+    title: str
+    kind: str
+    pinned: bool
+    context: dict = Field(default_factory=dict)
+    created_at: str
+    updated_at: str
+    message_count: int = 0
+
+
+class ThreadDetail(ThreadSummary):
+    """A thread with its messages, as `GET /api/threads/{id}` returns it."""
+    messages: list[ThreadMessage] = Field(default_factory=list)
+
+
+class CreateThreadRequest(BaseModel):
+    title: str = Field(default="New thread", max_length=200)
+    kind: str = Field(default="chat", max_length=32)
+    pinned: bool = False
+    context: dict = Field(default_factory=dict)
+
+
+class UpdateThreadRequest(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    pinned: bool | None = None
+    context: dict | None = None

@@ -35,6 +35,7 @@ class ChatRequest(BaseModel):
     section_id: str | None = Field(default=None, max_length=200)
     open: OpenItem | None = None
     model: str = Field(min_length=1, max_length=120)
+    thread_id: str | None = Field(default=None, max_length=64)
 
 
 def require_key() -> None:
