@@ -1,0 +1,904 @@
+/** Home hero dispatch board — M7 / Campaign 014.
+ *
+ *  The `.hm-ticker-hero` section, extracted from `views/home.ts`: numbered
+ *  hairline index tabs, serif headline, a mechanical instrument cluster on
+ *  the right (split-flap counter, offline D.C. ET Register clock + 8:45 AM
+ *  drop plate, a 14-day activity histogram), and a keycap footer. Pure
+ *  rendering: `escapeHtml`, delegated listeners, inline SVG, zero network. */
+
+import {
+  CorpusSummary, NewsStatusSnapshot, state, TickerTabId, TitleSnapshotRow,
+} from '../state';
+import type { LibraryTitleRow } from '../core/library_meta';
+import { amendedWeek } from '../core/library_meta';
+import { statPill, shortDate } from '../components/ui';
+import { fmt, timeAgo, titleHref, type UsageSectionEntry } from '../usage';
+import { escapeHtml } from '../dom';
+import { plural } from '../components/sidebar';
+import { frDocumentNumber, inspectionActivityNr } from '../core/news_format';
+import { canManage } from '../core/hosted';
+import { CONST_LIB_HREF, CONST_START_HREF, constCached, constGroups, constJob } from '../core/constitution';
+import { constEdition } from '../views/library_constitution';
+import { corpusHashFor, SYSTEM_TIERS, TIER_META } from './corpora';
+import { createSplitFlap, type SplitFlapHandle } from './split_flap';
+import { registerScheduleState } from '../core/split_flap_model';
+
+/* ------------------------------------------------------------------ */
+/* Shared types (moved here so home.ts imports one direction only)     */
+/* ------------------------------------------------------------------ */
+
+export interface RecentSectionItem extends UsageSectionEntry {
+  ti: number;
+  id: string;
+}
+
+export interface HomeNewsItem {
+  guid?: string;
+  category: string;
+  title: string;
+  link?: string;
+  published_at: string;
+  agency?: string;
+  citation?: string | null;
+  action?: string | null;
+  effective_on?: string | null;
+  effective_status?: string | null;
+  comments_close_on?: string | null;
+  scheduled_on?: string | null;
+  docket_ids?: string[];
+  penalty_usd?: number;
+  snippet?: string;
+  takeaways?: Array<{ label: string; text: string }>;
+  cfr_parts?: Array<{ title: number; part: string | number }>;
+  sections?: string[];
+}
+
+export interface UpdateAttentionItem {
+  id: string;
+  tier: 'cfr' | 'fr';
+  code: string;
+  name: string;
+  detail: string;
+  actionLabel: string;
+  act: 'update-title' | 'download-title' | 'sync-fr';
+  titleNum?: number;
+}
+
+interface TickerTabDef {
+  id: TickerTabId;
+  abbr: string;
+  fullName: string;
+  sub: string;
+  metric: string;
+  metricSub: string;
+  refTier?: 'usc' | 'cfr' | 'fr' | 'pulse';
+  alert?: boolean;
+}
+
+interface TickerStat {
+  val: string;
+  label: string;
+}
+
+interface TickerRow {
+  tag: string;
+  text: string;
+  meta: string;
+  href?: string;
+}
+
+interface TickerSlideItem {
+  key: 'const' | 'usc' | 'cfr' | 'fr' | 'pulse';
+  tab: TickerTabId;
+  refTier: 'const' | 'usc' | 'cfr' | 'fr' | 'pulse';
+  label: string;
+  statusHtml: string;
+  headline: string;
+  rows: TickerRow[];
+  footer: string;
+  actionsHtml: string;
+  stats: TickerStat[];
+  /** Primary figure the instrument cluster's split-flap counter shows. */
+  flapValue: string;
+  flapLabel: string;
+  /** Stamp state for the 1-row status flap. */
+  stamp: 'CURRENT' | 'STALE' | 'CLOSING';
+}
+
+const HH_SEP = '<span class="sep" aria-hidden="true"> — </span>';
+
+export function frCategoryLabel(cat: string): string {
+  if (cat === 'public_inspection') return 'Public Inspection';
+  if (cat === 'rules') return 'Final Rule';
+  if (cat === 'rulemaking') return 'Proposed Rule';
+  if (cat === 'notices') return 'Notice';
+  return 'Filing';
+}
+
+export function articlePrimaryHref(a: HomeNewsItem): string {
+  const docNum = frDocumentNumber(a);
+  if (docNum) return `#/news/fr/${encodeURIComponent(docNum)}`;
+  const actNr = inspectionActivityNr(a);
+  if (actNr) return `#/news/inspection/${encodeURIComponent(actNr)}`;
+  return `#/news?cat=${encodeURIComponent(a.category || 'all')}`;
+}
+
+export function sectionLinkHref(e: { ti: number; id: string; u?: string }): string {
+  return titleHref(e.ti, 'section/' + encodeURIComponent(e.id) + (e.u ? '/' + encodeURIComponent(e.u) : ''));
+}
+
+/* ------------------------------------------------------------------ */
+/* 14-day activity histogram (pure)                                    */
+/* ------------------------------------------------------------------ */
+
+/** Bin ISO dates into counts for the trailing `days` days; index 0 is the
+ *  oldest day, index days-1 is today (local calendar days). */
+export function binActivityByDay(dates: Array<string | undefined | null>, days: number, now: Date = new Date()): number[] {
+  const bins = Array.from({ length: days }, () => 0);
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const dayMs = 86_400_000;
+  for (const raw of dates) {
+    if (!raw) continue;
+    const t = Date.parse(raw);
+    if (!Number.isFinite(t)) continue;
+    const d = new Date(t);
+    const local = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const idx = days - 1 - Math.round((today - local) / dayMs);
+    if (idx >= 0 && idx < days) bins[idx] = (bins[idx] ?? 0) + 1;
+  }
+  return bins;
+}
+
+/** Inline SVG micro-histogram bars; honest empty state when all bins are 0. */
+export function heroHistogramSvgHtml(bins: number[]): string {
+  const max = Math.max(...bins, 1);
+  const w = 118;
+  const h = 26;
+  const gap = 2;
+  const bw = (w - gap * (bins.length - 1)) / bins.length;
+  const bars = bins.map((n, i) => {
+    const bh = Math.max(2, Math.round((n / max) * (h - 2)));
+    const x = (i * (bw + gap)).toFixed(1);
+    const y = (h - bh).toFixed(1);
+    return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" class="${n > 0 ? 'has-data' : 'is-empty'}"/>`;
+  }).join('');
+  return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${bars}</svg>`;
+}
+
+/* ------------------------------------------------------------------ */
+/* Slide builder (moved from views/home.ts)                            */
+/* ------------------------------------------------------------------ */
+
+function buildSystemSlides(
+  allFrameworks: CorpusSummary[],
+  titles: TitleSnapshotRow[],
+  status: NewsStatusSnapshot | null,
+  attention: UpdateAttentionItem[],
+  articles: HomeNewsItem[],
+  totalSections: number,
+): { slides: TickerSlideItem[]; bins: number[] } {
+  const cfrAttention = attention.filter(a => a.tier === 'cfr');
+  const cfrStaleCount = cfrAttention.length;
+  const frNeedsSync = attention.some(a => a.tier === 'fr');
+  const busy = Boolean(state.jobs.current || state.jobs.queued.length);
+
+  const frArticles = (articles || [])
+    .filter(a => a && a.category !== 'enforcement')
+    .sort((a, b) => String(b.published_at || '').localeCompare(String(a.published_at || '')));
+
+  const libTitles = (state.navLibData?.titles || []) as LibraryTitleRow[];
+  const week = libTitles.length ? amendedWeek({ titles: libTitles }) : { newest: '', cut: '', recent: 0 };
+  const amendedSorted = libTitles
+    .filter(t => !t.reserved && t.amended)
+    .sort((a, b) => String(b.amended || '').localeCompare(String(a.amended || '')));
+  const latestEdition = week.newest || titles.reduce((m, t) => (t.edition && t.edition > m ? t.edition : m), '') || state.metaInfo.edition || '';
+
+  // Board stamp: a deadline closing within 7 days is urgent; otherwise any
+  // stale framework marks the desk, else the board is current.
+  const closingSoon = frArticles.some(a => {
+    if (!a.comments_close_on) return false;
+    const ms = Date.parse(a.comments_close_on) - Date.now();
+    return Number.isFinite(ms) && ms >= 0 && ms <= 7 * 86_400_000;
+  });
+  const boardStamp = closingSoon ? 'CLOSING' : attention.length ? 'STALE' : 'CURRENT';
+
+  const activityDates = [
+    ...frArticles.map(a => a.published_at),
+    ...frArticles.map(a => a.comments_close_on),
+  ];
+  const histBins = binActivityByDay(activityDates, 14);
+
+  const c = constCached();
+  const cJob = constJob();
+  const cInstalled = Boolean(c?.installed);
+  const cAmend = cInstalled ? new Set(c!.outline.filter(u => u.amendment).map(u => u.amendment)).size : 0;
+  const cArticles = cInstalled ? constGroups(c!.outline).articles.length : 0;
+  const cNotes = cInstalled ? c!.note_count : 0;
+  const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
+  const constSlide: TickerSlideItem = {
+    key: 'const',
+    tab: 'overview',
+    refTier: 'const',
+    label: 'Constitution',
+    statusHtml: cJob
+      ? statPill('busy', cJob.state === 'running' ? 'Downloading' : 'Queued', { bare: true })
+      : cInstalled ? statPill('synced', 'Installed', { bare: true })
+        : `<span class="hm-sys-note">${c ? 'Not installed' : 'Checking…'}</span>`,
+    headline: cInstalled ? 'U.S. Constitution' : 'The supreme law',
+    rows: cInstalled
+      ? [
+        { tag: 'Articles', text: 'Preamble and constitutional articles', meta: `${cArticles} articles`, href: constHref },
+        { tag: 'Amendments', text: 'Bill of Rights through the 27th Amendment', meta: `${cAmend} total`, href: constHref },
+        { tag: 'Annotations', text: 'House Parliamentarian’s notes kept beside the text', meta: `${fmt(cNotes)} notes`, href: constHref },
+      ]
+      : [
+        { tag: 'Source', text: 'GovInfo official bulk data, no API key needed', meta: 'Ready', href: constHref },
+        { tag: 'Format', text: 'Preamble, articles, amendments and annotations', meta: 'Offline', href: constHref },
+        { tag: 'Action', text: 'Install from Library to read locally', meta: 'Library', href: constHref },
+      ],
+    footer: cInstalled ? (constEdition(c) || 'Local archive') : 'GovInfo bulk data',
+    actionsHtml: `
+      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? 'Open Constitution' : 'Download'}</a>
+      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
+    stats: [
+      { val: cInstalled ? String(cAmend) : '—', label: 'Amendments' },
+      { val: cInstalled ? String(cArticles) : '—', label: 'Articles' },
+      { val: cInstalled ? fmt(cNotes) : '—', label: 'Annotations' },
+    ],
+    flapValue: cInstalled ? String(cArticles) : '0',
+    flapLabel: 'Articles',
+    stamp: boardStamp,
+  };
+
+  const slides: TickerSlideItem[] = [constSlide];
+  for (const tier of SYSTEM_TIERS) {
+    const meta = TIER_META[tier]!;
+    const list = allFrameworks.filter(x => x.tier === tier);
+    let headline = '';
+    let rows: TickerRow[] = [];
+    let footer = '';
+    let statusHtml = '';
+    let actionsHtml = '';
+    let stats: TickerStat[] = [];
+    let flapValue = '0';
+    let flapLabel = 'Items';
+
+    if (tier === 'federal-statute') {
+      const installedUsc = list.filter(x => x.installed && x.edition);
+      const latestUsc = installedUsc.sort((a, b) => String(b.edition || '').localeCompare(String(a.edition || '')))[0];
+      const linkedCfrSet = new Set(list.flatMap(x => x.linked_titles || []));
+      const linkedRules = frArticles.filter(a =>
+        (a.category === 'rules' || a.category === 'rulemaking')
+        && (a.cfr_parts || []).some(p => linkedCfrSet.has(p.title)),
+      );
+      const latestLinked = linkedRules[0];
+
+      if (latestUsc) {
+        statusHtml = statPill('synced', 'Current', { bare: true });
+        headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
+        footer = 'Local U.S.C. edition verified';
+      } else if (latestLinked) {
+        statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
+        headline = `${plural(linkedRules.length, 'related rule')} in motion`;
+        footer = 'USLM public-law diffing next';
+      } else {
+        statusHtml = '<span class="hm-sys-note">Feed planned</span>';
+        headline = 'Tracked enabling statutes';
+        footer = 'USLM public-law sync planned';
+      }
+      rows = list.slice(0, 3).map(item => {
+        const shortCode = (item.code.split('§§')[0] ?? item.code).trim();
+        const linked = (item.linked_titles || [])[0];
+        const linkedInstalled = linked ? titles.some(t => t.title === linked) : false;
+        return {
+          tag: shortCode,
+          text: item.name,
+          meta: linked ? (linkedInstalled ? `${linked} CFR installed` : `${linked} CFR`) : (item.installed ? 'Installed' : 'Tracked'),
+          href: corpusHashFor(item),
+        };
+      });
+      if (!rows.length) {
+        rows = [{ tag: 'U.S.C.', text: 'Install U.S. Code titles from the Library to track authority chains', meta: 'Library', href: '#/library?tab=usc' }];
+      }
+      actionsHtml = `
+        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
+        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
+      stats = [
+        { val: String(list.length), label: list.length === 1 ? 'Statute' : 'Statutes' },
+        { val: String(linkedCfrSet.size), label: 'Linked CFR' },
+        { val: String(linkedRules.length), label: 'Related rules' },
+      ];
+      flapValue = String(list.length);
+      flapLabel = 'Statutes';
+      slides.push({ key: 'usc', tab: 'usc', refTier: 'usc', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+    } else if (tier === 'federal-reg') {
+      statusHtml = busy
+        ? statPill('busy', 'Updating', { bare: true })
+        : cfrStaleCount > 0
+          ? statPill('stale', `${cfrStaleCount} ${cfrStaleCount === 1 ? 'update' : 'updates'}`, { bare: true })
+          : statPill('synced', 'Up to date', { bare: true });
+
+      if (cfrStaleCount > 0) {
+        headline = `${plural(cfrStaleCount, 'edition update')} available`;
+        footer = 'Newer eCFR edition ready to sync';
+        rows = cfrAttention.slice(0, 3).map(a => ({
+          tag: a.code,
+          text: a.name,
+          meta: a.detail,
+        }));
+      } else if (week.recent > 0) {
+        const recentTitles = amendedSorted.filter(t => t.amended && t.amended >= week.cut);
+        headline = `${plural(week.recent, 'title')} amended this week`;
+        footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
+        rows = recentTitles.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: shortDate(t.amended),
+        }));
+      } else if (amendedSorted.length > 0) {
+        headline = 'Recent CFR amendments';
+        footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : 'Checked against eCFR';
+        rows = amendedSorted.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: shortDate(t.amended),
+        }));
+      } else if (titles.length > 0) {
+        headline = 'Installed CFR titles';
+        footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : 'Ready offline';
+        rows = titles.slice(0, 3).map(t => ({
+          tag: `${t.title} CFR`,
+          text: t.name || `Title ${t.title}`,
+          meta: t.section_count ? `${fmt(t.section_count)} §` : 'Installed',
+          href: titleHref(t.title),
+        }));
+      } else {
+        headline = 'No CFR titles installed';
+        footer = 'Install any title 1–50 from Library';
+        rows = [{ tag: 'eCFR', text: 'Browse all 50 federal regulatory titles to build an offline archive', meta: 'Library', href: '#/library' }];
+      }
+      actionsHtml = cfrStaleCount > 0 && canManage()
+        ? `
+          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
+          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>`
+        : `
+          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
+          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
+      stats = [
+        { val: String(titles.length), label: 'Installed' },
+        { val: totalSections ? fmt(totalSections) : '0', label: 'Sections' },
+        { val: String(week.recent), label: 'Amended wk' },
+      ];
+      flapValue = totalSections ? fmt(totalSections) : String(titles.length);
+      flapLabel = totalSections ? 'Sections indexed' : 'Titles installed';
+      slides.push({ key: 'cfr', tab: 'cfr', refTier: 'cfr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+    } else if (tier === 'federal-register') {
+      const lead = frArticles[0];
+      const lastOk = status?.sources?.federal_register?.last_ok_at;
+      const frSyncing = Boolean(status?.syncing);
+      const frTotal = Number(status?.articles || frArticles.length || 0);
+      statusHtml = frSyncing
+        ? statPill('busy', 'Syncing…', { bare: true })
+        : frNeedsSync
+          ? statPill('stale', 'Update due', { bare: true })
+          : lead
+            ? statPill('synced', lastOk ? timeAgo(Date.parse(lastOk)) : 'Current', { bare: true })
+            : '<span class="hm-sys-note">Ready</span>';
+
+      if (lead) {
+        headline = 'Recent Federal Register updates';
+        footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
+        rows = frArticles.slice(0, 3).map(a => ({
+          tag: frCategoryLabel(a.category),
+          text: a.title,
+          meta: shortDate(a.published_at),
+          href: articlePrimaryHref(a),
+        }));
+        actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
+          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
+      } else {
+        headline = 'No recent updates';
+        footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : 'Federal Register API v1';
+        rows = [{ tag: 'Feed', text: 'Final rules, proposed rules, notices, and public inspection filings appear here after sync', meta: 'Ready', href: '#/news' }];
+        actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? ' disabled' : ''}>Sync feed</button>` : ''}
+          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
+      }
+      stats = [
+        { val: frTotal ? fmt(frTotal) : '0', label: frTotal === 1 ? 'Filing' : 'Filings' },
+        { val: lead ? shortDate(lead.published_at) : '—', label: 'Latest' },
+        { val: lastOk ? timeAgo(Date.parse(lastOk)) : '—', label: 'Synced' },
+      ];
+      flapValue = frTotal ? fmt(frTotal) : '0';
+      flapLabel = 'Filings';
+      slides.push({ key: 'fr', tab: 'fr', refTier: 'fr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+    }
+  }
+
+  // Pulse slide: live rollup of Federal Register rulemaking & notices
+  const frRules = frArticles.filter(a => a.category === 'rules').length;
+  const frProposed = frArticles.filter(a => a.category === 'rulemaking').length;
+  const frNotices = frArticles.filter(a => a.category === 'notices').length;
+  const deadlineItem = frArticles.find(a => a.comments_close_on);
+  const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
+  const pulseSyncing = Boolean(status?.syncing);
+  const pulseLead = frArticles[0];
+  const pulseRows: TickerRow[] = [];
+  if (deadlineItem) {
+    pulseRows.push({
+      tag: 'Deadline',
+      text: deadlineItem.title,
+      meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
+      href: articlePrimaryHref(deadlineItem),
+    });
+  }
+  for (const a of frArticles) {
+    if (pulseRows.length >= 3) break;
+    if (deadlineItem && a === deadlineItem) continue;
+    pulseRows.push({
+      tag: frCategoryLabel(a.category),
+      text: a.title,
+      meta: shortDate(a.published_at),
+      href: articlePrimaryHref(a),
+    });
+  }
+  if (!pulseRows.length) {
+    pulseRows.push({ tag: 'Pulse', text: 'Sync the feed to see recent rules, proposed rules, and comment deadlines', meta: 'Quiet', href: '#/news' });
+  }
+  slides.push({
+    key: 'pulse',
+    tab: 'pulse',
+    refTier: 'pulse',
+    label: 'Pulse',
+    statusHtml: pulseSyncing
+      ? statPill('busy', 'Syncing…', { bare: true })
+      : frArticles.length
+        ? statPill('synced', 'Live feed', { bare: true })
+        : '<span class="hm-sys-note">Quiet</span>',
+    headline: frArticles.length ? 'Latest rulemaking pulse' : 'Pulse is quiet',
+    rows: pulseRows,
+    footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : 'Federal Register Pulse',
+    actionsHtml: `
+      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? ' disabled' : ''}>Sync feed</button>` : ''}
+      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ''}`,
+    stats: [
+      { val: String(frRules), label: frRules === 1 ? 'Final rule' : 'Final rules' },
+      { val: String(frProposed), label: 'Proposed' },
+      { val: String(frNotices), label: frNotices === 1 ? 'Notice' : 'Notices' },
+    ],
+    flapValue: String(frArticles.length),
+    flapLabel: 'Items',
+    stamp: boardStamp,
+  });
+
+  // The cluster's 14-day activity histogram: real local FR dates only.
+  return { slides, bins: histBins };
+}
+
+const TICKER_SLIDE_KEYS: Array<TickerSlideItem['key']> = ['const', 'usc', 'cfr', 'fr', 'pulse'];
+
+function tickerActiveSlideIndex(tab: TickerTabId, slideIdx: number): number {
+  if (tab === 'usc') return 1;
+  if (tab === 'cfr') return 2;
+  if (tab === 'fr') return 3;
+  if (tab === 'pulse') return 4;
+  return ((slideIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+}
+
+function transitionTickerSlide(nextIdx: number): void {
+  const stage = document.getElementById('hm-tk-stage');
+  if (!stage) return;
+  const safeIdx = ((nextIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+  const slides = Array.from(stage.querySelectorAll<HTMLElement>('.hm-tk-slide'));
+  slides.forEach((el, idx) => {
+    if (idx === safeIdx) {
+      el.classList.remove('is-leaving');
+      if (!el.classList.contains('is-active')) {
+        el.classList.add('is-active');
+        el.setAttribute('aria-hidden', 'false');
+      }
+    } else if (el.classList.contains('is-active')) {
+      el.classList.remove('is-active');
+      el.classList.add('is-leaving');
+      el.setAttribute('aria-hidden', 'true');
+      window.setTimeout(() => {
+        el.classList.remove('is-leaving');
+      }, 540);
+    } else {
+      el.setAttribute('aria-hidden', 'true');
+    }
+  });
+
+  const root = document.getElementById('hm-updates');
+  if (root) {
+    root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || 'const';
+  }
+  armHeroFlap();
+  paintHeroClock();
+}
+
+/* ------------------------------------------------------------------ */
+/* Instrument cluster: flap counter, clock, histogram                  */
+/* ------------------------------------------------------------------ */
+
+let heroFlap: SplitFlapHandle | null = null;
+let heroFlapNode: HTMLElement | null = null;
+let heroStampFlap: SplitFlapHandle | null = null;
+let heroStampNode: HTMLElement | null = null;
+let heroClockTimer: number | null = null;
+let heroLiveTimer: number | null = null;
+
+function clockTextHtml(s: ReturnType<typeof registerScheduleState>): string {
+  return `<span class="hm-tk-clock">${escapeHtml(s.clockEt)}</span>
+    <span class="hm-tk-drop">${escapeHtml(s.countdownLabel)}</span>
+    <span class="hm-tk-drop-sub">${escapeHtml(s.statusLabel)}</span>`;
+}
+
+function paintHeroClock(): void {
+  const root = document.getElementById('hm-updates');
+  if (!root) return;
+  const clock = root.querySelector<HTMLElement>('.hm-tk-slide.is-active [data-hm-clock]');
+  if (!clock) return;
+  clock.innerHTML = clockTextHtml(registerScheduleState(new Date()));
+}
+
+function armHeroFlap(): void {
+  const root = document.getElementById('hm-updates');
+  if (!root) return;
+  const slide = root.querySelector<HTMLElement>('.hm-tk-slide.is-active');
+  if (!slide) return;
+  const target = slide.querySelector<HTMLElement>('[data-hm-flap]');
+  const stamp = slide.querySelector<HTMLElement>('[data-hm-stamp]');
+  if (target && !(heroFlapNode && heroFlapNode.isConnected && heroFlapNode === target)) {
+    if (heroFlap) {
+      heroFlap.destroy();
+      heroFlap = null;
+    }
+    heroFlap = createSplitFlap(target, { width: 6, flipMs: 520 });
+    heroFlapNode = target;
+  }
+  if (stamp && !(heroStampNode && heroStampNode.isConnected && heroStampNode === stamp)) {
+    if (heroStampFlap) {
+      heroStampFlap.destroy();
+      heroStampFlap = null;
+    }
+    heroStampFlap = createSplitFlap(stamp, { width: 7, flipMs: 420 });
+    heroStampNode = stamp;
+  }
+  heroFlap?.update(target?.dataset.hmFlap || '0');
+  heroStampFlap?.update(stamp?.dataset.hmStamp || 'CURRENT');
+}
+
+/** Live-cycle: off by default; when on, the board advances every 7.5 s. */
+const LIVE_CYCLE_MS = 7500;
+
+function startHeroTimers(): void {
+  if (heroClockTimer === null) {
+    heroClockTimer = window.setInterval(() => {
+      if (!document.getElementById('hm-updates')) {
+        destroyHomeHero();
+        return;
+      }
+      paintHeroClock();
+    }, 30_000);
+  }
+  if (heroLiveTimer === null && document.getElementById('hm-updates')?.dataset.live === '1') {
+    heroLiveTimer = window.setInterval(() => {
+      const root = document.getElementById('hm-updates');
+      if (!root || root.dataset.live !== '1') return;
+      const order: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
+      const cur = (root.dataset.activeTier === 'desk' ? 'overview' : root.dataset.activeTier) as TickerTabId;
+      const idx = order.indexOf(cur);
+      const next = order[(idx + 1) % order.length]!;
+      state.homeTickerTab = next;
+      syncTickerTabState(next);
+    }, LIVE_CYCLE_MS);
+  }
+}
+
+export function mountHomeHero(): void {
+  const root = document.getElementById('hm-updates');
+  if (!root) return;
+  // Live-cycle toggle, delegated on the hero root.
+  const liveBtn = root.querySelector<HTMLElement>('[data-hm-live]');
+  if (liveBtn) {
+    liveBtn.addEventListener('click', () => {
+      const on = root.dataset.live !== '1';
+      root.dataset.live = on ? '1' : '';
+      liveBtn.setAttribute('aria-pressed', String(on));
+      liveBtn.textContent = on ? 'Live cycle: on' : 'Live cycle';
+      if (on) startHeroTimers();
+      else if (heroLiveTimer !== null) {
+        window.clearInterval(heroLiveTimer);
+        heroLiveTimer = null;
+      }
+    });
+  }
+  paintHeroClock();
+  armHeroFlap();
+  startHeroTimers();
+}
+
+/** Stop every hero timer; the clock interval re-arms on the next mount. */
+export function destroyHomeHero(): void {
+  if (heroClockTimer !== null) {
+    window.clearInterval(heroClockTimer);
+    heroClockTimer = null;
+  }
+  if (heroLiveTimer !== null) {
+    window.clearInterval(heroLiveTimer);
+    heroLiveTimer = null;
+  }
+  if (heroFlap) {
+    heroFlap.destroy();
+    heroFlap = null;
+    heroFlapNode = null;
+  }
+  if (heroStampFlap) {
+    heroStampFlap.destroy();
+    heroStampFlap = null;
+    heroStampNode = null;
+  }
+}
+
+/* ------------------------------------------------------------------ */
+/* Hero render (moved from views/home.ts)                              */
+/* ------------------------------------------------------------------ */
+
+export function tickerHeroHtml(
+  allFrameworks: CorpusSummary[],
+  titles: TitleSnapshotRow[],
+  status: NewsStatusSnapshot | null,
+  attention: UpdateAttentionItem[],
+  articles: HomeNewsItem[],
+  recent: RecentSectionItem[],
+  totalSections: number,
+  totalRead: number,
+  projectsCount: number,
+): string {
+  const checkedAt = (state.navLibData as { checked_at?: number } | null)?.checked_at;
+  const frSyncing = Boolean(status?.syncing);
+  const openTab: TickerTabId = state.homeTickerTab || 'overview';
+  const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
+  const { slides, bins } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+
+  const uscCount = allFrameworks.filter(c => c.tier === 'federal-statute').length;
+  const cfrCount = titles.length;
+  const frCount = Number(status?.articles || 0);
+  const pulseCount = articles.filter(a => a && a.category !== 'enforcement').length;
+  const cfrAlert = attention.some(a => a.tier === 'cfr');
+  const frAlert = attention.some(a => a.tier === 'fr');
+
+  const tabs: TickerTabDef[] = [
+    {
+      id: 'overview',
+      abbr: 'Desk',
+      fullName: 'Overview',
+      sub: totalRead
+        ? `${fmt(totalRead)} sections studied across ${plural(projectsCount, 'workspace')}`
+        : 'All systems, reading desk and workspaces',
+      metric: String(allFrameworks.length),
+      metricSub: allFrameworks.length === 1 ? 'framework' : 'frameworks',
+      alert: attention.length > 0,
+    },
+    {
+      id: 'usc',
+      abbr: 'U.S.C.',
+      fullName: 'United States Code',
+      sub: 'Enabling acts & CFR delegation chains',
+      metric: String(uscCount),
+      metricSub: uscCount === 1 ? 'statute' : 'statutes',
+      refTier: 'usc',
+    },
+    {
+      id: 'cfr',
+      abbr: 'CFR',
+      fullName: 'Code of Federal Regulations',
+      sub: totalSections
+        ? `${fmt(totalSections)} offline sections indexed locally`
+        : 'Codified rules & offline editions',
+      metric: String(cfrCount),
+      metricSub: cfrCount === 1 ? 'title' : 'titles',
+      refTier: 'cfr',
+      alert: cfrAlert,
+    },
+    {
+      id: 'fr',
+      abbr: 'FR',
+      fullName: 'Federal Register',
+      sub: 'Daily rules, deadlines & public dockets',
+      metric: frCount ? fmt(frCount) : '—',
+      metricSub: frCount === 1 ? 'filing' : 'filings',
+      refTier: 'fr',
+      alert: frAlert,
+    },
+    {
+      id: 'pulse',
+      abbr: 'Pulse',
+      fullName: 'Federal Register Pulse',
+      sub: 'Latest rules, proposals and deadlines',
+      metric: pulseCount ? fmt(pulseCount) : '0',
+      metricSub: pulseCount === 1 ? 'item' : 'items',
+      refTier: 'pulse',
+    },
+  ];
+
+  const tabsHtml = tabs.map((t, idx) => {
+    const isOpen = openTab === t.id;
+    const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : '';
+    const num = String(idx + 1).padStart(2, '0');
+    return `
+      <button
+        type="button"
+        class="hm-tk-tab${isOpen ? ' is-open' : ''}${t.alert ? ' has-alert' : ''}"
+        id="hm-tk-tab-${t.id}"
+        data-hm-tk-tab="${t.id}"
+        ${tierAttr}
+        role="tab"
+        aria-selected="${isOpen}"
+        aria-expanded="${isOpen}"
+      >
+        <span class="hm-tk-tab-top">
+          <span class="hm-tk-index">${num}</span>
+          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
+          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
+        </span>
+        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
+          <span class="hm-tk-expand-inner">
+            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
+            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
+          </span>
+        </span>
+      </button>`;
+  }).join('');
+
+  const slidesHtml = slides.map((s, idx) => {
+    const isActive = idx === activeSlideIdx;
+    const idAttr = s.key === 'const' ? ' id="hm-sys-const"' : '';
+    const statsHtml = s.stats.map(st => `
+      <div class="hm-tk-stat">
+        <dd class="hm-tk-stat-val">${escapeHtml(st.val)}</dd>
+        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
+      </div>`).join('');
+    const rowsHtml = s.rows.map(r => {
+      const inner = `
+        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
+        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
+        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
+      if (r.href) {
+        return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
+      }
+      return `<div class="hm-tk-row">${inner}</div>`;
+    }).join('');
+    return `
+      <div class="hm-tk-slide${isActive ? ' is-active' : ''}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
+        <div class="hm-tk-slide-main">
+          <div class="hm-tk-slide-meta">
+            <span class="hm-tk-slide-status">${s.statusHtml}</span>
+            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
+          </div>
+          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
+          <div class="hm-tk-rows">${rowsHtml}</div>
+          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
+        </div>
+        <div class="hm-tk-slide-cluster" aria-label="${escapeHtml(s.label)} instruments">
+          <span class="hm-tk-stamp" data-hm-stamp="${s.stamp}" aria-hidden="true"></span>
+          <span class="hm-tk-flap" data-hm-flap="${escapeHtml(s.flapValue)}" aria-hidden="true"></span>
+          <span class="hm-tk-flap-lbl">${escapeHtml(s.flapLabel)}</span>
+          <span class="hm-tk-clock-wrap" data-hm-clock></span>
+          <span class="hm-tk-hist">${heroHistogramSvgHtml(bins)}<span class="hm-tk-hist-lbl">14-day activity</span></span>
+          <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
+            ${statsHtml}
+          </dl>
+        </div>
+      </div>`;
+  }).join('');
+
+  const verifiedText = checkedAt
+    ? `Checked ${timeAgo(checkedAt * 1000)}`
+    : titles.length
+      ? `${plural(titles.length, 'CFR title')} & FR feed ready on this device`
+      : 'Federal Register feed ready';
+
+  const lastRead = recent[0];
+  const resumeLinkHtml = lastRead
+    ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>`
+    : '';
+
+  const statusLineHtml = attention.length
+    ? `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-stale" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, 'framework'))} need${attention.length === 1 ? 's' : ''} updating</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${resumeLinkHtml}
+        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ''}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ''}
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`
+    : `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-synced" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">All editions current</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${resumeLinkHtml}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ''}
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`;
+
+  const attentionListHtml = attention.length
+    ? `
+      <div class="hm-tk-attn">
+        ${attention.map(item => `
+          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
+            <span class="tier-pip" aria-hidden="true"></span>
+            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
+            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
+            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ''}${item.act === 'sync-fr' && frSyncing ? ' disabled' : ''}>${escapeHtml(item.actionLabel)}</button>` : ''}
+          </div>`).join('')}
+      </div>`
+    : '';
+
+  const openTierAttr = openTab === 'usc' || openTab === 'cfr' || openTab === 'fr' || openTab === 'pulse'
+    ? ` data-active-tier="${openTab}"`
+    : ' data-active-tier="desk"';
+
+  const keycaps = `
+    <span class="hm-tk-keycaps" aria-hidden="true">
+      <span class="hm-tk-keycap-set"><kbd>←</kbd><kbd>→</kbd> tabs</span>
+      ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
+      ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
+      <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
+    </span>`;
+
+  return `
+    <section
+      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? 'is-attention' : 'is-synced'} has-open-tab"
+      id="hm-updates"
+      ${openTierAttr}
+      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || 'const'}"
+      aria-label="${attention.length ? 'Frameworks needing updates' : 'Federal framework live ticker'}"
+    >
+      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
+        ${tabsHtml}
+      </div>
+      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
+        ${slidesHtml}
+      </div>
+      <div class="hm-tk-base">
+        ${statusLineHtml}
+        ${keycaps}
+      </div>
+      ${attentionListHtml}
+    </section>`;
+}
+
+export function syncTickerTabState(nextTab: TickerTabId): void {
+  const root = document.getElementById('hm-updates');
+  if (!root || !root.classList.contains('hm-ticker-hero')) return;
+
+  root.classList.add('has-open-tab');
+  root.dataset.activeTier = nextTab === 'usc' || nextTab === 'cfr' || nextTab === 'fr' || nextTab === 'pulse' ? nextTab : 'desk';
+
+  root.querySelectorAll<HTMLButtonElement>('[data-hm-tk-tab]').forEach(btn => {
+    const id = btn.dataset.hmTkTab as TickerTabId;
+    const isOpen = nextTab === id;
+    btn.classList.toggle('is-open', isOpen);
+    btn.setAttribute('aria-selected', String(isOpen));
+    btn.setAttribute('aria-expanded', String(isOpen));
+    const expand = btn.querySelector('.hm-tk-expand');
+    if (expand) expand.setAttribute('aria-hidden', String(!isOpen));
+  });
+
+  const nextSlideIdx = tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0);
+  transitionTickerSlide(nextSlideIdx);
+}

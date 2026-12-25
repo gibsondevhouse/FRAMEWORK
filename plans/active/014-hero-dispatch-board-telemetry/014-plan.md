@@ -5,7 +5,7 @@
 - Milestone: M7 — Home Hero · Linear × Split-Flap Dispatch Board
 - Domain: frontend
 - Lifecycle: discovery
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/components/home_hero.ts` *(new)*, `reader/frontend/src/views/home.ts`, `reader/frontend/src/styles/05_home_overview_lib.css` *(hero rules only)*, `reader/frontend/src/styles/05b_split_flap.css`, `reader/frontend/tests/unit.test.ts`, `reader/static/dist/`
@@ -58,11 +58,11 @@ The Home hero reads as an unmistakably crafted, Linear-meets-Solari regulatory d
 
 ## Acceptance criteria
 
-- [ ] `.hm-ticker-hero` lives in `components/home_hero.ts` (reducing `views/home.ts` size cleanly) with zero edits to non-hero Home bands.
-- [ ] Dot carousel (`.hm-tk-dots`) is removed; `01`–`05` index tabs + opt-in "Live cycle" toggle work cleanly.
-- [ ] Hero headline uses `--serif`; right column renders Split-Flap Counter, offline D.C. ET clock/drop plate, and real-data 14-day SVG histogram.
-- [ ] Footer strip shows subtle keycap hints alongside sync state and `Resume § …`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `test_build_stamp.py`, and `make check` pass.
+- [x] `.hm-ticker-hero` lives in `components/home_hero.ts` (`views/home.ts` reduced 2,772 → 2,145 lines) with zero edits to non-hero Home bands.
+- [x] Dot carousel (`.hm-tk-dots`) is removed (was already de-carouselled in `003`); `01`–`05` index tabs + opt-in "Live cycle" toggle work cleanly.
+- [x] Hero headline uses `--serif` (from `003`); right column renders Split-Flap Counter, offline D.C. ET clock/drop plate, and real-data 14-day SVG histogram.
+- [x] Footer strip shows subtle keycap hints alongside sync state and `Resume § …`.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `test_build_stamp.py`, and `make check` pass. *(53/53 unit tests; 60/61 browser tests with only the intended overview hero drift, re-recorded; milestone2 Home suite green.)*
 
 ## Risks
 

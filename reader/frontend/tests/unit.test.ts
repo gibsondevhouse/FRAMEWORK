@@ -296,6 +296,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
 import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
 import { installedCorpusSummary, rowName } from '../src/core/library_meta';
 import { createFlapQueue, diffFlapCells, normalizeFlapText, registerScheduleState } from '../src/core/split_flap_model';
+import { binActivityByDay } from '../src/components/home_hero';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
   assert.equal(constCitation('Art. I, § 8'), 'U.S. Const. art. I, § 8');
@@ -436,6 +437,24 @@ test('registerScheduleState handles the 8:45 AM ET desk window', () => {
   const mon = registerScheduleState(et(0, 5, 0, 30));
   assert.equal(mon.isOpen, false);
   assert.equal(mon.countdownLabel, 'opens in 8h 15m');
+});
+
+test('binActivityByDay buckets local dates into the trailing window', () => {
+  // 2026-01-07 is a Wednesday.
+  const now = new Date(Date.UTC(2026, 0, 7, 18, 0));
+  const bins = binActivityByDay(
+    ['2026-01-07T09:00:00Z', '2026-01-07T10:00:00Z', '2026-01-05T12:00:00Z', '2025-12-25T12:00:00Z', null, 'garbage', '2026-02-01T00:00:00Z'],
+    14,
+    now,
+  );
+  assert.equal(bins.length, 14);
+  assert.equal(bins[13], 2); // today
+  assert.equal(bins[11], 1); // two days ago
+  assert.equal(bins[0], 1); // Christmas (13 days back)
+  assert.equal(bins.reduce((a, b) => a + b, 0), 4); // future + invalid excluded
+  // empty input → honest zero bars
+  const empty = binActivityByDay([], 14, now);
+  assert.equal(empty.every(n => n === 0), true);
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {

@@ -1,5 +1,5 @@
 {
-  "sha256": "aef0012ab4b83fbb561780019e4b5ff98f06ff697e836fcc4564b7236fa3c4fd",
+  "sha256": "ff69ba7922b3da1aed46084a02a738ebbc6031d91023f7274f880d0a2d4c801b",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -10,6 +10,7 @@
     "src/components/chat.ts",
     "src/components/corpora.ts",
     "src/components/env_modal.ts",
+    "src/components/home_hero.ts",
     "src/components/legal_notice.ts",
     "src/components/news_activity.ts",
     "src/components/page_shell.ts",
