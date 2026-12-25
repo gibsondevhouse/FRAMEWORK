@@ -22,12 +22,12 @@ None.
 
 ## Ready to start
 
-- [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log-routing/017-plan.md) (`M8`, `DEV-151`, depends on `016`)
+- [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log/017-plan.md) (`M8`, `DEV-151`, depends on `016`)
+- [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, depends on `016`; parallel-safe with `017`)
 
 ## Draft campaigns
 
 - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`)
-- 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`M8`, `DEV-153`)
 - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`M8`, `DEV-154`)
 - 021 — Multi-Provider Assistant Adapter & BYOK (`M8`, `DEV-155`)
 - 022 — Perplexity Web-Research Tool & Admin Research Console (`M8`, `DEV-156`)
