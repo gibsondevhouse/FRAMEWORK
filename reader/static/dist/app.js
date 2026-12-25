@@ -103,7 +103,8 @@ var state = {
 		focused: "",
 		loading: false,
 		error: "",
-		token: 0
+		token: 0,
+		pins: []
 	},
 	calendarView: "month",
 	calendarFilters: {
@@ -13347,7 +13348,6 @@ var countdownText = (countdown) => {
 	if (countdown.state === "future") return countdown.days === 1 ? "Tomorrow" : `In ${countdown.days} days`;
 	return countdown.days === 1 ? "Yesterday" : `${countdown.days} days ago`;
 };
-var workspacePins = [];
 var queryState = () => {
 	const cal = state.calendar;
 	const date = state.calendarView === "radar" || cal.selected === cal.data?.reference_date ? "" : cal.selected;
@@ -13382,7 +13382,7 @@ function visibleEvents(events) {
 	});
 	else if (state.calendarPreset === "workspaces") out = scopeEvents(out, {
 		kind: "workspaces",
-		pins: workspacePins
+		pins: state.calendar.pins
 	});
 	return out;
 }
@@ -13666,7 +13666,8 @@ async function fetchWindow(day, opts = {}) {
 				focused: selected,
 				loading: false,
 				error: "",
-				token
+				token,
+				pins: cal.pins
 			};
 		} else {
 			const win = explicit ? monthWindow(day) : null;
@@ -13680,7 +13681,8 @@ async function fetchWindow(day, opts = {}) {
 				focused: selected,
 				loading: false,
 				error: "",
-				token
+				token,
+				pins: cal.pins
 			};
 		}
 		if (explicit) writeHash();
@@ -13711,7 +13713,6 @@ async function renderCalendar(params) {
 	state.calendarView = query.view;
 	state.calendarFilters = query.filters;
 	state.calendarPreset = query.preset;
-	workspacePins = query.preset === "workspaces" ? workspacePinsFromProjects() : [];
 	state.calendar = {
 		data: null,
 		month: "",
@@ -13719,7 +13720,8 @@ async function renderCalendar(params) {
 		focused: "",
 		loading: true,
 		error: "",
-		token: state.calendar.token + 1
+		token: state.calendar.token + 1,
+		pins: query.preset === "workspaces" ? workspacePinsFromProjects() : []
 	};
 	dom.view.innerHTML = skeletonHtml("cards", "Loading federal deadlines…");
 	enterView();
@@ -13741,7 +13743,10 @@ function togglePreset(raw) {
 	if (raw !== "installed" && raw !== "workspaces") return;
 	const preset = raw;
 	state.calendarPreset = state.calendarPreset === preset ? null : preset;
-	workspacePins = state.calendarPreset === "workspaces" ? workspacePinsFromProjects() : [];
+	state.calendar = {
+		...state.calendar,
+		pins: state.calendarPreset === "workspaces" ? workspacePinsFromProjects() : []
+	};
 	writeHash();
 	paintCalendar();
 }

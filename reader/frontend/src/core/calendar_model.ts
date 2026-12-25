@@ -59,6 +59,8 @@ export interface CalendarViewState {
   error: string;
   /** Supersedes a slower month fetch when the user steps twice. */
   token: number;
+  /** Workspace-pinned sections, resolved when the Workspaces preset is on. */
+  pins: Array<{ title: number; id: string }>;
 }
 
 /** Reading order of the kinds wherever they share a day or a legend. */

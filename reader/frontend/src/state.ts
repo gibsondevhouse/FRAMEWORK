@@ -856,7 +856,7 @@ export const state: AppState = {
   pendingDownloads: new Map(),
   peekCache: new Map(),
   graphCache: new Map(),
-  calendar: { data: null, month: '', selected: '', focused: '', loading: false, error: '', token: 0 },
+  calendar: { data: null, month: '', selected: '', focused: '', loading: false, error: '', token: 0, pins: [] },
   calendarView: 'month',
   calendarFilters: { types: ['comment_deadline', 'effective_date', 'scheduled_pi'], agency: '', title: '', part: '', doctype: '' },
   calendarPreset: null,

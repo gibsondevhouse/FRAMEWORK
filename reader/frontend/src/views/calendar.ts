@@ -76,10 +76,6 @@ const countdownText = (countdown: Countdown | null): string => {
   return countdown.days === 1 ? 'Yesterday' : `${countdown.days} days ago`;
 };
 
-// Pinned sections, resolved once per preset toggle (read-only: a Workspace pin is
-// only used to narrow the fetched window, never written back).
-let workspacePins: Array<{ title: number; id: string }> = [];
-
 const queryState = (): CalendarQueryState => {
   const cal = state.calendar;
   // The radar counts from Washington's today, and picking today is the default month:
@@ -97,6 +93,7 @@ const queryState = (): CalendarQueryState => {
 
 const writeHash = (): void => writeCalendarHash(queryState());
 
+// Read-only: a Workspace pin only narrows what the calendar shows, never the Workspace.
 function workspacePinsFromProjects(): Array<{ title: number; id: string }> {
   const pins: Array<{ title: number; id: string }> = [];
   const seen = new Set<string>();
@@ -117,7 +114,7 @@ function visibleEvents(events: CalendarEvent[]): CalendarEvent[] {
   if (state.calendarPreset === 'installed') {
     out = scopeEvents(out, { kind: 'installed', titles: state.installedTitles.map(t => t.title) });
   } else if (state.calendarPreset === 'workspaces') {
-    out = scopeEvents(out, { kind: 'workspaces', pins: workspacePins });
+    out = scopeEvents(out, { kind: 'workspaces', pins: state.calendar.pins });
   }
   return out;
 }
@@ -449,7 +446,7 @@ async function fetchWindow(day: string, opts: { initial?: boolean; focus?: boole
       data = await getJSON<CalendarResponse>(`/api/calendar?start=${reference}&end=${addDays(reference, 90)}`, { signal });
       if (stale()) return;
       const selected = explicit ? day : reference;
-      state.calendar = { data, month: start, selected, focused: selected, loading: false, error: '', token };
+      state.calendar = { data, month: start, selected, focused: selected, loading: false, error: '', token, pins: cal.pins };
     } else {
       const win = explicit ? monthWindow(day) : null;
       data = await getJSON<CalendarResponse>(win ? `/api/calendar?start=${win.start}&end=${win.end}` : '/api/calendar', { signal });
@@ -463,6 +460,7 @@ async function fetchWindow(day: string, opts: { initial?: boolean; focus?: boole
         loading: false,
         error: '',
         token,
+        pins: cal.pins,
       };
     }
     if (explicit) writeHash();
@@ -487,7 +485,6 @@ export async function renderCalendar(params: URLSearchParams): Promise<void> {
   state.calendarView = query.view;
   state.calendarFilters = query.filters;
   state.calendarPreset = query.preset;
-  workspacePins = query.preset === 'workspaces' ? workspacePinsFromProjects() : [];
   state.calendar = {
     data: null,
     month: '',
@@ -496,6 +493,7 @@ export async function renderCalendar(params: URLSearchParams): Promise<void> {
     loading: true,
     error: '',
     token: state.calendar.token + 1,
+    pins: query.preset === 'workspaces' ? workspacePinsFromProjects() : [],
   };
   dom.view.innerHTML = skeletonHtml('cards', 'Loading federal deadlines…');
   enterView();
@@ -521,7 +519,10 @@ function togglePreset(raw: string | undefined): void {
   if (raw !== 'installed' && raw !== 'workspaces') return;
   const preset: CalendarPreset = raw;
   state.calendarPreset = state.calendarPreset === preset ? null : preset;
-  workspacePins = state.calendarPreset === 'workspaces' ? workspacePinsFromProjects() : [];
+  state.calendar = {
+    ...state.calendar,
+    pins: state.calendarPreset === 'workspaces' ? workspacePinsFromProjects() : [],
+  };
   writeHash();
   paintCalendar();
 }

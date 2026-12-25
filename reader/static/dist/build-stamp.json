@@ -1,5 +1,5 @@
 {
-  "sha256": "f4b7bdf2552229c8ff788956db972ae17e013a3186dec9bafe38475191419f60",
+  "sha256": "95f90ecbe5a1a77f2601b1360b340178cb21bf7a4f2f24835dc772f81ec15487",
   "files": [
     "index.html",
     "src/api/client.ts",
