@@ -7,7 +7,7 @@
 | ID | Milestone | Status | Campaigns | Target outcome |
 | --- | --- | --- | --- | --- |
 | [M1](#m1--design-system-foundation--global-chrome) | Design System Foundation & Global Chrome | `done` | `001`, `002` | Every route inherits the locked Obsidian Editorial Newsroom tokens/surfaces/motion from `design.md`; global Floor `FAIL`s, the ~280px Home void, crushed `#title-pop`, `#chat` input clipping, and `Data Sources` IA collision are resolved. |
-| [M2](#m2--broadsheet-front-page--editorial-newsroom) | Broadsheet Front Page & Editorial Newsroom | `active` | `003`, `004` | Home (`#/`) and Newsroom (`#/news`) hit the modern news media bar (*FT / Bloomberg / Economist / Politico Pro*): asymmetric broadsheet composition, ranked editorial desk, single-line underline tabs, zero card-soup, and zero `0 0 0 0` onboarding clutter. |
+| [M2](#m2--broadsheet-front-page--editorial-newsroom) | Broadsheet Front Page & Editorial Newsroom | `done` | `003`, `004` | Home (`#/`) and Newsroom (`#/news`) hit the modern news media bar (*FT / Bloomberg / Economist / Politico Pro*): asymmetric broadsheet composition, ranked editorial desk, single-line underline tabs, zero card-soup, and zero `0 0 0 0` onboarding clutter. |
 | [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `draft` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
 | [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `draft` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `draft` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
@@ -45,7 +45,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M2 — Broadsheet Front Page & Editorial Newsroom
 
-- **Status:** `active`
+- **Status:** `done`
 - **Working toward:** Home (`#/`) and Newsroom (`#/news`) operate as a cohesive modern news media front page and ranked editorial desk.
 - **In scope:**
   - Home (`#/`) asymmetric broadsheet recomposition (Lead Briefing + Live Regulatory Wire + horizontal Federal Frameworks shelf + work footprint) and First-Run Welcome (`views/welcome.ts`).
@@ -55,11 +55,11 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - Library catalog counts and utility routes (M4).
 - **Exit criteria:**
   - [x] Home removes the carousel-with-dots and `0 0 0 0` onboarding box; folio and counts reflect installed frameworks accurately.
-  - [ ] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
-  - [ ] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom. *(Home done in `003`; Newsroom pending `004`.)*
+  - [x] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
+  - [x] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom.
 - **Campaigns:**
-  - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`draft`)
-  - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`draft`)
+  - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`merged`)
+  - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`merged`)
 
 ## M3 — Publication-Grade Legal Readers
 

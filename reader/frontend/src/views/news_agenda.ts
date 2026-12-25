@@ -84,7 +84,7 @@ function frontHtml(view: AgendaView, body: string): string {
     <div class="news-front agenda-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · reginfo.gov</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom — reginfo.gov</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
         <div class="news-head-status" id="agenda-head-status" aria-live="polite">${headActionsHtml(ag.status)}</div>
@@ -131,12 +131,12 @@ function filtersHtml(view: AgendaView, f: AgendaFacets | null, st: AgendaStatus)
 }
 
 function rowHtml(r: AgendaRow): string {
-  const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ''].filter(Boolean).join(' · ');
+  const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ''].filter(Boolean).join(' — ');
   return `<a class="agenda-row has-tier-bar" data-ref-tier="fr" data-stage="${escapeHtml(stageKey(r.stage))}" href="${agendaHref(r.rin, r.edition)}">
       <span class="agenda-rin">${escapeHtml(r.rin)}</span>
       <span class="agenda-main">
         <span class="agenda-title">${escapeHtml(r.title)}</span>
-        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(' · '))}</span>
+        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(' — '))}</span>
       </span>
       <span class="agenda-tags">${/^yes/i.test(r.major || '') ? '<span class="agenda-major">Major</span>' : ''}<span class="agenda-stage">${escapeHtml(stageShort(r.stage))}</span></span>
     </a>`;
@@ -146,7 +146,7 @@ function listBodyHtml(view: AgendaView): string {
   const st = ag.status as AgendaStatus;
   const list = ag.list;
   const rows = list?.results || [];
-  const label = `${editionLabel(list?.edition)} edition · ${fmt(list?.total || 0)} planned ${list?.total === 1 ? 'rule' : 'rules'}`;
+  const label = `${editionLabel(list?.edition)} edition — ${fmt(list?.total || 0)} planned ${list?.total === 1 ? 'rule' : 'rules'}`;
   const more = list && list.total > rows.length
     ? `<div class="news-more"><button type="button" class="btn" data-agenda-act="more">Load more (${fmt(list.total - rows.length)} left)</button></div>` : '';
   const none = view.q
@@ -185,7 +185,7 @@ function resetPage(): void {
 export async function loadAgendaTab(params?: URLSearchParams | null): Promise<void> {
   const seq = state.routeSeq;
   resetPage();
-  document.title = 'Unified Agenda · News · FRAMEWORK';
+  document.title = 'Unified Agenda — News — FRAMEWORK';
   const view = viewFromParams(params);
   newsState.view = newsViewFromParams(params);
   const firstPaint = !dom.view.querySelector('.agenda-front');
@@ -284,17 +284,17 @@ function frDocsHtml(e: AgendaEntry): string {
           <span class="agenda-frdoc-kicker">${escapeHtml(joinPlain([d.type, d.citation, d.publication_date ? fmtDate(d.publication_date) : '']))}</span>
           <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join('')}</div>`
     : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some(t => t.fr_citation)
-      ? 'The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings → Data sources.' : 'This rule hasn’t been published in the Federal Register.'}</p>`;
+      ? 'The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings — Data sources.' : 'This rule hasn’t been published in the Federal Register.'}</p>`;
   return `<section class="agenda-sec" aria-labelledby="agenda-fr-h">
       <h2 class="agenda-sec-head" id="agenda-fr-h">In the Federal Register <span class="usc-notes-count">${docs.length}</span></h2>
       ${body}
     </section>`;
 }
 
-const joinPlain = (xs: Array<string | null | undefined>): string => xs.filter(Boolean).join(' · ');
+const joinPlain = (xs: Array<string | null | undefined>): string => xs.filter(Boolean).join(' — ');
 
 function renderEntry(e: AgendaEntry): void {
-  document.title = `${e.rin} ${e.title} · Unified Agenda · FRAMEWORK`;
+  document.title = `${e.rin} ${e.title} — Unified Agenda — FRAMEWORK`;
   const reginfo = safeHttpUrl(reginfoHref(e.rin, e.edition));
   const comment = safeHttpUrl(e.comment_url || '');
   const facts: Array<[string, string]> = [
@@ -308,13 +308,13 @@ function renderEntry(e: AgendaEntry): void {
   const history = e.history.length > 1
     ? `<section class="agenda-sec" aria-labelledby="agenda-hist-h"><h2 class="agenda-sec-head" id="agenda-hist-h">Earlier editions</h2>
         <ul class="agenda-hist">${e.history.map(h => `<li>${h.edition === e.edition ? `<strong>${escapeHtml(editionLabel(h.edition))}</strong>`
-          : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} · ${escapeHtml(stageShort(h.stage))}</li>`).join('')}</ul></section>` : '';
+          : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} — ${escapeHtml(stageShort(h.stage))}</li>`).join('')}</ul></section>` : '';
   const related = e.related.length
     ? `<section class="agenda-sec"><h2 class="agenda-sec-head">Related rules</h2><div class="story-links">${e.related.map(r => `<a class="citation-chip" data-ref-tier="fr" href="${agendaHref(r)}">${escapeHtml(r)}</a>`).join('')}</div></section>` : '';
   dom.view.innerHTML = `
     <article class="agenda-rule">
       <div class="doc-kicker" data-ref-tier="fr">
-        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a>${'<span class="sep" aria-hidden="true">·</span>'}<span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">·</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || '')}">${escapeHtml(e.parent_acronym)}</a>` : ''}
+        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a>${'<span class="sep" aria-hidden="true">—</span>'}<span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">—</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || '')}">${escapeHtml(e.parent_acronym)}</a>` : ''}
       </div>
       <h1 class="doc-title">${escapeHtml(e.title)}</h1>
       <div class="doc-actions">
@@ -351,7 +351,7 @@ export async function loadAgendaRule(rin: string, params?: URLSearchParams | nul
   } catch (err) {
     if (seq !== state.routeSeq) return;
     const msg = err instanceof Error ? err.message : String(err);
-    document.title = 'Unified Agenda · FRAMEWORK';
+    document.title = 'Unified Agenda — FRAMEWORK';
     dom.view.innerHTML = emptyStateHtml({
       title: /No such RIN/i.test(msg) ? `${rin} isn’t in your Unified Agenda` : 'Couldn’t open this planned rule',
       body: /No such RIN/i.test(msg) ? 'Download the Unified Agenda, or a newer edition, from the Newsroom’s Unified Agenda tab.' : escapeHtml(msg),

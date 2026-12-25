@@ -5,7 +5,7 @@
 - Milestone: M2 — Broadsheet Front Page & Editorial Newsroom
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/styles/10_news.css`, `reader/frontend/src/views/news.ts`, `news_fr.ts`, `news_agenda.ts`, `news_case.ts`, `core/news_format.ts`, `components/news_activity.ts`
@@ -50,10 +50,10 @@ Recompose Newsroom (`#/news`), FR preamble (`news_fr.ts`), Unified Agenda (`news
 
 ## Acceptance criteria
 
-- [ ] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan.
-- [ ] Lead story is ranked by editorial weight and renders an editorial dek instead of a 3-row key-value table.
-- [ ] Zero 3px card stripes, color literals, `100vw`, or tracked-caps eyebrows in `10_news.css`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; `test_news_frontend.py` and fast pytest suite pass.
+- [x] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan.
+- [x] Lead story is ranked by editorial weight and renders an editorial dek instead of a 3-row key-value table.
+- [x] Zero 3px card stripes, color literals, `100vw`, or tracked-caps eyebrows in `10_news.css`.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; `test_news_frontend.py` and fast pytest suite pass.
 
 ## Risks
 

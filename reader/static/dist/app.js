@@ -6423,7 +6423,7 @@ function newsStatusPillHtml(status) {
 	const enabled = Object.values(status.sources || {}).filter((s) => s.enabled);
 	const lastOk = enabled.map((s) => s.last_ok_at).filter(Boolean).sort().pop();
 	const failed = enabled.find((s) => s.last_error);
-	if (failed && lastOk) return statPill("stale", `Last update failed · showing data from ${fmtDate$1(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
+	if (failed && lastOk) return statPill("stale", `Last update failed — showing data from ${fmtDate$1(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
 function linkifyNewsText(text) {
@@ -6431,14 +6431,14 @@ function linkifyNewsText(text) {
 		return `<a class="citation-link" href="${newsSectionHref(29, a || b)}">${m}</a>`;
 	});
 }
-/** "Fatality · fell 20 ft from a height of 25 ft · DOL cause code 4", leaving out what DOL left blank. */
+/** "Fatality — fell 20 ft from a height of 25 ft — DOL cause code 4", leaving out what DOL left blank. */
 function accidentInjuryLine(inj) {
 	const fall = [inj.fall_distance_ft ? `fell ${inj.fall_distance_ft} ft` : "", inj.fall_height_ft ? `${inj.fall_distance_ft ? "from" : "fall from"} a height of ${inj.fall_height_ft} ft` : ""].filter(Boolean).join(" ");
 	return [
 		inj.degree || (inj.degree_code ? `Injury degree code ${inj.degree_code}` : "Injury"),
 		fall,
 		inj.fatality_cause_code ? `DOL cause code ${inj.fatality_cause_code}` : ""
-	].filter(Boolean).join(" · ");
+	].filter(Boolean).join(" — ");
 }
 // src/api/jobs.ts
 var titleRefresher = null;
@@ -22673,7 +22673,7 @@ function citationStatusText(v) {
 	if (v.final_order_date) bits.push(`Final ${fmtDate$1(v.final_order_date)}`);
 	if (v.abate_complete === "X" || v.abate_complete === "3" || v.abate_complete === "Y") bits.push("Abated");
 	else if (v.abate_date) bits.push(`Abate due ${fmtDate$1(v.abate_date)}`);
-	return bits.join(" · ") || "Issued";
+	return bits.join(" — ") || "Issued";
 }
 function violationStandardHtml(v) {
 	if (v.section_id) {
@@ -22734,7 +22734,7 @@ function inspectionViolationsHtml(data) {
 		const modEv = [...v.citation_id && eventsByCit.get(v.citation_id) || []].reverse().find((e) => e.event_label && e.event_label !== "Issued");
 		const penChanged = v.initial_penalty != null && v.current_penalty != null && v.initial_penalty !== v.current_penalty;
 		const deltaUsd = penChanged ? v.current_penalty - v.initial_penalty : 0;
-		const expBits = [v.nr_instances ? plural(v.nr_instances, "inst") : "", v.nr_exposed ? `${v.nr_exposed} exp` : ""].filter(Boolean).join(" · ");
+		const expBits = [v.nr_instances ? plural(v.nr_instances, "inst") : "", v.nr_exposed ? `${v.nr_exposed} exp` : ""].filter(Boolean).join(" — ");
 		return `
               <tr>
                 <td class="ins-cit-id">${escapeHtml(v.citation_id || "—")}</td>
@@ -22788,7 +22788,7 @@ function inspectionRelatedHtml(data) {
 			"Source of this inspection",
 			...scopes,
 			"no separate case file"
-		].join(" · "))}</span>
+		].join(" — "))}</span>
                 </div>
               </div>`;
 		const metaBits = [
@@ -22802,7 +22802,7 @@ function inspectionRelatedHtml(data) {
             <a class="ins-related-row" href="#/news/inspection/${r.rel_act_nr}">
               <div class="ins-related-main">
                 <span class="ins-related-nr">Inspection #${r.rel_act_nr}</span>
-                <span class="ins-related-meta">${escapeHtml(metaBits.join(" · "))}</span>
+                <span class="ins-related-meta">${escapeHtml(metaBits.join(" — "))}</span>
               </div>
               <span class="ins-related-arrow">${icon("chevronRight")}</span>
             </a>`;
@@ -22825,14 +22825,14 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	const naicsCode = d.naics_code || art.naics;
 	const subLine = joinSep([
 		escapeHtml(docType),
-		addrParts.length ? escapeHtml(addrParts.join(" · ")) : "",
+		addrParts.length ? escapeHtml(addrParts.join(" — ")) : "",
 		naicsCode ? `<a class="citation-link" href="#/news?cat=enforcement&naics=${encodeURIComponent(naicsCode)}">NAICS ${escapeHtml(naicsCode)}</a>` : ""
 	]);
 	const curPen = d.current_penalty_usd ?? art.penalty_usd ?? 0;
 	const initPen = d.initial_penalty_usd ?? curPen;
 	const deltaUsd = curPen - initPen;
 	const deltaPct = initPen > 0 && curPen !== initPen ? Math.round(deltaUsd / initPen * 100) : 0;
-	const penSub = deltaPct ? `Initial ${fmtMoney(initPen)} · ${deltaUsd < 0 ? "-" : "+"}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? "+" : ""}${deltaPct}%)` : initPen ? `Initial ${fmtMoney(initPen)}` : "No penalty assessed";
+	const penSub = deltaPct ? `Initial ${fmtMoney(initPen)} — ${deltaUsd < 0 ? "-" : "+"}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? "+" : ""}${deltaPct}%)` : initPen ? `Initial ${fmtMoney(initPen)}` : "No penalty assessed";
 	const violCount = (data.violations || []).length || d.citation_count || 0;
 	const vCounts = (data.violations || []).reduce((m, v) => {
 		const k = v.viol_label || v.viol_type;
@@ -22852,7 +22852,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 		["Union status", d.union_status_label],
 		["Advance notice", d.adv_notice === "Y" ? "Yes" : d.adv_notice === "N" ? "No" : null],
 		["Employees at site", d.nr_in_estab != null ? fmt(d.nr_in_estab) : null],
-		["SIC / NAICS", [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(" · ") || null],
+		["SIC / NAICS", [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(" — ") || null],
 		["Reporting ID", d.reporting_id]
 	].filter((entry) => Boolean(entry[1]));
 	const gdcList = data.gdc || [];
@@ -22860,7 +22860,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	const events = data.events || [];
 	const takeaways = art.takeaways || [];
 	const statusPill = enriching ? statPill("busy", "Loading DOL case details…") : enrichError ? statPill("stale", enrichError) : data.enriched_at ? statPill("synced", `DOL synced ${timeAgo(Date.parse(data.enriched_at))}`) : "";
-	document.title = `${company} · Inspection #${actNr} · FRAMEWORK`;
+	document.title = `${company} — Inspection #${actNr} — FRAMEWORK`;
 	dom.view.innerHTML = `
     <div class="news-front ins-front">
       <div class="ins-top-nav">
@@ -22885,7 +22885,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
         ${metricCardHtml({
 		label: "Current penalty",
 		value: curPen ? escapeHtml(fmtMoney(curPen)) : "$0",
-		sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ""].filter(Boolean).join(" · "))
+		sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ""].filter(Boolean).join(" — "))
 	})}
         ${metricCardHtml({
 		label: "Citations",
@@ -22895,12 +22895,12 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
         ${metricCardHtml({
 		label: "Case dates",
 		value: art.published_at ? escapeHtml(fmtDate$1(art.published_at)) : "—",
-		sub: escapeHtml([openDt && `Opened ${fmtDate$1(openDt)}`, closeDt ? `Closed ${fmtDate$1(closeDt)}` : modDt ? `Modified ${fmtDate$1(modDt)}` : "Open"].filter(Boolean).join(" · "))
+		sub: escapeHtml([openDt && `Opened ${fmtDate$1(openDt)}`, closeDt ? `Closed ${fmtDate$1(closeDt)}` : modDt ? `Modified ${fmtDate$1(modDt)}` : "Open"].filter(Boolean).join(" — "))
 	})}
         ${metricCardHtml({
 		label: "Exposure",
 		value: d.max_exposed ? escapeHtml(`${fmt(d.max_exposed)} exposed`) : d.nr_in_estab ? escapeHtml(`${fmt(d.nr_in_estab)} at site`) : "—",
-		sub: escapeHtml([d.total_instances ? plural(d.total_instances, "instance") : "", d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ""].filter(Boolean).join(" · ") || "Site exposure data")
+		sub: escapeHtml([d.total_instances ? plural(d.total_instances, "instance") : "", d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ""].filter(Boolean).join(" — ") || "Site exposure data")
 	})}
       </section>
 
@@ -22946,7 +22946,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 		ac.event_date && fmtDate$1(ac.event_date),
 		ac.fatality ? "Fatality" : "",
 		ac.event_desc
-	].filter(Boolean).join(" · "))}</div>
+	].filter(Boolean).join(" — "))}</div>
               ${ac.abstract ? `<p>${escapeHtml(ac.abstract)}</p>` : ""}
               ${ac.injuries?.length ? `<ul class="ins-injuries" aria-label="People injured">${ac.injuries.map((inj) => `<li>${escapeHtml(accidentInjuryLine(inj))}</li>`).join("")}</ul>` : ""}
               ${ac.keywords ? `<div class="ins-keywords">${escapeHtml(ac.keywords)}</div>` : ""}
@@ -22970,8 +22970,8 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
                   <li>
                     <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$1(ev.date) : "—")}</span>
                     <span class="ins-ev-body">
-                      <strong>${escapeHtml(ev.event_label)}</strong> · Cit. ${escapeHtml(ev.citation_id)}
-                      ${ev.penalty != null ? ` · ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
+                      <strong>${escapeHtml(ev.event_label)}</strong> — Cit. ${escapeHtml(ev.citation_id)}
+                      ${ev.penalty != null ? ` — ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
                     </span>
                   </li>`).join("")}
               </ol>
@@ -23001,7 +23001,7 @@ async function loadInspection(activityNr) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = `Inspection #${activityNr} · FRAMEWORK`;
+	document.title = `Inspection #${activityNr} — FRAMEWORK`;
 	dom.view.innerHTML = skeletonHtml("cards", `Loading inspection #${activityNr}…`);
 	enterView();
 	let data;
@@ -23210,7 +23210,7 @@ async function loadNews(params) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "News · FRAMEWORK";
+	document.title = "News — FRAMEWORK";
 	const view = newsViewFromParams(params);
 	const firstPaint = !dom.view.querySelector(".news-front");
 	const cacheable = isDefaultNewsView(view);
@@ -23314,7 +23314,7 @@ async function loadNews(params) {
 }
 function markNewsOffline(cachedAt) {
 	const slot = document.getElementById("news-head-status");
-	if (slot) slot.innerHTML = statPill("stale", `Offline · showing saved news from ${fmtDate$1(new Date(cachedAt).toISOString().slice(0, 10))}`);
+	if (slot) slot.innerHTML = statPill("stale", `Offline — showing saved news from ${fmtDate$1(new Date(cachedAt).toISOString().slice(0, 10))}`);
 }
 function watchNewsSync(seq, view) {
 	const token = ++newsState.watchToken;
@@ -23464,7 +23464,7 @@ function newsCardHtml(a, { hero = false } = {}) {
 }
 function newsTabsHtml(view, status) {
 	const counts = status?.counts || {};
-	return `<div class="seg lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
+	return `<div class="news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
 		const on = view.cat === c.key;
 		const n = counts[c.key];
 		return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ""}</button>`;
@@ -23582,10 +23582,10 @@ function enforcementSummaryHtml(view) {
 		label: "Tracked penalties",
 		value: escapeHtml(fmtMoney(s.total_penalty_usd || 0)),
 		sub: escapeHtml([
-			`${plural(s.total_cases, "case")} · avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
+			`${plural(s.total_cases, "case")} — avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
 			s.contested_cases ? `${s.contested_cases} contested` : "",
 			s.fta_cases ? `${s.fta_cases} FTA` : ""
-		].filter(Boolean).join(" · "))
+		].filter(Boolean).join(" — "))
 	})}
       ${metricCardHtml({
 		label: "High gravity",
@@ -23605,7 +23605,7 @@ function enforcementSummaryHtml(view) {
       ${topState ? metricCardHtml({
 		label: "Top state",
 		value: escapeHtml(stateName(topState.code)),
-		sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} · ${plural(topState.count, "case")} ${icon("chevronRight")}</button>`
+		sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} — ${plural(topState.count, "case")} ${icon("chevronRight")}</button>`
 	}) : metricCardHtml({
 		label: "Top state",
 		value: "—",
@@ -23621,13 +23621,13 @@ function naicsBenchmarkHtml(view) {
 	return `
     <section class="ins-panel ins-naics-bench" aria-label="NAICS industry benchmark">
       <div class="ins-panel-head">
-        <h2 class="ins-panel-title">Industry Benchmark · NAICS ${escapeHtml(n.naics)}</h2>
+        <h2 class="ins-panel-title">Industry Benchmark — NAICS ${escapeHtml(n.naics)}</h2>
         <span class="ins-panel-meta">${escapeHtml([
 		plural(n.case_count, "case"),
 		fmtMoney(n.total_penalty_usd),
 		n.gdc_count ? `${n.gdc_count} GDC` : "",
 		n.fatality_count ? `${n.fatality_count} fatality` : ""
-	].filter(Boolean).join(" · "))}</span>
+	].filter(Boolean).join(" — "))}</span>
       </div>
       ${secs.length ? `<div class="news-chips">${secs.map((s) => `<a class="citation-chip" href="${newsSectionHref(scope.title, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join("")}</div>` : "<p class=\"ins-muted\">No Federal 29 CFR sections mapped yet for this NAICS.</p>"}
     </section>`;
@@ -23644,7 +23644,7 @@ function dolArchiveHtml(view, status) {
 		const rows = d.data.results || [];
 		if (!rows.length) bodyHtml = `<p class="ins-muted">No live DOL inspections matched “${escapeHtml(d.data.query)}”.</p>`;
 		else bodyHtml = `
-        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? "result" : "results"}`)}${d.data.cached ? " · cached" : ""}</div>
+        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? "result" : "results"}`)}${d.data.cached ? " — cached" : ""}</div>
         <div class="dol-archive-list">
           ${rows.map((r) => {
 			const loc = [r.site_city, r.site_state].filter(Boolean).join(", ");
@@ -23656,7 +23656,7 @@ function dolArchiveHtml(view, status) {
 				r.matched_standard || "",
 				r.current_penalty ? fmtMoney(r.current_penalty) : "",
 				(r.hazsubs || []).length ? r.hazsubs.join(", ") : ""
-			].filter(Boolean).join(" · ");
+			].filter(Boolean).join(" — ");
 			return `
               <a class="ins-related-row" href="#/news/inspection/${r.activity_nr}">
                 <div class="ins-related-main">
@@ -23673,7 +23673,7 @@ function dolArchiveHtml(view, status) {
     <section class="ins-panel dol-archive-panel" aria-label="Search full DOL archive">
       <div class="ins-panel-head">
         <h2 class="ins-panel-title">Search Full DOL Archive</h2>
-        <span class="ins-panel-meta">Explicit submit only · cached 10m</span>
+        <span class="ins-panel-meta">Explicit submit only — cached 10m</span>
       </div>
       <form class="dol-archive-form" data-dol-search>
         <select name="mode" aria-label="DOL search mode">
@@ -24041,8 +24041,8 @@ function renderFrDocument(data) {
 	const art = data.article;
 	const docNum = data.document_number;
 	const title = art?.title || `Federal Register Document ${docNum}`;
-	document.title = `${title} · Federal Register · FRAMEWORK`;
-	const kicker = art ? newsKicker(art) : `FEDERAL REGISTER · ${docNum}`;
+	document.title = `${title} — Federal Register — FRAMEWORK`;
+	const kicker = art ? newsKicker(art) : `Federal Register — ${docNum}`;
 	const link = safeHttpUrl(art?.link);
 	const pdf = safeHttpUrl(art?.pdf_url || "");
 	const metaBits = [];
@@ -24082,7 +24082,7 @@ async function loadFrDocument(documentNumber) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = `Federal Register ${documentNumber} · FRAMEWORK`;
+	document.title = `Federal Register ${documentNumber} — FRAMEWORK`;
 	dom.view.innerHTML = skeletonHtml("doc", `Loading ${documentNumber}…`);
 	dom.main.scrollTop = 0;
 	try {
@@ -24165,7 +24165,7 @@ function frontHtml(view, body) {
     <div class="news-front agenda-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · reginfo.gov</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom — reginfo.gov</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
         <div class="news-head-status" id="agenda-head-status" aria-live="polite">${headActionsHtml(ag.status)}</div>
@@ -24208,12 +24208,12 @@ function filtersHtml(view, f, st) {
     </div>`;
 }
 function rowHtml(r) {
-	const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ""].filter(Boolean).join(" · ");
+	const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ""].filter(Boolean).join(" — ");
 	return `<a class="agenda-row has-tier-bar" data-ref-tier="fr" data-stage="${escapeHtml(stageKey(r.stage))}" href="${agendaHref(r.rin, r.edition)}">
       <span class="agenda-rin">${escapeHtml(r.rin)}</span>
       <span class="agenda-main">
         <span class="agenda-title">${escapeHtml(r.title)}</span>
-        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(" · "))}</span>
+        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(" — "))}</span>
       </span>
       <span class="agenda-tags">${/^yes/i.test(r.major || "") ? "<span class=\"agenda-major\">Major</span>" : ""}<span class="agenda-stage">${escapeHtml(stageShort(r.stage))}</span></span>
     </a>`;
@@ -24222,7 +24222,7 @@ function listBodyHtml(view) {
 	const st = ag.status;
 	const list = ag.list;
 	const rows = list?.results || [];
-	const label = `${editionLabel(list?.edition)} edition · ${fmt(list?.total || 0)} planned ${list?.total === 1 ? "rule" : "rules"}`;
+	const label = `${editionLabel(list?.edition)} edition — ${fmt(list?.total || 0)} planned ${list?.total === 1 ? "rule" : "rules"}`;
 	const more = list && list.total > rows.length ? `<div class="news-more"><button type="button" class="btn" data-agenda-act="more">Load more (${fmt(list.total - rows.length)} left)</button></div>` : "";
 	const none = view.q ? `No planned rule matches “${escapeHtml(view.q)}”. Try other words or a RIN such as 1218-AD39.` : "No planned rules match these filters.";
 	return `${filtersHtml(view, ag.facets, st)}
@@ -24256,7 +24256,7 @@ function resetPage() {
 async function loadAgendaTab(params) {
 	const seq = state.routeSeq;
 	resetPage();
-	document.title = "Unified Agenda · News · FRAMEWORK";
+	document.title = "Unified Agenda — News — FRAMEWORK";
 	const view = viewFromParams(params);
 	newsState.view = newsViewFromParams(params);
 	const firstPaint = !dom.view.querySelector(".agenda-front");
@@ -24347,15 +24347,15 @@ function frDocsHtml(e) {
 		d.citation,
 		d.publication_date ? fmtDate$1(d.publication_date) : ""
 	]))}</span>
-          <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings → Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
+          <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings — Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
 	return `<section class="agenda-sec" aria-labelledby="agenda-fr-h">
       <h2 class="agenda-sec-head" id="agenda-fr-h">In the Federal Register <span class="usc-notes-count">${docs.length}</span></h2>
       ${body}
     </section>`;
 }
-var joinPlain = (xs) => xs.filter(Boolean).join(" · ");
+var joinPlain = (xs) => xs.filter(Boolean).join(" — ");
 function renderEntry(e) {
-	document.title = `${e.rin} ${e.title} · Unified Agenda · FRAMEWORK`;
+	document.title = `${e.rin} ${e.title} — Unified Agenda — FRAMEWORK`;
 	const reginfo = safeHttpUrl(reginfoHref(e.rin, e.edition));
 	const comment = safeHttpUrl(e.comment_url || "");
 	const facts = [
@@ -24367,12 +24367,12 @@ function renderEntry(e) {
 		["Status", escapeHtml(e.rin_status || "—")]
 	];
 	const history = e.history.length > 1 ? `<section class="agenda-sec" aria-labelledby="agenda-hist-h"><h2 class="agenda-sec-head" id="agenda-hist-h">Earlier editions</h2>
-        <ul class="agenda-hist">${e.history.map((h) => `<li>${h.edition === e.edition ? `<strong>${escapeHtml(editionLabel(h.edition))}</strong>` : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} · ${escapeHtml(stageShort(h.stage))}</li>`).join("")}</ul></section>` : "";
+        <ul class="agenda-hist">${e.history.map((h) => `<li>${h.edition === e.edition ? `<strong>${escapeHtml(editionLabel(h.edition))}</strong>` : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} — ${escapeHtml(stageShort(h.stage))}</li>`).join("")}</ul></section>` : "";
 	const related = e.related.length ? `<section class="agenda-sec"><h2 class="agenda-sec-head">Related rules</h2><div class="story-links">${e.related.map((r) => `<a class="citation-chip" data-ref-tier="fr" href="${agendaHref(r)}">${escapeHtml(r)}</a>`).join("")}</div></section>` : "";
 	dom.view.innerHTML = `
     <article class="agenda-rule">
       <div class="doc-kicker" data-ref-tier="fr">
-        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a><span class="sep" aria-hidden="true">·</span><span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">·</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || "")}">${escapeHtml(e.parent_acronym)}</a>` : ""}
+        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a><span class="sep" aria-hidden="true">—</span><span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">—</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || "")}">${escapeHtml(e.parent_acronym)}</a>` : ""}
       </div>
       <h1 class="doc-title">${escapeHtml(e.title)}</h1>
       <div class="doc-actions">
@@ -24408,7 +24408,7 @@ async function loadAgendaRule(rin, params) {
 	} catch (err) {
 		if (seq !== state.routeSeq) return;
 		const msg = err instanceof Error ? err.message : String(err);
-		document.title = "Unified Agenda · FRAMEWORK";
+		document.title = "Unified Agenda — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: /No such RIN/i.test(msg) ? `${rin} isn’t in your Unified Agenda` : "Couldn’t open this planned rule",
 			body: /No such RIN/i.test(msg) ? "Download the Unified Agenda, or a newer edition, from the Newsroom’s Unified Agenda tab." : escapeHtml(msg),

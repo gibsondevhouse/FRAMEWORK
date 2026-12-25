@@ -4329,7 +4329,6 @@ html[data-motion="less"] .dock-fill.is-indeterminate { animation: none; }
   border-radius: var(--r-6);
   font-size: 13px; color: var(--fg); text-decoration: none;
 }
-.news-breaking::before { content: ""; position: absolute; inset: 0 auto 0 0; width: 3px; pointer-events: none; background: var(--editorial-crimson); }
 .news-breaking:hover { text-decoration: none; border-color: color-mix(in oklab, var(--editorial-crimson) 50%, transparent); }
 .news-breaking-tag {
   display: inline-flex; align-items: center; gap: 6px; flex: none;
@@ -4340,8 +4339,25 @@ html[data-motion="less"] .dock-fill.is-indeterminate { animation: none; }
 .news-breaking > .icon:last-child { flex: none; color: var(--fg-3); }
 
 .news-bar { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
-.news-bar .lib-seg { flex: 0 1 auto; min-width: 0; max-width: 100%; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
-.news-bar .lib-seg::-webkit-scrollbar { display: none; }
+/* Single-line underline tabs: labels never wrap or orphan onto a second row. */
+.news-bar .news-tabs {
+  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  display: flex; align-items: center; gap: 20px;
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  border-bottom: 1px solid var(--line);
+}
+.news-bar .news-tabs::-webkit-scrollbar { display: none; }
+.news-tabs [role="tab"] {
+  position: relative; margin-bottom: -1px; padding: 8px 0 10px;
+  border: 0; border-bottom: 2px solid transparent; border-radius: 0;
+  background: transparent;
+  font: var(--w-medium) 13px/1 var(--sans); color: var(--fg-3);
+  white-space: nowrap; cursor: pointer;
+  transition: color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out);
+}
+.news-tabs [role="tab"]:hover { color: var(--fg); }
+.news-tabs [role="tab"][aria-selected="true"] { color: var(--fg-strong); border-bottom-color: var(--accent); }
+.news-tabs [role="tab"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .news-tab-count { color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .news-q {
   flex: 1 1 240px; max-width: 320px; height: 30px; padding: 0 10px;
@@ -4517,8 +4533,8 @@ a:hover > .tl-title { color: var(--fg-strong); text-decoration: underline; }
   background:
     linear-gradient(to right, var(--card) 30%, transparent),
     linear-gradient(to left, var(--card) 30%, transparent) 100% 0,
-    radial-gradient(farthest-side at 0 50%, rgba(0, 0, 0, .45), transparent),
-    radial-gradient(farthest-side at 100% 50%, rgba(0, 0, 0, .45), transparent) 100% 0;
+    radial-gradient(farthest-side at 0 50%, color-mix(in oklab, var(--bg) 45%, transparent), transparent),
+    radial-gradient(farthest-side at 100% 50%, color-mix(in oklab, var(--bg) 45%, transparent), transparent) 100% 0;
   background-repeat: no-repeat;
   background-size: 28px 100%, 28px 100%, 10px 100%, 10px 100%;
   background-attachment: local, local, scroll, scroll;
