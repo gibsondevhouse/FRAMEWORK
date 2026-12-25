@@ -554,3 +554,135 @@ test('import merge is field-by-field and never >=-clobbers', () => {
   const s135 = merged.sections.find(s => s.id === '1910.135')!;
   assert.equal(s135.note, 'only here');
 });
+
+// --- Calendar model: pure month grid, countdowns and day grouping ---
+
+import {
+  addDays,
+  agencyLabel,
+  countdownLabel,
+  daysBetween,
+  eventDayKey,
+  eventsByDay,
+  gridKeyMove,
+  isIsoDay,
+  lifecycleSteps,
+  monthMatrix,
+  monthWindow,
+  parseDateParam,
+  shiftMonth,
+} from '../src/core/calendar_model';
+import type { CalendarEvent } from '../src/core/calendar_model';
+
+const calEvent = (over: Partial<CalendarEvent>): CalendarEvent => ({
+  id: 'fr:2026-0001:effective_date:2026-12-24',
+  source: 'fr',
+  kind: 'effective_date',
+  date: '2026-12-24',
+  precision: 'day',
+  title: 'Test rule',
+  agency: 'osha',
+  agencies: ['osha'],
+  doc_type: 'Rule',
+  document_number: '2026-0001',
+  citation: '91 FR 1',
+  cfr_refs: [],
+  docket_ids: [],
+  rins: [],
+  lifecycle: { publication_date: '2026-11-01', comments_close_on: null, effective_on: '2026-12-24', scheduled_on: null },
+  ...over,
+});
+
+test('calendar model: ISO days, month windows and the 42-key matrix', () => {
+  assert.equal(isIsoDay('2024-02-29'), true);
+  assert.equal(isIsoDay('2026-02-29'), false);
+  assert.equal(isIsoDay('2026-13-01'), false);
+  assert.equal(isIsoDay('2026-1-01'), false);
+  assert.equal(isIsoDay('nope'), false);
+
+  assert.deepEqual(monthWindow('2026-02-14'), { start: '2026-02-01', end: '2026-02-28' });
+  assert.deepEqual(monthWindow('2024-02-14'), { start: '2024-02-01', end: '2024-02-29' });
+
+  const grid = monthMatrix(2026, 12);
+  assert.equal(grid.length, 42);
+  assert.equal(monthMatrix(2026, 2)[0], '2026-02-01');   // month starting on Sunday
+  assert.equal(monthMatrix(2026, 8)[6], '2026-08-01');   // month starting on Saturday
+  assert.equal(grid[0], '2026-11-29');            // Sunday before Dec 1
+  assert.equal(grid[2], '2026-12-01');            // Tuesday
+  assert.equal(grid[41], '2027-01-09');
+  assert.equal(new Set(grid).size, 42);
+  assert.equal(grid[0], monthMatrix(2026, 12)[0]);
+});
+
+test('calendar model: day arithmetic and month clamping', () => {
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDays('2024-02-28', 1), '2024-02-29');
+  assert.equal(daysBetween('2026-12-24', '2027-01-01'), 8);
+
+  assert.equal(shiftMonth('2026-03-31', -1), '2026-02-28');
+  assert.equal(shiftMonth('2024-01-31', 1), '2024-02-29');
+  assert.equal(shiftMonth('2028-02-29', 12), '2029-02-28');
+  assert.equal(shiftMonth('2026-12-24', 1), '2027-01-24');
+
+  assert.equal(parseDateParam(null, '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('2026-02-31', '2026-12-24'), '2026-02-28');
+  assert.equal(parseDateParam('2026-13-01', '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('garbage', '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('2027-01-05', '2026-12-24'), '2027-01-05');
+});
+
+test('calendar model: countdowns, lifecycle and agency labels', () => {
+  assert.deepEqual(countdownLabel('2026-12-24', '2026-12-24'), { state: 'today', days: 0 });
+  assert.deepEqual(countdownLabel('2026-12-25', '2026-12-24'), { state: 'future', days: 1 });
+  assert.deepEqual(countdownLabel('2026-12-27', '2026-12-24'), { state: 'future', days: 3 });
+  assert.deepEqual(countdownLabel('2027-01-11', '2026-12-24'), { state: 'future', days: 18 });
+  assert.deepEqual(countdownLabel('2026-12-21', '2026-12-24'), { state: 'past', days: 3 });
+  assert.equal(countdownLabel('not-a-day', '2026-12-24'), null);
+
+  const steps = lifecycleSteps(calEvent({
+    lifecycle: {
+      publication_date: '2026-11-03',
+      comments_close_on: '2026-12-02',
+      effective_on: '2027-01-15',
+      scheduled_on: '2026-10-30',
+    },
+  }));
+  assert.deepEqual(steps.map(s => s.key), ['scheduled_on', 'publication_date', 'comments_close_on', 'effective_on']);
+  assert.deepEqual(lifecycleSteps(calEvent({ lifecycle: { publication_date: null, comments_close_on: null, effective_on: '2026-12-24', scheduled_on: null } })).map(s => s.label), ['Effective']);
+
+  assert.equal(agencyLabel('osha'), 'OSHA');
+  assert.equal(agencyLabel('wage-and-hour-division'), 'Wage and Hour Division');
+  assert.equal(agencyLabel(null), '');
+});
+
+test('calendar model: day grouping drops month-precision events and sorts by kind', () => {
+  const late = calEvent({ id: 'b', kind: 'effective_date', document_number: '2026-0002' });
+  const early = calEvent({ id: 'a', kind: 'comment_deadline', date: '2026-12-24', document_number: '2026-0003' });
+  const projected = calEvent({ id: 'c', kind: 'publication', precision: 'month', date: '2026-12-01', document_number: '2026-0004' });
+  const map = eventsByDay([late, projected, early]);
+  assert.equal(map.size, 1);
+  assert.deepEqual(map.get('2026-12-24')!.map(e => e.kind), ['comment_deadline', 'effective_date']);
+  assert.equal(eventDayKey(projected), null);
+  assert.equal(eventDayKey(early), '2026-12-24');
+});
+
+test('calendar model: APG grid keys move focus and clamp across months', () => {
+  assert.deepEqual(gridKeyMove('ArrowRight', false, '2026-12-31'), { date: '2027-01-01', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowLeft', false, '2027-01-01'), { date: '2026-12-31', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowUp', false, '2026-12-24'), { date: '2026-12-17', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowDown', false, '2026-12-24'), { date: '2026-12-31', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('Home', false, '2026-12-24'), { date: '2026-12-20', monthDelta: 0 });  // Thursday → Sunday
+  assert.deepEqual(gridKeyMove('End', false, '2026-12-24'), { date: '2026-12-26', monthDelta: 0 });   // → Saturday
+  assert.deepEqual(gridKeyMove('PageUp', false, '2026-01-31'), { date: '2025-12-31', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2026-01-31'), { date: '2026-02-28', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2024-01-31'), { date: '2024-02-29', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageUp', false, '2026-03-31'), { date: '2026-02-28', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2026-03-31'), { date: '2026-04-30', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageUp', false, '2024-03-31'), { date: '2024-02-29', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', true, '2028-02-29'), { date: '2029-02-28', monthDelta: 12 });
+  assert.deepEqual(gridKeyMove('PageUp', true, '2028-02-29'), { date: '2027-02-28', monthDelta: -12 });
+  assert.deepEqual(gridKeyMove('Enter', false, '2026-12-24'), { select: true });
+  assert.deepEqual(gridKeyMove(' ', false, '2026-12-24'), { select: true });
+  assert.equal(gridKeyMove('Escape', false, '2026-12-24'), null);
+  assert.equal(gridKeyMove('PageDown', false, 'bad'), null);
+});

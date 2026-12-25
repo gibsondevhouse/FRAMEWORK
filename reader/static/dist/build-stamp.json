@@ -1,5 +1,5 @@
 {
-  "sha256": "28525d1c7f8ea32cb027e8b387dc2f85db476abb3840813059daa95f9dfdddc0",
+  "sha256": "4e007ab18d47bfe4e7003ad7866037025e472e50cbcab438eb192569f9229221",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -30,6 +30,7 @@
     "src/components/ui.ts",
     "src/components/view_head.ts",
     "src/core/agenda.ts",
+    "src/core/calendar_model.ts",
     "src/core/chat_context.ts",
     "src/core/constitution.ts",
     "src/core/constitution_text.ts",
