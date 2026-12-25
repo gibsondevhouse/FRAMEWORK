@@ -5,8 +5,8 @@
 - Milestone: M6 — Calendar · Federal Deadlines & Regulatory Timeline
 - Linear issues: `DEV-144` (`[CAL-1]`), `DEV-145` (`[CAL-2]`)
 - Domain: full-stack
-- Lifecycle: discovery
-- Status: draft
+- Lifecycle: implementation
+- Status: active
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/app/calendar.py` *(new)*, `reader/app/routers/calendar.py` *(new)*, `reader/app/main.py`, `reader/app/schemas.py`, `reader/tests/test_calendar.py` *(new)*, `reader/tests/test_api_snapshots.py`, `reader/tests/snapshots/get_calendar.json` *(new)*, `reader/tests/snapshots/route_inventory.json`, `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `reader/frontend/index.html`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/core/calendar_model.ts` *(new)*, `reader/frontend/src/views/calendar.ts` *(new)*, `reader/frontend/src/components/ui.ts`, `reader/frontend/src/styles/13_calendar.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_browser_parity.py`, `reader/tests/baselines/{darwin,linux,win32}/*.png`, `reader/static/dist/`
@@ -102,8 +102,8 @@ Users can open `#/calendar` (sidebar or `G D`) with zero CFR titles installed, b
 
 ## Acceptance criteria
 
-- [ ] `GET /api/calendar` is mounted before `/api/{title}` routers, returns the envelope above with stable ids, and passes `reader/tests/test_calendar.py`.
-- [ ] `route_inventory.json`, `get_calendar.json`, `reader/API.md`, `CLAUDE.md`, `README.md` and `reader/README.md` are updated.
+- [x] `GET /api/calendar` is mounted before `/api/{title}` routers, returns the envelope above with stable ids, and passes `reader/tests/test_calendar.py`.
+- [x] `route_inventory.json`, `get_calendar.json`, `reader/API.md`, `CLAUDE.md`, `README.md` and `reader/README.md` are updated.
 - [ ] `#/calendar` renders Month Grid + Day Detail, honours `?date=YYYY-MM-DD`, caps cells at 3 pills + `+N more`, shows clean empty states, opens with zero CFR titles installed, and exposes the ARIA/keyboard contract (roving tabindex, `PageUp`/`PageDown` month, `Shift+PageUp`/`Shift+PageDown` year, `aria-selected`/`aria-current`).
 - [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and `cd reader && ../.venv/bin/python -m pytest tests/test_build_stamp.py -q` pass at every commit that touches frontend sources.
 - [ ] Browser parity suite passes with re-recorded `darwin` and `linux` baselines, zero CSP violations, zero external requests, and a PR note for the `win32` re-record.
@@ -127,5 +127,5 @@ Revert the PR; `reader/static/dist/` is rebuilt in each frontend commit, so it r
 
 ## Stages
 
-- [ ] [Stage 001: Calendar Backend API & Federal Register Date Aggregation](phase-010-0001/phase-001.md) (`DEV-144`, budget: 1,000 lines)
+- [x] [Stage 001: Calendar Backend API & Federal Register Date Aggregation](phase-010-0001/phase-001.md) (`DEV-144`, budget: 1,000 lines)
 - [ ] [Stage 002: Sidebar Navigate Entry, #/calendar Route & Month Grid UI](phase-010-0002/phase-002.md) (`DEV-145`, budget: 1,290 lines)

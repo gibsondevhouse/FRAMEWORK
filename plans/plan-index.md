@@ -4,12 +4,13 @@
 
 ## Current milestone
 
-- **M2 — Broadsheet Front Page & Editorial Newsroom:** Home (`#/`) and Newsroom (`#/news`) operate as a cohesive modern news media front page and ranked editorial desk.
+- **M6 — Calendar · Federal Deadlines & Regulatory Timeline:** a local-first deadline calendar across the federal frameworks, with `GET /api/calendar`, `#/calendar` Month Grid, Upcoming Radar and RFC 5545 `.ics` export.
 
 ## In progress now
 
 | Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
+| calendar | 010 — Calendar Backend API & Month Grid UI | 001 `push-ready` | — | `dev` | `reader/app/calendar.py`, `reader/app/routers/calendar.py`, `schemas.py`, `main.py`, tests, snapshots, docs | Start Stage 002 (Month Grid UI) |
 
 ## Active campaigns
 
@@ -28,7 +29,6 @@ None yet.
 - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, depends on: `003`)
 - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, depends on: `002`)
 - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, depends on: `004, 006, 007, 008`)
-- [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`M6`, depends on: `002`)
 - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`M6`, depends on: `010`)
 - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`M6`, depends on: `011`)
 
