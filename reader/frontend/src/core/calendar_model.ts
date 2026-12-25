@@ -509,3 +509,35 @@ export function gridKeyMove(key: string, shift: boolean, focusedDate: string): G
       return null;
   }
 }
+
+/** title → the edition on disk, from the library rows (`installed.edition`). */
+export function installedEditionMap(
+  rows: Array<{ title: number; installed?: { edition?: string | null } | null }> | null | undefined,
+): Map<number, string> {
+  const map = new Map<number, string>();
+  for (const row of rows || []) {
+    const edition = row.installed?.edition;
+    if (edition) map.set(row.title, edition);
+  }
+  return map;
+}
+
+/**
+ * Plain-text freshness notes for an effective date that lands after the local
+ * edition of a title it cites: the reader would be reading superseded text.
+ * Only effective dates can outrun an edition; the other kinds say nothing.
+ */
+export function staleEditionNotes(event: CalendarEvent, editions: Map<number, string>): string[] {
+  if (event.kind !== 'effective_date') return [];
+  const notes: string[] = [];
+  const seen = new Set<number>();
+  for (const ref of event.cfr_refs) {
+    if (seen.has(ref.title)) continue;
+    seen.add(ref.title);
+    const edition = editions.get(ref.title);
+    if (edition && event.date > edition) {
+      notes.push(`${ref.title} CFR local edition is ${edition} — this effective date is newer`);
+    }
+  }
+  return notes;
+}

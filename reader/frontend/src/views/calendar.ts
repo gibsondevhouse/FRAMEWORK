@@ -14,6 +14,7 @@ import {
   filterEvents,
   filtersActive,
   gridKeyMove,
+  installedEditionMap,
   isIsoDay,
   KIND_LABELS,
   KIND_ORDER,
@@ -25,8 +26,10 @@ import {
   radarBuckets,
   scopeEvents,
   shiftMonth,
+  staleEditionNotes,
   writeCalendarHash,
 } from '../core/calendar_model';
+import type { LibraryTitleRow } from '../core/library_meta';
 import type {
   CalendarEvent,
   CalendarKind,
@@ -40,6 +43,7 @@ import type {
 } from '../core/calendar_model';
 import { newsPartHref, newsSectionHref } from '../core/news_format';
 import { loadProjects } from '../core/projects_store';
+import { ensureNavLibrary } from '../panels/library_panel';
 import { frDocumentHref } from '../core/routes';
 import { onView } from '../core/view_dispatch';
 import { dom } from '../state_init';
@@ -142,7 +146,14 @@ function pillHtml(event: CalendarEvent): string {
     + `<span class="cal-pill-t">${escapeHtml(clip(event.title, 26))}</span></span>`;
 }
 
-function eventCardHtml(event: CalendarEvent, reference: string): string {
+function freshNoteHtml(event: CalendarEvent, editions: Map<number, string>): string {
+  const notes = staleEditionNotes(event, editions);
+  return notes.length
+    ? `<ul class="cal-fresh">${notes.map(note => `<li>${escapeHtml(note)}</li>`).join('')}</ul>`
+    : '';
+}
+
+function eventCardHtml(event: CalendarEvent, reference: string, editions: Map<number, string>): string {
   const steps = lifecycleSteps(event);
   const countdown = countdownLabel(event.date, reference);
   const agency = agencyLabel(event.agency) || event.agencies.map(a => agencyLabel(a)).join(', ');
@@ -172,6 +183,7 @@ function eventCardHtml(event: CalendarEvent, reference: string): string {
       ${meta ? `<p class="cal-ev-meta">${escapeHtml(meta)}</p>` : ''}
       ${cfr ? `<div class="cal-chips">${cfr}</div>` : ''}
       ${tags ? `<p class="cal-tags">${tags}</p>` : ''}
+      ${freshNoteHtml(event, editions)}
       ${steps.length ? `<ol class="cal-life">${steps.map(step =>
         `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate(step.date))}</span></li>`
       ).join('')}</ol>` : ''}
@@ -181,7 +193,7 @@ function eventCardHtml(event: CalendarEvent, reference: string): string {
     </li>`;
 }
 
-function detailHtml(data: CalendarResponse, cal: CalendarViewState, events: CalendarEvent[]): string {
+function detailHtml(data: CalendarResponse, cal: CalendarViewState, events: CalendarEvent[], editions: Map<number, string>): string {
   const list = eventsByDay(events).get(cal.selected) || [];
   const countdown = countdownLabel(cal.selected, data.reference_date);
   const emptyDay = `<div class="cal-day-empty">
@@ -196,7 +208,7 @@ function detailHtml(data: CalendarResponse, cal: CalendarViewState, events: Cale
         </div>
         ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ''}
       </div>
-      ${list.length ? `<ul class="cal-events">${list.map(event => eventCardHtml(event, data.reference_date)).join('')}</ul>` : emptyDay}
+      ${list.length ? `<ul class="cal-events">${list.map(event => eventCardHtml(event, data.reference_date, editions)).join('')}</ul>` : emptyDay}
       <p class="cal-source-note">Dates come from the Federal Register archive and the Newsroom cache on this computer; the calendar reads them, it never fetches. Verify against the official edition before acting.</p>
     </aside>`;
 }
@@ -278,7 +290,7 @@ function filteredEmptyHtml(): string {
   })}</div>`;
 }
 
-function radarRowHtml(event: CalendarEvent, reference: string): string {
+function radarRowHtml(event: CalendarEvent, reference: string, editions: Map<number, string>): string {
   const countdown = countdownLabel(event.date, reference);
   const agency = agencyLabel(event.agency) || event.agencies.map(a => agencyLabel(a)).join(', ');
   const title = event.source === 'fr'
@@ -287,7 +299,7 @@ function radarRowHtml(event: CalendarEvent, reference: string): string {
   return `<li class="cal-radar-row" data-k="${event.kind}">
       <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate(event.date))}</time>
       <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
-      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ''}</div>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ''}${freshNoteHtml(event, editions)}</div>
       ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ''}
     </li>`;
 }
@@ -298,7 +310,7 @@ const RADAR_BANDS: Array<{ key: keyof ReturnType<typeof radarBuckets>; label: st
   { key: 'days90', label: 'Next 90 Days', empty: 'Nothing due in days 31–90.' },
 ];
 
-function radarHtml(data: CalendarResponse, events: CalendarEvent[]): string {
+function radarHtml(data: CalendarResponse, events: CalendarEvent[], editions: Map<number, string>): string {
   const buckets = radarBuckets(events, data.reference_date);
   const total = buckets.week.length + buckets.days30.length + buckets.days90.length;
   return `<div class="cal-radar">
@@ -309,14 +321,14 @@ function radarHtml(data: CalendarResponse, events: CalendarEvent[]): string {
       ${RADAR_BANDS.map(band => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
         <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, 'deadline'))}</span></h3>
         ${buckets[band.key].length
-          ? `<ul class="cal-radar-list">${buckets[band.key].map(event => radarRowHtml(event, data.reference_date)).join('')}</ul>`
+          ? `<ul class="cal-radar-list">${buckets[band.key].map(event => radarRowHtml(event, data.reference_date, editions)).join('')}</ul>`
           : `<p class="cal-radar-empty">${band.empty}</p>`}
       </section>`).join('')}
       <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate(data.reference_date))} in Washington to days 1–90 ahead. Day-precision deadlines only; projected month-only dates appear once an agency prints them.</p>
     </div>`;
 }
 
-function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: CalendarEvent[]): string {
+function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: CalendarEvent[], editions: Map<number, string>): string {
   const byDay = eventsByDay(events);
   const monthKey = data.start.slice(0, 7);
   const { year, month } = monthOf(data.start);
@@ -368,11 +380,12 @@ function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: Calen
         <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
         ${empty ? (narrowed ? filteredEmptyHtml() : emptyMonthHtml()) : ''}
       </div>
-      ${empty ? '' : detailHtml(data, cal, events)}
+      ${empty ? '' : detailHtml(data, cal, events, editions)}
     </div>`;
 }
 
 function calendarHtml(data: CalendarResponse, cal: CalendarViewState, events: CalendarEvent[]): string {
+  const editions = installedEditionMap((state.navLibData?.titles || []) as LibraryTitleRow[]);
   const legend = KIND_ORDER.slice(0, 3).map(kind =>
     `<li class="cal-key" data-k="${kind}"><span class="cal-dot" aria-hidden="true"></span>${escapeHtml(KIND_LABELS[kind])}</li>`
   ).join('');
@@ -386,7 +399,7 @@ function calendarHtml(data: CalendarResponse, cal: CalendarViewState, events: Ca
       <ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>
     </header>
     ${controlsHtml(data)}
-    ${state.calendarView === 'radar' ? radarHtml(data, events) : monthHtml(data, cal, events)}
+    ${state.calendarView === 'radar' ? radarHtml(data, events, editions) : monthHtml(data, cal, events, editions)}
   </div>`;
 }
 
@@ -497,6 +510,9 @@ export async function renderCalendar(params: URLSearchParams): Promise<void> {
   };
   dom.view.innerHTML = skeletonHtml('cards', 'Loading federal deadlines…');
   enterView();
+  // The edition-freshness note needs each installed title's edition; the library catalog
+  // also feeds the rail, so fetching it here costs nothing extra.
+  if (!state.navLibData) await ensureNavLibrary().catch(() => null);
   await fetchWindow(query.date, { initial: true });
 }
 

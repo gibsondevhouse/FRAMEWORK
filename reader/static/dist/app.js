@@ -13320,6 +13320,164 @@ function gridKeyMove(key, shift, focusedDate) {
 		default: return null;
 	}
 }
+/** title → the edition on disk, from the library rows (`installed.edition`). */
+function installedEditionMap(rows) {
+	const map = /* @__PURE__ */ new Map();
+	for (const row of rows || []) {
+		const edition = row.installed?.edition;
+		if (edition) map.set(row.title, edition);
+	}
+	return map;
+}
+/**
+* Plain-text freshness notes for an effective date that lands after the local
+* edition of a title it cites: the reader would be reading superseded text.
+* Only effective dates can outrun an edition; the other kinds say nothing.
+*/
+function staleEditionNotes(event, editions) {
+	if (event.kind !== "effective_date") return [];
+	const notes = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const ref of event.cfr_refs) {
+		if (seen.has(ref.title)) continue;
+		seen.add(ref.title);
+		const edition = editions.get(ref.title);
+		if (edition && event.date > edition) notes.push(`${ref.title} CFR local edition is ${edition} — this effective date is newer`);
+	}
+	return notes;
+}
+// src/panels/library_panel.ts
+var navLib = {
+	data: null,
+	at: 0,
+	loading: null
+};
+async function ensureNavLibrary(force = false) {
+	if (!force && navLib.data && Date.now() - navLib.at < 6e4) return navLib.data;
+	if (!navLib.loading) navLib.loading = getJSON("/api/library").then((d) => {
+		navLib.data = d;
+		navLib.at = Date.now();
+		state.navLibData = d;
+		return d;
+	}).finally(() => {
+		navLib.loading = null;
+	});
+	return navLib.loading;
+}
+function transferHtml() {
+	const j = state.jobs.current;
+	if (!j && !state.jobs.queued.length) return "<p class=\"dr-note\">Nothing downloading.</p>";
+	const m = dockModel(j);
+	return (!j ? "" : `<div class="dr-job">
+      <div class="dr-job-head"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-job-title">${escapeHtml(j.label)}</span><span class="dr-job-pct" data-f="pct">${m.pct == null ? "" : m.pct + "%"}</span></div>
+      <div class="dr-job-phase" data-f="phase">${escapeHtml(j.cancelling ? "Cancelling…" : m.label)}</div>
+      ${transferTrackHtml(m.pct, { bindFill: true })}
+      <div class="dock-tele"><span data-f="left">${escapeHtml(m.left)}</span><span data-f="right">${escapeHtml(m.right)}</span></div>
+      <div class="dr-job-acts"><button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${j.cancelling || j.phase === "Installing" ? " disabled" : ""}>Cancel</button></div>
+    </div>`) + state.jobs.queued.map((q) => `<div class="dr-row is-static"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-name">${escapeHtml(q.label)}</span><span class="dr-time">Queued</span></div>`).join("") + (state.jobs.queued.length ? "<button type=\"button\" class=\"dr-link\" data-dock=\"clear\">Clear queue</button>" : "");
+}
+state.navTransferKey = "";
+function updateNavTransfers() {
+	updateRailBadge();
+	if (navState.panel !== "library" || !drawerShown()) return;
+	const box = document.getElementById("dr-transfers");
+	if (!box) return;
+	const j = state.jobs.current;
+	const m = dockModel(j);
+	const key = [
+		j && j.id,
+		j && j.cancelling,
+		j && j.phase === "Installing",
+		m.pct == null,
+		state.jobs.queued.map((q) => q.id).join(".")
+	].join("|");
+	if (key !== state.navTransferKey) {
+		state.navTransferKey = key;
+		box.innerHTML = transferHtml();
+		const count = document.getElementById("dr-transfers-count");
+		const n = (j ? 1 : 0) + state.jobs.queued.length;
+		if (count) count.textContent = n ? String(n) : "";
+		const sec = document.getElementById("dr-transfers-sec");
+		if (sec) sec.hidden = !n;
+		return;
+	}
+	const set = (f, v) => {
+		const n = box.querySelector(`[data-f="${f}"]`);
+		if (n && n.textContent !== v) n.textContent = v;
+	};
+	set("pct", m.pct == null ? "" : `${m.pct}%`);
+	set("phase", j && j.cancelling ? "Cancelling…" : m.label);
+	set("left", m.left);
+	set("right", m.right);
+	const fill = box.querySelector("[data-f=\"fill\"]");
+	if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
+}
+function renderLibraryPanel() {
+	const d = navLib.data;
+	state.navTransferKey = "";
+	const active = (state.jobs.current ? 1 : 0) + state.jobs.queued.length;
+	const transfers = `<section class="dr-sec" id="dr-transfers-sec"${active ? "" : " hidden"}>${drLabel("Transfers", `<span class="dr-count" id="dr-transfers-count">${active || ""}</span>`)}<div id="dr-transfers">${transferHtml()}</div></section>`;
+	if (!d) {
+		setPanel("library", transfers + "<div class=\"loading\">Loading the library…</div>");
+		ensureNavLibrary().then(() => {
+			if (navState.panel === "library") renderLibraryPanel();
+			updateRailBadge();
+		}).catch(() => setPanel("library", transfers + drEmpty("Couldn’t reach eCFR", "The installed titles are still in the reader. Try the library again in a moment.")));
+		return;
+	}
+	const live = d.titles.filter((t) => !t.reserved);
+	const installed = live.filter((t) => t.installed);
+	const stale = installed.filter(isStale);
+	const rows = installed.map((t) => {
+		const st = titleStatus(t);
+		return `<a class="dr-row" href="#/title/${t.title}/">
+      <span class="dr-num">${t.title}</span><span class="dr-name">${escapeHtml(t.name)}</span>
+      <span class="stat-dot is-${st.state}" title="${escapeHtml(st.text)}" aria-hidden="true"></span><span class="sr-only">${escapeHtml(st.text)}</span></a>`;
+	}).join("");
+	const suites = Object.values(d.suites || {}).map((s) => {
+		const st = suiteState(s, d);
+		const have = st.ts.filter((t) => t.installed && t.installed.whole).length;
+		return `<div class="dr-suite">
+      <div class="dr-suite-text"><span class="dr-suite-name">${escapeHtml(s.name)}</span>
+        <span class="dr-suite-meta">${joinSep([`${have} of ${st.total} installed`, fmtMB(s.size_mb)])}</span></div>
+      ${st.label ? `<button type="button" class="icon-btn drawer-icon" data-act="download-suite" data-suite="${escapeHtml(s.id)}" title="${escapeHtml(st.label)}" aria-label="${escapeHtml(st.label)}: ${escapeHtml(s.name)}">${icon("download")}</button>` : st.busy.length ? "<span class=\"stat-dot is-busy\" title=\"In progress\" aria-hidden=\"true\"></span>" : st.ts.length ? "<span class=\"stat-dot is-synced\" title=\"Installed\" aria-hidden=\"true\"></span>" : "<span class=\"stat-dot is-uninstalled\" title=\"Not installed\" aria-hidden=\"true\"></span>"}
+    </div>`;
+	}).join("");
+	setPanel("library", `
+    <a class="dr-cta" href="#/library">
+      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles · ${amendedWeek(d).recent} amended this week</span></span>${icon("chevronRight")}
+    </a>
+    ${transfers}
+    <section class="dr-sec">${drLabel("Installed", `<span class="dr-count">${installed.length}</span>${stale.length ? `<button type="button" class="dr-link" data-act="update-all">Update ${stale.length}</button>` : ""}`)}
+      ${rows || "<p class=\"dr-note\">No titles installed.</p>"}</section>
+    ${suites ? `<section class="dr-sec">${drLabel("Suites")}${suites}</section>` : ""}`);
+	updateRailBadge();
+}
+registerDrawerPanel("library", renderLibraryPanel);
+on$1("jobs:updated", () => updateNavTransfers());
+on$1("jobs:finished", () => {
+	navLib.at = 0;
+	if (drawerShown() && navState.panel === "library") ensureNavLibrary(true).then(renderLibraryPanel).catch(() => {});
+});
+dom.sidebar.addEventListener("click", async (e) => {
+	const t = e.target;
+	const dockBtn = t?.closest("[data-dock]");
+	if (dockBtn) {
+		onDockAction(dockBtn);
+		return;
+	}
+	const act = t?.closest("button[data-act]");
+	if (act && (act.dataset.act === "download-suite" || act.dataset.act === "update-all")) {
+		act.disabled = true;
+		try {
+			if (act.dataset.act === "download-suite") await queueBatch("/api/library/batch-download", { suite: act.dataset.suite }, "Every title in this suite is installed and current");
+			else await queueBatch("/api/library/update-all", null, "Every installed title is already current");
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Download failed", 5e3);
+			act.disabled = false;
+		}
+	}
+});
 // src/views/calendar.ts
 var WEEKDAYS = [
 	"Sunday",
@@ -13402,7 +13560,11 @@ function pillHtml(event) {
 	const title = `${KIND_LABELS[event.kind]}: ${event.title}`;
 	return `<span class="cal-pill" data-k="${event.kind}" title="${escapeHtml(title)}"><span class="cal-pill-k">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span><span class="cal-pill-t">${escapeHtml(clip(event.title, 26))}</span></span>`;
 }
-function eventCardHtml(event, reference) {
+function freshNoteHtml(event, editions) {
+	const notes = staleEditionNotes(event, editions);
+	return notes.length ? `<ul class="cal-fresh">${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>` : "";
+}
+function eventCardHtml(event, reference, editions) {
 	const steps = lifecycleSteps(event);
 	const countdown = countdownLabel(event.date, reference);
 	const agency = agencyLabel(event.agency) || event.agencies.map((a) => agencyLabel(a)).join(", ");
@@ -13427,11 +13589,12 @@ function eventCardHtml(event, reference) {
       ${meta ? `<p class="cal-ev-meta">${escapeHtml(meta)}</p>` : ""}
       ${cfr ? `<div class="cal-chips">${cfr}</div>` : ""}
       ${tags ? `<p class="cal-tags">${tags}</p>` : ""}
+      ${freshNoteHtml(event, editions)}
       ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$1(step.date))}</span></li>`).join("")}</ol>` : ""}
       ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>` : "<p class=\"cal-ev-note\">On public inspection — the published text appears once it prints.</p>"}
     </li>`;
 }
-function detailHtml(data, cal, events) {
+function detailHtml(data, cal, events, editions) {
 	const list = eventsByDay(events).get(cal.selected) || [];
 	const countdown = countdownLabel(cal.selected, data.reference_date);
 	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$1(cal.selected))} deadlines">
@@ -13442,7 +13605,7 @@ function detailHtml(data, cal, events) {
         </div>
         ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
       </div>
-      ${list.length ? `<ul class="cal-events">${list.map((event) => eventCardHtml(event, data.reference_date)).join("")}</ul>` : `<div class="cal-day-empty">
+      ${list.length ? `<ul class="cal-events">${list.map((event) => eventCardHtml(event, data.reference_date, editions)).join("")}</ul>` : `<div class="cal-day-empty">
       <p>No federal deadlines on this day.</p>
       <p class="cal-day-links"><a href="#/news">Browse the Newsroom</a> · <a href="#/library">Check the Library</a></p>
     </div>`}
@@ -13511,14 +13674,14 @@ function filteredEmptyHtml() {
 		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-reset>Reset filters</button>"
 	})}</div>`;
 }
-function radarRowHtml(event, reference) {
+function radarRowHtml(event, reference, editions) {
 	const countdown = countdownLabel(event.date, reference);
 	const agency = agencyLabel(event.agency) || event.agencies.map((a) => agencyLabel(a)).join(", ");
 	const title = event.source === "fr" ? `<a class="cal-radar-title" href="${escapeHtml(frDocumentHref(event.document_number))}">${escapeHtml(event.title)}</a>` : `<span class="cal-radar-title">${escapeHtml(event.title)}</span>`;
 	return `<li class="cal-radar-row" data-k="${event.kind}">
       <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$1(event.date))}</time>
       <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
-      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}</div>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}${freshNoteHtml(event, editions)}</div>
       ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
     </li>`;
 }
@@ -13539,7 +13702,7 @@ var RADAR_BANDS = [
 		empty: "Nothing due in days 31–90."
 	}
 ];
-function radarHtml(data, events) {
+function radarHtml(data, events, editions) {
 	const buckets = radarBuckets(events, data.reference_date);
 	return `<div class="cal-radar">
       <div class="cal-toolbar is-radar">
@@ -13548,12 +13711,12 @@ function radarHtml(data, events) {
       </div>
       ${RADAR_BANDS.map((band) => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
         <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, "deadline"))}</span></h3>
-        ${buckets[band.key].length ? `<ul class="cal-radar-list">${buckets[band.key].map((event) => radarRowHtml(event, data.reference_date)).join("")}</ul>` : `<p class="cal-radar-empty">${band.empty}</p>`}
+        ${buckets[band.key].length ? `<ul class="cal-radar-list">${buckets[band.key].map((event) => radarRowHtml(event, data.reference_date, editions)).join("")}</ul>` : `<p class="cal-radar-empty">${band.empty}</p>`}
       </section>`).join("")}
       <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$1(data.reference_date))} in Washington to days 1–90 ahead. Day-precision deadlines only; projected month-only dates appear once an agency prints them.</p>
     </div>`;
 }
-function monthHtml(data, cal, events) {
+function monthHtml(data, cal, events, editions) {
 	const byDay = eventsByDay(events);
 	const monthKey = data.start.slice(0, 7);
 	const { year, month } = monthOf(data.start);
@@ -13594,10 +13757,11 @@ function monthHtml(data, cal, events) {
         <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
         ${empty ? narrowed ? filteredEmptyHtml() : emptyMonthHtml() : ""}
       </div>
-      ${empty ? "" : detailHtml(data, cal, events)}
+      ${empty ? "" : detailHtml(data, cal, events, editions)}
     </div>`;
 }
 function calendarHtml(data, cal, events) {
+	const editions = installedEditionMap(state.navLibData?.titles || []);
 	const legend = KIND_ORDER.slice(0, 3).map((kind) => `<li class="cal-key" data-k="${kind}"><span class="cal-dot" aria-hidden="true"></span>${escapeHtml(KIND_LABELS[kind])}</li>`).join("");
 	return `<div class="cal-front">
     <header class="cal-head">
@@ -13609,7 +13773,7 @@ function calendarHtml(data, cal, events) {
       <ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>
     </header>
     ${controlsHtml(data)}
-    ${state.calendarView === "radar" ? radarHtml(data, events) : monthHtml(data, cal, events)}
+    ${state.calendarView === "radar" ? radarHtml(data, events, editions) : monthHtml(data, cal, events, editions)}
   </div>`;
 }
 function paintCalendar(opts = {}) {
@@ -13725,6 +13889,7 @@ async function renderCalendar(params) {
 	};
 	dom.view.innerHTML = skeletonHtml("cards", "Loading federal deadlines…");
 	enterView();
+	if (!state.navLibData) await ensureNavLibrary().catch(() => null);
 	await fetchWindow(query.date, { initial: true });
 }
 async function stepMonth(kind) {
@@ -15338,138 +15503,6 @@ onView("click", (e) => {
 		refUi.expanded = true;
 		const data = state.refsCache.get(state.currentTitle);
 		if (data) updateRefHubDom(data, state.currentTitle);
-	}
-});
-// src/panels/library_panel.ts
-var navLib = {
-	data: null,
-	at: 0,
-	loading: null
-};
-async function ensureNavLibrary(force = false) {
-	if (!force && navLib.data && Date.now() - navLib.at < 6e4) return navLib.data;
-	if (!navLib.loading) navLib.loading = getJSON("/api/library").then((d) => {
-		navLib.data = d;
-		navLib.at = Date.now();
-		state.navLibData = d;
-		return d;
-	}).finally(() => {
-		navLib.loading = null;
-	});
-	return navLib.loading;
-}
-function transferHtml() {
-	const j = state.jobs.current;
-	if (!j && !state.jobs.queued.length) return "<p class=\"dr-note\">Nothing downloading.</p>";
-	const m = dockModel(j);
-	return (!j ? "" : `<div class="dr-job">
-      <div class="dr-job-head"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-job-title">${escapeHtml(j.label)}</span><span class="dr-job-pct" data-f="pct">${m.pct == null ? "" : m.pct + "%"}</span></div>
-      <div class="dr-job-phase" data-f="phase">${escapeHtml(j.cancelling ? "Cancelling…" : m.label)}</div>
-      ${transferTrackHtml(m.pct, { bindFill: true })}
-      <div class="dock-tele"><span data-f="left">${escapeHtml(m.left)}</span><span data-f="right">${escapeHtml(m.right)}</span></div>
-      <div class="dr-job-acts"><button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${j.cancelling || j.phase === "Installing" ? " disabled" : ""}>Cancel</button></div>
-    </div>`) + state.jobs.queued.map((q) => `<div class="dr-row is-static"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-name">${escapeHtml(q.label)}</span><span class="dr-time">Queued</span></div>`).join("") + (state.jobs.queued.length ? "<button type=\"button\" class=\"dr-link\" data-dock=\"clear\">Clear queue</button>" : "");
-}
-state.navTransferKey = "";
-function updateNavTransfers() {
-	updateRailBadge();
-	if (navState.panel !== "library" || !drawerShown()) return;
-	const box = document.getElementById("dr-transfers");
-	if (!box) return;
-	const j = state.jobs.current;
-	const m = dockModel(j);
-	const key = [
-		j && j.id,
-		j && j.cancelling,
-		j && j.phase === "Installing",
-		m.pct == null,
-		state.jobs.queued.map((q) => q.id).join(".")
-	].join("|");
-	if (key !== state.navTransferKey) {
-		state.navTransferKey = key;
-		box.innerHTML = transferHtml();
-		const count = document.getElementById("dr-transfers-count");
-		const n = (j ? 1 : 0) + state.jobs.queued.length;
-		if (count) count.textContent = n ? String(n) : "";
-		const sec = document.getElementById("dr-transfers-sec");
-		if (sec) sec.hidden = !n;
-		return;
-	}
-	const set = (f, v) => {
-		const n = box.querySelector(`[data-f="${f}"]`);
-		if (n && n.textContent !== v) n.textContent = v;
-	};
-	set("pct", m.pct == null ? "" : `${m.pct}%`);
-	set("phase", j && j.cancelling ? "Cancelling…" : m.label);
-	set("left", m.left);
-	set("right", m.right);
-	const fill = box.querySelector("[data-f=\"fill\"]");
-	if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
-}
-function renderLibraryPanel() {
-	const d = navLib.data;
-	state.navTransferKey = "";
-	const active = (state.jobs.current ? 1 : 0) + state.jobs.queued.length;
-	const transfers = `<section class="dr-sec" id="dr-transfers-sec"${active ? "" : " hidden"}>${drLabel("Transfers", `<span class="dr-count" id="dr-transfers-count">${active || ""}</span>`)}<div id="dr-transfers">${transferHtml()}</div></section>`;
-	if (!d) {
-		setPanel("library", transfers + "<div class=\"loading\">Loading the library…</div>");
-		ensureNavLibrary().then(() => {
-			if (navState.panel === "library") renderLibraryPanel();
-			updateRailBadge();
-		}).catch(() => setPanel("library", transfers + drEmpty("Couldn’t reach eCFR", "The installed titles are still in the reader. Try the library again in a moment.")));
-		return;
-	}
-	const live = d.titles.filter((t) => !t.reserved);
-	const installed = live.filter((t) => t.installed);
-	const stale = installed.filter(isStale);
-	const rows = installed.map((t) => {
-		const st = titleStatus(t);
-		return `<a class="dr-row" href="#/title/${t.title}/">
-      <span class="dr-num">${t.title}</span><span class="dr-name">${escapeHtml(t.name)}</span>
-      <span class="stat-dot is-${st.state}" title="${escapeHtml(st.text)}" aria-hidden="true"></span><span class="sr-only">${escapeHtml(st.text)}</span></a>`;
-	}).join("");
-	const suites = Object.values(d.suites || {}).map((s) => {
-		const st = suiteState(s, d);
-		const have = st.ts.filter((t) => t.installed && t.installed.whole).length;
-		return `<div class="dr-suite">
-      <div class="dr-suite-text"><span class="dr-suite-name">${escapeHtml(s.name)}</span>
-        <span class="dr-suite-meta">${joinSep([`${have} of ${st.total} installed`, fmtMB(s.size_mb)])}</span></div>
-      ${st.label ? `<button type="button" class="icon-btn drawer-icon" data-act="download-suite" data-suite="${escapeHtml(s.id)}" title="${escapeHtml(st.label)}" aria-label="${escapeHtml(st.label)}: ${escapeHtml(s.name)}">${icon("download")}</button>` : st.busy.length ? "<span class=\"stat-dot is-busy\" title=\"In progress\" aria-hidden=\"true\"></span>" : st.ts.length ? "<span class=\"stat-dot is-synced\" title=\"Installed\" aria-hidden=\"true\"></span>" : "<span class=\"stat-dot is-uninstalled\" title=\"Not installed\" aria-hidden=\"true\"></span>"}
-    </div>`;
-	}).join("");
-	setPanel("library", `
-    <a class="dr-cta" href="#/library">
-      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles · ${amendedWeek(d).recent} amended this week</span></span>${icon("chevronRight")}
-    </a>
-    ${transfers}
-    <section class="dr-sec">${drLabel("Installed", `<span class="dr-count">${installed.length}</span>${stale.length ? `<button type="button" class="dr-link" data-act="update-all">Update ${stale.length}</button>` : ""}`)}
-      ${rows || "<p class=\"dr-note\">No titles installed.</p>"}</section>
-    ${suites ? `<section class="dr-sec">${drLabel("Suites")}${suites}</section>` : ""}`);
-	updateRailBadge();
-}
-registerDrawerPanel("library", renderLibraryPanel);
-on$1("jobs:updated", () => updateNavTransfers());
-on$1("jobs:finished", () => {
-	navLib.at = 0;
-	if (drawerShown() && navState.panel === "library") ensureNavLibrary(true).then(renderLibraryPanel).catch(() => {});
-});
-dom.sidebar.addEventListener("click", async (e) => {
-	const t = e.target;
-	const dockBtn = t?.closest("[data-dock]");
-	if (dockBtn) {
-		onDockAction(dockBtn);
-		return;
-	}
-	const act = t?.closest("button[data-act]");
-	if (act && (act.dataset.act === "download-suite" || act.dataset.act === "update-all")) {
-		act.disabled = true;
-		try {
-			if (act.dataset.act === "download-suite") await queueBatch("/api/library/batch-download", { suite: act.dataset.suite }, "Every title in this suite is installed and current");
-			else await queueBatch("/api/library/update-all", null, "Every installed title is already current");
-		} catch (err) {
-			showToast(err instanceof Error ? err.message : "Download failed", 5e3);
-			act.disabled = false;
-		}
 	}
 });
 // src/components/news_activity.ts

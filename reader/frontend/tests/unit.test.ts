@@ -573,6 +573,7 @@ import {
   filterEvents,
   filtersActive,
   gridKeyMove,
+  installedEditionMap,
   isIsoDay,
   lifecycleSteps,
   monthMatrix,
@@ -583,6 +584,7 @@ import {
   radarBuckets,
   scopeEvents,
   shiftMonth,
+  staleEditionNotes,
   writeCalendarHash,
 } from '../src/core/calendar_model';
 import type { CalendarEvent } from '../src/core/calendar_model';
@@ -795,4 +797,38 @@ test('calendar model: installed-title and workspace-pin scope predicates', () =>
   assert.deepEqual(scopeEvents(events, { kind: 'workspaces', pins: [] }), []);
   assert.equal(pinPart('1910.1200'), '1910');
   assert.equal(pinPart('1910'), '1910');
+});
+
+test('calendar model: installed editions and effective-date freshness notes', () => {
+  const editions = installedEditionMap([
+    { title: 29, installed: { edition: '2026-09-14' } },
+    { title: 40, installed: { edition: '2026-12-30' } },
+    { title: 49, installed: null },
+    { title: 12, installed: { edition: null } },
+  ] as Array<{ title: number; installed?: { edition?: string | null } | null }>);
+  assert.deepEqual([...editions.keys()], [29, 40]);
+  assert.equal(installedEditionMap(null).size, 0);
+
+  const future = (title: number, over: Partial<CalendarEvent> = {}) => calEvent({
+    cfr_refs: [{ title, part: '1910', section: '1910.1200' }],
+    ...over,
+  });
+  // Newer than the local edition: the reader's text predates the change.
+  assert.deepEqual(staleEditionNotes(future(29), editions), ['29 CFR local edition is 2026-09-14 — this effective date is newer']);
+  // Equal, older, not installed, and a non-effective kind all stay silent.
+  assert.deepEqual(staleEditionNotes(future(40, { date: '2026-12-30' }), editions), []);
+  assert.deepEqual(staleEditionNotes(future(40, { date: '2026-12-01' }), editions), []);
+  assert.deepEqual(staleEditionNotes(future(49), editions), []);
+  assert.deepEqual(staleEditionNotes(future(12), editions), []);
+  assert.deepEqual(staleEditionNotes(future(29, { kind: 'comment_deadline' }), editions), []);
+  assert.deepEqual(staleEditionNotes(calEvent({ cfr_refs: [] }), editions), []);
+  // One note per title, even when several sections of it are cited.
+  const multi = calEvent({
+    cfr_refs: [
+      { title: 29, part: '1910', section: '1910.1200' },
+      { title: 29, part: '1926', section: '1926.55' },
+      { title: 40, part: '261', section: '261.2' },
+    ],
+  });
+  assert.deepEqual(staleEditionNotes(multi, editions), ['29 CFR local edition is 2026-09-14 — this effective date is newer']);
 });
