@@ -6,7 +6,7 @@
 - Linear issues: `DEV-144` (`[CAL-1]`), `DEV-145` (`[CAL-2]`)
 - Domain: full-stack
 - Lifecycle: implementation
-- Status: push-ready
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/app/calendar.py` *(new)*, `reader/app/routers/calendar.py` *(new)*, `reader/app/main.py`, `reader/app/schemas.py`, `reader/tests/test_calendar.py` *(new)*, `reader/tests/test_api_snapshots.py`, `reader/tests/snapshots/get_calendar.json` *(new)*, `reader/tests/snapshots/route_inventory.json`, `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `reader/frontend/index.html`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/core/calendar_model.ts` *(new)*, `reader/frontend/src/views/calendar.ts` *(new)*, `reader/frontend/src/components/ui.ts`, `reader/frontend/src/styles/13_calendar.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_browser_parity.py`, `reader/tests/baselines/{darwin,linux,win32}/*.png`, `reader/static/dist/`

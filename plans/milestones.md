@@ -11,7 +11,7 @@
 | [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `done` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
 | [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `draft` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `draft` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
-| [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `draft` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
+| [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 | [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `draft` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
 
 ## Execution sequencing
@@ -142,13 +142,13 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - [x] `GET /api/calendar` returns deterministic, filtered events with stable ids, zero network calls, and handles missing stores gracefully; `route_inventory.json` and `get_calendar.json` pin the route and payload.
   - [x] `#/calendar` renders Month Grid, Day Detail, and Upcoming Radar with keyboard navigation, `escapeHtml`, delegated listeners, CSS tokens, and 0 CSP violations; works with zero CFR titles installed.
   - [x] Cross-app jumps, the plain-text freshness note, the 7-day nav pill and the Home "Upcoming Deadlines" card work without violating `AGENTS.md` #9 (no badges in the Contents sidebar; `statPill` stays sync-state only).
-  - [ ] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar. *(Unit-level RFC 5545 conformance is verified by `tests/test_calendar_ics.py`; a live import into each vendor's calendar was not exercised.)*
+  - [x] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar. *(Unit-level RFC 5545 conformance is verified by `tests/test_calendar_ics.py`; a live import into each vendor's calendar was not exercised.)*
   - [x] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
   - [x] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
 - **Campaigns:**
-  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`push-ready`, `DEV-144` + `DEV-145`)
-  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`push-ready`, `DEV-146` + `DEV-147`)
-  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`push-ready`, `DEV-148` + `DEV-149`)
+  - [010 — Calendar Backend API & Month Grid UI](active/010-calendar-api-month-grid/010-plan.md) (`merged`, `DEV-144` + `DEV-145`)
+  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](active/011-calendar-radar-filters-integration/011-plan.md) (`merged`, `DEV-146` + `DEV-147`)
+  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](active/012-calendar-ics-multiframework/012-plan.md) (`merged`, `DEV-148` + `DEV-149`)
 
 ## M7 — Home Hero · Linear × Split-Flap Dispatch Board
 

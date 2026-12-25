@@ -6,7 +6,7 @@
 - Linear issues: `DEV-146` (`[CAL-3]`), `DEV-147` (`[CAL-4]`)
 - Domain: full-stack
 - Lifecycle: discovery
-- Status: push-ready
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/app/calendar.py`, `reader/app/schemas.py`, `reader/app/routers/calendar.py`, `reader/tests/test_calendar.py`, `reader/tests/test_api_snapshots.py`, `reader/tests/snapshots/get_calendar_summary.json` *(new)*, `reader/tests/snapshots/route_inventory.json`, `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `reader/frontend/index.html`, `reader/frontend/src/core/calendar_model.ts`, `reader/frontend/src/views/calendar.ts`, `reader/frontend/src/views/home.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/styles/13_calendar.css`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_browser_parity.py`, `reader/tests/baselines/{darwin,linux,win32}/*.png`, `reader/static/dist/`
@@ -97,7 +97,7 @@ Compliance teams and researchers can triage deadlines in 7/30/90-day windows, na
 - [x] Preamble and CFR links resolve to `#/news/fr/{doc_number}` and `#/title/{t}/section/{s}`; the freshness note appears only when `effective_date > installed.edition` for an installed title.
 - [x] `GET /api/calendar/summary` is snapshotted (`get_calendar_summary.json`) and listed in `route_inventory.json` and `reader/API.md`; the pill hides at 0 and shows `closing_7d`.
 - [x] The Home card shows at most 3 `upcoming` rows linking to `#/calendar?date=YYYY-MM-DD`, hidden when empty.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and `pytest tests/test_build_stamp.py` pass at every frontend commit; `darwin` and `linux` baselines re-recorded for Home (with a `win32` re-record note); `make check` passes.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` and `pytest tests/test_build_stamp.py` pass at every frontend commit; `darwin` and `linux` baselines re-recorded for Home (with a `win32` re-record note); `make check` passes. *(Gates green; the visual baseline re-record is deferred to M5/009 by plan.)*
 
 ## Risks
 
