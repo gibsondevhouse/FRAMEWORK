@@ -13032,20 +13032,6 @@ function monthMatrix(year, month) {
 	for (let i = 0; i < 42; i += 1) days.push(addDays(start, i));
 	return days;
 }
-/**
-* `?date=` — the raw value when it is a real day (out-of-range days are
-* clamped into their month), otherwise the caller's reference date.
-*/
-function parseDateParam(raw, referenceDate) {
-	if (!raw) return referenceDate;
-	const m = ISO_DAY_RE.exec(String(raw).slice(0, 10));
-	if (!m) return referenceDate;
-	const year = Number(m[1]);
-	const month = Number(m[2]);
-	if (year < 1e3 || year > 9999 || month < 1 || month > 12) return referenceDate;
-	const day = Math.min(Math.max(1, Number(m[3])), daysInMonth(year, month));
-	return `${pad4(year)}-${pad2(month)}-${pad2(day)}`;
-}
 /** The day a day-precision event belongs on, or null for a month-wide event. */
 function eventDayKey(event) {
 	if (event.precision !== "day") return null;
@@ -13137,6 +13123,157 @@ function agencyLabel(slug) {
 		return word.charAt(0).toUpperCase() + word.slice(1);
 	}).join(" ");
 }
+/** The kinds the calendar asks for unless the query says otherwise. */
+var DEFAULT_CALENDAR_TYPES = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi"
+];
+function defaultFilters() {
+	return {
+		types: [...DEFAULT_CALENDAR_TYPES],
+		agency: "",
+		title: "",
+		part: "",
+		doctype: ""
+	};
+}
+/** True when any filter narrows the fetched window. */
+function filtersActive(filters) {
+	return filters.types.length !== DEFAULT_CALENDAR_TYPES.length || DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) || Boolean(filters.agency || filters.title || filters.part || filters.doctype);
+}
+var byDateThenKind = (a, b) => a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.document_number.localeCompare(b.document_number);
+/**
+* The next 90 days in three bands, one event per deadline. Past days and
+* month-precision events stay out — the radar only counts down to real days.
+*/
+function radarBuckets(events, referenceDate) {
+	const buckets = {
+		week: [],
+		days30: [],
+		days90: []
+	};
+	if (!isIsoDay(referenceDate)) return buckets;
+	for (const event of events) {
+		const day = eventDayKey(event);
+		if (!day) continue;
+		const days = daysBetween(referenceDate, day);
+		if (days < 0 || days > 90) continue;
+		if (days <= 7) buckets.week.push(event);
+		else if (days <= 30) buckets.days30.push(event);
+		else buckets.days90.push(event);
+	}
+	buckets.week.sort(byDateThenKind);
+	buckets.days30.sort(byDateThenKind);
+	buckets.days90.sort(byDateThenKind);
+	return buckets;
+}
+var hasText = (haystack, needle) => haystack.toLowerCase().includes(needle);
+/** Apply the toolbar filters to what the window already fetched. */
+function filterEvents(events, filters) {
+	const agency = filters.agency.trim().toLowerCase();
+	const title = filters.title.trim();
+	const part = filters.part.trim();
+	const doctype = filters.doctype.trim().toLowerCase();
+	return events.filter((event) => {
+		if (!filters.types.includes(event.kind)) return false;
+		if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
+		if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
+		if (part && !event.cfr_refs.some((ref) => ref.part === part || hasText(ref.part, part))) return false;
+		if (doctype && !(event.doc_type && hasText(event.doc_type, doctype))) return false;
+		return true;
+	});
+}
+var byCountThenLabel = (a, b) => b.count - a.count || a.label.localeCompare(b.label);
+/** How many events each toolbar option would keep, computed on the unfiltered window. */
+function facetCounts(events) {
+	const types = Object.fromEntries(KIND_ORDER.map((kind) => [kind, 0]));
+	const agencies = /* @__PURE__ */ new Map();
+	const doctypes = /* @__PURE__ */ new Map();
+	for (const event of events) {
+		types[event.kind] += 1;
+		if (event.agency) agencies.set(event.agency, (agencies.get(event.agency) || 0) + 1);
+		if (event.doc_type) doctypes.set(event.doc_type, (doctypes.get(event.doc_type) || 0) + 1);
+	}
+	return {
+		types,
+		agencies: [...agencies.entries()].map(([value, count]) => ({
+			value,
+			label: agencyLabel(value),
+			count
+		})).sort(byCountThenLabel),
+		doctypes: [...doctypes.entries()].map(([value, count]) => ({
+			value,
+			label: value,
+			count
+		})).sort(byCountThenLabel)
+	};
+}
+/** The part a pinned section id belongs to (`1910.1200` → `1910`). */
+function pinPart(id) {
+	const dot = id.indexOf(".");
+	return dot > 0 ? id.slice(0, dot) : id;
+}
+/** A deadline that cites the pinned section itself, or its part for part-level references. */
+function pinMatchesEvent(event, pin) {
+	const part = pinPart(pin.id);
+	return event.cfr_refs.some((ref) => ref.title === pin.title && (ref.section === pin.id || ref.part === part));
+}
+function scopeEvents(events, scope) {
+	if (scope.kind === "installed") {
+		const titles = new Set(scope.titles);
+		return events.filter((event) => event.cfr_refs.some((ref) => titles.has(ref.title)));
+	}
+	return events.filter((event) => scope.pins.some((pin) => pinMatchesEvent(event, pin)));
+}
+var parseKinds = (raw) => {
+	if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
+	return raw.split(",").map((part) => part.trim()).filter((kind) => KIND_ORDER.includes(kind));
+};
+/** Every typed field `#/calendar` reads off its hash query. */
+function decodeCalendarQuery(params) {
+	const date = params.get("date") || "";
+	const preset = params.get("preset");
+	return {
+		view: params.get("view") === "radar" ? "radar" : "month",
+		date: isIsoDay(date) ? date : "",
+		filters: {
+			types: parseKinds(params.get("types")),
+			agency: (params.get("agency") || "").trim(),
+			title: (params.get("title") || "").trim(),
+			part: (params.get("part") || "").trim(),
+			doctype: (params.get("doctype") || "").trim()
+		},
+		preset: preset === "installed" || preset === "workspaces" ? preset : null
+	};
+}
+/** The query record, defaults and empties dropped. */
+function calendarQueryRecord(state) {
+	const types = state.filters.types;
+	const defaultTypes = types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+	return {
+		view: state.view === "radar" ? "radar" : void 0,
+		date: isIsoDay(state.date) ? state.date : void 0,
+		types: defaultTypes ? void 0 : types.join(","),
+		agency: state.filters.agency.trim() || void 0,
+		title: state.filters.title.trim() || void 0,
+		part: state.filters.part.trim() || void 0,
+		doctype: state.filters.doctype.trim() || void 0,
+		preset: state.preset || void 0
+	};
+}
+/** `#/calendar` or `#/calendar?view=radar&…`, always in a stable key order. */
+function calendarHash(state) {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(calendarQueryRecord(state))) if (value !== void 0) params.set(key, value);
+	const qs = params.toString();
+	return qs ? `#/calendar?${qs}` : "#/calendar";
+}
+/** Replace the address bar without a history entry; a no-op outside a browser. */
+function writeCalendarHash(state) {
+	if (typeof history === "undefined") return;
+	history.replaceState(null, "", calendarHash(state));
+}
 /**
 * The APG date-grid keys: arrows move a day/week, Home/End the week's
 * Sunday/Saturday, PageUp/PageDown a month (Shift: a year) with the day
@@ -13210,9 +13347,45 @@ var countdownText = (countdown) => {
 	if (countdown.state === "future") return countdown.days === 1 ? "Tomorrow" : `In ${countdown.days} days`;
 	return countdown.days === 1 ? "Yesterday" : `${countdown.days} days ago`;
 };
-var writeHash = (day) => {
-	history.replaceState(null, "", `#/calendar?date=${day}`);
+var workspacePins = [];
+var queryState = () => {
+	const cal = state.calendar;
+	const date = state.calendarView === "radar" || cal.selected === cal.data?.reference_date ? "" : cal.selected;
+	return {
+		view: state.calendarView,
+		date,
+		filters: state.calendarFilters,
+		preset: state.calendarPreset
+	};
 };
+var writeHash = () => writeCalendarHash(queryState());
+function workspacePinsFromProjects() {
+	const pins = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const workspace of loadProjects()) for (const section of workspace.sections) {
+		const key = `${section.title}|${section.id}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		pins.push({
+			title: section.title,
+			id: section.id
+		});
+	}
+	return pins;
+}
+/** The fetched window narrowed by the toolbar filters and My Scope preset. */
+function visibleEvents(events) {
+	let out = filterEvents(events, state.calendarFilters);
+	if (state.calendarPreset === "installed") out = scopeEvents(out, {
+		kind: "installed",
+		titles: state.installedTitles.map((t) => t.title)
+	});
+	else if (state.calendarPreset === "workspaces") out = scopeEvents(out, {
+		kind: "workspaces",
+		pins: workspacePins
+	});
+	return out;
+}
 var errorMessage = (err) => {
 	if (err instanceof ApiError) return err.message;
 	return "The calendar could not load. The server may still be starting.";
@@ -13258,8 +13431,8 @@ function eventCardHtml(event, reference) {
       ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>` : "<p class=\"cal-ev-note\">On public inspection — the published text appears once it prints.</p>"}
     </li>`;
 }
-function detailHtml(data, cal) {
-	const list = eventsByDay(data.events).get(cal.selected) || [];
+function detailHtml(data, cal, events) {
+	const list = eventsByDay(events).get(cal.selected) || [];
 	const countdown = countdownLabel(cal.selected, data.reference_date);
 	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$1(cal.selected))} deadlines">
       <div class="cal-detail-head">
@@ -13284,12 +13457,109 @@ function emptyMonthHtml() {
 		actionsHtml: "<a class=\"btn\" href=\"#/news\">Open the Newsroom</a><a class=\"btn\" href=\"#/library\">Open the Library</a>"
 	})}</div>`;
 }
-function calendarHtml(data, cal) {
-	const byDay = eventsByDay(data.events);
+function selectOptions(items, current, allLabel) {
+	const extra = current && !items.some((item) => item.value === current) ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}</option>` : "";
+	return `<option value="">${escapeHtml(allLabel)}</option>${extra}${items.map((item) => `<option value="${escapeHtml(item.value)}"${item.value === current ? " selected" : ""}>${escapeHtml(item.label)} (${item.count})</option>`).join("")}`;
+}
+/** View toggle, My Scope presets and the facet filter bar; every control writes the hash query. */
+function controlsHtml(data) {
+	const facets = facetCounts(data.events);
+	const filters = state.calendarFilters;
+	const segment = (attr, value, label, on) => `<button type="button" class="cal-seg" ${attr}="${value}" aria-pressed="${on}">${label}</button>`;
+	return `<div class="cal-controls">
+    <div class="cal-controls-row">
+      <div class="cal-seg-group" role="group" aria-label="Calendar view">
+        ${segment("data-cal-view", "month", "Month", state.calendarView === "month")}
+        ${segment("data-cal-view", "radar", "Radar", state.calendarView === "radar")}
+      </div>
+      <div class="cal-seg-group" role="group" aria-label="My scope">
+        <span class="cal-seg-label">My scope</span>
+        ${segment("data-cal-preset", "installed", "Installed titles", state.calendarPreset === "installed")}
+        ${segment("data-cal-preset", "workspaces", "My Workspaces", state.calendarPreset === "workspaces")}
+      </div>
+    </div>
+    <div class="cal-filters">
+      <fieldset class="cal-kinds">
+        <legend>Kinds</legend>
+        ${KIND_ORDER.map((kind) => `<label class="cal-check" data-k="${kind}">
+          <input type="checkbox" data-cal-kind="${kind}"${filters.types.includes(kind) ? " checked" : ""}>
+          <span>${escapeHtml(KIND_LABELS[kind])}</span>
+          <span class="cal-check-n">${facets.types[kind]}</span>
+        </label>`).join("")}
+      </fieldset>
+      <div class="cal-fields">
+        <label class="cal-field">Agency
+          <select data-cal-filter="agency">${selectOptions(facets.agencies, filters.agency, "All agencies")}</select>
+        </label>
+        <label class="cal-field">CFR title
+          <input data-cal-filter="title" inputmode="numeric" autocomplete="off" spellcheck="false" value="${escapeHtml(filters.title)}" placeholder="e.g. 29">
+        </label>
+        <label class="cal-field">Part
+          <input data-cal-filter="part" inputmode="numeric" autocomplete="off" spellcheck="false" value="${escapeHtml(filters.part)}" placeholder="e.g. 1910">
+        </label>
+        <label class="cal-field">Document type
+          <select data-cal-filter="doctype">${selectOptions(facets.doctypes, filters.doctype, "All types")}</select>
+        </label>
+      </div>
+    </div>
+  </div>`;
+}
+function filteredEmptyHtml() {
+	return `<div class="cal-empty cal-filtered">${emptyStateHtml({
+		title: "No deadlines match these filters",
+		body: "The filters narrow the deadlines already loaded for this window. Clear them to see everything again.",
+		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-reset>Reset filters</button>"
+	})}</div>`;
+}
+function radarRowHtml(event, reference) {
+	const countdown = countdownLabel(event.date, reference);
+	const agency = agencyLabel(event.agency) || event.agencies.map((a) => agencyLabel(a)).join(", ");
+	const title = event.source === "fr" ? `<a class="cal-radar-title" href="${escapeHtml(frDocumentHref(event.document_number))}">${escapeHtml(event.title)}</a>` : `<span class="cal-radar-title">${escapeHtml(event.title)}</span>`;
+	return `<li class="cal-radar-row" data-k="${event.kind}">
+      <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$1(event.date))}</time>
+      <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}</div>
+      ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+    </li>`;
+}
+var RADAR_BANDS = [
+	{
+		key: "week",
+		label: "This Week",
+		empty: "Nothing due this week."
+	},
+	{
+		key: "days30",
+		label: "Next 30 Days",
+		empty: "Nothing due in the next 30 days."
+	},
+	{
+		key: "days90",
+		label: "Next 90 Days",
+		empty: "Nothing due in days 31–90."
+	}
+];
+function radarHtml(data, events) {
+	const buckets = radarBuckets(events, data.reference_date);
+	return `<div class="cal-radar">
+      <div class="cal-toolbar is-radar">
+        <h2 class="cal-month">Next 90 days</h2>
+        <p class="cal-count">${escapeHtml(plural(buckets.week.length + buckets.days30.length + buckets.days90.length, "deadline"))} ahead</p>
+      </div>
+      ${RADAR_BANDS.map((band) => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
+        <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, "deadline"))}</span></h3>
+        ${buckets[band.key].length ? `<ul class="cal-radar-list">${buckets[band.key].map((event) => radarRowHtml(event, data.reference_date)).join("")}</ul>` : `<p class="cal-radar-empty">${band.empty}</p>`}
+      </section>`).join("")}
+      <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$1(data.reference_date))} in Washington to days 1–90 ahead. Day-precision deadlines only; projected month-only dates appear once an agency prints them.</p>
+    </div>`;
+}
+function monthHtml(data, cal, events) {
+	const byDay = eventsByDay(events);
 	const monthKey = data.start.slice(0, 7);
 	const { year, month } = monthOf(data.start);
 	const grid = monthMatrix(year, month);
-	const empty = data.events.length === 0;
+	const empty = events.length === 0;
+	const narrowed = filtersActive(state.calendarFilters) || state.calendarPreset !== null;
 	const cellHtml = (key) => {
 		const list = byDay.get(key) || [];
 		const inMonth = key.slice(0, 7) === monthKey;
@@ -13306,6 +13576,28 @@ function calendarHtml(data, cal) {
 		].filter(Boolean).join(" ")}" data-day="${key}" tabindex="${focused ? "0" : "-1"}"${selected ? " aria-selected=\"true\"" : ""}${today ? " aria-current=\"date\"" : ""} aria-label="${escapeHtml(label)}"><div class="cal-day-head"><span class="cal-day-num">${Number(key.slice(8, 10))}</span>${today ? "<span class=\"cal-today\">Today</span>" : ""}</div><div class="cal-pills">${list.slice(0, 3).map(pillHtml).join("")}${more}</div></td>`;
 	};
 	const rows = Array.from({ length: 6 }, (_, week) => `<tr role="row">${grid.slice(week * 7, week * 7 + 7).map(cellHtml).join("")}</tr>`).join("");
+	return `<div class="cal-toolbar"${cal.loading ? " aria-busy=\"true\"" : ""}>
+      <div class="cal-nav">
+        <button type="button" class="btn" data-cal-nav="prev">Previous</button>
+        <button type="button" class="btn" data-cal-nav="today">Today</button>
+        <button type="button" class="btn" data-cal-nav="next">Next</button>
+      </div>
+      <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
+      <p class="cal-count">${escapeHtml(plural(events.length, "deadline"))} this month</p>
+    </div>
+    <div class="cal-body${empty ? " is-empty" : ""}">
+      <div class="cal-gridwrap">
+        <table class="cal-grid" role="grid" aria-label="Federal deadlines calendar">
+          <thead><tr role="row">${WEEKDAYS.map((name) => `<th role="columnheader" scope="col" abbr="${name}">${name.slice(0, 3)}</th>`).join("")}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
+        ${empty ? narrowed ? filteredEmptyHtml() : emptyMonthHtml() : ""}
+      </div>
+      ${empty ? "" : detailHtml(data, cal, events)}
+    </div>`;
+}
+function calendarHtml(data, cal, events) {
 	const legend = KIND_ORDER.slice(0, 3).map((kind) => `<li class="cal-key" data-k="${kind}"><span class="cal-dot" aria-hidden="true"></span>${escapeHtml(KIND_LABELS[kind])}</li>`).join("");
 	return `<div class="cal-front">
     <header class="cal-head">
@@ -13316,26 +13608,8 @@ function calendarHtml(data, cal) {
       </div>
       <ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>
     </header>
-    <div class="cal-toolbar"${cal.loading ? " aria-busy=\"true\"" : ""}>
-      <div class="cal-nav">
-        <button type="button" class="btn" data-cal-nav="prev">Previous</button>
-        <button type="button" class="btn" data-cal-nav="today">Today</button>
-        <button type="button" class="btn" data-cal-nav="next">Next</button>
-      </div>
-      <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
-      <p class="cal-count">${escapeHtml(plural(data.events.length, "deadline"))} this month</p>
-    </div>
-    <div class="cal-body${empty ? " is-empty" : ""}">
-      <div class="cal-gridwrap">
-        <table class="cal-grid" role="grid" aria-label="Federal deadlines calendar">
-          <thead><tr role="row">${WEEKDAYS.map((name) => `<th role="columnheader" scope="col" abbr="${name}">${name.slice(0, 3)}</th>`).join("")}</tr></thead>
-          <tbody>${rows}</tbody>
-        </table>
-        <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
-        ${empty ? emptyMonthHtml() : ""}
-      </div>
-      ${empty ? "" : detailHtml(data, cal)}
-    </div>
+    ${controlsHtml(data)}
+    ${state.calendarView === "radar" ? radarHtml(data, events) : monthHtml(data, cal, events)}
   </div>`;
 }
 function paintCalendar(opts = {}) {
@@ -13346,18 +13620,23 @@ function paintCalendar(opts = {}) {
 		body: escapeHtml(cal.error),
 		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-retry>Try again</button>"
 	}) + "</div>" : skeletonHtml("cards", "Loading federal deadlines…");
-	else dom.view.innerHTML = calendarHtml(cal.data, cal);
+	else dom.view.innerHTML = calendarHtml(cal.data, cal, visibleEvents(cal.data.events));
 	if (opts.enter) enterView();
 	else dom.main.scrollTop = top;
 	if (opts.focus) focusCell(cal.focused);
+	if (opts.focusFilter) dom.view.querySelector(`[data-cal-filter="${opts.focusFilter}"]`)?.focus();
+	if (opts.focusKind) dom.view.querySelector(`[data-cal-kind="${opts.focusKind}"]`)?.focus();
 }
-/** Fetch one month (or the server's current ET month when `day` is empty). */
+/**
+* Fetch the window the view needs — the shown month, or the 90 days from the
+* server's ET reference date for the radar. `day` comes from `?date=`; an empty
+* one means "whatever month the server is in".
+*/
 async function fetchWindow(day, opts = {}) {
 	const seq = state.routeSeq;
 	const cal = state.calendar;
 	const token = cal.token + 1;
 	const explicit = Boolean(day) && isIsoDay(day);
-	const win = explicit ? monthWindow(day) : null;
 	state.calendar = {
 		...cal,
 		loading: true,
@@ -13365,26 +13644,52 @@ async function fetchWindow(day, opts = {}) {
 		token
 	};
 	if (state.calendar.data || state.calendar.error) paintCalendar();
+	const stale = () => seq !== state.routeSeq || state.calendar.token !== token;
+	const signal = state.routeAbort?.signal;
 	try {
-		const data = await getJSON(win ? `/api/calendar?start=${win.start}&end=${win.end}` : "/api/calendar", { signal: state.routeAbort?.signal });
-		if (seq !== state.routeSeq || state.calendar.token !== token) return;
-		const selected = explicit ? day : data.reference_date;
-		state.calendar = {
-			data,
-			month: monthWindow(selected).start,
-			selected,
-			focused: selected,
-			loading: false,
-			error: "",
-			token
-		};
-		if (explicit) writeHash(day);
+		let data;
+		if (state.calendarView === "radar") {
+			let reference = explicit ? day : cal.data?.reference_date || "";
+			if (!reference) {
+				const boot = await getJSON("/api/calendar", { signal });
+				if (stale()) return;
+				reference = boot.reference_date;
+			}
+			const start = monthWindow(reference).start;
+			data = await getJSON(`/api/calendar?start=${reference}&end=${addDays(reference, 90)}`, { signal });
+			if (stale()) return;
+			const selected = explicit ? day : reference;
+			state.calendar = {
+				data,
+				month: start,
+				selected,
+				focused: selected,
+				loading: false,
+				error: "",
+				token
+			};
+		} else {
+			const win = explicit ? monthWindow(day) : null;
+			data = await getJSON(win ? `/api/calendar?start=${win.start}&end=${win.end}` : "/api/calendar", { signal });
+			if (stale()) return;
+			const selected = explicit ? day : data.reference_date;
+			state.calendar = {
+				data,
+				month: monthWindow(selected).start,
+				selected,
+				focused: selected,
+				loading: false,
+				error: "",
+				token
+			};
+		}
+		if (explicit) writeHash();
 		paintCalendar({
 			enter: Boolean(opts.initial),
 			focus: Boolean(opts.focus && explicit)
 		});
 	} catch (err) {
-		if (seq !== state.routeSeq || state.calendar.token !== token) return;
+		if (stale()) return;
 		if (err instanceof DOMException && err.name === "AbortError") return;
 		state.calendar = {
 			...state.calendar,
@@ -13394,7 +13699,7 @@ async function fetchWindow(day, opts = {}) {
 		paintCalendar();
 	}
 }
-/** The month grid; `?date=` picks the open day (clamped) and the month to fetch. */
+/** `#/calendar?view=&date=&types=&agency=&title=&part=&doctype=&preset=` — every control writes the query. */
 async function renderCalendar(params) {
 	state.currentSection = null;
 	state.currentPart = null;
@@ -13402,8 +13707,11 @@ async function renderCalendar(params) {
 	updateChatContext();
 	setViewHead("");
 	document.title = "Calendar · FRAMEWORK";
-	const raw = params.get("date");
-	const requested = raw ? parseDateParam(raw, "") : "";
+	const query = decodeCalendarQuery(params);
+	state.calendarView = query.view;
+	state.calendarFilters = query.filters;
+	state.calendarPreset = query.preset;
+	workspacePins = query.preset === "workspaces" ? workspacePinsFromProjects() : [];
 	state.calendar = {
 		data: null,
 		month: "",
@@ -13415,15 +13723,33 @@ async function renderCalendar(params) {
 	};
 	dom.view.innerHTML = skeletonHtml("cards", "Loading federal deadlines…");
 	enterView();
-	await fetchWindow(requested, { initial: true });
+	await fetchWindow(query.date, { initial: true });
 }
 async function stepMonth(kind) {
 	const cal = state.calendar;
 	if (!cal.data) return;
 	const base = cal.selected || cal.data.reference_date;
-	const day = kind === "today" ? cal.data.reference_date : shiftMonth(base, kind === "prev" ? -1 : 1);
-	await fetchWindow(day, { focus: true });
-	if (state.calendar.data && state.calendar.selected === day) writeHash(day);
+	await fetchWindow(kind === "today" ? cal.data.reference_date : shiftMonth(base, kind === "prev" ? -1 : 1), { focus: true });
+}
+function switchView(view) {
+	if (state.calendarView === view) return;
+	state.calendarView = view;
+	writeHash();
+	fetchWindow(state.calendar.selected);
+}
+function togglePreset(raw) {
+	if (raw !== "installed" && raw !== "workspaces") return;
+	const preset = raw;
+	state.calendarPreset = state.calendarPreset === preset ? null : preset;
+	workspacePins = state.calendarPreset === "workspaces" ? workspacePinsFromProjects() : [];
+	writeHash();
+	paintCalendar();
+}
+function resetFilters() {
+	state.calendarFilters = defaultFilters();
+	state.calendarPreset = null;
+	writeHash();
+	paintCalendar();
 }
 function selectDay(day, focus = false) {
 	const cal = state.calendar;
@@ -13437,7 +13763,7 @@ function selectDay(day, focus = false) {
 		selected: day,
 		focused: day
 	};
-	writeHash(day);
+	writeHash();
 	paintCalendar({ focus });
 }
 function moveFocus(move) {
@@ -13457,6 +13783,20 @@ onView("click", (ev) => {
 	if (!dom.view.querySelector(".cal-front")) return;
 	const target = ev.target;
 	if (!target) return;
+	const viewBtn = target.closest("[data-cal-view]");
+	if (viewBtn) {
+		switchView(viewBtn.dataset.calView === "radar" ? "radar" : "month");
+		return;
+	}
+	const presetBtn = target.closest("[data-cal-preset]");
+	if (presetBtn) {
+		togglePreset(presetBtn.dataset.calPreset);
+		return;
+	}
+	if (target.closest("[data-cal-reset]")) {
+		resetFilters();
+		return;
+	}
 	const nav = target.closest("[data-cal-nav]");
 	if (nav) {
 		const kind = nav.dataset.calNav;
@@ -13469,7 +13809,7 @@ onView("click", (ev) => {
 		return;
 	}
 	if (target.closest("[data-cal-retry]")) {
-		renderCalendar(new URLSearchParams());
+		renderCalendar(new URLSearchParams(location.hash.split("?")[1] || ""));
 		return;
 	}
 	const cell = target.closest("td[data-day]");
@@ -13491,6 +13831,33 @@ onView("keydown", (ev) => {
 	ev.preventDefault();
 	if ("select" in move) selectDay(cell.dataset.day, true);
 	else moveFocus(move);
+});
+onView("change", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	const target = ev.target;
+	if (!target) return;
+	const kind = target.dataset.calKind;
+	if (kind) {
+		const types = new Set(state.calendarFilters.types);
+		if (target.checked) types.add(kind);
+		else types.delete(kind);
+		state.calendarFilters = {
+			...state.calendarFilters,
+			types: KIND_ORDER.filter((k) => types.has(k))
+		};
+		writeHash();
+		paintCalendar({ focusKind: kind });
+		return;
+	}
+	const field = target.dataset.calFilter;
+	if (field === "agency" || field === "title" || field === "part" || field === "doctype") {
+		state.calendarFilters = {
+			...state.calendarFilters,
+			[field]: target.value.trim()
+		};
+		writeHash();
+		paintCalendar({ focusFilter: field });
+	}
 });
 // src/views/hosted.ts
 function errText(err) {
