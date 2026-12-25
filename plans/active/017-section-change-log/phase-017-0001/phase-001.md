@@ -2,7 +2,7 @@
 
 - Campaign: [017](../017-plan.md)
 - Linear issue: `DEV-151` (`[HOST-2]`)
-- Status: ready
+- Status: push-ready
 - Depends on: Campaign `016` (`merged` on `dev` at `f0d1f45`)
 - Line budget: 800 changed lines (280 + 290 + 230)
 
@@ -37,3 +37,7 @@ Create the append-only `changes.sqlite3` store (registered in `migrate.py`, `sch
 - `cd reader && ../.venv/bin/mypy app`
 - `cd reader && ../.venv/bin/python -m app.schema_doc --check`
 - `cd reader && ../.venv/bin/python -m pytest tests/test_migrate.py -q`
+
+## Evidence
+
+- `changes_store.py` + `changes.py` (normalization, hashing, summaries, diff engine, FR/PLAW/Agenda routing); registries in `migrate.py`, `schema_doc.py`, `tests/store_baselines.json`, `tests/test_migrate.py`, `DATA_DICTIONARY.md`; `tests/test_changes.py` passes (14).

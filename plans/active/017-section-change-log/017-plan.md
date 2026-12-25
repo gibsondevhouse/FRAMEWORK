@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-151` (`[HOST-2]`)
 - Domain: backend
-- Lifecycle: architecture
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `8f31573` (`dev`, after Campaign `016` merged at `f0d1f45` and archived under `plans/merged/016-automated-hosted-ingest/`)
 - Target: `reader/app/changes_store.py` *(new)*, `reader/app/changes.py` *(new)*, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/app/backup.py`, `reader/app/build.py`, `reader/app/usc_build.py`, `reader/app/constitution.py`, `reader/app/fr_build.py`, `reader/app/plaw.py`, `reader/app/agenda.py`, `reader/app/ingest_schedule.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_changes.py` *(new)*, plus merge-order docs (`CLAUDE.md`, `README.md`, `reader/README.md`)
@@ -91,14 +91,14 @@ Every promoted whole-title CFR, U.S.C., or Constitution build (whether via `inge
 
 ## Acceptance criteria
 
-- [ ] `changes.sqlite3` is registered in `migrate.KINDS` & `MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, and `tests/test_migrate.py`; `python -m app.schema_doc --check` passes.
-- [ ] First build writes baseline only (0 rows in `changes`); whitespace/link-markup-only edits emit 0 rows; partial CFR builds emit 0 rows; failed and integrity-rejected builds emit 0 rows.
-- [ ] Added/amended/removed rows include canonical `section_id`, deep-link `route`, and deterministic one-line `summary` (including paragraph detection for `"§ 1910.132 — amended: added paragraph (h)(3)"`); interrupted rerun yields exactly 1 set of rows.
-- [ ] FR → CFR (`fr_store.document_cfr`), Public Law → U.S.C. (`plaw.law_usc`), and Agenda → CFR (`agenda` `cfr_json`) route upstream documents once after baseline.
-- [ ] Single indexed query returns "what changed in Title 29 since `<date>`" (verified with `EXPLAIN QUERY PLAN` in `test_changes.py`).
-- [ ] Full `app.backup` round-trip includes `changes.sqlite3`.
-- [ ] Zero HTTP routes, frontend files, `main.py`, `schemas.py`, `chat.py`, `accounts.py`, or `hosted.py` touched.
-- [ ] `ruff check app tests`, `mypy app`, `python -m app.schema_doc --check`, `tests/test_changes.py`, `tests/test_migrate.py`, and full non-browser pytest suite pass.
+- [x] `changes.sqlite3` is registered in `migrate.KINDS` & `MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, and `tests/test_migrate.py`; `python -m app.schema_doc --check` passes.
+- [x] First build writes baseline only (0 rows in `changes`); whitespace/link-markup-only edits emit 0 rows; partial CFR builds emit 0 rows; failed and integrity-rejected builds emit 0 rows.
+- [x] Added/amended/removed rows include canonical `section_id`, deep-link `route`, and deterministic one-line `summary` (including paragraph detection for `"§ 1910.132 — amended: added paragraph (h)(3)"`); interrupted rerun yields exactly 1 set of rows.
+- [x] FR → CFR (`fr_store.document_cfr`), Public Law → U.S.C. (`plaw.law_usc`), and Agenda → CFR (`agenda` `cfr_json`) route upstream documents once after baseline.
+- [x] Single indexed query returns "what changed in Title 29 since `<date>`" (verified with `EXPLAIN QUERY PLAN` in `test_changes.py`).
+- [x] Full `app.backup` round-trip includes `changes.sqlite3`.
+- [x] Zero HTTP routes, frontend files, `main.py`, `schemas.py`, `chat.py`, `accounts.py`, or `hosted.py` touched.
+- [x] `ruff check app tests`, `mypy app`, `python -m app.schema_doc --check`, `tests/test_changes.py`, `tests/test_migrate.py`, and full non-browser pytest suite pass.
 
 ## Decisions taken
 
@@ -147,3 +147,11 @@ All four confirmed on 2026-12-25 before implementation: no HTTP endpoint in `017
 ## Rollback
 
 Revert the PR and remove `DATA_DIR/changes.sqlite3`. No existing corpus database schema is modified, and Campaign `016`'s scheduler continues unchanged.
+
+## Evidence
+
+- Branch `feat/c017-section-change-log` from `afd3906` (`dev` with 016 merged + 017/019 plan fixes).
+- `../.venv/bin/python -m pytest tests/test_changes.py -q` -> 14 passed.
+- `../.venv/bin/ruff check app tests` -> All checks passed!; `../.venv/bin/mypy app` -> Success: no issues found in 104 source files; `../.venv/bin/python -m app.schema_doc --check` -> DATA_DICTIONARY.md is up to date.
+- `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` -> 914 passed, 573 subtests passed.
+- Zero edits to `main.py`, `schemas.py`, `route_inventory.json`, `chat.py`, `accounts.py`, `hosted.py`, `backup.py`, frontend or `static/dist/`.

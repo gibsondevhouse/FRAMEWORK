@@ -217,7 +217,7 @@ campaign plans are written when each campaign starts.
   - [ ] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
 - **Campaigns:**
   - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`merged`, `DEV-150`)
-  - [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log/017-plan.md) (`ready`, `DEV-151`)
+  - [017 — Section-Level Change Log & Upstream Routing](active/017-section-change-log/017-plan.md) (`pr-ready`, `DEV-151`)
   - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`draft`, `DEV-152`)
   - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](active/019-chat-first-shell/019-plan.md) (`ready`, `DEV-153`)
   - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`draft`, `DEV-154`)

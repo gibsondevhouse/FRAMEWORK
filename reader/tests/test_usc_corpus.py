@@ -284,7 +284,7 @@ class BuildTests(UscTestCase):
         res = self.install(FakeOLRC(zips={"04": zip_bytes}))
         self.assertEqual((res["section_count"], res["note_count"]), (4, 4))
         names = sorted(p.name for p in self.tmp.iterdir())
-        self.assertEqual(names, ["usc-4.sqlite3", "usc-tree-4.json"])
+        self.assertEqual(names, ["changes.sqlite3", "usc-4.sqlite3", "usc-tree-4.json"])
         con = sqlite3.connect(usc_store.db_path(4))
         self.addCleanup(con.close)
         meta = dict(con.execute("SELECT key, value FROM meta"))
@@ -330,7 +330,8 @@ class BuildTests(UscTestCase):
         with bad.patch(), self.assertRaises(ValueError):
             usc_build.build(4, force=True)
         self.assertEqual(usc_store.db_path(4).read_bytes(), before)
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["usc-4.sqlite3", "usc-tree-4.json"])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()),
+                         ["changes.sqlite3", "usc-4.sqlite3", "usc-tree-4.json"])
 
     def test_zip_checks(self):
         with FakeOLRC(zips={"04": make_zip(USLM_T4, extra={"usc04b.xml": b"<x/>"})}).patch(), \

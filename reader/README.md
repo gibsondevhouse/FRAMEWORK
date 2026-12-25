@@ -234,6 +234,8 @@ FRAMEWORK/
     │   ├── constitution.py    # U.S. Constitution ingest & store (GovInfo HMAN USLM)
     │   ├── plaw.py            # Public Laws ingest & store (GovInfo PLAW USLM)
     │   ├── agenda.py          # Unified Agenda ingest & store (reginfo.gov XML)
+    │   ├── changes_store.py   # changes.sqlite3: global append-only section change log & upstream routing
+    │   ├── changes.py         # Normalized section hashing, one-line summaries, idempotent diffs, FR/PLAW/Agenda routing
     │   ├── sources/           # Federal source registry, selection, presets, plans, schedules & status
     │   ├── ingest_schedule.py # Hosted ingest runner: lock, edition checks, snapshot/rollback, integrity gate, reload stamp
     │   ├── integrity.py       # Cross-corpus integrity checks (SQLite, SHA-256, coverage, freshness)

@@ -2,7 +2,7 @@
 
 - Campaign: [017](../017-plan.md)
 - Linear issue: `DEV-151` (`[HOST-2]`)
-- Status: ready
+- Status: push-ready
 - Depends on: [Stage 001](../phase-017-0001/phase-001.md)
 - Line budget: 700 changed lines (260 + 440)
 
@@ -34,3 +34,7 @@ Wire post-promotion change recording into every corpus builder (for manual CLI b
 - `cd reader && ../.venv/bin/python -m pytest tests/test_changes.py tests/test_ingest_schedule.py tests/test_migrate.py -v`
 - `cd reader && ../.venv/bin/ruff check app tests && ../.venv/bin/mypy app && ../.venv/bin/python -m app.schema_doc --check`
 - `cd reader && ../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py`
+
+## Evidence
+
+- Builder hooks (`build.py`, `usc_build.py`, `constitution.py`, `fr_build.py`, `plaw.py`, `agenda.py`) + `ingest_schedule.py` post-integrity recording; `tests/test_changes.py` (14 passed), full non-browser suite (914 passed, 573 subtests), ruff/mypy/schema_doc green; docs updated (`CLAUDE.md`, `README.md`, `reader/README.md`).
