@@ -337,10 +337,10 @@ class BehaviorTests(BrowserCase):
         # Instrument cluster on the active slide: flap counter, clock, histogram.
         active = page.locator(".hm-tk-slide.is-active")
         self.assertGreaterEqual(active.locator("[data-hm-flap]").count(), 1)
-        self.assertGreaterEqual(active.locator("[data-hm-clock]").count(), 1)
+        self.assertGreaterEqual(active.locator("[data-hm-clock-flap]").count(), 1)
         self.assertGreaterEqual(page.locator(".hm-hist-svg").count(), 1)
-        # The ET clock paints real wall-clock text after mount.
-        clock_text = active.locator(".hm-tk-clock").inner_text()
+        # The ET clock paints a real wall-clock reading into its flap board.
+        clock_text = active.locator(".hm-tk-clock-flap .sr-only").inner_text()
         self.assertRegex(clock_text, r"\d{1,2}:\d{2} (AM|PM)")
         # Roving tabindex: exactly the open tab is in the Tab order.
         self.assertEqual(page.locator(".hm-tk-tab[aria-selected='true']").get_attribute("tabindex"), "0")

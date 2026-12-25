@@ -56,6 +56,7 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   sr.className = 'sr-only';
   sr.setAttribute('aria-live', 'off');
   host.classList.add('sf-board');
+  host.style.setProperty('--sf-flip', `${flipMs}ms`);
   host.append(sr);
 
   const cells: Array<{ top: HTMLElement; bottom: HTMLElement }> = [];
@@ -82,6 +83,17 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   }
 
   const timers = new Set<number>();
+  const cellTimers = new Map<number, number[]>();
+
+  const clearCellTimers = (index: number) => {
+    const pending = cellTimers.get(index);
+    if (!pending) return;
+    for (const t of pending) {
+      window.clearTimeout(t);
+      timers.delete(t);
+    }
+    cellTimers.delete(index);
+  };
 
   const paint = (cell: { top: HTMLElement; bottom: HTMLElement }, char: string) => {
     (cell.top.firstChild as HTMLElement).textContent = char;
@@ -91,17 +103,22 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   const flip = (index: number, from: string, to: string) => {
     const cell = cells[index];
     if (!cell) return;
+    // A newer target for this cell wins: cancel any in-flight flip timers first,
+    // so overlapping rapid updates can never repaint a stale character.
+    clearCellTimers(index);
+    const cellEl = cell.top.parentElement!;
+    cellEl.classList.remove('is-flip', 'is-snap');
     const level = motionLevel();
     if (level === 'none' || level === 'less') {
-      cell.top.parentElement!.classList.add('is-snap');
+      cellEl.classList.add('is-snap');
       paint(cell, to);
-      const t = window.setTimeout(() => cell.top.parentElement!.classList.remove('is-snap'), 100);
+      const t = window.setTimeout(() => cellEl.classList.remove('is-snap'), 100);
       timers.add(t);
+      cellTimers.set(index, [t]);
       return;
     }
     // Two-phase: the top half keeps the old char and folds away; the bottom
     // half swaps to the new char and unfolds from the hinge.
-    const cellEl = cell.top.parentElement!;
     (cell.top.firstChild as HTMLElement).textContent = from;
     (cell.bottom.firstChild as HTMLElement).textContent = to;
     cellEl.classList.add('is-flip');
@@ -113,17 +130,27 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
       cellEl.classList.remove('is-flip');
       paint(cell, to);
       timers.delete(t2);
+      if (cellTimers.get(index)?.[1] === t2) cellTimers.delete(index);
     }, flipMs);
     timers.add(t1);
     timers.add(t2);
+    cellTimers.set(index, [t1, t2]);
   };
 
-  const queue = createFlapQueue({ settleMs: flipMs });
+  const queue = createFlapQueue({ settleMs: flipMs, align: opts.align });
 
   const set = (next: string) => {
+    for (let i = 0; i < width; i += 1) {
+      clearCellTimers(i);
+      const cell = cells[i]!;
+      cell.top.parentElement!.classList.remove('is-flip', 'is-snap');
+    }
     text = normalizeFlapText(next, width, opts.align);
     for (let i = 0; i < width; i += 1) paint(cells[i]!, text[i] ?? ' ');
     sr.textContent = text.trim();
+    // The board now shows `text`: tell the queue so the next update flips only
+    // the digits that actually change.
+    queue.prime(text, width);
   };
 
   const update = (next: string) => {

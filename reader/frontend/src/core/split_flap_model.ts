@@ -66,6 +66,9 @@ export interface FlapQueue {
   /** Request a new board text. Returns the flip event for this update
    *  (possibly empty when nothing visible changed) and schedules the settle. */
   push(text: string, width: number): FlapFlipEvent;
+  /** Adopt `text` as the currently displayed board with no flips (used after an
+   *  instant paint, so the next push diffs against what is actually shown). */
+  prime(text: string, width: number): void;
   /** The text the board has settled on. */
   settled(): string;
   /** The latest requested text while a flip is in flight, else null. */
@@ -79,6 +82,8 @@ export interface FlapQueue {
 interface FlapQueueOpts {
   /** Milliseconds a flip takes before the board settles. */
   settleMs?: number;
+  /** Alignment used to normalize board text (must match the painted board). */
+  align?: FlapAlign;
   /** Injectable timer (tests flush synchronously). */
   setTimer?: (fn: () => void, ms: number) => unknown;
   clearTimer?: (handle: unknown) => void;
@@ -86,6 +91,7 @@ interface FlapQueueOpts {
 
 export function createFlapQueue(opts: FlapQueueOpts = {}): FlapQueue {
   const settleMs = opts.settleMs ?? 600;
+  const align = opts.align ?? 'left';
   const setTimer = opts.setTimer ?? ((fn: () => void, ms: number) => setTimeout(fn, ms));
   const clearTimer = opts.clearTimer ?? ((h: unknown) => clearTimeout(h as ReturnType<typeof setTimeout>));
 
@@ -108,7 +114,7 @@ export function createFlapQueue(opts: FlapQueueOpts = {}): FlapQueue {
 
   return {
     push(text, width) {
-      const next = normalizeFlapText(text, width);
+      const next = normalizeFlapText(text, width, align);
       if (next === pendingText) {
         return { cells: [], generation };
       }
@@ -131,6 +137,13 @@ export function createFlapQueue(opts: FlapQueueOpts = {}): FlapQueue {
       generation += 1;
       timer = setTimer(settle, settleMs);
       return { cells, generation };
+    },
+    prime(text, width) {
+      cancel();
+      const shown = normalizeFlapText(text, width, align);
+      settledText = shown;
+      cellTargets = [...shown];
+      pendingText = null;
     },
     settled: () => settledText,
     pending: () => pendingText,

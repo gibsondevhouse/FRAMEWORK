@@ -68,6 +68,8 @@ The Home hero withstands rapid input, keyboard-only navigation, screen readers, 
 
 ## Notes
 
+- Design pass after 014: slide stage now hugs the active slide (absolute non-active slides — no more void toward the tallest slide), `--serif` slide headline restored, entrance stagger gated on `.is-entering` (tab switches only, never background re-renders), rail gets a sliding active-tab ink bar, counter/stamp sized to their real values with continuity flips from the previous value, the ET clock is its own flip board updating each minute, and the 14-day histogram grows in and answers pointer hover with the day's count.
+- Split-flap engine fix: `.sf-bottom .sf-face` now offsets by `-100%` so both halves show a full glyph split at the hinge (previously the bottom half rendered above its window and digits read as clipped/Ø); `queue.prime()` adopts the instantly painted board and the queue takes the board's `align`, so `update()` flips only digits that actually change. Per-cell timer cancellation prevents stale repaints under rapid pushes.
 - The parity browser contexts already run with `reduced_motion="reduce"`, so every hero screenshot doubles as the reduced-motion snap-path check.
 
 ## Risks

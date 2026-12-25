@@ -414,6 +414,23 @@ test('createFlapQueue coalesces rapid targets and settles on the latest', () => 
   q.destroy();
 });
 
+test('createFlapQueue.prime adopts the painted board so the next push diffs against it', () => {
+  const timers: Array<() => void> = [];
+  const q = createFlapQueue({
+    align: 'right',
+    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
+    clearTimer: (h) => { timers[h as number] = () => {}; },
+  });
+  q.prime('40', 4); // board painted right-aligned "  40"
+  assert.equal(q.settled(), '  40');
+  const e = q.push('41', 4);
+  assert.deepEqual(e.cells, [{ index: 3, from: '0', to: '1' }]);
+  // left-aligned queue normalizes differently; prime keeps alignment in step
+  const ql = createFlapQueue({ align: 'left' });
+  ql.prime('ab', 4);
+  assert.equal(ql.settled(), 'AB  ');
+});
+
 test('registerScheduleState handles the 8:45 AM ET desk window', () => {
   // 2026-01-07 is a Wednesday; January is EST (UTC-5).
   const et = (m: number, d: number, h: number, min: number) => new Date(Date.UTC(2026, m, d, h + 5, min));

@@ -18779,6 +18779,7 @@ function normalizeFlapText(raw, width, align = "left") {
 }
 function createFlapQueue(opts = {}) {
 	const settleMs = opts.settleMs ?? 600;
+	const align = opts.align ?? "left";
 	const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
 	const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h));
 	let settledText = "";
@@ -18800,7 +18801,7 @@ function createFlapQueue(opts = {}) {
 	};
 	return {
 		push(text, width) {
-			const next = normalizeFlapText(text, width);
+			const next = normalizeFlapText(text, width, align);
 			if (next === pendingText) return {
 				cells: [],
 				generation
@@ -18831,6 +18832,13 @@ function createFlapQueue(opts = {}) {
 				cells,
 				generation
 			};
+		},
+		prime(text, width) {
+			cancel();
+			const shown = normalizeFlapText(text, width, align);
+			settledText = shown;
+			cellTargets = [...shown];
+			pendingText = null;
 		},
 		settled: () => settledText,
 		pending: () => pendingText,
@@ -18952,6 +18960,7 @@ function createSplitFlap(host, opts) {
 	sr.className = "sr-only";
 	sr.setAttribute("aria-live", "off");
 	host.classList.add("sf-board");
+	host.style.setProperty("--sf-flip", `${flipMs}ms`);
 	host.append(sr);
 	const cells = [];
 	for (let i = 0; i < width; i += 1) {
@@ -18978,6 +18987,16 @@ function createSplitFlap(host, opts) {
 		return n;
 	}
 	const timers = /* @__PURE__ */ new Set();
+	const cellTimers = /* @__PURE__ */ new Map();
+	const clearCellTimers = (index) => {
+		const pending = cellTimers.get(index);
+		if (!pending) return;
+		for (const t of pending) {
+			window.clearTimeout(t);
+			timers.delete(t);
+		}
+		cellTimers.delete(index);
+	};
 	const paint = (cell, char) => {
 		cell.top.firstChild.textContent = char;
 		cell.bottom.firstChild.textContent = char;
@@ -18985,15 +19004,18 @@ function createSplitFlap(host, opts) {
 	const flip = (index, from, to) => {
 		const cell = cells[index];
 		if (!cell) return;
+		clearCellTimers(index);
+		const cellEl = cell.top.parentElement;
+		cellEl.classList.remove("is-flip", "is-snap");
 		const level = motionLevel();
 		if (level === "none" || level === "less") {
-			cell.top.parentElement.classList.add("is-snap");
+			cellEl.classList.add("is-snap");
 			paint(cell, to);
-			const t = window.setTimeout(() => cell.top.parentElement.classList.remove("is-snap"), 100);
+			const t = window.setTimeout(() => cellEl.classList.remove("is-snap"), 100);
 			timers.add(t);
+			cellTimers.set(index, [t]);
 			return;
 		}
-		const cellEl = cell.top.parentElement;
 		cell.top.firstChild.textContent = from;
 		cell.bottom.firstChild.textContent = to;
 		cellEl.classList.add("is-flip");
@@ -19005,15 +19027,25 @@ function createSplitFlap(host, opts) {
 			cellEl.classList.remove("is-flip");
 			paint(cell, to);
 			timers.delete(t2);
+			if (cellTimers.get(index)?.[1] === t2) cellTimers.delete(index);
 		}, flipMs);
 		timers.add(t1);
 		timers.add(t2);
+		cellTimers.set(index, [t1, t2]);
 	};
-	const queue = createFlapQueue({ settleMs: flipMs });
+	const queue = createFlapQueue({
+		settleMs: flipMs,
+		align: opts.align
+	});
 	const set = (next) => {
+		for (let i = 0; i < width; i += 1) {
+			clearCellTimers(i);
+			cells[i].top.parentElement.classList.remove("is-flip", "is-snap");
+		}
 		text = normalizeFlapText(next, width, opts.align);
 		for (let i = 0; i < width; i += 1) paint(cells[i], text[i] ?? " ");
 		sr.textContent = text.trim();
+		queue.prime(text, width);
 	};
 	const update = (next) => {
 		const target = normalizeFlapText(next, width, opts.align);
@@ -19076,8 +19108,10 @@ function binActivityByDay(dates, days, now = /* @__PURE__ */ new Date()) {
 	}
 	return bins;
 }
-/** Inline SVG micro-histogram bars; honest empty state when all bins are 0. */
-function heroHistogramSvgHtml(bins) {
+/** Inline SVG micro-histogram bars; honest empty state when all bins are 0.
+*  Each bar carries its count and day for the hover readout and grows in on
+*  a CSS stagger (`--i`). */
+function heroHistogramSvgHtml(bins, dayLabels = []) {
 	const max = Math.max(...bins, 1);
 	const w = 118;
 	const h = 26;
@@ -19085,7 +19119,10 @@ function heroHistogramSvgHtml(bins) {
 	const bw = (w - gap * (bins.length - 1)) / bins.length;
 	return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${bins.map((n, i) => {
 		const bh = Math.max(2, Math.round(n / max * 24));
-		return `<rect x="${(i * (bw + gap)).toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${bw.toFixed(1)}" height="${bh}" rx="1" class="${n > 0 ? "has-data" : "is-empty"}"/>`;
+		const x = (i * (bw + gap)).toFixed(1);
+		const y = (h - bh).toFixed(1);
+		const day = escapeHtml(dayLabels[i] || "");
+		return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" style="--i:${i}" data-count="${n}" data-day="${day}" class="${n > 0 ? "has-data" : "is-empty"}"/>`;
 	}).join("")}</svg>`;
 }
 function buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections) {
@@ -19108,6 +19145,11 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 		return Number.isFinite(ms) && ms >= 0 && ms <= 6048e5;
 	}) ? "CLOSING" : attention.length ? "STALE" : "CURRENT";
 	const histBins = binActivityByDay([...frArticles.map((a) => a.published_at), ...frArticles.map((a) => a.comments_close_on)], 14);
+	const histDays = Array.from({ length: 14 }, (_, i) => {
+		const d = /* @__PURE__ */ new Date();
+		d.setDate(d.getDate() - (13 - i));
+		return `${d.getMonth() + 1}/${d.getDate()}`;
+	});
 	const c = constCached();
 	const cJob = constJob();
 	const cInstalled = Boolean(c?.installed);
@@ -19329,7 +19371,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 				}
 			];
 			flapValue = totalSections ? fmt(totalSections) : String(titles.length);
-			flapLabel = totalSections ? "Sections indexed" : "Titles installed";
+			flapLabel = totalSections ? "Sections" : "Installed";
 			slides.push({
 				key: "cfr",
 				tab: "cfr",
@@ -19393,7 +19435,7 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 				}
 			];
 			flapValue = frTotal ? fmt(frTotal) : "0";
-			flapLabel = "Filings";
+			flapLabel = frTotal === 1 ? "Filing" : "Filings";
 			slides.push({
 				key: "fr",
 				tab: "fr",
@@ -19474,7 +19516,8 @@ function buildSystemSlides(allFrameworks, titles, status, attention, articles, t
 	});
 	return {
 		slides,
-		bins: histBins
+		bins: histBins,
+		days: histDays
 	};
 }
 var TICKER_SLIDE_KEYS = [
@@ -19500,15 +19543,17 @@ function transitionTickerSlide(nextIdx) {
 			el.classList.remove("is-leaving");
 			if (!el.classList.contains("is-active")) {
 				el.classList.add("is-active");
+				el.classList.add("is-entering");
+				window.setTimeout(() => el.classList.remove("is-entering"), 420);
 				el.setAttribute("aria-hidden", "false");
 			}
 		} else if (el.classList.contains("is-active")) {
-			el.classList.remove("is-active");
+			el.classList.remove("is-active", "is-entering");
 			el.classList.add("is-leaving");
 			el.setAttribute("aria-hidden", "true");
 			window.setTimeout(() => {
 				el.classList.remove("is-leaving");
-			}, 540);
+			}, 300);
 		} else el.setAttribute("aria-hidden", "true");
 	});
 	const root = document.getElementById("hm-updates");
@@ -19520,19 +19565,48 @@ var heroFlap = null;
 var heroFlapNode = null;
 var heroStampFlap = null;
 var heroStampNode = null;
+var heroClockFlap = null;
+var heroClockNode = null;
 var heroClockTimer = null;
 var heroLiveTimer = null;
-function clockTextHtml(s) {
-	return `<span class="hm-tk-clock">${escapeHtml(s.clockEt)}</span>
-    <span class="hm-tk-drop">${escapeHtml(s.countdownLabel)}</span>
-    <span class="hm-tk-drop-sub">${escapeHtml(s.statusLabel)}</span>`;
+var heroAbort = null;
+var lastFlapValue = "";
+var lastStamp = "";
+var lastClockText = "";
+var CLOCK_FLAP_WIDTH = 8;
+function heroClockNow() {
+	const s = registerScheduleState(/* @__PURE__ */ new Date());
+	return {
+		time: s.clockEt,
+		drop: s.countdownLabel,
+		sub: s.statusLabel
+	};
 }
 function paintHeroClock() {
 	const root = document.getElementById("hm-updates");
 	if (!root) return;
-	const clock = root.querySelector(".hm-tk-slide.is-active [data-hm-clock]");
-	if (!clock) return;
-	clock.innerHTML = clockTextHtml(registerScheduleState(/* @__PURE__ */ new Date()));
+	const slide = root.querySelector(".hm-tk-slide.is-active");
+	if (!slide) return;
+	const now = heroClockNow();
+	const host = slide.querySelector("[data-hm-clock-flap]");
+	if (host) {
+		if (!(heroClockNode && heroClockNode.isConnected && heroClockNode === host)) {
+			if (heroClockFlap) heroClockFlap.destroy();
+			heroClockFlap = createSplitFlap(host, {
+				width: CLOCK_FLAP_WIDTH,
+				flipMs: 420,
+				align: "right"
+			});
+			heroClockNode = host;
+			heroClockFlap.set(lastClockText);
+		}
+		heroClockFlap?.update(now.time);
+		lastClockText = now.time;
+	}
+	const drop = slide.querySelector("[data-hm-drop]");
+	if (drop) drop.textContent = now.drop;
+	const sub = slide.querySelector("[data-hm-drop-sub]");
+	if (sub) sub.textContent = now.sub;
 }
 function armHeroFlap() {
 	const root = document.getElementById("hm-updates");
@@ -19541,30 +19615,64 @@ function armHeroFlap() {
 	if (!slide) return;
 	const target = slide.querySelector("[data-hm-flap]");
 	const stamp = slide.querySelector("[data-hm-stamp]");
-	if (target && !(heroFlapNode && heroFlapNode.isConnected && heroFlapNode === target)) {
-		if (heroFlap) {
-			heroFlap.destroy();
-			heroFlap = null;
+	if (target) {
+		const width = Math.max(1, Number(target.dataset.hmFlapW) || (target.dataset.hmFlap || "0").length);
+		if (!(heroFlapNode && heroFlapNode.isConnected && heroFlapNode === target)) {
+			if (heroFlap) {
+				heroFlap.destroy();
+				heroFlap = null;
+			}
+			heroFlap = createSplitFlap(target, {
+				width,
+				flipMs: 560,
+				align: "right"
+			});
+			heroFlapNode = target;
+			heroFlap.set(lastFlapValue);
 		}
-		heroFlap = createSplitFlap(target, {
-			width: 6,
-			flipMs: 520
-		});
-		heroFlapNode = target;
+		const next = target.dataset.hmFlap || "0";
+		heroFlap?.update(next);
+		lastFlapValue = next;
 	}
-	if (stamp && !(heroStampNode && heroStampNode.isConnected && heroStampNode === stamp)) {
-		if (heroStampFlap) {
-			heroStampFlap.destroy();
-			heroStampFlap = null;
+	if (stamp) {
+		const width = Math.max(4, Number(stamp.dataset.hmStampW) || (stamp.dataset.hmStamp || "CURRENT").length);
+		if (!(heroStampNode && heroStampNode.isConnected && heroStampNode === stamp)) {
+			if (heroStampFlap) {
+				heroStampFlap.destroy();
+				heroStampFlap = null;
+			}
+			heroStampFlap = createSplitFlap(stamp, {
+				width,
+				flipMs: 420
+			});
+			heroStampNode = stamp;
+			heroStampFlap.set(lastStamp);
 		}
-		heroStampFlap = createSplitFlap(stamp, {
-			width: 7,
-			flipMs: 420
-		});
-		heroStampNode = stamp;
+		const next = stamp.dataset.hmStamp || "CURRENT";
+		heroStampFlap?.update(next);
+		lastStamp = next;
 	}
-	heroFlap?.update(target?.dataset.hmFlap || "0");
-	heroStampFlap?.update(stamp?.dataset.hmStamp || "CURRENT");
+	paintHeroClock();
+}
+/** Hover readout for the 14-day activity histogram (delegated on the hero root). */
+function bindHistogramHover(root) {
+	heroAbort?.abort();
+	heroAbort = new AbortController();
+	const { signal } = heroAbort;
+	root.addEventListener("pointerover", (ev) => {
+		const bar = ev.target?.closest?.(".hm-hist-svg rect");
+		if (!bar) return;
+		const label = root.querySelector(".hm-tk-slide.is-active [data-hm-hist-lbl]");
+		if (!label) return;
+		const count = Number(bar.getAttribute("data-count") || 0);
+		const day = bar.getAttribute("data-day") || "";
+		label.textContent = `${count} ${count === 1 ? "filing" : "filings"}${day ? ` — ${day}` : ""}`;
+	}, { signal });
+	root.addEventListener("pointerout", (ev) => {
+		if (!ev.target?.closest?.(".hm-hist-svg rect")) return;
+		const label = root.querySelector(".hm-tk-slide.is-active [data-hm-hist-lbl]");
+		if (label) label.textContent = "14-day activity";
+	}, { signal });
 }
 /** Live-cycle: off by default; when on, the board advances every 7.5 s. */
 var LIVE_CYCLE_MS = 7500;
@@ -19610,6 +19718,7 @@ function mountHomeHero() {
 	paintHeroClock();
 	armHeroFlap();
 	startHeroTimers();
+	bindHistogramHover(root);
 	syncTickerTabState(state.homeTickerTab || "overview");
 }
 /** Stop every hero timer; the clock interval re-arms on the next mount. */
@@ -19632,13 +19741,20 @@ function destroyHomeHero() {
 		heroStampFlap = null;
 		heroStampNode = null;
 	}
+	if (heroClockFlap) {
+		heroClockFlap.destroy();
+		heroClockFlap = null;
+		heroClockNode = null;
+	}
+	heroAbort?.abort();
+	heroAbort = null;
 }
 function tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount) {
 	const checkedAt = state.navLibData?.checked_at;
 	const frSyncing = Boolean(status?.syncing);
 	const openTab = state.homeTickerTab || "overview";
 	const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
-	const { slides, bins } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+	const { slides, bins, days } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
 	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
 	const cfrCount = titles.length;
 	const frCount = Number(status?.articles || 0);
@@ -19724,9 +19840,9 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
 	const slidesHtml = slides.map((s, idx) => {
 		const isActive = idx === activeSlideIdx;
 		const idAttr = s.key === "const" ? " id=\"hm-sys-const\"" : "";
-		const statsHtml = s.stats.map((st) => `
+		const statsHtml = s.stats.filter((st) => st.label.toLowerCase() !== s.flapLabel.toLowerCase()).map((st) => `
       <div class="hm-tk-stat">
-        <dd class="hm-tk-stat-val">${escapeHtml(st.val)}</dd>
+        <dd class="hm-tk-stat-val${st.val === "—" ? " is-empty" : ""}">${escapeHtml(st.val)}</dd>
         <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
       </div>`).join("");
 		const rowsHtml = s.rows.map((r) => {
@@ -19749,11 +19865,16 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
           <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
         </div>
         <div class="hm-tk-slide-cluster" aria-label="${escapeHtml(s.label)} instruments">
-          <span class="hm-tk-stamp" data-hm-stamp="${s.stamp}" aria-hidden="true"></span>
-          <span class="hm-tk-flap" data-hm-flap="${escapeHtml(s.flapValue)}" aria-hidden="true"></span>
+          <span class="hm-tk-stamp" data-hm-stamp="${s.stamp}" data-hm-stamp-w="${s.stamp.length}" aria-hidden="true"></span>
+          <span class="hm-tk-flap" data-hm-flap="${escapeHtml(s.flapValue)}" data-hm-flap-w="${Math.max(1, s.flapValue.length)}" aria-hidden="true"></span>
           <span class="hm-tk-flap-lbl">${escapeHtml(s.flapLabel)}</span>
-          <span class="hm-tk-clock-wrap" data-hm-clock></span>
-          <span class="hm-tk-hist">${heroHistogramSvgHtml(bins)}<span class="hm-tk-hist-lbl">14-day activity</span></span>
+          <span class="hm-tk-clock-wrap">
+            <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
+            <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
+            <span class="hm-tk-drop" data-hm-drop></span>
+            <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
+          </span>
+          <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
           <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
             ${statsHtml}
           </dl>
@@ -19814,6 +19935,7 @@ function tickerHeroHtml(allFrameworks, titles, status, attention, articles, rece
     >
       <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
         ${tabsHtml}
+        <span class="hm-tk-ink" aria-hidden="true"></span>
       </div>
       <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
         ${slidesHtml}
@@ -19839,6 +19961,17 @@ function syncTickerTabState(nextTab) {
 		const expand = btn.querySelector(".hm-tk-expand");
 		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
 	});
+	const rail = root.querySelector(".hm-tk-rail");
+	const ink = rail?.querySelector(".hm-tk-ink");
+	const openBtn = root.querySelector(".hm-tk-tab.is-open");
+	if (rail && ink && openBtn) {
+		const rr = rail.getBoundingClientRect();
+		const br = openBtn.getBoundingClientRect();
+		ink.dataset.refTier = openBtn.dataset.refTier || "";
+		const x = Math.round(br.left - rr.left);
+		const y = Math.max(0, Math.round(br.bottom - rr.top - 2));
+		ink.style.transform = `translate(${x}px, ${y}px) scaleX(${Math.max(1, Math.round(br.width))})`;
+	}
 	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
 }
 var HERO_TAB_ORDER = [
