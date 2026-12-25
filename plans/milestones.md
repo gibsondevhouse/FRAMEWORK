@@ -152,7 +152,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M7 — Home Hero · Linear × Split-Flap Dispatch Board
 
-- **Status:** `draft` (**deferred** — starts only after M2–M4 are merged, M6 is closed out, and the M5 stability gate is green)
+- **Status:** `in progress` (unblocked 2026-12-25: M2–M4 merged, M6 closed out, M5 stability gate green — `0 FAIL` sloplint, 63/63 browser tests; `013` merged)
 - **Scope boundary:** **Strictly the Home screen hero section (`.hm-ticker-hero`).** Zero changes to non-hero Home bands (`resumeCardHtml`, `workspacesCardHtml`, `deadlinesCardHtml`, `#hm-news`), sidebar chrome, or other routes.
 - **Working toward:** Turn the Home hero into a signature, resume-grade piece of frontend engineering — pairing Linear's quiet obsidian hairline architecture with restrained, GPU-composited mechanical split-flap (Solari departure-board) telemetry and `--serif` editorial typography.
 - **Campaign map:**
@@ -178,6 +178,6 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - [ ] Real local data only (no fabricated counters or fake chart bars); works cleanly with zero CFR titles installed.
   - [ ] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules; Playwright E2E, unit tests, `test_build_stamp.py`, and `make check` pass; `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`).
 - **Campaigns:**
-  - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`draft`, budget: `1,150` lines)
+  - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](active/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
   - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](active/014-hero-dispatch-board-telemetry/014-plan.md) (`draft`, budget: `1,450` lines)
   - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](active/015-hero-microinteractions-hardening/015-plan.md) (`draft`, budget: `1,050` lines)

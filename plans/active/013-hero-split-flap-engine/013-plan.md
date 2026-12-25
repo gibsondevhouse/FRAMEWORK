@@ -5,7 +5,7 @@
 - Milestone: M7 — Home Hero · Linear × Split-Flap Dispatch Board
 - Domain: frontend
 - Lifecycle: discovery
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/core/split_flap_model.ts` *(new)*, `reader/frontend/src/components/split_flap.ts` *(new)*, `reader/frontend/src/styles/05b_split_flap.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/tests/unit.test.ts`, `reader/static/dist/`
@@ -61,11 +61,11 @@ A reusable, unit-tested, CSP-compliant split-flap primitive exists in the repo a
 
 ## Acceptance criteria
 
-- [ ] `diffFlapCells` flips only changed indices; `createFlapQueue` coalesces rapid target changes deterministically.
-- [ ] `registerScheduleState` passes unit tests for weekday pre-8:45 ET, post-8:45 ET, and weekend edge cases.
-- [ ] Visual flap cells are `aria-hidden="true"` with a single `.sr-only` readout node.
-- [ ] `05b_split_flap.css` uses only `:root` tokens, GPU-only `transform`/`opacity`, `contain: layout style`, and passes `sloplint --genre editorial --scope app` with 0 `FAIL` / 0 `WARN`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `test_build_stamp.py`, and `make check` pass.
+- [x] `diffFlapCells` flips only changed indices; `createFlapQueue` coalesces rapid target changes deterministically.
+- [x] `registerScheduleState` passes unit tests for weekday pre-8:45 ET, post-8:45 ET, and weekend edge cases.
+- [x] Visual flap cells are `aria-hidden="true"` with a single `.sr-only` readout node.
+- [x] `05b_split_flap.css` uses only `:root` tokens, GPU-only `transform`/`opacity`, `contain: layout style`, and passes `sloplint --genre editorial --scope app` with 0 `FAIL` / 0 `WARN` *(zero new findings from the new file; the 7 pre-existing WARN are F7/F24 advisories in other files)*.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build`, `test_build_stamp.py`, and `make check` pass.
 
 ## Risks
 
