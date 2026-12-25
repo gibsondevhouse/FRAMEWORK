@@ -2,7 +2,7 @@
 
 - Campaign: [012](../012-plan.md)
 - Linear issue: `DEV-148` (`[CAL-5]`)
-- Status: draft
+- Status: push-ready
 - Depends on: [Campaign 011](../../011-calendar-radar-filters-integration/011-plan.md)
 - Line budget: 750 changed lines (330 + 280 + 140)
 
@@ -51,7 +51,13 @@ Implement RFC 5545 `.ics` generation (`reader/app/calendar_ics.py`), expose `GET
 
 ## Evidence
 
-Pending execution.
+All three parts are merged.
+
+- `6306929` — `feat(calendar): add RFC 5545 .ics serializer and unit tests` (`app/calendar_ics.py`, `EscapingTests` / `FoldingTests` / `RenderTests` in `tests/test_calendar_ics.py`).
+- `ca0e3db` — `feat(api): add GET /api/calendar/export.ics endpoint` (single-event lookup by scanning the id's own day, `framework-event.ics` / `framework-calendar.ics`, `404 {"detail": "Unknown calendar event."}`, `route_inventory.json` refreshed, `reader/API.md`).
+- `002f166` — `feat(calendar): add .ics export links to Day Detail, Radar and toolbar` (`core/calendar_model.ts` `exportHref`, the two link forms in `views/calendar.ts`, `13_calendar.css`, the unit test, `test_calendar_ics_export_links`, rebuilt `static/dist/`).
+
+Verification: `tests/test_calendar_ics.py` collects 20 tests and `tests/test_calendar.py` 36 (56 together), all green; `tests/test_api_snapshots.py` passes with the new route; the full darwin browser suite passes (49 tests, the new one included) and the linux Docker record verified 7/7 both passes. `reader/static/dist/` and `build-stamp.json` were rebuilt in the same commit as the frontend sources. The `win32` baselines still need the PR's re-record.
 
 ## Risks and rollback
 
@@ -61,6 +67,6 @@ Pending execution.
 
 Parts register: [012-0001-parts.md](012-0001-parts.md)
 
-- [ ] 001: `reader/app/calendar_ics.py` RFC 5545 generator and unit tests
-- [ ] 002: `GET /api/calendar/export.ics` endpoint, route snapshot, API docs & tests
-- [ ] 003: `.ics` export links in `#/calendar`, unit/browser tests, rebuild dist
+- [x] 001: `reader/app/calendar_ics.py` RFC 5545 generator and unit tests
+- [x] 002: `GET /api/calendar/export.ics` endpoint, route snapshot, API docs & tests
+- [x] 003: `.ics` export links in `#/calendar`, unit/browser tests, rebuild dist
