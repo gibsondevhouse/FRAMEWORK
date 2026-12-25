@@ -24,7 +24,7 @@ function jobLine(): string {
 export function plawTabCounts(st: PlawStatus | null): { countLabel: string; sub: string } {
   if (!st?.installed) return { countLabel: 'Not installed', sub: 'Laws as Congress passed them' };
   const n = plawCounts(st).size;
-  return { countLabel: `${fmt(st.law_count)} laws`, sub: n ? `${n} ${n === 1 ? 'Congress' : 'Congresses'} · since the ${ordinal(Math.min(...plawCounts(st).keys()))}` : 'No laws yet' };
+  return { countLabel: `${fmt(st.law_count)} laws`, sub: n ? `${n} ${n === 1 ? 'Congress' : 'Congresses'} — since the ${ordinal(Math.min(...plawCounts(st).keys()))}` : 'No laws yet' };
 }
 
 function congressTiles(st: PlawStatus, selected: number): string {
@@ -46,7 +46,7 @@ function lawRow(l: PlawLawRow): string {
   const hay = `${lawShort(l)} ${l.congress}-${l.number} ${l.title || ''} ${l.bill || ''} ${l.statute || ''}`.toLowerCase();
   return `<a class="lib-row" href="${lawHref(l.id)}" data-hay="${escapeHtml(hay)}">
       <span class="lib-main"><span class="lib-num">${escapeHtml(lawShort(l))}</span><span class="lib-name">${escapeHtml(l.title || 'Untitled law')}</span></span>
-      <span class="lib-status">${escapeHtml([l.bill, l.approved_date ? shortDate(l.approved_date) : ''].filter(Boolean).join(' · '))}</span>
+      <span class="lib-status">${escapeHtml([l.bill, l.approved_date ? shortDate(l.approved_date) : ''].filter(Boolean).join(' — '))}</span>
     </a>`;
 }
 
@@ -55,9 +55,9 @@ function lawListHtml(sel: number, laws: PlawLawRow[]): string {
   if (!laws.length) return '<p class="lib-none">No laws yet in this Congress.</p>';
   const { public: pub, private: pvt } = splitLawTypes(laws);
   const count = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
-  const head = `${ordinal(sel)} Congress · ${congressYears(sel)} · ${count(pub.length, 'public law', 'public laws')}`;
+  const head = `${ordinal(sel)} Congress — ${congressYears(sel)} — ${count(pub.length, 'public law', 'public laws')}`;
   return (pub.length ? `<div class="lib-label">${escapeHtml(head)}</div>${pub.map(lawRow).join('')}` : '')
-    + (pvt.length ? `<div class="lib-label">${escapeHtml(`Private laws · ${count(pvt.length, 'law', 'laws')} for named people or entities`)}</div>${pvt.map(lawRow).join('')}` : '');
+    + (pvt.length ? `<div class="lib-label">${escapeHtml(`Private laws — ${count(pvt.length, 'law', 'laws')} for named people or entities`)}</div>${pvt.map(lawRow).join('')}` : '');
 }
 
 export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws: PlawLawRow[] | null, filter: string): string {
@@ -91,7 +91,7 @@ export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws
     kickerHtml: kicker,
     title: 'Public Laws',
     subHtml: escapeHtml([`${fmt(st.law_count)} laws`, `${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`,
-      scope?.follow ? 'new Congresses added automatically' : '', newest ? `updated ${newest}` : ''].filter(Boolean).join(' · '))
+      scope?.follow ? 'new Congresses added automatically' : '', newest ? `updated ${newest}` : ''].filter(Boolean).join(' — '))
       + '. Open a law to read it a section at a time and see where it went in the U.S. Code.',
     actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for new laws</button>`
       + '<button type="button" class="btn" data-act="plaw-remove">Remove</button>' : ''),

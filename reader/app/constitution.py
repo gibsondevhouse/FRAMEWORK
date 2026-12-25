@@ -291,7 +291,8 @@ def status() -> dict:
             return {"installed": False, "unit_count": 0, "note_count": 0, "meta": {}}
         meta = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
     return {"installed": True, "unit_count": int(meta.get("unit_count") or 0),
-            "note_count": int(meta.get("note_count") or 0), "meta": meta}
+            "note_count": int(meta.get("note_count") or 0), "meta": meta,
+            "bytes": db_path().stat().st_size}
 
 
 def outline() -> list[dict]:

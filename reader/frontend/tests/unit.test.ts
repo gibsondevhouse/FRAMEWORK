@@ -294,6 +294,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
 });
 
 import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
+import { installedCorpusSummary, rowName } from '../src/core/library_meta';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
   assert.equal(constCitation('Art. I, § 8'), 'U.S. Const. art. I, § 8');
@@ -329,6 +330,34 @@ test('GPO asterisk ellipses are wrapped in the quiet elision span', () => {
   );
   assert.equal(markAsteriskElisions('plain text without markers'), 'plain text without markers');
   assert.equal(markAsteriskElisions('two ** markers'), 'two<span class="reg-elide" aria-hidden="true"> **</span> markers');
+});
+
+test('rowName drops names that repeat their own label', () => {
+  assert.equal(rowName('[Reserved]', 'Reserved'), '');
+  assert.equal(rowName('[Reserved]', 'General'), 'General');
+  assert.equal(rowName('General', 'General'), '');
+  assert.equal(rowName('1910.1200', 'Hazard communication'), 'Hazard communication');
+});
+
+test('installedCorpusSummary counts every corpus from one place', () => {
+  const s = installedCorpusSummary({
+    catalog: {
+      titles: [
+        { title: 29, installed: { whole: true, section_count: 2000, bytes: 5_000_000 } },
+        { title: 40, installed: { whole: false, section_count: 500, bytes: 1_000_000 } },
+        { title: 34, reserved: true },
+      ],
+    },
+    usc: [{ title: 29, section_count: 900, bytes: 2_000_000 }, { title: 42, section_count: 400, bytes: 1_000_000 }],
+    constitution: { installed: true, unit_count: 50, note_count: 12, bytes: 932_000, meta: {}, outline: [] },
+    plaw: { installed: true, law_count: 2204, usc_link_count: 3, bytes: 318_000_000, meta: {}, congresses: [], first_congress: 1, current_congress: 119 },
+  });
+  assert.equal(s.cfr.titles, 2);
+  assert.equal(s.cfr.sections, 2500);
+  assert.equal(s.usc.titles, 2);
+  assert.equal(s.totals.titles, 6);
+  assert.equal(s.totals.sections, 2500 + 1300 + 50);
+  assert.equal(s.totals.bytes, 6_000_000 + 3_000_000 + 932_000 + 318_000_000);
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {

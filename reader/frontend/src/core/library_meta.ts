@@ -1,5 +1,6 @@
 import { state } from '../state';
-import type { TransferJob } from '../state';
+import type { ConstitutionStatus, TransferJob, UscTitleSummary } from '../state';
+import type { PlawStatus } from './plaw';
 import { StatPillState, statPill, fmtDate } from '../components/ui';
 
 // Pure library status, staleness, suite, and job lookup helpers (no view/DOM dependencies).
@@ -121,4 +122,60 @@ export function suiteState(s: LibrarySuite, d: LibraryCatalogData) {
       : needs.length === ts.length ? 'Download suite'
         : `Download ${pluralWord(needs.length, 'remaining title')}`;
   return { ts, total, pill, needs, label, busy };
+}
+
+/** A row name that repeats its own label ("[Reserved] · Reserved", "General — General")
+    renders the label once; eCFR descriptions often duplicate the heading verbatim. */
+export function rowName(num: string, name: string): string {
+  const a = String(num || '').trim();
+  const b = String(name || '').trim();
+  if (!b || a === b) return '';
+  const bracketed = /^\[.*\]$/.exec(a);
+  if (bracketed && bracketed[0].slice(1, -1).trim().toLowerCase() === b.toLowerCase()) return '';
+  return b;
+}
+
+/** One canonical picture of everything installed locally, across all federal corpora.
+    Every count/byte on Home, Library, Welcome and Help must come from here, never from a
+    per-route ad-hoc sum. */
+export interface InstalledCorpusSummary {
+  cfr: { titles: number; sections: number; bytes: number };
+  usc: { titles: number; sections: number; bytes: number };
+  constitution: { installed: boolean; units: number; notes: number; bytes: number };
+  plaw: { installed: boolean; laws: number; bytes: number };
+  totals: { titles: number; sections: number; bytes: number };
+}
+
+export function installedCorpusSummary(opts: {
+  catalog: LibraryCatalogData | null;
+  usc: UscTitleSummary[] | null;
+  constitution: ConstitutionStatus | null;
+  plaw: PlawStatus | null;
+}): InstalledCorpusSummary {
+  const cfrTitles = (opts.catalog?.titles || []).filter(t => !t.reserved && t.installed);
+  const cfr = {
+    titles: cfrTitles.length,
+    sections: cfrTitles.reduce((a, t) => a + (t.installed?.section_count || 0), 0),
+    bytes: cfrTitles.reduce((a, t) => a + (t.installed?.bytes || 0), 0),
+  };
+  const uscTitles = (opts.usc || []).filter(t => Boolean(t.title));
+  const usc = {
+    titles: uscTitles.length,
+    sections: uscTitles.reduce((a, t) => a + (t.section_count || 0), 0),
+    bytes: uscTitles.reduce((a, t) => a + (t.bytes || 0), 0),
+  };
+  const constitution = opts.constitution && opts.constitution.installed
+    ? { installed: true, units: opts.constitution.unit_count, notes: opts.constitution.note_count, bytes: opts.constitution.bytes || 0 }
+    : { installed: false, units: 0, notes: 0, bytes: 0 };
+  const plaw = opts.plaw && opts.plaw.installed
+    ? { installed: true, laws: opts.plaw.law_count, bytes: opts.plaw.bytes || 0 }
+    : { installed: false, laws: 0, bytes: 0 };
+  return {
+    cfr, usc, constitution, plaw,
+    totals: {
+      titles: cfr.titles + usc.titles + (constitution.installed ? 1 : 0) + (plaw.installed ? 1 : 0),
+      sections: cfr.sections + usc.sections + constitution.units,
+      bytes: cfr.bytes + usc.bytes + constitution.bytes + plaw.bytes,
+    },
+  };
 }

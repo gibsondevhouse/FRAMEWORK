@@ -449,7 +449,8 @@ def status() -> dict:
             "SELECT congress, law_type, count(*) AS laws FROM laws GROUP BY congress, law_type ORDER BY congress")]
     return {"installed": True, "law_count": int(meta.get("law_count") or 0),
             "usc_link_count": int(meta.get("usc_link_count") or 0), "meta": meta, "congresses": cong,
-            "first_congress": FIRST_CONGRESS, "current_congress": current_congress()}
+            "first_congress": FIRST_CONGRESS, "current_congress": current_congress(),
+            "bytes": db_path().stat().st_size}
 
 
 _LIST = "id, congress, law_type, number, citation, statute, title, approved_date, bill"

@@ -5,7 +5,7 @@
 - Milestone: M4 — Library Truth, Search, Workspaces, Settings & Help
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/core/library_meta.ts`, `views/library.ts`, `library_usc.ts`, `library_constitution.ts`, `library_plaw.ts`, `styles/05_home_overview_lib.css` *(Library rules)*
@@ -48,11 +48,11 @@ Installed-corpus counts agree everywhere across the app; `#/library*` renders as
 
 ## Acceptance criteria
 
-- [ ] Library Overview KPIs accurately include installed Constitution, Public Laws, U.S.C., and CFR counts and bytes.
-- [ ] U.S.C. (`54` main titles) and CFR counts are consistent across Home, Library, Welcome, and Help.
-- [ ] Part 1910 duplicate headings and dropped glyph (`3,′-Dichlorobenzidine`) are fixed.
-- [ ] Zero truncated bundle footers, card-soup `F7` containers, or `·` chains in `#/library*`.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
+- [x] Library Overview KPIs accurately include installed Constitution, Public Laws, U.S.C., and CFR counts and bytes.
+- [x] U.S.C. (`54` main titles) and CFR counts are consistent across Home, Library, Welcome, and Help.
+- [x] Part 1910 duplicate headings and dropped glyph (`3,′-Dichlorobenzidine`) are fixed.
+- [x] Zero truncated bundle footers, card-soup `F7` containers, or `·` chains in `#/library*`.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
 
 ## Risks
 

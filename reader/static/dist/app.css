@@ -2559,9 +2559,11 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 /* Actions sit over the status column and swap with it on hover/focus, so the status stays
    aligned row to row instead of being pushed by invisible buttons. */
 .lib-row { position: relative; }
+/* Gate 62: actions sit above the status column but are only hidden once JS is running
+   (hover/focus reveal); without scripts they stay visible next to the status. */
 .lib-actions {
   position: absolute; right: 8px; top: 50%; transform: translateY(-50%);
-  display: flex; gap: 4px; opacity: 0; pointer-events: none; transition: opacity var(--t-quick) var(--ease);
+  display: flex; gap: 4px; opacity: 1; pointer-events: auto; transition: opacity var(--t-quick) var(--ease);
   /* Painted in the hovered row's colour, fading in from the left, so a long name slides
      under the buttons instead of colliding with them. */
   padding-left: 24px;
@@ -2570,7 +2572,9 @@ a.lib-main:hover .lib-name { color: var(--fg); }
   mask-image: linear-gradient(to right, transparent, var(--fg-strong) 20px);
 }
 .lib-actions:empty { display: none; }
+.js .lib-row:not(:hover):not(:focus-within) .lib-actions:not(:has(.is-armed)) { opacity: 0; pointer-events: none; }
 .lib-row:hover .lib-actions, .lib-row:focus-within .lib-actions, .lib-actions:has(.is-armed) { opacity: 1; pointer-events: auto; }
+.js .lib-row.has-actions:not(:hover):not(:focus-within) .lib-status:not(:has(.is-armed)) { opacity: 1; }
 .lib-row.has-actions:hover .lib-status, .lib-row.has-actions:focus-within .lib-status, .lib-row:has(.is-armed) .lib-status { opacity: 0; }
 .lib-status { transition: opacity var(--t-quick) var(--ease); }
 @media (hover: none) {
@@ -2742,13 +2746,15 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 .story-foot { position: relative; display: flex; align-items: center; justify-content: space-between; min-height: 24px; margin-top: auto; padding-top: 10px; }
 .story-date { min-width: 0; font-size: 12px; color: var(--fg-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-variant-numeric: tabular-nums; letter-spacing: -.01em; }
 /* Actions slide in over the end of the dateline, painted in the card's own colour and fading
-   in from the left so the text dissolves under them instead of colliding. */
+   in from the left so the text dissolves under them instead of colliding.
+   Gate 62: the hidden state is scoped under .js; without scripts actions stay visible. */
 .story-actions {
   position: absolute; right: 0; bottom: 0; z-index: 2; display: flex; align-items: center; gap: 4px;
   padding-left: 36px; background: linear-gradient(to right, transparent, var(--story-bg) 30px);
-  opacity: 0; transform: translateX(4px); pointer-events: none;
+  opacity: 1; transform: none; pointer-events: auto;
   transition: opacity var(--t-base) var(--ease), transform var(--t-base) var(--ease-out);
 }
+.js .lib-story:not(:hover):not(:focus-within) .story-actions:not(:has(.is-armed)) { opacity: 0; transform: translateX(4px); pointer-events: none; }
 .lib-story:hover .story-actions, .lib-story:focus-within .story-actions, .story-actions:has(.is-armed) { opacity: 1; transform: none; pointer-events: auto; }
 .lib-story.is-dim { --story-bg: transparent; border-style: dashed; }
 .lib-story.is-dim .story-name, .lib-story.is-dim .story-dek, .lib-story.is-dim .story-date, .lib-story.is-dim .story-kicker { color: var(--fg-4); }

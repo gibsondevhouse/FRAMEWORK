@@ -13,7 +13,7 @@ import { canManage } from '../core/hosted';
 // contents. Installed: the KPI strip and every article section and amendment as a row that
 // opens the reader (#/constitution/{id}), filtered by the shared library filter box.
 
-const SOURCE_LINE = 'GovInfo · House Rules and Manual (official GPO XML)';
+const SOURCE_LINE = 'GovInfo — House Rules and Manual (official GPO XML)';
 
 export function constEdition(c: ConstitutionStatus | null): string {
   const cong = c?.meta?.congress;
@@ -53,7 +53,7 @@ export function constContentsHtml(c: ConstitutionStatus): string {
   const g = constGroups(c.outline);
   const parts: string[] = [];
   if (g.preamble) parts.push(`<div class="lib-label">Preamble</div>${g.preamble.units.map(rowHtml).join('')}`);
-  for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} · ${a.name}`)}</div>${a.units.map(rowHtml).join('')}`);
+  for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} — ${a.name}`)}</div>${a.units.map(rowHtml).join('')}`);
   if (g.amendments.length) parts.push(`<div class="lib-label">Amendments</div>${g.amendments.flatMap(a => a.units).map(rowHtml).join('')}`);
   return parts.join('');
 }
@@ -105,7 +105,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
       refTier: 'const',
       kickerHtml: kicker,
       title: 'The Constitution of the United States',
-      subHtml: escapeHtml([constEdition(c) || 'Installed', built ? `installed ${built}` : '', checked ? `checked for updates ${checked}` : ''].filter(Boolean).join(' · '))
+      subHtml: escapeHtml([constEdition(c) || 'Installed', built ? `installed ${built}` : '', checked ? `checked for updates ${checked}` : ''].filter(Boolean).join(' — '))
         + '.<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.',
       actionsHtml: actions,
     })}

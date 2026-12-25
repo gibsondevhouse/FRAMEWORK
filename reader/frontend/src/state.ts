@@ -593,6 +593,7 @@ export interface ConstitutionStatus {
   installed: boolean;
   unit_count: number;
   note_count: number;
+  bytes?: number;
   meta: Record<string, string>;
   outline: ConstitutionOutlineItem[];
 }
