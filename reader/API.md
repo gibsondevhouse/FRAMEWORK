@@ -507,7 +507,9 @@ An unknown `types`/`source` value, a malformed date or `start` after `end` is `4
   dated the 1st of that month — the card must not show it as a day. A month event matches any
   window that overlaps its month. Unparseable or `TBD` timetable dates are skipped, never raised.
 - Agenda events also carry `rin` and `edition`; a Public Law event carries `law_id`. Those keys are
-  absent on every other source.
+  absent on every other source. An Agenda month projection whose month is the edition's own run
+  month (`editions.run_date`) is reginfo's "date not yet set" placeholder and carries
+  `"undated": true`; the key is absent when false, so every other event's shape is unchanged.
 - `lifecycle` echoes the document's own dates whether or not each one falls inside the window, so a
   card can draw the rulemaking timeline; `scheduled_on` is set only on `scheduled_pi` filings.
 - Events sort by `(date, source, document_number, kind)`; a document can appear several times (a
