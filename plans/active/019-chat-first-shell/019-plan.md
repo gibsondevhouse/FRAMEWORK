@@ -9,20 +9,20 @@
 - Status: ready
 - Owner: TBD
 - Source revision: `8f31573` (`dev`, after Campaign `016` merged at `f0d1f45` and archived under `plans/merged/016-automated-hosted-ingest/`)
-- Target: `reader/app/chats_store.py` *(new)*, `reader/app/routers/threads.py` *(new)*, `reader/app/routers/chat.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_threads.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/views/chat_home.ts` *(new)*, `reader/frontend/src/styles/14_chat_home.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/static/dist/`, plus merge-order docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)
+- Target: `reader/app/chats_store.py` *(new)*, `reader/app/routers/threads.py` *(new)*, `reader/app/routers/chat.py`, `reader/app/routers/deps.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_threads.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/views/chat_home.ts` *(new)*, `reader/frontend/src/styles/14_chat_home.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/core/chat_stream.ts` *(new)*, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/static/dist/`, plus merge-order docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)
 - Branch or PR: `feat/c019-chat-first-shell`
 - Depends on: `016` (`merged` on `dev` at `f0d1f45`); **does NOT depend on `017` or `018`**
 - Line budget: 2,150 changed lines (1,050 + 1,100)
 
 ## Description
 
-Promote the existing tool-using assistant from a sidebar panel to the subscriber's home in hosted mode, backed by durable per-account persistent threads in a new `chats.sqlite3` store (included in `--only critical` backups, cascade-deleted on hosted account deletion, deletable and exportable as JSON/Markdown). In hosted mode, administrators/operators land on the operator console (`#/admin`) while subscribers land on the chat-first home (`#/chat` rendered at `#/`) with suggestion chips and a pinned daily-follows-digest slot that degrades gracefully before Campaign `018` (`DEV-152`) lands. Local single-user mode and all existing local pixel baselines remain completely unchanged. The structured reader and navigator stay intact inside the same frontend (no separate app fork).
+Promote the existing tool-using assistant from a sidebar panel to the subscriber's home in hosted mode, backed by durable per-account persistent threads in a new `chats.sqlite3` store (included in `--only critical` backups, cascade-deleted on hosted account deletion, deletable and exportable as JSON/Markdown). In hosted mode, an authenticated entitled visit to `#/` redirects administrators/operators to the operator console (`#/admin`) and subscribers to the chat-first home (`#/chat`) via `history.replaceState` + `handleRoute()` with suggestion chips and a pinned daily-follows-digest slot that degrades gracefully before Campaign `018` (`DEV-152`) lands. Local single-user mode and all existing local pixel baselines remain completely unchanged. The structured reader and navigator stay intact inside the same frontend (no separate app fork).
 
 ## Source evidence
 
 - Linear issue `DEV-153` (`[HOST-4]`, Milestone `122a068d-4036-40cf-b65a-f87489f9c75b`).
 - `reader/app/chat.py:154` `clear_models_cache`, `chat.py:239` `run_tool`, `chat.py:461` `sse`, `chat.py:479` `build_system` (existing streaming tool-using assistant reused as-is).
-- `reader/app/routers/chat.py:31` `_usage_cap_check(request)` and `post_title_chat` (`routers/chat.py:49`) — hosted token metering and monthly cap already live here.
+- `reader/app/routers/chat.py:31` `_usage_cap_check(request)` and `post_title_chat` (`routers/chat.py:50`) — hosted token metering and monthly cap already live here.
 - `reader/app/hosted.py:65` `is_admin_path(method, path)` (must allow subscriber `POST/PATCH/DELETE` on `/api/threads*`), `hosted.py:86` `_unentitled_allowed`, `hosted.py:117` `current_account`, `hosted.py:128` `account_id(request)` (returns `'local'` in local mode or stringified user id in hosted mode).
 - `reader/app/accounts.py:371` `delete_user(user_id)` — deletes `sessions`, `auth_tokens`, `usage`, `users`; extend to also call `chats_store.delete_for_user(str(user_id))`.
 - `reader/app/workspaces_store.py:33` — existing `LOCAL_USER = "local"` per-account scoping pattern (`user_id TEXT NOT NULL DEFAULT 'local'`).
@@ -30,7 +30,7 @@ Promote the existing tool-using assistant from a sidebar panel to the subscriber
 - `reader/app/main.py:149-153` — `workspaces_routes.router` mounted at `L149`, before `reader_routes.title_router` (`L150`) and `chat_routes.title_router` (`L151`).
 - `reader/app/migrate.py:187` `KINDS`, `migrate.py:222` `MIGRATIONS`; `reader/app/schema_doc.py:35` `STORES`.
 - `reader/tests/test_migrate.py:30,40,156,193,223,318` and `reader/tests/store_baselines.json`.
-- `reader/frontend/src/router.ts:41` `handleRoute()` (`state.routeSeq` / `state.routeAbort`), `router.ts:53-133` hosted mode auth/entitlement/admin gate, `router.ts:138` `crossFramework` regex.
+- `reader/frontend/src/router.ts:41` `handleRoute()` (`state.routeSeq` / `state.routeAbort`), `router.ts:53-133` hosted mode auth/entitlement/admin gate, `router.ts:139` `crossFramework` regex.
 - `reader/frontend/src/views/hosted.ts:489` `renderHostedAdmin()`.
 - `reader/frontend/src/components/chat.ts:76` `HOME_PROMPTS`, `chat.ts:94` `launchChatPrompt`, `chat.ts:199` `submitChat`, `chat.ts:351` `appendChatMessage`.
 - `reader/frontend/src/core/routes.ts` — canonical deep-link builders.
@@ -43,7 +43,7 @@ Promote the existing tool-using assistant from a sidebar panel to the subscriber
   - `chat_threads(id TEXT PRIMARY KEY, user_id TEXT NOT NULL DEFAULT 'local', title TEXT NOT NULL, kind TEXT NOT NULL DEFAULT 'chat', pinned INTEGER NOT NULL DEFAULT 0, context_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL, updated_at TEXT NOT NULL)` + index `idx_chat_threads_user ON chat_threads(user_id, pinned DESC, updated_at DESC)`.
   - `chat_messages(id INTEGER PRIMARY KEY AUTOINCREMENT, thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE, role TEXT NOT NULL, content TEXT NOT NULL, meta_json TEXT NOT NULL DEFAULT '{}', created_at TEXT NOT NULL)` + index `idx_chat_messages_thread ON chat_messages(thread_id, id ASC)`.
   - Helpers: `db_path()`, `connect(readonly=...)` (`migrate.ensure("chats", path)` on write), `read_con()`, `list_threads`, `create_thread`, `get_thread`, `update_thread`, `append_message`, `delete_thread`, `delete_for_user(user_id)`, `export_thread(user_id, thread_id, fmt="json"|"md")`.
-  - Register `"chats"` in `migrate.py` (`KINDS` + `MIGRATIONS`), `schema_doc.py` (`STORES`), `tests/store_baselines.json`, `tests/test_migrate.py`, and regenerate `reader/DATA_DICTIONARY.md`.
+  - Register `"chats"` in `migrate.py` (`KINDS` + `MIGRATIONS`), `schema_doc.py` (`STORES` **and one `TABLES["chats"]` line per table** — `tests/test_schema_doc.py` enforces both), `tests/store_baselines.json`, `tests/test_migrate.py`, and regenerate `reader/DATA_DICTIONARY.md`.
   - Add `"chats"` to `backup.CRITICAL_KINDS` (`backup.py:46`) and call `chats_store.delete_for_user(str(user_id))` in `accounts.delete_user` (`accounts.py:371`).
 - **Part 002 (380 lines):** Create `reader/app/routers/threads.py` (whole-module imports per Contract #3) exposing:
   - `GET /api/threads` (scoped to `hosted.account_id(request)`),
@@ -60,20 +60,20 @@ Promote the existing tool-using assistant from a sidebar panel to the subscriber
 - **Part 003 (330 lines):** Create `reader/tests/test_threads.py` (`HermeticTestCase`, zero network, temp `DATA_DIR`): thread CRUD, per-account isolation (user B gets 404 on user A's thread), JSON & Markdown export headers/content, `accounts.delete_user` cascade deletion, `backup.create(only="critical")` + `verify` + `restore` round-trip including `chats.sqlite3`, hosted CSRF gating on unsafe thread mutations, and `/api/chat` optional `thread_id` persistence.
 
 ### Stage 002 — Chat-First Home UI, Role-Aware Hosted Landing, Digest Slot & Browser Tests (1,100 lines)
-- **Part 001 (650 lines):**
+- **Part 001 (320 lines) — shared chat seam + chat-first view:**
+  - Extract the DOM-agnostic streaming/transport seam from `reader/frontend/src/components/chat.ts` into `reader/frontend/src/core/chat_stream.ts` *(new)*: `streamChatTurn(messages, { threadId, signal })` (parsing the `/api/chat` SSE events) plus message rendering via `renderMarkdown` from `dom.ts` (marked + DOMPurify); `chat.ts` keeps its sidebar DOM behaviour and consumes the same seam, so `chat_home.ts` never duplicates the fetch/SSE loop.
   - Add `reader/frontend/src/views/chat_home.ts` *(new)* and `reader/frontend/src/styles/14_chat_home.css` *(new; imported from `styles/styles.css`)*:
     - Thread rail (New thread, pinned slot, recent threads, inline rename, two-click delete, JSON/MD export links using `escapeHtml` / `icon()` / delegated listeners).
-    - Central chat canvas reusing `components/chat.ts` streaming/markdown/DOMPurify rendering and `components/legal_notice.ts`.
+    - Central chat canvas built on `core/chat_stream.ts` + `renderMarkdown` from `dom.ts` and `components/legal_notice.ts`.
     - Suggestion chips (derived from `HOME_PROMPTS` + installed frameworks; clicking creates/sends in active thread).
     - Pinned **Daily Follows Digest** slot (`kind: 'digest'`): gracefully renders an editorial empty state ("Follow whole titles once Follows ships in Campaign 018 — or ask about any installed corpus below") and exposes a clean `renderDigestSlot()` integration point for `018` without importing any `017`/`018` code.
     - Passes `state.routeAbort.signal` to every `fetch`, checks `state.routeSeq` after every `await`, uses tokens from `01_tokens.css` and `@container` breakpoints, zero inline handlers or `<style>` blocks (Contract #7/#12).
+- **Part 002 (330 lines) — role-aware landing, digest slot, route & bundle rebuild:**
   - Role-aware hosted landing in `reader/frontend/src/router.ts` (`L53-133`):
-    - **Hosted mode only** (local single-user UI and local pixel baselines stay 100% untouched): when `path === '/'` and `hostedSession.hosted && hostedSession.authenticated && hostedSession.entitlement?.entitled`:
-      - If `isHostedAdmin()` → render operator console (`renderHostedAdmin()`).
-      - Else (subscriber) → render chat-first home (`renderChatHome()`).
-    - Add `#/chat` (and optional `#/chat/{threadId}`) to `crossFramework` regex (`router.ts:138`) and `nav.ts` so both local and hosted users can also open the chat-first view directly; keep structured reader, Library, Calendar, Newsroom, and Settings intact.
+    - **Hosted mode only** (local single-user UI and local pixel baselines stay 100% untouched): when `path === '/'` and `hostedSession.hosted && hostedSession.authenticated && hostedSession.entitlement?.entitled`, `history.replaceState` to `#/admin` when `isHostedAdmin()` (operator console) or `#/chat` otherwise (subscriber chat-first home), update `state.activeRoute`, then re-enter `handleRoute()` so URL, nav highlight and back-button all agree.
+    - Add `#/chat` (and optional `#/chat/{threadId}`) to `crossFramework` regex (`router.ts:139`) and `nav.ts` so both local and hosted users can also open the chat-first view directly; keep structured reader, Library, Calendar, Newsroom, and Settings intact.
   - Rebuild and commit `reader/static/dist/` (`app.js`, `app.css`, `build-stamp.json`) in the same commit (Contract #1).
-- **Part 002 (450 lines):**
+- **Part 003 (450 lines):**
   - Extend `reader/tests/test_hosted_browser.py` with E2E coverage: admin landing on operator console, subscriber landing on chat-first home, thread creation/persistence across page reload, rename/export/delete, CSRF headers on mutations, graceful digest slot, and zero CSP violations.
   - Add `/chat` to `SCREENS` in `reader/tests/test_browser_parity.py:1668` (CSP check; local `#/` pixel baselines remain unchanged).
   - Update merge-order docs: `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`.
@@ -95,6 +95,7 @@ In hosted mode, signing in as an administrator lands on the operator console (`#
 - **Data and migration:** Adds `data/chats.sqlite3` (`StoreKind("chats", ...)`, `SCHEMA_VERSION = 1`), registered in `migrate.KINDS`/`MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, `tests/test_migrate.py`, and `reader/DATA_DICTIONARY.md`. No changes to existing SQLite schemas.
 - **Backup & deletion:** Adds `"chats"` to `backup.CRITICAL_KINDS` (`backup.py:46`) so encrypted off-box critical backups include subscriber threads. `accounts.delete_user` (`accounts.py:371`) calls `chats_store.delete_for_user(str(user_id))`.
 - **Security and authorization:** All `/api/threads*` mutations require `X-CSRF-Token` and authenticated/entitled session in hosted mode (`hosted.is_admin_path` updated narrowly). Every thread query filters strictly by `user_id = hosted.account_id(request)` (returns `404` on foreign thread IDs, never `403` to avoid ID probing). Export sets `Content-Disposition: attachment` and `Cache-Control: no-store`. Zero CSP relaxation (`'unsafe-inline'`/`'unsafe-eval'` never added).
+- **Shared chat seam:** `components/chat.ts` keeps its sidebar DOM and exports/delegates to `core/chat_stream.ts`; `views/chat_home.ts` renders through the same seam (`renderMarkdown` from `dom.ts`) — no duplicated SSE parser, no direct DOMPurify call in `chat.ts`.
 - **Expected goldens / baselines to move:**
   - `reader/tests/snapshots/route_inventory.json` (new `/api/threads*` routes)
   - `reader/DATA_DICTIONARY.md` (new `chats.sqlite3` tables)
@@ -108,24 +109,21 @@ In hosted mode, signing in as an administrator lands on the operator console (`#
 - [ ] `chats.sqlite3` registered in `migrate.KINDS` & `MIGRATIONS`, `schema_doc.STORES`, `tests/store_baselines.json`, `tests/test_migrate.py`, and `backup.CRITICAL_KINDS`; `python -m app.schema_doc --check` passes.
 - [ ] `GET/POST /api/threads`, `GET/PATCH/DELETE /api/threads/{id}`, and `GET /api/threads/{id}/export` work with strict per-account isolation, CSRF protection in hosted mode, and `route_inventory.json` pinned.
 - [ ] `accounts.delete_user` removes all threads/messages for that account; `backup.create(only="critical")` + `restore` preserves `chats.sqlite3`.
-- [ ] Hosted role-aware landing sends admins to the operator console and subscribers to the chat-first home with suggestion chips and a graceful daily-follows-digest slot; local `#/` UI and pixel baselines are untouched.
+- [ ] Hosted role-aware landing redirects admins to `#/admin` (operator console) and subscribers to `#/chat` (chat-first home with suggestion chips and a graceful daily-follows-digest slot); local `#/` UI and pixel baselines are untouched.
 - [ ] `#/chat` and hosted chat-first home pass `tsc --noEmit`, `npm run lint`, `npm test`, `npm run build` (`test_build_stamp.py` green), `test_hosted_browser.py`, and `test_browser_parity.py` CSP checks with zero policy violations.
 - [ ] Zero edits to `ingest_schedule.py`, `build.py`, `usc_build.py`, `fr_store.py`, `plaw.py`, `agenda.py`, `integrity.py`, or `changes.sqlite3`.
 
 ## Decisions taken
 
 1. **Dedicated `chats.sqlite3` store** (mirroring `workspaces_store.py`'s `user_id TEXT NOT NULL DEFAULT 'local'` pattern): avoids bloating `accounts.sqlite3` with unbounded message text and prevents `accounts.sqlite3` migration contention with future `018` (`follows`) and `021` (`BYOK`) migrations.
-2. **Hosted-only role switch at `#/` + always-available `#/chat` route**: preserves local-mode Home (including M7's split-flap hero and pixel baselines) without forking the frontend.
+2. **Hosted-only redirect at `#/` (admin → `#/admin`, subscriber → `#/chat`) + always-available `#/chat` route**: preserves local-mode Home (including M7's split-flap hero and pixel baselines) without forking the frontend; the URL always matches the rendered view.
 3. **Graceful digest slot with zero dependency on `017`/`018`**: keeps `019` strictly parallel-safe with `017`; `018` later plugs its digest query straight into the slot.
 4. **No corpus mini-app result cards (`020`) or provider abstraction (`021`)**: reuses `chat.py` streaming/tools as-is so the PR stays cleanly bounded at ~2,150 lines.
 5. **`404` on foreign thread access**: avoids confirming whether another account's thread UUID exists.
 
-## Assumptions to confirm with the operator
+## Assumptions confirmed by operator
 
-1. **Separate `chats.sqlite3` vs. extending `accounts.sqlite3`:** Confirm dedicated `chats.sqlite3` (added to `backup.CRITICAL_KINDS`) is preferred for clean isolation and zero migration contention.
-2. **Local `#/` unchanged:** Confirm local single-user mode should keep the broadsheet/split-flap Home at `#/` while offering `#/chat` in navigation, and only hosted mode switches `#/` by role.
-3. **Export formats:** Confirm JSON and Markdown (`?format=json|md`) cover the required thread export formats.
-4. **Digest slot copy:** Confirm an empty-state placeholder until Campaign `018` ships is acceptable.
+All four confirmed on 2026-12-25 before implementation: separate `chats.sqlite3` added to `backup.CRITICAL_KINDS`; local `#/` unchanged with hosted-only redirect and a `#/chat` route; JSON + Markdown export; editorial empty-state digest slot until Campaign `018` ships.
 
 ## Parallel-safe file map
 
@@ -133,6 +131,7 @@ In hosted mode, signing in as an administrator lands on the operator console (`#
 - `reader/app/chats_store.py` *(new)*
 - `reader/app/routers/threads.py` *(new)*
 - `reader/app/routers/chat.py`
+- `reader/app/routers/deps.py`
 - `reader/app/schemas.py`
 - `reader/app/main.py`
 - `reader/app/hosted.py`
@@ -146,6 +145,7 @@ In hosted mode, signing in as an administrator lands on the operator console (`#
 - `reader/frontend/src/styles/14_chat_home.css` *(new)*
 - `reader/frontend/src/styles/styles.css`
 - `reader/frontend/src/components/chat.ts`
+- `reader/frontend/src/core/chat_stream.ts` *(new)*
 - `reader/frontend/src/router.ts`
 - `reader/frontend/src/nav.ts`
 - `reader/frontend/src/state.ts`

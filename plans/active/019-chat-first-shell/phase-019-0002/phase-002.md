@@ -4,11 +4,11 @@
 - Linear issue: `DEV-153` (`[HOST-4]`)
 - Status: ready
 - Depends on: [Stage 001](../phase-019-0001/phase-001.md)
-- Line budget: 1,100 changed lines (650 + 450)
+- Line budget: 1,100 changed lines (320 + 330 + 450)
 
 ## Description
 
-Build the `#/chat` chat-first home (`views/chat_home.ts`, `styles/14_chat_home.css`) reusing `components/chat.ts`, add hosted-only role-aware landing at `#/` (admin → operator console, subscriber → chat-first home), include a graceful daily-follows-digest slot ready for Campaign `018`, rebuild `reader/static/dist/`, verify zero CSP violations in Playwright (`test_hosted_browser.py` + `test_browser_parity.py`), and update merge-order docs.
+Extract the shared DOM-agnostic streaming seam (`core/chat_stream.ts`) from `components/chat.ts`, build the `#/chat` chat-first home (`views/chat_home.ts`, `styles/14_chat_home.css`), add hosted-only role-aware redirect at `#/` (admin → `#/admin`, subscriber → `#/chat`), include a graceful daily-follows-digest slot ready for Campaign `018`, rebuild `reader/static/dist/`, verify zero CSP violations in Playwright (`test_hosted_browser.py` + `test_browser_parity.py`), and update merge-order docs.
 
 ## Entry state
 
@@ -25,7 +25,7 @@ Build the `#/chat` chat-first home (`views/chat_home.ts`, `styles/14_chat_home.c
 
 - `reader/frontend/src/views/chat_home.ts` *(new)*
 - `reader/frontend/src/styles/14_chat_home.css` *(new)*, `reader/frontend/src/styles/styles.css`
-- `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`
+- `reader/frontend/src/core/chat_stream.ts` *(new)*, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`
 - `reader/static/dist/`
 - `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`
 - `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md` *(merge-order docs)*
