@@ -560,17 +560,30 @@ test('import merge is field-by-field and never >=-clobbers', () => {
 import {
   addDays,
   agencyLabel,
+  calendarHash,
+  calendarQueryRecord,
   countdownLabel,
   daysBetween,
+  decodeCalendarQuery,
+  defaultFilters,
+  defaultQueryState,
   eventDayKey,
   eventsByDay,
+  facetCounts,
+  filterEvents,
+  filtersActive,
   gridKeyMove,
   isIsoDay,
   lifecycleSteps,
   monthMatrix,
   monthWindow,
   parseDateParam,
+  pinMatchesEvent,
+  pinPart,
+  radarBuckets,
+  scopeEvents,
   shiftMonth,
+  writeCalendarHash,
 } from '../src/core/calendar_model';
 import type { CalendarEvent } from '../src/core/calendar_model';
 
@@ -685,4 +698,101 @@ test('calendar model: APG grid keys move focus and clamp across months', () => {
   assert.deepEqual(gridKeyMove(' ', false, '2026-12-24'), { select: true });
   assert.equal(gridKeyMove('Escape', false, '2026-12-24'), null);
   assert.equal(gridKeyMove('PageDown', false, 'bad'), null);
+});
+
+test('calendar model: radar bands stop at 0, 7, 8, 30, 31, 90 and skip month days', () => {
+  const at = (days: number, over: Partial<CalendarEvent> = {}) =>
+    calEvent({ id: `e${days}`, date: addDays('2026-12-24', days), document_number: `2026-${String(days).padStart(4, '0')}`, ...over });
+  const buckets = radarBuckets([
+    at(-1), at(0), at(7), at(8), at(30), at(31), at(90), at(91),
+    at(3, { precision: 'month' }),
+  ], '2026-12-24');
+  assert.deepEqual(buckets.week.map(e => e.date), ['2026-12-24', '2026-12-31']);
+  assert.deepEqual(buckets.days30.map(e => e.date), ['2027-01-01', '2027-01-23']);
+  assert.deepEqual(buckets.days90.map(e => e.date), ['2027-01-24', '2027-03-24']);
+  assert.deepEqual(radarBuckets([at(2)], 'bad'), { week: [], days30: [], days90: [] });
+});
+
+test('calendar model: filters narrow by type, agency, title, part and doc type', () => {
+  const rule = calEvent({
+    id: 'r', kind: 'effective_date', agency: 'osha', agencies: ['osha', 'labor'],
+    doc_type: 'Rule', cfr_refs: [{ title: 29, part: '1910', section: '1910.1200' }],
+  });
+  const notice = calEvent({ id: 'n', kind: 'comment_deadline', agency: 'epa', agencies: ['epa'], doc_type: 'Proposed Rule', date: '2026-12-30' });
+  const ids = (over: Partial<ReturnType<typeof defaultFilters>>) =>
+    filterEvents([rule, notice], { ...defaultFilters(), ...over }).map(e => e.id);
+  assert.deepEqual(ids({}), ['r', 'n']);
+  assert.deepEqual(ids({ types: ['comment_deadline'] }), ['n']);
+  assert.deepEqual(ids({ types: [] }), []);
+  assert.deepEqual(ids({ agency: 'labor' }), ['r']);
+  assert.deepEqual(ids({ title: '29' }), ['r']);
+  assert.deepEqual(ids({ part: '1910' }), ['r']);
+  assert.deepEqual(ids({ doctype: 'proposed' }), ['n']);
+  assert.equal(filtersActive(defaultFilters()), false);
+  assert.equal(filtersActive({ ...defaultFilters(), agency: 'osha' }), true);
+  assert.equal(filtersActive({ ...defaultFilters(), types: ['publication'] }), true);
+});
+
+test('calendar model: facet counts rank options on the unfiltered window', () => {
+  const facets = facetCounts([
+    calEvent({ id: 'a', kind: 'effective_date', agency: 'osha', doc_type: 'Rule' }),
+    calEvent({ id: 'b', kind: 'comment_deadline', agency: 'osha', doc_type: 'Rule' }),
+    calEvent({ id: 'c', kind: 'scheduled_pi', agency: 'epa', doc_type: 'Notice', agencies: ['epa'] }),
+  ]);
+  assert.equal(facets.types.effective_date, 1);
+  assert.equal(facets.types.publication, 0);
+  assert.deepEqual(facets.agencies.map(a => [a.value, a.label, a.count]), [['osha', 'OSHA', 2], ['epa', 'EPA', 1]]);
+  assert.deepEqual(facets.doctypes.map(d => [d.value, d.count]), [['Rule', 2], ['Notice', 1]]);
+  assert.deepEqual(facetCounts([]).agencies, []);
+});
+
+test('calendar model: query decode, record and hash round-trip', () => {
+  const defaults = decodeCalendarQuery(new URLSearchParams(''));
+  assert.deepEqual(defaults, defaultQueryState());
+  assert.deepEqual(defaults.filters.types, ['comment_deadline', 'effective_date', 'scheduled_pi']);
+
+  const parsed = decodeCalendarQuery(new URLSearchParams(
+    'view=radar&date=2026-12-24&types=effective_date,publication&agency=osha&title=29&part=1910&doctype=Rule&preset=installed'));
+  assert.equal(parsed.view, 'radar');
+  assert.equal(parsed.date, '2026-12-24');
+  assert.deepEqual(parsed.filters.types, ['effective_date', 'publication']);
+  assert.equal(parsed.filters.agency, 'osha');
+  assert.equal(parsed.preset, 'installed');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('view=nope&date=2026-02-31&preset=other')).view, 'month');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('date=2026-02-31')).date, '');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('preset=other')).preset, null);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('types=')).filters.types, []);
+
+  const record = calendarQueryRecord(parsed);
+  assert.equal(record.view, 'radar');
+  assert.equal(record.types, 'effective_date,publication');
+  assert.equal(calendarQueryRecord(defaultQueryState()).view, undefined);
+  assert.equal(calendarQueryRecord(defaultQueryState()).types, undefined);
+  assert.equal(calendarHash(parsed),
+    '#/calendar?view=radar&date=2026-12-24&types=effective_date%2Cpublication&agency=osha&title=29&part=1910&doctype=Rule&preset=installed');
+  assert.equal(calendarHash(defaultQueryState()), '#/calendar');
+  assert.equal(calendarHash({ ...defaultQueryState(), view: 'radar', preset: 'workspaces' }), '#/calendar?view=radar&preset=workspaces');
+  // Node has no `history`, so writing the hash is a no-op rather than a crash.
+  assert.equal(writeCalendarHash(parsed), undefined);
+});
+
+test('calendar model: installed-title and workspace-pin scope predicates', () => {
+  const section = calEvent({ id: 's', cfr_refs: [{ title: 29, part: '1910', section: '1910.1200' }] });
+  const partOnly = calEvent({ id: 'p', date: '2026-12-30', cfr_refs: [{ title: 29, part: '1910', section: '' }] });
+  const other = calEvent({ id: 'o', date: '2027-01-02', cfr_refs: [{ title: 40, part: '261', section: '261.2' }] });
+  const plain = calEvent({ id: 'x', date: '2027-01-03', cfr_refs: [] });
+  const events = [section, partOnly, other, plain];
+
+  assert.deepEqual(scopeEvents(events, { kind: 'installed', titles: [29] }).map(e => e.id), ['s', 'p']);
+  assert.deepEqual(scopeEvents(events, { kind: 'installed', titles: [] }), []);
+
+  const pins = [{ title: 29, id: '1910.135' }];
+  assert.equal(pinMatchesEvent(section, { title: 29, id: '1910.1200' }), true);
+  assert.equal(pinMatchesEvent(partOnly, { title: 29, id: '1910.1200' }), true);   // part-level reference
+  assert.equal(pinMatchesEvent(other, { title: 29, id: '1910.1200' }), false);     // other title
+  assert.equal(pinMatchesEvent(plain, { title: 29, id: '1910.1200' }), false);     // no CFR refs
+  assert.deepEqual(scopeEvents(events, { kind: 'workspaces', pins }).map(e => e.id), ['s', 'p']);
+  assert.deepEqual(scopeEvents(events, { kind: 'workspaces', pins: [] }), []);
+  assert.equal(pinPart('1910.1200'), '1910');
+  assert.equal(pinPart('1910'), '1910');
 });

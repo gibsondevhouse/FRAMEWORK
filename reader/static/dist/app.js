@@ -105,6 +105,19 @@ var state = {
 		error: "",
 		token: 0
 	},
+	calendarView: "month",
+	calendarFilters: {
+		types: [
+			"comment_deadline",
+			"effective_date",
+			"scheduled_pi"
+		],
+		agency: "",
+		title: "",
+		part: "",
+		doctype: ""
+	},
+	calendarPreset: null,
 	refsCache: /* @__PURE__ */ new Map(),
 	hostedSession: null,
 	hostedInviteCode: null

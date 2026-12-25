@@ -257,6 +257,216 @@ export function agencyLabel(slug: string | null | undefined): string {
     .join(' ');
 }
 
+/** The kinds the calendar asks for unless the query says otherwise. */
+export const DEFAULT_CALENDAR_TYPES: readonly CalendarKind[] = ['comment_deadline', 'effective_date', 'scheduled_pi'];
+
+export type CalendarView = 'month' | 'radar';
+export type CalendarPreset = 'installed' | 'workspaces';
+
+export interface CalendarFilters {
+  types: CalendarKind[];
+  agency: string;
+  title: string;
+  part: string;
+  doctype: string;
+}
+
+export function defaultFilters(): CalendarFilters {
+  return { types: [...DEFAULT_CALENDAR_TYPES], agency: '', title: '', part: '', doctype: '' };
+}
+
+/** True when any filter narrows the fetched window. */
+export function filtersActive(filters: CalendarFilters): boolean {
+  return (
+    filters.types.length !== DEFAULT_CALENDAR_TYPES.length ||
+    DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) ||
+    Boolean(filters.agency || filters.title || filters.part || filters.doctype)
+  );
+}
+
+export interface RadarBuckets {
+  /** 0–7 days ahead inclusive. */
+  week: CalendarEvent[];
+  /** 8–30 days ahead inclusive. */
+  days30: CalendarEvent[];
+  /** 31–90 days ahead inclusive. */
+  days90: CalendarEvent[];
+}
+
+const byDateThenKind = (a: CalendarEvent, b: CalendarEvent): number =>
+  a.date.localeCompare(b.date) ||
+  KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) ||
+  a.document_number.localeCompare(b.document_number);
+
+/**
+ * The next 90 days in three bands, one event per deadline. Past days and
+ * month-precision events stay out — the radar only counts down to real days.
+ */
+export function radarBuckets(events: CalendarEvent[], referenceDate: string): RadarBuckets {
+  const buckets: RadarBuckets = { week: [], days30: [], days90: [] };
+  if (!isIsoDay(referenceDate)) return buckets;
+  for (const event of events) {
+    const day = eventDayKey(event);
+    if (!day) continue;
+    const days = daysBetween(referenceDate, day);
+    if (days < 0 || days > 90) continue;
+    if (days <= 7) buckets.week.push(event);
+    else if (days <= 30) buckets.days30.push(event);
+    else buckets.days90.push(event);
+  }
+  buckets.week.sort(byDateThenKind);
+  buckets.days30.sort(byDateThenKind);
+  buckets.days90.sort(byDateThenKind);
+  return buckets;
+}
+
+const hasText = (haystack: string, needle: string): boolean => haystack.toLowerCase().includes(needle);
+
+/** Apply the toolbar filters to what the window already fetched. */
+export function filterEvents(events: CalendarEvent[], filters: CalendarFilters): CalendarEvent[] {
+  const agency = filters.agency.trim().toLowerCase();
+  const title = filters.title.trim();
+  const part = filters.part.trim();
+  const doctype = filters.doctype.trim().toLowerCase();
+  return events.filter((event) => {
+    if (!filters.types.includes(event.kind)) return false;
+    if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
+    if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
+    if (part && !event.cfr_refs.some((ref) => ref.part === part || hasText(ref.part, part))) return false;
+    if (doctype && !(event.doc_type && hasText(event.doc_type, doctype))) return false;
+    return true;
+  });
+}
+
+export interface FacetCount {
+  value: string;
+  label: string;
+  count: number;
+}
+
+export interface CalendarFacets {
+  types: Record<CalendarKind, number>;
+  agencies: FacetCount[];
+  doctypes: FacetCount[];
+}
+
+const byCountThenLabel = (a: FacetCount, b: FacetCount): number => b.count - a.count || a.label.localeCompare(b.label);
+
+/** How many events each toolbar option would keep, computed on the unfiltered window. */
+export function facetCounts(events: CalendarEvent[]): CalendarFacets {
+  const types = Object.fromEntries(KIND_ORDER.map((kind) => [kind, 0])) as Record<CalendarKind, number>;
+  const agencies = new Map<string, number>();
+  const doctypes = new Map<string, number>();
+  for (const event of events) {
+    types[event.kind] += 1;
+    if (event.agency) agencies.set(event.agency, (agencies.get(event.agency) || 0) + 1);
+    if (event.doc_type) doctypes.set(event.doc_type, (doctypes.get(event.doc_type) || 0) + 1);
+  }
+  return {
+    types,
+    agencies: [...agencies.entries()]
+      .map(([value, count]) => ({ value, label: agencyLabel(value), count }))
+      .sort(byCountThenLabel),
+    doctypes: [...doctypes.entries()]
+      .map(([value, count]) => ({ value, label: value, count }))
+      .sort(byCountThenLabel),
+  };
+}
+
+export type CalendarScope =
+  | { kind: 'installed'; titles: number[] }
+  | { kind: 'workspaces'; pins: Array<{ title: number; id: string }> };
+
+/** The part a pinned section id belongs to (`1910.1200` → `1910`). */
+export function pinPart(id: string): string {
+  const dot = id.indexOf('.');
+  return dot > 0 ? id.slice(0, dot) : id;
+}
+
+/** A deadline that cites the pinned section itself, or its part for part-level references. */
+export function pinMatchesEvent(event: CalendarEvent, pin: { title: number; id: string }): boolean {
+  const part = pinPart(pin.id);
+  return event.cfr_refs.some((ref) => ref.title === pin.title && (ref.section === pin.id || ref.part === part));
+}
+
+export function scopeEvents(events: CalendarEvent[], scope: CalendarScope): CalendarEvent[] {
+  if (scope.kind === 'installed') {
+    const titles = new Set(scope.titles);
+    return events.filter((event) => event.cfr_refs.some((ref) => titles.has(ref.title)));
+  }
+  return events.filter((event) => scope.pins.some((pin) => pinMatchesEvent(event, pin)));
+}
+
+export interface CalendarQueryState {
+  view: CalendarView;
+  date: string;
+  filters: CalendarFilters;
+  preset: CalendarPreset | null;
+}
+
+export function defaultQueryState(): CalendarQueryState {
+  return { view: 'month', date: '', filters: defaultFilters(), preset: null };
+}
+
+const parseKinds = (raw: string | null): CalendarKind[] => {
+  if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
+  return raw
+    .split(',')
+    .map((part) => part.trim() as CalendarKind)
+    .filter((kind) => KIND_ORDER.includes(kind));
+};
+
+/** Every typed field `#/calendar` reads off its hash query. */
+export function decodeCalendarQuery(params: URLSearchParams): CalendarQueryState {
+  const date = params.get('date') || '';
+  const preset = params.get('preset');
+  return {
+    view: params.get('view') === 'radar' ? 'radar' : 'month',
+    date: isIsoDay(date) ? date : '',
+    filters: {
+      types: parseKinds(params.get('types')),
+      agency: (params.get('agency') || '').trim(),
+      title: (params.get('title') || '').trim(),
+      part: (params.get('part') || '').trim(),
+      doctype: (params.get('doctype') || '').trim(),
+    },
+    preset: preset === 'installed' || preset === 'workspaces' ? preset : null,
+  };
+}
+
+/** The query record, defaults and empties dropped. */
+export function calendarQueryRecord(state: CalendarQueryState): Record<string, string | undefined> {
+  const types = state.filters.types;
+  const defaultTypes =
+    types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+  return {
+    view: state.view === 'radar' ? 'radar' : undefined,
+    date: isIsoDay(state.date) ? state.date : undefined,
+    types: defaultTypes ? undefined : types.join(','),
+    agency: state.filters.agency.trim() || undefined,
+    title: state.filters.title.trim() || undefined,
+    part: state.filters.part.trim() || undefined,
+    doctype: state.filters.doctype.trim() || undefined,
+    preset: state.preset || undefined,
+  };
+}
+
+/** `#/calendar` or `#/calendar?view=radar&…`, always in a stable key order. */
+export function calendarHash(state: CalendarQueryState): string {
+  const params = new URLSearchParams();
+  for (const [key, value] of Object.entries(calendarQueryRecord(state))) {
+    if (value !== undefined) params.set(key, value);
+  }
+  const qs = params.toString();
+  return qs ? `#/calendar?${qs}` : '#/calendar';
+}
+
+/** Replace the address bar without a history entry; a no-op outside a browser. */
+export function writeCalendarHash(state: CalendarQueryState): void {
+  if (typeof history === 'undefined') return;
+  history.replaceState(null, '', calendarHash(state));
+}
+
 export interface GridMove {
   /** The day the roving tabindex should land on. */
   date: string;
