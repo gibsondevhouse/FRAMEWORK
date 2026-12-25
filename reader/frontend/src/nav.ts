@@ -9,7 +9,7 @@ import { escapeHtml, icon, lsGet, lsSet, plural } from './dom';
 import { dom } from './state_init';
 
 export type NavPanelKey = 'reader' | 'corpus' | 'projects' | 'library' | 'settings' | 'history';
-export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin';
+export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'calendar' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin';
 export type NavMode = 'pinned' | 'flyout';
 
 export const NAV_PANELS: Record<NavPanelKey, string> = {
@@ -112,6 +112,7 @@ export const drawerShown = (): boolean => {
 export function routeTarget(path = state.activeRoute): NavTarget {
   const p = (path || '/').split('?')[0] || '/';
   if (p === '/') return 'overview';
+  if (p.startsWith('/calendar')) return 'calendar';
   if (p.startsWith('/corpus/')) return 'corpus';
   if (/^\/usc\/\d+/.test(p)) return 'corpus';
   if (/^\/constitution(?:\/|$)/.test(p)) return 'corpus';
@@ -319,6 +320,7 @@ export function toggleDrawer(focus = true): void {
 export function goTarget(t: NavTarget): void {
   if (t === 'overview') window.location.hash = '#/';
   else if (t === 'projects') window.location.hash = '#/projects';
+  else if (t === 'calendar') window.location.hash = '#/calendar';
   else if (t === 'library') window.location.hash = '#/library';
   else if (t === 'settings') window.location.hash = '#/settings';
   else if (t === 'help') window.location.hash = '#/help';
@@ -629,7 +631,7 @@ for (const mq of [mqMobile, mqNarrow]) mq.addEventListener?.('change', () => app
 state.goPending = 0;
 
 export const GO_KEYS: Record<string, NavTarget> = {
-  h: 'overview', o: 'overview', t: 'home', c: 'reader', p: 'projects', n: 'news', l: 'library', s: 'settings',
+  h: 'overview', o: 'overview', t: 'home', c: 'reader', p: 'projects', d: 'calendar', n: 'news', l: 'library', s: 'settings',
 };
 
 if (HAS_DOC) document.addEventListener('keydown', (e) => {

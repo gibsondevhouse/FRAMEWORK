@@ -199,6 +199,7 @@ export const ICON_PATHS = {
   refresh: '<path d="M13 8a5 5 0 1 1-1.35-3.42"/><path d="M13 2.75v2.75h-2.75"/>',
   layers: '<path d="M8 2.5 2.5 5.5 8 8.5 13.5 5.5 8 2.5Z"/><path d="m2.5 8.5 5.5 3 5.5-3"/><path d="m2.5 11.25 5.5 3 5.5-3"/>',
   grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.25"/>',
+  calendar: '<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2"/>',
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

@@ -10,6 +10,7 @@ import { applyNav, renderCorpusDrawer, syncNavToRoute } from './nav';
 import { renderDataSourcesPage, renderIntegrityPage, renderSettingsPage } from './panels/settings_panel';
 import { isHostedAdmin } from './core/hosted';
 import { dom } from './state_init';
+import { renderCalendar } from './views/calendar';
 import { renderAuthPage, renderHostedAccount, renderHostedAdmin } from './views/hosted';
 import { renderLegalPage } from './views/legal';
 import { renderHome } from './views/core';
@@ -135,7 +136,7 @@ export async function handleRoute(): Promise<void> {
   // No CFR title: cross-framework pages always open. With another framework installed, Home
   // and search do too, and only the CFR reader routes show the profile picker; with nothing
   // installed at all, Home is the picker.
-  const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)
+  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path)
     || (otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path));
   if (state.noTitles && !crossFramework) {
     emit('route:changed', { path });
@@ -309,6 +310,9 @@ export async function handleRoute(): Promise<void> {
     hideMainTabs();
     const id = checkPath.slice('/projects/'.length);
     renderProjects(id ? decodeURIComponent(id) : null);
+  } else if (!titleMatch && (checkPath === '/calendar' || checkPath === '/calendar/')) {
+    hideMainTabs();
+    await renderCalendar(params);
   } else if (!titleMatch && (checkPath === '/news' || checkPath === '/news/')) {
     hideMainTabs();
     if (params?.get('cat') === 'agenda') await loadAgendaTab(params);

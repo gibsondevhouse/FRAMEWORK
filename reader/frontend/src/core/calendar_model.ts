@@ -47,6 +47,20 @@ export interface CalendarResponse {
   events: CalendarEvent[];
 }
 
+/** What `#/calendar` holds while it is on screen (`state.calendar`). */
+export interface CalendarViewState {
+  data: CalendarResponse | null;
+  /** First day of the month the grid is showing. */
+  month: string;
+  selected: string;
+  /** The roving-tabindex day. */
+  focused: string;
+  loading: boolean;
+  error: string;
+  /** Supersedes a slower month fetch when the user steps twice. */
+  token: number;
+}
+
 /** Reading order of the kinds wherever they share a day or a legend. */
 export const KIND_ORDER: CalendarKind[] = ['comment_deadline', 'effective_date', 'scheduled_pi', 'publication'];
 

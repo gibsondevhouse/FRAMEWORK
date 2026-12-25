@@ -1,6 +1,8 @@
 // Shared mutable app state + strict TypeScript DTO boundaries.
 // Zero `any` fields: every API response and UI state container carries a typed shape.
 
+import type { CalendarViewState } from './core/calendar_model';
+
 export type AuthorityTier =
   | 'federal-constitution'
   | 'federal-statute'
@@ -759,6 +761,8 @@ export interface AppState {
   pendingDownloads: Map<number, PendingDownloadEntry>;
   peekCache: Map<string, SectionDocData>;
   graphCache: Map<string, SectionGraphData>;
+  /** Month grid, selected/focused day and the load in flight (`#/calendar`). */
+  calendar: CalendarViewState;
   refsCache: Map<number, ReferencesResponse>;
   /** Hosted mode (FRAMEWORK_HOSTED=1) session snapshot; null until fetched, hosted=false locally. */
   hostedSession: HostedSession | null;
@@ -848,6 +852,7 @@ export const state: AppState = {
   pendingDownloads: new Map(),
   peekCache: new Map(),
   graphCache: new Map(),
+  calendar: { data: null, month: '', selected: '', focused: '', loading: false, error: '', token: 0 },
   refsCache: new Map(),
   hostedSession: null,
   hostedInviteCode: null,

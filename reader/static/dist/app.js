@@ -96,6 +96,15 @@ var state = {
 	pendingDownloads: /* @__PURE__ */ new Map(),
 	peekCache: /* @__PURE__ */ new Map(),
 	graphCache: /* @__PURE__ */ new Map(),
+	calendar: {
+		data: null,
+		month: "",
+		selected: "",
+		focused: "",
+		loading: false,
+		error: "",
+		token: 0
+	},
 	refsCache: /* @__PURE__ */ new Map(),
 	hostedSession: null,
 	hostedInviteCode: null
@@ -5184,7 +5193,8 @@ var ICON_PATHS = {
 	home: "<path d=\"M2.5 7 8 2.75 13.5 7v5.25a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z\"/><path d=\"M6.5 13.25V9.5h3v3.75\"/>",
 	refresh: "<path d=\"M13 8a5 5 0 1 1-1.35-3.42\"/><path d=\"M13 2.75v2.75h-2.75\"/>",
 	layers: "<path d=\"M8 2.5 2.5 5.5 8 8.5 13.5 5.5 8 2.5Z\"/><path d=\"m2.5 8.5 5.5 3 5.5-3\"/><path d=\"m2.5 11.25 5.5 3 5.5-3\"/>",
-	grid: "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/>"
+	grid: "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/>",
+	calendar: "<rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"10\" rx=\"1.5\"/><path d=\"M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2\"/>"
 };
 function icon(name, extraClass = "") {
 	return `<svg class="icon${extraClass ? " " + extraClass : ""}" viewBox="0 0 16 16" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -7617,6 +7627,7 @@ var drawerShown = () => {
 function routeTarget(path = state.activeRoute) {
 	const p = (path || "/").split("?")[0] || "/";
 	if (p === "/") return "overview";
+	if (p.startsWith("/calendar")) return "calendar";
 	if (p.startsWith("/corpus/")) return "corpus";
 	if (/^\/usc\/\d+/.test(p)) return "corpus";
 	if (/^\/constitution(?:\/|$)/.test(p)) return "corpus";
@@ -7795,6 +7806,7 @@ function toggleDrawer(focus = true) {
 function goTarget(t) {
 	if (t === "overview") window.location.hash = "#/";
 	else if (t === "projects") window.location.hash = "#/projects";
+	else if (t === "calendar") window.location.hash = "#/calendar";
 	else if (t === "library") window.location.hash = "#/library";
 	else if (t === "settings") window.location.hash = "#/settings";
 	else if (t === "help") window.location.hash = "#/help";
@@ -8061,6 +8073,7 @@ var GO_KEYS = {
 	t: "home",
 	c: "reader",
 	p: "projects",
+	d: "calendar",
 	n: "news",
 	l: "library",
 	s: "settings"
@@ -12910,6 +12923,560 @@ on$1("nav:mode-changed", () => refreshSettingsViews());
 on$1("env:saved", () => refreshSettingsViews());
 on$1("jobs:finished", () => {
 	if (drawerShown() || onSettingsPage()) refreshSettingsViews();
+});
+// src/core/calendar_model.ts
+/** Reading order of the kinds wherever they share a day or a legend. */
+var KIND_ORDER = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi",
+	"publication"
+];
+var KIND_LABELS = {
+	comment_deadline: "Comments close",
+	effective_date: "Effective",
+	scheduled_pi: "On inspection",
+	publication: "Published"
+};
+var KIND_SHORT_LABELS = {
+	comment_deadline: "Comment",
+	effective_date: "Effective",
+	scheduled_pi: "Inspection",
+	publication: "Published"
+};
+var ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+var MS_PER_DAY = 864e5;
+var pad2 = (n) => String(n).padStart(2, "0");
+var pad4 = (n) => String(n).padStart(4, "0");
+var isLeapYear = (year) => year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+function daysInMonth(year, month) {
+	if (month === 2) return isLeapYear(year) ? 29 : 28;
+	return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+/** `YYYY-MM-DD`, or false when the parts are not a real calendar day. */
+function isIsoDay(value) {
+	const m = ISO_DAY_RE.exec(value);
+	if (!m) return false;
+	const year = Number(m[1]);
+	const month = Number(m[2]);
+	const day = Number(m[3]);
+	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
+}
+function toUtc(iso) {
+	const year = Number(iso.slice(0, 4));
+	const month = Number(iso.slice(5, 7));
+	const day = Number(iso.slice(8, 10));
+	return new Date(Date.UTC(year, month - 1, day));
+}
+function fromUtc(date) {
+	return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+function addDays(iso, days) {
+	const date = toUtc(iso);
+	date.setUTCDate(date.getUTCDate() + days);
+	return fromUtc(date);
+}
+/** 0 = Sunday … 6 = Saturday. */
+function dayOfWeek(iso) {
+	return toUtc(iso).getUTCDay();
+}
+/** Signed whole days from `from` to `to` (`+3` means `to` is three days later). */
+function daysBetween(from, to) {
+	return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / MS_PER_DAY);
+}
+function monthOf(iso) {
+	return {
+		year: Number(iso.slice(0, 4)),
+		month: Number(iso.slice(5, 7))
+	};
+}
+/** The month an ISO day belongs to, as its first and last day. */
+function monthWindow(iso) {
+	const { year, month } = monthOf(iso);
+	return {
+		start: `${pad4(year)}-${pad2(month)}-01`,
+		end: `${pad4(year)}-${pad2(month)}-${pad2(daysInMonth(year, month))}`
+	};
+}
+/** The same day-of-month `months` away, clamped into the target month. */
+function shiftMonth(iso, months) {
+	const { year, month } = monthOf(iso);
+	const total = year * 12 + (month - 1) + months;
+	const targetYear = Math.floor(total / 12);
+	const targetMonth = (total % 12 + 12) % 12 + 1;
+	const day = Math.min(Number(iso.slice(8, 10)), daysInMonth(targetYear, targetMonth));
+	return `${pad4(targetYear)}-${pad2(targetMonth)}-${pad2(day)}`;
+}
+/**
+* The six Sunday-first weeks (42 ISO keys) that hold `year`-`month`.
+* Leading and trailing keys belong to the neighbouring months, so a date
+* grid can render a stable 6x7 shape that never reflows between months.
+*/
+function monthMatrix(year, month) {
+	const first = `${pad4(year)}-${pad2(month)}-01`;
+	const start = addDays(first, -dayOfWeek(first));
+	const days = [];
+	for (let i = 0; i < 42; i += 1) days.push(addDays(start, i));
+	return days;
+}
+/**
+* `?date=` — the raw value when it is a real day (out-of-range days are
+* clamped into their month), otherwise the caller's reference date.
+*/
+function parseDateParam(raw, referenceDate) {
+	if (!raw) return referenceDate;
+	const m = ISO_DAY_RE.exec(String(raw).slice(0, 10));
+	if (!m) return referenceDate;
+	const year = Number(m[1]);
+	const month = Number(m[2]);
+	if (year < 1e3 || year > 9999 || month < 1 || month > 12) return referenceDate;
+	const day = Math.min(Math.max(1, Number(m[3])), daysInMonth(year, month));
+	return `${pad4(year)}-${pad2(month)}-${pad2(day)}`;
+}
+/** The day a day-precision event belongs on, or null for a month-wide event. */
+function eventDayKey(event) {
+	if (event.precision !== "day") return null;
+	return isIsoDay(event.date) ? event.date.slice(0, 10) : null;
+}
+/** Days from the reference date to `date`, `today` when they coincide. */
+function countdownLabel(date, referenceDate) {
+	if (!isIsoDay(date) || !isIsoDay(referenceDate)) return null;
+	const days = daysBetween(referenceDate, date);
+	if (days === 0) return {
+		state: "today",
+		days: 0
+	};
+	return days < 0 ? {
+		state: "past",
+		days: -days
+	} : {
+		state: "future",
+		days
+	};
+}
+var LIFECYCLE_ORDER = [
+	{
+		key: "scheduled_on",
+		label: "On inspection"
+	},
+	{
+		key: "publication_date",
+		label: "Published"
+	},
+	{
+		key: "comments_close_on",
+		label: "Comments close"
+	},
+	{
+		key: "effective_on",
+		label: "Effective"
+	}
+];
+/** The document's own dates in reading order, skipping absent or malformed ones. */
+function lifecycleSteps(event) {
+	const steps = [];
+	for (const step of LIFECYCLE_ORDER) {
+		const date = event.lifecycle[step.key];
+		if (!date || !isIsoDay(date)) continue;
+		steps.push({
+			key: step.key,
+			label: step.label,
+			date: date.slice(0, 10)
+		});
+	}
+	return steps;
+}
+/** Events grouped by day key, each day in kind order, month-precision events dropped. */
+function eventsByDay(events) {
+	const out = /* @__PURE__ */ new Map();
+	const sorted = [...events].sort((a, b) => {
+		const ka = KIND_ORDER.indexOf(a.kind);
+		const kb = KIND_ORDER.indexOf(b.kind);
+		if (ka !== kb) return ka - kb;
+		return a.date.localeCompare(b.date) || a.document_number.localeCompare(b.document_number);
+	});
+	for (const event of sorted) {
+		const key = eventDayKey(event);
+		if (!key) continue;
+		const list = out.get(key);
+		if (list) list.push(event);
+		else out.set(key, [event]);
+	}
+	return out;
+}
+/** A readable agency from its FR slug (`osha` → `OSHA`, hyphenated names title-cased). */
+function agencyLabel(slug) {
+	if (!slug) return "";
+	const text = slug.replace(/[-_]+/g, " ").trim();
+	if (!text) return "";
+	if (!text.includes(" ") && text.length <= 5) return text.toUpperCase();
+	const small = /* @__PURE__ */ new Set([
+		"and",
+		"of",
+		"the",
+		"for",
+		"in",
+		"on",
+		"to"
+	]);
+	return text.split(" ").map((word, i) => {
+		if (i > 0 && small.has(word.toLowerCase())) return word.toLowerCase();
+		return word.charAt(0).toUpperCase() + word.slice(1);
+	}).join(" ");
+}
+/**
+* The APG date-grid keys: arrows move a day/week, Home/End the week's
+* Sunday/Saturday, PageUp/PageDown a month (Shift: a year) with the day
+* clamped, Enter/Space choose. Anything else returns null and is ignored.
+*/
+function gridKeyMove(key, shift, focusedDate) {
+	if (!isIsoDay(focusedDate)) return null;
+	switch (key) {
+		case "ArrowLeft": return {
+			date: addDays(focusedDate, -1),
+			monthDelta: 0
+		};
+		case "ArrowRight": return {
+			date: addDays(focusedDate, 1),
+			monthDelta: 0
+		};
+		case "ArrowUp": return {
+			date: addDays(focusedDate, -7),
+			monthDelta: 0
+		};
+		case "ArrowDown": return {
+			date: addDays(focusedDate, 7),
+			monthDelta: 0
+		};
+		case "Home": return {
+			date: addDays(focusedDate, -dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "End": return {
+			date: addDays(focusedDate, 6 - dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "PageUp": return {
+			date: shiftMonth(focusedDate, shift ? -12 : -1),
+			monthDelta: shift ? -12 : -1
+		};
+		case "PageDown": return {
+			date: shiftMonth(focusedDate, shift ? 12 : 1),
+			monthDelta: shift ? 12 : 1
+		};
+		case "Enter":
+		case " ": return { select: true };
+		default: return null;
+	}
+}
+// src/views/calendar.ts
+var WEEKDAYS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+var clip = (text, max) => text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
+var monthLabel = (start) => {
+	const date = /* @__PURE__ */ new Date(`${start}T12:00:00`);
+	return Number.isNaN(date.getTime()) ? start : date.toLocaleDateString(void 0, {
+		month: "long",
+		year: "numeric"
+	});
+};
+var weekdayName = (iso) => {
+	const date = /* @__PURE__ */ new Date(`${iso}T12:00:00`);
+	return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(void 0, { weekday: "long" });
+};
+var countdownText = (countdown) => {
+	if (!countdown) return "";
+	if (countdown.state === "today") return "Today";
+	if (countdown.state === "future") return countdown.days === 1 ? "Tomorrow" : `In ${countdown.days} days`;
+	return countdown.days === 1 ? "Yesterday" : `${countdown.days} days ago`;
+};
+var writeHash = (day) => {
+	history.replaceState(null, "", `#/calendar?date=${day}`);
+};
+var errorMessage = (err) => {
+	if (err instanceof ApiError) return err.message;
+	return "The calendar could not load. The server may still be starting.";
+};
+function focusCell(day) {
+	if (!day) return;
+	dom.view.querySelector(`td[data-day="${day}"]`)?.focus();
+}
+function lifecycleClass(date, reference) {
+	if (date < reference) return "is-past";
+	return date === reference ? "is-today" : "is-next";
+}
+function pillHtml(event) {
+	const title = `${KIND_LABELS[event.kind]}: ${event.title}`;
+	return `<span class="cal-pill" data-k="${event.kind}" title="${escapeHtml(title)}"><span class="cal-pill-k">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span><span class="cal-pill-t">${escapeHtml(clip(event.title, 26))}</span></span>`;
+}
+function eventCardHtml(event, reference) {
+	const steps = lifecycleSteps(event);
+	const countdown = countdownLabel(event.date, reference);
+	const agency = agencyLabel(event.agency) || event.agencies.map((a) => agencyLabel(a)).join(", ");
+	const cfr = event.cfr_refs.map((ref) => {
+		const label = `${ref.title} CFR ${ref.section ? `§ ${ref.section}` : `Part ${ref.part}`}`;
+		const href = ref.section ? newsSectionHref(ref.title, ref.section) : ref.part ? newsPartHref(ref.title, ref.part) : "";
+		return href ? `<a class="citation-chip" data-ref-tier="cfr" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : `<span class="citation-chip" data-ref-tier="cfr">${escapeHtml(label)}</span>`;
+	}).join("");
+	const tags = [...event.docket_ids.map((id) => `<span class="cal-tag">${escapeHtml(id)}</span>`), ...event.rins.map((id) => `<span class="cal-tag">RIN ${escapeHtml(id)}</span>`)].join("");
+	const meta = [
+		agency,
+		event.doc_type,
+		event.citation
+	].filter(Boolean).join(" · ");
+	const title = event.source === "fr" ? `<a class="cal-ev-title" href="${escapeHtml(frDocumentHref(event.document_number))}">${escapeHtml(event.title)}</a>` : `<span class="cal-ev-title">${escapeHtml(event.title)}</span>`;
+	return `<li class="cal-ev" data-k="${event.kind}">
+      <div class="cal-ev-top">
+        <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_LABELS[event.kind])}</span>
+        ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+      </div>
+      <h3 class="cal-ev-h">${title}</h3>
+      ${meta ? `<p class="cal-ev-meta">${escapeHtml(meta)}</p>` : ""}
+      ${cfr ? `<div class="cal-chips">${cfr}</div>` : ""}
+      ${tags ? `<p class="cal-tags">${tags}</p>` : ""}
+      ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$1(step.date))}</span></li>`).join("")}</ol>` : ""}
+      ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>` : "<p class=\"cal-ev-note\">On public inspection — the published text appears once it prints.</p>"}
+    </li>`;
+}
+function detailHtml(data, cal) {
+	const list = eventsByDay(data.events).get(cal.selected) || [];
+	const countdown = countdownLabel(cal.selected, data.reference_date);
+	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$1(cal.selected))} deadlines">
+      <div class="cal-detail-head">
+        <div>
+          <div class="cal-detail-kicker">${escapeHtml(weekdayName(cal.selected))}</div>
+          <h2 class="cal-detail-date">${escapeHtml(fmtDate$1(cal.selected))}</h2>
+        </div>
+        ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+      </div>
+      ${list.length ? `<ul class="cal-events">${list.map((event) => eventCardHtml(event, data.reference_date)).join("")}</ul>` : `<div class="cal-day-empty">
+      <p>No federal deadlines on this day.</p>
+      <p class="cal-day-links"><a href="#/news">Browse the Newsroom</a> · <a href="#/library">Check the Library</a></p>
+    </div>`}
+      <p class="cal-source-note">Dates come from the Federal Register archive and the Newsroom cache on this computer; the calendar reads them, it never fetches. Verify against the official edition before acting.</p>
+    </aside>`;
+}
+function emptyMonthHtml() {
+	const noSources = !state.installedFrameworks.fr && state.navNewsStatus != null && !state.navNewsStatus.articles;
+	return `<div class="cal-empty">${emptyStateHtml({
+		title: noSources ? "The calendar has no sources yet" : "No federal deadlines this month",
+		body: noSources ? "The calendar assembles dates from stores already on this computer. Add the Federal Register archive in the Library, or open the Newsroom so its Federal Register and inspection items sync; either one fills this grid." : "Neither the Federal Register archive nor the Newsroom cache has a comment deadline, effective date or scheduled filing in this month. Step to another month, or check the source pages.",
+		actionsHtml: "<a class=\"btn\" href=\"#/news\">Open the Newsroom</a><a class=\"btn\" href=\"#/library\">Open the Library</a>"
+	})}</div>`;
+}
+function calendarHtml(data, cal) {
+	const byDay = eventsByDay(data.events);
+	const monthKey = data.start.slice(0, 7);
+	const { year, month } = monthOf(data.start);
+	const grid = monthMatrix(year, month);
+	const empty = data.events.length === 0;
+	const cellHtml = (key) => {
+		const list = byDay.get(key) || [];
+		const inMonth = key.slice(0, 7) === monthKey;
+		const selected = key === cal.selected;
+		const today = key === data.reference_date;
+		const focused = key === cal.focused;
+		const more = list.length > 3 ? `<button type="button" class="cal-more" data-cal-more="${key}">+${list.length - 3} more</button>` : "";
+		const label = `${fmtDate$1(key)}${list.length ? `, ${plural(list.length, "deadline")}` : ""}`;
+		return `<td role="gridcell" class="${[
+			"cal-day",
+			inMonth ? "" : "is-outside",
+			selected ? "is-selected" : "",
+			today ? "is-today" : ""
+		].filter(Boolean).join(" ")}" data-day="${key}" tabindex="${focused ? "0" : "-1"}"${selected ? " aria-selected=\"true\"" : ""}${today ? " aria-current=\"date\"" : ""} aria-label="${escapeHtml(label)}"><div class="cal-day-head"><span class="cal-day-num">${Number(key.slice(8, 10))}</span>${today ? "<span class=\"cal-today\">Today</span>" : ""}</div><div class="cal-pills">${list.slice(0, 3).map(pillHtml).join("")}${more}</div></td>`;
+	};
+	const rows = Array.from({ length: 6 }, (_, week) => `<tr role="row">${grid.slice(week * 7, week * 7 + 7).map(cellHtml).join("")}</tr>`).join("");
+	const legend = KIND_ORDER.slice(0, 3).map((kind) => `<li class="cal-key" data-k="${kind}"><span class="cal-dot" aria-hidden="true"></span>${escapeHtml(KIND_LABELS[kind])}</li>`).join("");
+	return `<div class="cal-front">
+    <header class="cal-head">
+      <div>
+        <div class="doc-kicker">Federal deadlines · Eastern time</div>
+        <h1 class="doc-title">Calendar</h1>
+        <p class="cal-sub">Comment deadlines, effective dates and public-inspection filings assembled from the Federal Register archive and the Newsroom. “Today” is ${escapeHtml(fmtDate$1(data.reference_date))} in Washington.</p>
+      </div>
+      <ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>
+    </header>
+    <div class="cal-toolbar"${cal.loading ? " aria-busy=\"true\"" : ""}>
+      <div class="cal-nav">
+        <button type="button" class="btn" data-cal-nav="prev">Previous</button>
+        <button type="button" class="btn" data-cal-nav="today">Today</button>
+        <button type="button" class="btn" data-cal-nav="next">Next</button>
+      </div>
+      <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
+      <p class="cal-count">${escapeHtml(plural(data.events.length, "deadline"))} this month</p>
+    </div>
+    <div class="cal-body${empty ? " is-empty" : ""}">
+      <div class="cal-gridwrap">
+        <table class="cal-grid" role="grid" aria-label="Federal deadlines calendar">
+          <thead><tr role="row">${WEEKDAYS.map((name) => `<th role="columnheader" scope="col" abbr="${name}">${name.slice(0, 3)}</th>`).join("")}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
+        ${empty ? emptyMonthHtml() : ""}
+      </div>
+      ${empty ? "" : detailHtml(data, cal)}
+    </div>
+  </div>`;
+}
+function paintCalendar(opts = {}) {
+	const cal = state.calendar;
+	const top = dom.main.scrollTop;
+	if (!cal.data) dom.view.innerHTML = cal.error ? `<div class="cal-front"><div class="cal-head"><div><div class="doc-kicker">Federal deadlines · Eastern time</div><h1 class="doc-title">Calendar</h1></div></div>` + emptyStateHtml({
+		title: "The calendar didn’t load",
+		body: escapeHtml(cal.error),
+		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-retry>Try again</button>"
+	}) + "</div>" : skeletonHtml("cards", "Loading federal deadlines…");
+	else dom.view.innerHTML = calendarHtml(cal.data, cal);
+	if (opts.enter) enterView();
+	else dom.main.scrollTop = top;
+	if (opts.focus) focusCell(cal.focused);
+}
+/** Fetch one month (or the server's current ET month when `day` is empty). */
+async function fetchWindow(day, opts = {}) {
+	const seq = state.routeSeq;
+	const cal = state.calendar;
+	const token = cal.token + 1;
+	const explicit = Boolean(day) && isIsoDay(day);
+	const win = explicit ? monthWindow(day) : null;
+	state.calendar = {
+		...cal,
+		loading: true,
+		error: "",
+		token
+	};
+	if (state.calendar.data || state.calendar.error) paintCalendar();
+	try {
+		const data = await getJSON(win ? `/api/calendar?start=${win.start}&end=${win.end}` : "/api/calendar", { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || state.calendar.token !== token) return;
+		const selected = explicit ? day : data.reference_date;
+		state.calendar = {
+			data,
+			month: monthWindow(selected).start,
+			selected,
+			focused: selected,
+			loading: false,
+			error: "",
+			token
+		};
+		paintCalendar({
+			enter: Boolean(opts.initial),
+			focus: Boolean(opts.focus && explicit)
+		});
+	} catch (err) {
+		if (seq !== state.routeSeq || state.calendar.token !== token) return;
+		if (err instanceof DOMException && err.name === "AbortError") return;
+		state.calendar = {
+			...state.calendar,
+			loading: false,
+			error: errorMessage(err)
+		};
+		paintCalendar();
+	}
+}
+/** The month grid; `?date=` picks the open day (clamped) and the month to fetch. */
+async function renderCalendar(params) {
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	document.title = "Calendar · FRAMEWORK";
+	const raw = params.get("date");
+	const requested = raw ? parseDateParam(raw, "") : "";
+	state.calendar = {
+		data: null,
+		month: "",
+		selected: "",
+		focused: "",
+		loading: true,
+		error: "",
+		token: state.calendar.token + 1
+	};
+	dom.view.innerHTML = skeletonHtml("cards", "Loading federal deadlines…");
+	enterView();
+	await fetchWindow(requested, { initial: true });
+}
+async function stepMonth(kind) {
+	const cal = state.calendar;
+	if (!cal.data) return;
+	const base = cal.selected || cal.data.reference_date;
+	const day = kind === "today" ? cal.data.reference_date : shiftMonth(base, kind === "prev" ? -1 : 1);
+	await fetchWindow(day, { focus: true });
+	if (state.calendar.data && state.calendar.selected === day) writeHash(day);
+}
+function selectDay(day, focus = false) {
+	const cal = state.calendar;
+	if (!cal.data || !isIsoDay(day)) return;
+	if (monthWindow(day).start !== cal.month) {
+		fetchWindow(day, { focus: true });
+		return;
+	}
+	state.calendar = {
+		...cal,
+		selected: day,
+		focused: day
+	};
+	writeHash(day);
+	paintCalendar({ focus });
+}
+function moveFocus(move) {
+	const cal = state.calendar;
+	if (!cal.data) return;
+	if (monthWindow(move.date).start !== cal.month) {
+		fetchWindow(move.date, { focus: true });
+		return;
+	}
+	state.calendar = {
+		...cal,
+		focused: move.date
+	};
+	paintCalendar({ focus: true });
+}
+onView("click", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	const target = ev.target;
+	if (!target) return;
+	const nav = target.closest("[data-cal-nav]");
+	if (nav) {
+		const kind = nav.dataset.calNav;
+		if (kind === "prev" || kind === "next" || kind === "today") stepMonth(kind);
+		return;
+	}
+	const more = target.closest("[data-cal-more]");
+	if (more?.dataset.calMore) {
+		selectDay(more.dataset.calMore, true);
+		return;
+	}
+	if (target.closest("[data-cal-retry]")) {
+		renderCalendar(new URLSearchParams());
+		return;
+	}
+	const cell = target.closest("td[data-day]");
+	if (!cell?.dataset.day) return;
+	const day = cell.dataset.day;
+	const cal = state.calendar;
+	if (cal.data && monthWindow(day).start !== cal.month) fetchWindow(day, { focus: true });
+	else selectDay(day, true);
+});
+onView("keydown", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+	const target = ev.target;
+	if (!target || target.closest("button, a, input, select, textarea")) return;
+	const cell = target.closest("td[data-day]");
+	if (!cell?.dataset.day) return;
+	const move = gridKeyMove(ev.key, ev.shiftKey, cell.dataset.day);
+	if (!move) return;
+	ev.preventDefault();
+	if ("select" in move) selectDay(cell.dataset.day, true);
+	else moveFocus(move);
 });
 // src/views/hosted.ts
 function errText(err) {
@@ -25419,7 +25986,7 @@ async function handleRoute() {
 			return;
 		}
 	}
-	const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
+	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
 	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
 		await renderWelcome();
@@ -25612,6 +26179,9 @@ async function handleRoute() {
 		hideMainTabs();
 		const id = checkPath.slice(10);
 		renderProjects(id ? decodeURIComponent(id) : null);
+	} else if (!titleMatch && (checkPath === "/calendar" || checkPath === "/calendar/")) {
+		hideMainTabs();
+		await renderCalendar(params);
 	} else if (!titleMatch && (checkPath === "/news" || checkPath === "/news/")) {
 		hideMainTabs();
 		if (params?.get("cat") === "agenda") await loadAgendaTab(params);
