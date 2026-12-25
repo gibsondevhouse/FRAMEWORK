@@ -61,6 +61,10 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 - **Search & facets inside News.** The filter box finds items by keyword, company, `§ 1910.1030` or `91 FR 55744`; the Enforcement tab can be narrowed by state, penalty and gravity.
 - **Polite syncing.** A background worker fetches each source only after its publication window (FR by 06:15 ET, Public Inspection three times a day, DOL daily), identifies itself honestly, and never scrapes osha.gov. The page paints instantly from a local cache and quietly revalidates.
 
+### Deadlines calendar
+- **The dates are already local.** Comment deadlines and effective dates come from the Federal Register archive, and pre-publication filings still on public inspection come from the Newsroom's cache. The deadline calendar reads them straight out of those local stores — nothing extra is downloaded.
+- **One typed, de-duplicated timeline.** `GET /api/calendar` (documented in [`API.md`](API.md)) answers any date range with every comment deadline, effective date and inspection filing in it, each carrying its source, document type, citation, docket and RIN and its document's full lifecycle. Once a filing is published in the archive, the published document's dates replace it. Filter by kind, source, agency, or a CFR title or part.
+
 ### Optional Claude assistant
 - **Grounded in your local text.** When enabled, Claude uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
 - **Select to ask.** Highlight any text in a regulation to pop up a one-click **"Ask about this"** prompt.

@@ -451,6 +451,66 @@ strict union over `outcome`:
 
 ---
 
+## Federal deadlines calendar
+
+### `GET /api/calendar`
+
+The deadlines and dates the installed federal corpora already hold, aggregated into one typed timeline (backed by `app/calendar`). Read-only and local: the Federal Register corpus supplies each document's publication, comment-close and effective dates; the newsroom cache supplies pre-publication filings still on inspection. Nothing is downloaded, and a missing store simply contributes no events.
+
+Params (all optional):
+
+- `start`, `end` — ISO dates, inclusive. With neither, the current month in Eastern time; with only one, the other end of that date's month. `start` after `end` is `422`.
+- `types` — comma-separated kinds: `comment_deadline`, `effective_date`, `scheduled_pi`, `publication`. Default the first three; `publication` is opt-in because every document has one.
+- `source` — `fr` (the local corpus, plus newsroom rows for documents the corpus does not have), `pi` (filings still on public inspection), or `fr,pi`. Default both. When a document number exists in the corpus, its own dates win and its filing row is dropped; OSHA enforcement records never become calendar events.
+- `agency` (FR slug, exact), `title` (1–50) and `part` (a document citing that CFR part, via its stored CFR links), `doc_type` (`Rule`, `Proposed Rule`, `Notice`, …).
+
+An unknown `types`/`source` value, a malformed date or `start` after `end` is `422` with the reason in `detail`. The response:
+
+```json
+{
+  "reference_date": "2026-12-24",
+  "start": "2026-12-01",
+  "end": "2026-12-31",
+  "events": [
+    {
+      "id": "fr:2026-17726:effective_date:2026-09-30",
+      "source": "fr",
+      "kind": "effective_date",
+      "date": "2026-09-30",
+      "precision": "day",
+      "title": "Head Protection",
+      "agency": "occupational-safety-and-health-administration",
+      "agencies": ["Occupational Safety and Health Administration"],
+      "doc_type": "Rule",
+      "document_number": "2026-17726",
+      "citation": "91 FR 55744",
+      "cfr_refs": [{"title": 29, "part": "1910", "section": "1910.135"}],
+      "docket_ids": ["Docket No. OSHA-2019-0001"],
+      "rins": [],
+      "lifecycle": {
+        "publication_date": "2026-08-31",
+        "comments_close_on": null,
+        "effective_on": "2026-09-30",
+        "scheduled_on": null
+      }
+    }
+  ]
+}
+```
+
+- `id` is stable across requests: `{source}:{document_number}:{kind}:{date}`. `precision` is `day`
+  (the later calendar sources add `month` for projected dates). `agency` is the primary FR slug;
+  `agencies` lists every agency slug the record carries (de-duplicated, `agency` first).
+- `lifecycle` echoes the document's own dates whether or not each one falls inside the window, so a
+  card can draw the rulemaking timeline; `scheduled_on` is set only on `scheduled_pi` filings.
+- Events sort by `(date, source, document_number, kind)`; a document can appear several times (a
+  proposed rule has a comment deadline and, once final, an effective date).
+- `reference_date` is "today" in `America/New_York` — the value the UI highlights and counts from.
+- Every response is `Cache-Control: no-store`; the route is mounted before `/api/{title}` so
+  `/api/calendar` is never read as a CFR title number.
+
+---
+
 ## Federal Register corpus
 
 A local copy of Federal Register documents, in `data/fr.sqlite3`. By default it holds every document (every agency, every type) for the source registry's window; the registry's filters can narrow it to agencies, document types or documents citing certain CFR titles (see **Sources**) (built with `python -m app.fr_build`, or `POST /api/fr/build`). Every response is `Cache-Control: no-store`. GETs never touch the network and return empty results (`installed: false`) before the corpus is built.

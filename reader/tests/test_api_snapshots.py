@@ -130,6 +130,15 @@ class GetRouteSnapshots(SnapshotBase):
         self.snap_get("get_library_title", "/api/library/29")
         self.snap_get("get_library_title_part", "/api/library/29/part/1910")
 
+    def test_calendar(self):
+        # The newsroom seed stands in for the FR corpus here (no fr.sqlite3), so the two
+        # events come from the fallback path: the rule's publication and its effective date.
+        self.snap_get(
+            "get_calendar",
+            "/api/calendar?start=2026-08-01&end=2026-09-30"
+            "&types=comment_deadline,effective_date,publication",
+        )
+
     def test_news_routes(self):
         self.snap_get("get_news_feed", "/api/news")
         self.snap_get("get_news_enforcement", "/api/news?category=enforcement")

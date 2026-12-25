@@ -120,6 +120,7 @@
   "POST /api/agenda/build",
   "POST /api/agenda/update",
   "DELETE /api/agenda",
+  "GET /api/calendar",
   "GET /api/resolve",
   "GET /api/workspaces",
   "PUT /api/workspaces",

@@ -7,6 +7,9 @@ must stay present, and the models must never add a key the payload does not have
 """
 from __future__ import annotations
 
+from datetime import date
+from typing import Literal
+
 from pydantic import BaseModel, ConfigDict, Field
 
 
@@ -108,3 +111,46 @@ class SectionResponse(BaseModel):
     unit_next: OutlineUnit | None
     prev: SectionNeighbor | None
     next: SectionNeighbor | None
+
+
+class CalendarCfrRef(BaseModel):
+    """One CFR link of a calendar event (`section` is '' for a part-level reference)."""
+    title: int
+    part: str
+    section: str
+
+
+class CalendarLifecycle(BaseModel):
+    """The document's dates, as the calendar knows them (ISO `YYYY-MM-DD` or null)."""
+    publication_date: str | None
+    comments_close_on: str | None
+    effective_on: str | None
+    scheduled_on: str | None
+
+
+class CalendarEvent(BaseModel):
+    """`GET /api/calendar` event. `precision` is "day" now; 012 adds month-precision
+    timetable events, so clients must treat any other value as not day-anchored."""
+    id: str
+    source: Literal["fr", "pi"]
+    kind: Literal["comment_deadline", "effective_date", "scheduled_pi", "publication"]
+    date: str
+    precision: Literal["day", "month"]
+    title: str
+    agency: str | None
+    agencies: list[str]
+    doc_type: str | None
+    document_number: str
+    citation: str | None
+    cfr_refs: list[CalendarCfrRef]
+    docket_ids: list[str]
+    rins: list[str]
+    lifecycle: CalendarLifecycle
+
+
+class CalendarResponse(BaseModel):
+    """`GET /api/calendar`: the reference date, the inclusive window and its events."""
+    reference_date: date
+    start: date
+    end: date
+    events: list[CalendarEvent]

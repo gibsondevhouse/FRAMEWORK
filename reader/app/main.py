@@ -20,6 +20,7 @@ from . import __version__, config, hosted, library, news_store, news_worker, obs
 from .routers import admin as admin_routes
 from .routers import auth as auth_routes
 from .routers import billing as billing_routes
+from .routers import calendar as calendar_routes
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
@@ -129,6 +130,9 @@ app.include_router(usc_routes.usc_page_router)
 app.include_router(integrity_routes.integrity_router)
 app.include_router(sources_routes.sources_router)
 app.include_router(corpora_routes.corpora_router)
+# /api/calendar is a fixed prefix: before /api/{title}, or "calendar" would be captured
+# as a title number and answer 422.
+app.include_router(calendar_routes.router)
 # /api/resolve is a fixed prefix: before /api/{title}, or its path would be captured as a title.
 app.include_router(resolve_routes.router)
 # Same reason: /api/workspaces before /api/{title}.

@@ -1,0 +1,71 @@
+{
+  "end": "2026-09-30",
+  "events": [
+    {
+      "agencies": [
+        "occupational-safety-and-health-administration"
+      ],
+      "agency": "occupational-safety-and-health-administration",
+      "cfr_refs": [
+        {
+          "part": "42",
+          "section": "",
+          "title": 29
+        }
+      ],
+      "citation": "91 FR 55744",
+      "date": "2026-08-31",
+      "doc_type": "Rule",
+      "docket_ids": [
+        "Docket No. ETA-2025-0003"
+      ],
+      "document_number": "2026-17726",
+      "id": "fr:2026-17726:publication:2026-08-31",
+      "kind": "publication",
+      "lifecycle": {
+        "comments_close_on": null,
+        "effective_on": "2026-09-30",
+        "publication_date": "2026-08-31",
+        "scheduled_on": null
+      },
+      "precision": "day",
+      "rins": [],
+      "source": "fr",
+      "title": "Rescission of Coordinated Enforcement Regulations"
+    },
+    {
+      "agencies": [
+        "occupational-safety-and-health-administration"
+      ],
+      "agency": "occupational-safety-and-health-administration",
+      "cfr_refs": [
+        {
+          "part": "42",
+          "section": "",
+          "title": 29
+        }
+      ],
+      "citation": "91 FR 55744",
+      "date": "2026-09-30",
+      "doc_type": "Rule",
+      "docket_ids": [
+        "Docket No. ETA-2025-0003"
+      ],
+      "document_number": "2026-17726",
+      "id": "fr:2026-17726:effective_date:2026-09-30",
+      "kind": "effective_date",
+      "lifecycle": {
+        "comments_close_on": null,
+        "effective_on": "2026-09-30",
+        "publication_date": "2026-08-31",
+        "scheduled_on": null
+      },
+      "precision": "day",
+      "rins": [],
+      "source": "fr",
+      "title": "Rescission of Coordinated Enforcement Regulations"
+    }
+  ],
+  "reference_date": "«normalized»",
+  "start": "2026-08-01"
+}

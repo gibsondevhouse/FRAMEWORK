@@ -28,6 +28,7 @@ VOLATILE_KEYS = {
     "last_ok_at", "last_error_at", "next_due_at", "retry_after",
     "bytes", "legacy_bytes", "temp_bytes", "total_bytes", "freed_bytes",
     "ms",  # search timing
+    "reference_date",  # the calendar's ET "today"
 }
 
 HASH_OVER_CHARS = 4000
