@@ -59,7 +59,7 @@ Campaign plans are written when each campaign starts; Linear issues `DEV-150`–
 
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
-| 016 | M8 | Automated Hosted Ingest & Integrity Gate (`DEV-150`) | draft | none |
+| 016 | M8 | [Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`DEV-150`) | ready | none |
 | 017 | M8 | Section-Level Change Log & Upstream Routing (`DEV-151`) | draft | 016 |
 | 018 | M8 | Whole-Title Follows, Subscriber Feed & Daily Digest (`DEV-152`) | draft | 017 |
 | 019 | M8 | Chat-First Shell, Persistent Threads & Role-Aware Landing (`DEV-153`) | draft | 016 |

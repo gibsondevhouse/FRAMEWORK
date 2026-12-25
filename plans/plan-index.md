@@ -22,11 +22,10 @@ None.
 
 ## Ready to start
 
-None.
+- [016 — Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`M8`, `DEV-150`)
 
 ## Draft campaigns
 
-- 016 — Automated Hosted Ingest & Integrity Gate (`M8`, `DEV-150`)
 - 017 — Section-Level Change Log & Upstream Routing (`M8`, `DEV-151`)
 - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`)
 - 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`M8`, `DEV-153`)

@@ -216,7 +216,7 @@ campaign plans are written when each campaign starts.
   - [ ] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
   - [ ] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
 - **Campaigns:**
-  - 016 — Automated Hosted Ingest & Integrity Gate (`draft`, `DEV-150`)
+  - [016 — Automated Hosted Ingest & Integrity Gate](active/016-automated-hosted-ingest/016-plan.md) (`ready`, `DEV-150`)
   - 017 — Section-Level Change Log & Upstream Routing (`draft`, `DEV-151`)
   - 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`draft`, `DEV-152`)
   - 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`draft`, `DEV-153`)
