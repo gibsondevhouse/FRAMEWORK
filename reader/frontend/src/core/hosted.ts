@@ -40,7 +40,7 @@ export function syncHostedChrome(): void {
   if (account) {
     account.hidden = !signedIn;
     if (signedIn && user) {
-      account.setAttribute('data-tip', `Account · ${user.email}`);
+      account.setAttribute('data-tip', `Account — ${user.email}`);
       account.setAttribute('aria-label', `Account: ${user.email}`);
     }
   }

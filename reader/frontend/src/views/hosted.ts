@@ -165,21 +165,21 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
   const legalLinks = '<a href="#/terms">Terms of Service</a><a href="#/privacy">Privacy Policy</a>';
   let html = '';
   if (clean === '/signup') {
-    document.title = 'Create account · FRAMEWORK';
+    document.title = 'Create account — FRAMEWORK';
     html = gateHtml('Create your account', 'One account for this FRAMEWORK server.',
       signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled),
                  Boolean(billing?.first_user), Boolean(billing?.legal?.terms)),
       `<a href="#/login">Already have an account? Sign in</a>${legalLinks}`);
   } else if (clean === '/forgot') {
-    document.title = 'Reset password · FRAMEWORK';
+    document.title = 'Reset password — FRAMEWORK';
     html = gateHtml('Reset your password', 'We will email you a link to choose a new password.',
       forgotCard(), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/reset') {
-    document.title = 'Choose a new password · FRAMEWORK';
+    document.title = 'Choose a new password — FRAMEWORK';
     html = gateHtml('Choose a new password', 'Your new password should be at least 10 characters.',
       resetCard(params.get('token') || ''), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/verify') {
-    document.title = 'Verify email · FRAMEWORK';
+    document.title = 'Verify email — FRAMEWORK';
     const token = params.get('token') || '';
     html = gateHtml('Verify your email', 'Confirming the email address on your account.',
       verifyCard(token), legalLinks);
@@ -198,7 +198,7 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
     emit('route:changed', { path });
     return;
   } else {
-    document.title = 'Sign in · FRAMEWORK';
+    document.title = 'Sign in — FRAMEWORK';
     html = gateHtml('Sign in', 'Sign in with the email and password for your FRAMEWORK account.',
       loginCard(), `<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>${legalLinks}`);
   }
@@ -235,7 +235,7 @@ function usageCard(usage: HostedUsage | null): string {
   const capped = usage.cap > 0;
   const pct = capped ? Math.min(100, Math.round((usage.total_tokens / usage.cap) * 100)) : 0;
   return `<section class="hg-card">
-    <h2 class="hg-card-label">Assistant usage · ${escapeHtml(usage.month)}</h2>
+    <h2 class="hg-card-label">Assistant usage — ${escapeHtml(usage.month)}</h2>
     <div class="hg-usage-head">
       <span class="hg-usage-total">${fmtInt(usage.total_tokens)}<span class="hg-usage-cap">${capped ? ` / ${fmtInt(usage.cap)} tokens` : ' tokens'}</span></span>
       <span class="hg-hint">${capped ? `${pct}% used` : 'Unlimited'}</span>
@@ -244,7 +244,7 @@ function usageCard(usage: HostedUsage | null): string {
       <div class="hg-usage-fill" style="width:${capped ? pct : 100}%"></div>
     </div>
     <dl class="hg-dl">
-      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in · ${fmtInt(usage.output_tokens)} out</dd>
+      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in — ${fmtInt(usage.output_tokens)} out</dd>
       <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
       <dt>Resets</dt><dd>1st of each month (UTC)</dd>
     </dl>
@@ -298,7 +298,7 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
   state.currentPart = null;
   state.currentUscSection = null;
   state.currentConstUnit = null;
-  document.title = 'Account · FRAMEWORK';
+  document.title = 'Account — FRAMEWORK';
   dom.view.innerHTML = '<div class="hosted-gate is-account pg"><div class="loading">Loading your account…</div></div>';
   try {
     const fresh = await getJSON<HostedSession>('/api/account');
@@ -355,7 +355,7 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
       folioLeftHtml: `<a href="#/">${escapeHtml('Home')}</a>${SEP}<span>Account</span>`,
       folioRightHtml: escapeHtml(user.email),
       title: 'Account',
-      subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> · ${escapeHtml(user.role === 'admin' ? 'Administrator' : 'Subscriber')}`,
+      subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> — ${escapeHtml(user.role === 'admin' ? 'Administrator' : 'Subscriber')}`,
       actionsHtml: headerActions,
     })}
     ${banners.join('')}
@@ -441,9 +441,9 @@ function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: 
   return `<div class="hosted-gate is-account pg">
     ${pageMastheadHtml({
       folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Administrator</span>`,
-      folioRightHtml: `${users.count} account${users.count === 1 ? '' : 's'} · ${escapeHtml(users.month)}`,
+      folioRightHtml: `${users.count} account${users.count === 1 ? '' : 's'} — ${escapeHtml(users.month)}`,
       title: 'Subscribers',
-      subHtml: `Usage month ${escapeHtml(users.month)} · per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + ' tokens' : 'unlimited'} · billing ${users.billing_enabled ? 'on' : 'off'} · invitations ${users.invite_required ? 'required' : 'optional'}.`,
+      subHtml: `Usage month ${escapeHtml(users.month)} — per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + ' tokens' : 'unlimited'} — billing ${users.billing_enabled ? 'on' : 'off'} — invitations ${users.invite_required ? 'required' : 'optional'}.`,
       actionsHtml: `<a class="btn" href="#/account">${icon('external')} My account</a>
         <button type="button" class="btn" data-hosted-act="refresh">${icon('refresh')} Refresh</button>`,
     })}
@@ -492,7 +492,7 @@ export async function renderHostedAdmin(): Promise<void> {
   setViewHead('');
   state.currentSection = null;
   state.currentPart = null;
-  document.title = 'Subscribers · FRAMEWORK';
+  document.title = 'Subscribers — FRAMEWORK';
   dom.view.innerHTML = '<div class="hosted-gate is-account pg"><div class="loading">Loading subscribers…</div></div>';
   let usersRes: Awaited<ReturnType<typeof fetchAdminUsers>>;
   let invitesRes: { invites: HostedInvite[] };

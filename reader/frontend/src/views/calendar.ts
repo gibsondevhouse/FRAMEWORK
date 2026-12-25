@@ -74,9 +74,6 @@ import { enterView, escapeHtml, plural, skeletonHtml } from '../dom';
 
 const WEEKDAYS = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday'];
 
-const clip = (text: string, max: number): string =>
-  text.length > max ? `${text.slice(0, max - 1).trimEnd()}…` : text;
-
 const monthLabel = (start: string): string => {
   const date = new Date(`${start}T12:00:00`);
   return Number.isNaN(date.getTime())
@@ -184,11 +181,30 @@ function lifecycleClass(date: string, reference: string): string {
   return date === reference ? 'is-today' : 'is-next';
 }
 
-function pillHtml(event: CalendarEvent): string {
-  const title = `${KIND_LABELS[event.kind]}: ${event.title}`;
-  return `<span class="cal-pill" data-k="${event.kind}" title="${escapeHtml(title)}">`
-    + `<span class="cal-pill-k">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>`
-    + `<span class="cal-pill-t">${escapeHtml(clip(event.title, 26))}</span></span>`;
+/** Day-cell summary: one compact line per kind (with a ×N count) instead of truncated
+ *  titles, which are unreadable in a 90px cell. Full titles live in the day detail and
+ *  the title tooltip. `+N more` selects the day. */
+function dayPillsHtml(list: CalendarEvent[], key: string): string {
+  if (!list.length) return '';
+  const counts = new Map<string, number>();
+  for (const e of list) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
+  const kinds = KIND_ORDER.filter(k => counts.has(k));
+  const shown = kinds.slice(0, 3);
+  const rows = shown.map(kind => {
+    const n = counts.get(kind) || 0;
+    const titles = list.filter(e => e.kind === kind).map(e => e.title);
+    const tip = n === 1
+      ? `${KIND_LABELS[kind]}: ${titles[0]}`
+      : `${n} ${KIND_LABELS[kind].toLowerCase()}: ${titles.slice(0, 3).join('; ')}${n > 3 ? '…' : ''}`;
+    return `<span class="cal-pill" data-k="${kind}" title="${escapeHtml(tip)}">`
+      + `<span class="cal-pill-k">${escapeHtml(KIND_SHORT_LABELS[kind])}</span>`
+      + (n > 1 ? `<span class="cal-pill-n">×${n}</span>` : '')
+      + '</span>';
+  }).join('');
+  const shownCount = shown.reduce((sum, k) => sum + (counts.get(k) || 0), 0);
+  const rest = list.length - shownCount;
+  const more = rest > 0 ? `<button type="button" class="cal-more" data-cal-more="${key}">+${rest} more</button>` : '';
+  return rows + more;
 }
 
 function freshNoteHtml(event: CalendarEvent, editions: Map<number, string>): string {
@@ -241,7 +257,7 @@ function eventCardHtml(event: CalendarEvent, reference: string, editions: Map<nu
     ...event.docket_ids.map(id => `<span class="cal-tag">${escapeHtml(id)}</span>`),
     ...event.rins.map(id => `<span class="cal-tag">RIN ${escapeHtml(id)}</span>`),
   ].join('');
-  const meta = [agency, event.doc_type, event.citation].filter(Boolean).join(' · ');
+  const meta = [agency, event.doc_type, event.citation].filter(Boolean).join(' — ');
   const title = eventTitleHtml(event, 'cal-ev-title');
   return `<li class="cal-ev" data-k="${event.kind}">
       <div class="cal-ev-top">
@@ -271,7 +287,7 @@ function detailHtml(data: CalendarResponse, cal: CalendarViewState, events: Cale
   const countdown = countdownLabel(cal.selected, data.reference_date);
   const emptyDay = `<div class="cal-day-empty">
       <p>No federal deadlines on this day.</p>
-      <p class="cal-day-links"><a href="#/news">Browse the Newsroom</a> · <a href="#/library">Check the Library</a></p>
+      <p class="cal-day-links"><a href="#/news">Newsroom</a><a href="#/library">Library</a></p>
     </div>`;
   return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate(cal.selected))} deadlines">
       <div class="cal-detail-head">
@@ -312,7 +328,7 @@ function projectedRowHtml(event: CalendarEvent, showMonth: boolean): string {
   const meta = [
     event.rin ? `RIN ${event.rin}` : '',
     showMonth && !event.undated ? monthLabel(event.date) : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' — ');
   return `<li class="cal-projected-row" data-k="${event.kind}">
           <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
           ${href
@@ -386,7 +402,7 @@ function enactedHtml(events: CalendarEvent[]): string {
           ${event.law_id
             ? `<a class="cal-enacted-title" href="${escapeHtml(lawHref(event.law_id))}">${escapeHtml(event.title)}</a>`
             : `<span class="cal-enacted-title">${escapeHtml(event.title)}</span>`}
-          <span class="cal-enacted-meta">${escapeHtml([event.citation, fmtDate(event.date)].filter(Boolean).join(' · '))}</span>
+          <span class="cal-enacted-meta">${escapeHtml([event.citation, fmtDate(event.date)].filter(Boolean).join(' — '))}</span>
         </li>`).join('')}</ul>
       </section>`;
 }
@@ -517,9 +533,6 @@ function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: Calen
     const selected = key === cal.selected;
     const today = key === data.reference_date;
     const focused = key === cal.focused;
-    const more = list.length > 3
-      ? `<button type="button" class="cal-more" data-cal-more="${key}">+${list.length - 3} more</button>`
-      : '';
     const label = `${fmtDate(key)}${list.length ? `, ${plural(list.length, 'deadline')}` : ''}`;
     const classes = ['cal-day', inMonth ? '' : 'is-outside', selected ? 'is-selected' : '', today ? 'is-today' : '']
       .filter(Boolean).join(' ');
@@ -528,7 +541,7 @@ function monthHtml(data: CalendarResponse, cal: CalendarViewState, events: Calen
       + ` aria-label="${escapeHtml(label)}">`
       + `<div class="cal-day-head"><span class="cal-day-num">${Number(key.slice(8, 10))}</span>`
       + `${today ? '<span class="cal-today">Today</span>' : ''}</div>`
-      + `<div class="cal-pills">${list.slice(0, 3).map(pillHtml).join('')}${more}</div>`
+      + `<div class="cal-pills">${dayPillsHtml(list, key)}</div>`
       + '</td>';
   };
   const rows = Array.from({ length: 6 }, (_, week) =>
@@ -573,7 +586,7 @@ function calendarHtml(data: CalendarResponse, cal: CalendarViewState, events: Ca
   return `<div class="cal-front">
     <header class="cal-head">
       <div>
-        <div class="doc-kicker">Federal deadlines · Eastern time</div>
+        <div class="doc-kicker">Federal deadlines — Eastern time</div>
         <h1 class="doc-title">Calendar</h1>
         <p class="cal-sub">Comment deadlines, effective dates, public-inspection filings and enacted laws assembled from stores already on this computer. Switch a source on to widen the net. “Today” is ${escapeHtml(fmtDate(data.reference_date))} in Washington.</p>
       </div>
@@ -589,7 +602,7 @@ function paintCalendar(opts: { enter?: boolean; focus?: boolean; focusFilter?: s
   const top = dom.main.scrollTop;
   if (!cal.data) {
     dom.view.innerHTML = cal.error
-      ? `<div class="cal-front"><div class="cal-head"><div><div class="doc-kicker">Federal deadlines · Eastern time</div><h1 class="doc-title">Calendar</h1></div></div>`
+      ? `<div class="cal-front"><div class="cal-head"><div><div class="doc-kicker">Federal deadlines — Eastern time</div><h1 class="doc-title">Calendar</h1></div></div>`
         + emptyStateHtml({
           title: 'The calendar didn’t load',
           body: escapeHtml(cal.error),
@@ -685,7 +698,7 @@ export async function renderCalendar(params: URLSearchParams): Promise<void> {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Calendar · FRAMEWORK';
+  document.title = 'Calendar — FRAMEWORK';
   const query = decodeCalendarQuery(params);
   state.calendarView = query.view;
   state.calendarFilters = query.filters;

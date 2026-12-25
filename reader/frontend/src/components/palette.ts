@@ -13,8 +13,8 @@ export function commandList(): Array<[string, string, string]> {
   const uscCommands = allSystemFrameworks()
     .filter(c => c.tier === 'federal-statute')
     .slice(0, 4)
-    .map((c): [string, string, string] => [`Open ${c.code} · ${c.name}`, corpusHashFor(c), '']);
-  const cfrCommands = state.installedTitles.map((t): [string, string, string] => [`Open ${t.title} CFR · ${t.name}`, `#/title/${t.title}/`, '']);
+    .map((c): [string, string, string] => [`Open ${c.code} — ${c.name}`, corpusHashFor(c), '']);
+  const cfrCommands = state.installedTitles.map((t): [string, string, string] => [`Open ${t.title} CFR — ${t.name}`, `#/title/${t.title}/`, '']);
   return [
     ['Go to Home', '#/', 'G H'],
     ['Go to Workspaces', '#/projects', 'G P'],
@@ -44,7 +44,7 @@ export function commandItemsHtml(q: string): string {
     const cmd = to.startsWith('cmd:') ? to.slice(4) : '';
     return `<a class="sd-item sd-cmd" href="${cmd ? '#' : escapeHtml(to)}"${cmd ? ` data-cmd="${cmd}"` : ''}>
       <span class="sd-cmd-label">${escapeHtml(label)}</span>${keys ? `<span class="sd-cmd-keys">${keys.split(' ').map(k => `<kbd>${escapeHtml(k)}</kbd>`).join('')}</span>` : ''}</a>`;
-  }).join('') + '<div class="sd-footer">Commands · <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>';
+  }).join('') + '<div class="sd-footer">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>';
 }
 
 export function runCommand(cmd: string): void {

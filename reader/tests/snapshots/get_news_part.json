@@ -166,7 +166,7 @@
       "citation": null,
       "city": "Houston",
       "comments_close_on": null,
-      "company": "Acme Foundry Llc",
+      "company": "Acme Foundry LLC",
       "description": "",
       "doc_type": "Accident investigation",
       "docket_ids": [],
@@ -189,7 +189,7 @@
         {
           "key": "incident",
           "label": "Incident",
-          "text": "Accident investigation at Acme Foundry Llc, Houston, TX · NAICS 331511 · opened Aug 1, 2026"
+          "text": "Accident investigation at Acme Foundry LLC, Houston, TX · NAICS 331511 · opened Aug 1, 2026"
         },
         {
           "key": "standards",
@@ -202,7 +202,7 @@
           "text": "$25,000 current penalty · 1 Repeat · issued Oct 20, 2026"
         }
       ],
-      "title": "Acme Foundry Llc cited after accident investigation in Houston, TX",
+      "title": "Acme Foundry LLC cited after accident investigation in Houston, TX",
       "unmapped_standards": 0,
       "violation_types": [
         "R"

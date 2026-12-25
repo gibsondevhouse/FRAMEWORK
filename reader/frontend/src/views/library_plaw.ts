@@ -90,9 +90,9 @@ export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws
     refTier: 'usc',
     kickerHtml: kicker,
     title: 'Public Laws',
-    subHtml: escapeHtml([`${fmt(st.law_count)} laws`, `${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`,
-      scope?.follow ? 'new Congresses added automatically' : '', newest ? `updated ${newest}` : ''].filter(Boolean).join(' — '))
-      + '. Open a law to read it a section at a time and see where it went in the U.S. Code.',
+    subHtml: escapeHtml([`${fmt(st.law_count)} laws from ${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`,
+      scope?.follow ? 'new Congresses added automatically' : '', newest ? `installed ${newest}` : ''].filter(Boolean).join(' — '))
+      + '. Open a law to read it section by section and follow its changes into the U.S. Code.',
     actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for new laws</button>`
       + '<button type="button" class="btn" data-act="plaw-remove">Remove</button>' : ''),
   });

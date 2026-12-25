@@ -121,12 +121,11 @@ export function uscStory(t: UscCatalogTitle, installedCfr: Set<number>): string 
     inst?.release_point ? `Release ${escapeHtml(inst.release_point)}` : '',
     inst ? fmtSections(inst.section_count) : '',
     inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : '',
-    !inst && !t.reserved ? 'Installs the whole title' : '',
   ]);
   const acts = uscActions(t);
   const hay = `${isUscAppendix(t.title) ? `${uscCite(t.title)} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? 'positive law' : ''} ${t.cfr.map(n => `${n} cfr`).join(' ')}`.toLowerCase();
   return `<article class="lib-story has-tier-bar${t.reserved ? ' is-dim' : ''}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${uscStatusPill(t, !inst)}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : ''}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.cfr.length ? `<div class="story-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(t.cfr, installedCfr)}</div>` : ''}
     <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ''}</div>
@@ -195,7 +194,7 @@ export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr:
     ${kpiStripHtml([
       { labelHtml: 'Installed', valueHtml: `${s.inst.length} <span class="pg-kpi-of">of ${s.main.length}</span>`, subHtml: s.bytes ? `${escapeHtml(fmtBytes(s.bytes))} on disk` : 'No titles yet' },
       { labelHtml: 'Sections', valueHtml: escapeHtml(fmt(s.sections)), subHtml: s.sections ? `${escapeHtml(fmt(s.notes))} notes kept apart` : 'Install a title to read it' },
-      { labelHtml: 'Positive law', valueHtml: `${s.inst.filter(t => t.positive_law).length} installed`, subHtml: `${s.live.filter(t => t.positive_law).length} titles are legal evidence of the law` },
+      { labelHtml: 'Positive law', valueHtml: `${s.inst.filter(t => t.positive_law).length} <span class="pg-kpi-of">of ${s.live.filter(t => t.positive_law).length}</span>`, subHtml: 'Positive-law titles installed' },
       s.stale.length
         ? { labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Release point', valueHtml: `${s.stale.length} behind`, subHtml: escapeHtml(cat.release?.release_point || ''), alert: true }
         : { labelHtml: 'Release point', valueHtml: escapeHtml(cat.release?.release_point || 'Not checked'), subHtml: s.inst.length ? (cat.release ? 'Every installed title is current' : 'Use Check for updates') : 'Nothing installed yet' },

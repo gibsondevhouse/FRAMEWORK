@@ -90,7 +90,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
       href: lawHref(r.id),
       num: lawShort(r),
       name: r.title || '',
-      meta: [r.statute, r.approved_date].filter(Boolean).join(' · '),
+      meta: [r.statute, r.approved_date].filter(Boolean).join(' — '),
       snippet: r.snippet || '',
     })));
   }
@@ -101,7 +101,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
       href: frDocumentHref(r.document_number),
       num: r.citation || r.document_number,
       name: r.title || '',
-      meta: [r.type, r.publication_date].filter(Boolean).join(' · '),
+      meta: [r.type, r.publication_date].filter(Boolean).join(' — '),
       snippet: r.snippet || r.abstract || '',
     })));
   }
@@ -113,7 +113,7 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
       href: agendaHref(r.rin, r.edition),
       num: `RIN ${r.rin}`,
       name: r.title || '',
-      meta: [r.parent_acronym, stageShort(r.stage), editionLabel(r.edition)].filter(Boolean).join(' · '),
+      meta: [r.parent_acronym, stageShort(r.stage), editionLabel(r.edition)].filter(Boolean).join(' — '),
       snippet: r.snippet || '',
     })));
   }

@@ -143,7 +143,7 @@ function resolverBodyHtml(
   const job = activeJobForTarget(target);
   const reserved = Boolean(info && info.reserved);
   const titleName = (info && info.name) || (installedMeta && installedMeta.name) || `Title ${titleNum}`;
-  const edition = info && info.latest ? ` · Edition ${fmtDate(info.latest)}` : '';
+  const edition = info && info.latest ? ` — Edition ${fmtDate(info.latest)}` : '';
   const statusMsg = reserved
     ? `Title ${titleNum} is reserved on eCFR and contains no regulatory text.`
     : installedMeta?.partial
@@ -153,7 +153,7 @@ function resolverBodyHtml(
   let jobHtml = '';
   if (job) {
     const m = dockModel(job);
-    const pctText = m.pct == null ? '' : ` · ${m.pct}%`;
+    const pctText = m.pct == null ? '' : ` — ${m.pct}%`;
     const isQueued = job.state === 'queued';
     const note = openInSplit
       ? 'Downloading in background — will open side-by-side when ready.'
@@ -162,7 +162,7 @@ function resolverBodyHtml(
       <div class="resolver-progress" data-res-job="${job.id}">
         <div class="resolver-progress-head">
           <span class="stat-dot is-busy" aria-hidden="true"></span>
-          <span>${escapeHtml(isQueued ? `Queued · ${job.label}` : `${m.label}${pctText}`)}</span>
+          <span>${escapeHtml(isQueued ? `Queued — ${job.label}` : `${m.label}${pctText}`)}</span>
         </div>
         ${transferTrackHtml(m.pct)}
         <p class="resolver-note">${escapeHtml(note)}</p>
@@ -198,7 +198,7 @@ function resolverBodyHtml(
   }
 
   return `
-    <div class="resolver-meta">${escapeHtml(titleName)}${escapeHtml(edition)}${loading ? ' · Checking eCFR…' : ''}</div>
+    <div class="resolver-meta">${escapeHtml(titleName)}${escapeHtml(edition)}${loading ? ' — Checking eCFR…' : ''}</div>
     <p class="resolver-msg">${escapeHtml(error || statusMsg)}</p>
     ${jobHtml}
     ${actionsHtml}
@@ -291,7 +291,7 @@ export async function renderResolverPage(container: Element | null, rawTarget: R
     `;
   };
 
-  document.title = `${targetDisplayTitle(target)} · FRAMEWORK`;
+  document.title = `${targetDisplayTitle(target)} — FRAMEWORK`;
   container.innerHTML = `<div class="resolver-card">
     <div class="doc-kicker">External Regulatory Reference</div>
     <h1 class="doc-title">${escapeHtml(targetDisplayTitle(target))}</h1>

@@ -277,6 +277,21 @@ def read_version(path: Path) -> int:
         return user_version(con)
 
 
+def readable_store(path: Path) -> bool:
+    """True when `path` opens read-only as SQLite and carries at least one table. A zero-byte
+    leftover or half-written file is not an installed store, so the UI never reports it as one."""
+    if not path.exists():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
+            con.execute("PRAGMA query_only=ON")
+            return con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1"
+            ).fetchone() is not None
+    except (sqlite3.Error, OSError):
+        return False
+
+
 def stamp(con: sqlite3.Connection, kind: str) -> None:
     """Mark a store that was just built from the current schema. Inside the build's own
     transaction, so the version commits with the data."""

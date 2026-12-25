@@ -110,8 +110,8 @@ h5.reg-subhead { font-size: .94em; color: var(--fg-2); }
 .reg-effdnote, .reg-ednote { box-shadow: inset 2px 0 0 var(--yellow); }
 .reg-extract { background: transparent; border: 0; border-left: 2px solid var(--line-strong); border-radius: 0; }
 .reg-nested { margin-top: 1.6em; }
-.reg-stars { text-align: center; color: var(--fg-4); letter-spacing: .4em; }
-.reg-elide { color: var(--fg-4); letter-spacing: .3em; }
+.reg-stars { text-align: center; color: var(--fg-4); }
+.reg-elide { color: var(--fg-4); }
 .reg-amend { font-size: 13px; color: var(--fg-3); }
 .reg-dash .dash-line { display: inline-block; width: 60%; border-bottom: 1px solid var(--fg-4); }
 /* Figures are black-on-white line art from the Federal Register: shown on a soft dark-room slate matte
@@ -246,7 +246,7 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .cited-title { flex: 1 1 auto; min-width: 0; font-size: 12.5px; color: var(--fg-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cited-link:hover .cited-title { color: var(--fg-strong); }
 .cited-split { flex: none; height: 22px; padding: 0 7px; font-size: 11.5px; }
-.xref-external::after, .xref-web::after, .xref-usc::after, .xref-fr::after {
+.xref-external::after, .xref-web::after, .xref-usc:not(.xref-usc-local)::after, .xref-fr::after {
   content: "\2009↗"; font-size: .74em; opacity: .58; vertical-align: .08em; display: inline-block; text-decoration: none;
 }
 .reg-footnotes { margin-top: 2.5em; padding-top: 1.2em; border-top: 1px solid var(--line-soft); font-size: 13px; line-height: 1.6; color: var(--fg-3); }

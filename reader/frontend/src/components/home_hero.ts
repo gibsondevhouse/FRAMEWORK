@@ -101,6 +101,8 @@ interface TickerSlideItem {
   /** Primary figure the instrument cluster's split-flap counter shows. */
   flapValue: string;
   flapLabel: string;
+  /** Destination opened when the user clicks the counter readout. */
+  flapHref: string;
   /** Stamp state for the 1-row status flap. */
   stamp: 'CURRENT' | 'STALE' | 'CLOSING';
 }
@@ -152,7 +154,7 @@ export function binActivityByDay(dates: Array<string | undefined | null>, days: 
 /** Inline SVG micro-histogram bars; honest empty state when all bins are 0.
  *  Each bar carries its count and day for the hover readout and grows in on
  *  a CSS stagger (`--i`). */
-export function heroHistogramSvgHtml(bins: number[], dayLabels: string[] = []): string {
+export function heroHistogramSvgHtml(bins: number[], dayLabels: string[] = [], isoDays: string[] = []): string {
   const max = Math.max(...bins, 1);
   const w = 118;
   const h = 26;
@@ -163,9 +165,13 @@ export function heroHistogramSvgHtml(bins: number[], dayLabels: string[] = []): 
     const x = (i * (bw + gap)).toFixed(1);
     const y = (h - bh).toFixed(1);
     const day = escapeHtml(dayLabels[i] || '');
-    return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" style="--i:${i}" data-count="${n}" data-day="${day}" class="${n > 0 ? 'has-data' : 'is-empty'}"/>`;
+    const iso = escapeHtml(isoDays[i] || '');
+    const interactive = n > 0
+      ? ` tabindex="0" role="button" aria-label="${n} ${n === 1 ? 'filing' : 'filings'}${day ? ` on ${day}` : ''}. Open the Calendar for this day"`
+      : '';
+    return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" style="--i:${i}" data-count="${n}" data-day="${day}" data-iso="${iso}" class="${n > 0 ? 'has-data' : 'is-empty'}"${interactive}/>`;
   }).join('');
-  return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" aria-hidden="true">${bars}</svg>`;
+  return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="group" aria-label="14-day Federal Register activity; select a day to open it in the Calendar">${bars}</svg>`;
 }
 
 /* ------------------------------------------------------------------ */
@@ -179,7 +185,7 @@ function buildSystemSlides(
   attention: UpdateAttentionItem[],
   articles: HomeNewsItem[],
   totalSections: number,
-): { slides: TickerSlideItem[]; bins: number[]; days: string[] } {
+): { slides: TickerSlideItem[]; bins: number[]; days: string[]; isoDays: string[] } {
   const cfrAttention = attention.filter(a => a.tier === 'cfr');
   const cfrStaleCount = cfrAttention.length;
   const frNeedsSync = attention.some(a => a.tier === 'fr');
@@ -214,6 +220,13 @@ function buildSystemSlides(
     const d = new Date();
     d.setDate(d.getDate() - (13 - i));
     return `${d.getMonth() + 1}/${d.getDate()}`;
+  });
+  const histIsoDays = Array.from({ length: 14 }, (_, i) => {
+    const d = new Date();
+    d.setDate(d.getDate() - (13 - i));
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${m}-${day}`;
   });
 
   const c = constCached();
@@ -255,6 +268,7 @@ function buildSystemSlides(
     ],
     flapValue: cInstalled ? String(cArticles) : '0',
     flapLabel: 'Articles',
+    flapHref: constHref,
     stamp: boardStamp,
   };
 
@@ -318,7 +332,7 @@ function buildSystemSlides(
       ];
       flapValue = String(list.length);
       flapLabel = 'Statutes';
-      slides.push({ key: 'usc', tab: 'usc', refTier: 'usc', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+      slides.push({ key: 'usc', tab: 'usc', refTier: 'usc', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, flapHref: '#/library/usc', stamp: boardStamp });
     } else if (tier === 'federal-reg') {
       statusHtml = busy
         ? statPill('busy', 'Updating', { bare: true })
@@ -333,6 +347,7 @@ function buildSystemSlides(
           tag: a.code,
           text: a.name,
           meta: a.detail,
+          href: a.titleNum ? titleHref(a.titleNum) : '#/library/cfr',
         }));
       } else if (week.recent > 0) {
         const recentTitles = amendedSorted.filter(t => t.amended && t.amended >= week.cut);
@@ -342,6 +357,7 @@ function buildSystemSlides(
           tag: `${t.title} CFR`,
           text: t.name || `Title ${t.title}`,
           meta: shortDate(t.amended),
+          href: titles.some(x => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`,
         }));
       } else if (amendedSorted.length > 0) {
         headline = 'Recent CFR amendments';
@@ -350,6 +366,7 @@ function buildSystemSlides(
           tag: `${t.title} CFR`,
           text: t.name || `Title ${t.title}`,
           meta: shortDate(t.amended),
+          href: titles.some(x => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`,
         }));
       } else if (titles.length > 0) {
         headline = 'Installed CFR titles';
@@ -379,7 +396,7 @@ function buildSystemSlides(
       ];
       flapValue = totalSections ? fmt(totalSections) : String(titles.length);
       flapLabel = totalSections ? 'Sections' : 'Installed';
-      slides.push({ key: 'cfr', tab: 'cfr', refTier: 'cfr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+      slides.push({ key: 'cfr', tab: 'cfr', refTier: 'cfr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, flapHref: '#/library/cfr', stamp: boardStamp });
     } else if (tier === 'federal-register') {
       const lead = frArticles[0];
       const lastOk = status?.sources?.federal_register?.last_ok_at;
@@ -422,7 +439,7 @@ function buildSystemSlides(
       ];
       flapValue = frTotal ? fmt(frTotal) : '0';
       flapLabel = frTotal === 1 ? 'Filing' : 'Filings';
-      slides.push({ key: 'fr', tab: 'fr', refTier: 'fr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, stamp: boardStamp });
+      slides.push({ key: 'fr', tab: 'fr', refTier: 'fr', label: meta.short, statusHtml, headline, rows, footer, actionsHtml, stats, flapValue, flapLabel, flapHref: '#/news', stamp: boardStamp });
     }
   }
 
@@ -480,11 +497,12 @@ function buildSystemSlides(
     ],
     flapValue: String(frArticles.length),
     flapLabel: 'Items',
+    flapHref: '#/news',
     stamp: boardStamp,
   });
 
   // The cluster's 14-day activity histogram: real local FR dates only.
-  return { slides, bins: histBins, days: histDays };
+  return { slides, bins: histBins, days: histDays, isoDays: histIsoDays };
 }
 
 const TICKER_SLIDE_KEYS: Array<TickerSlideItem['key']> = ['const', 'usc', 'cfr', 'fr', 'pulse'];
@@ -553,6 +571,7 @@ interface HeroModel {
   slides: TickerSlideItem[];
   bins: number[];
   days: string[];
+  isoDays: string[];
   flapWidth: number;
   stampWidth: number;
 }
@@ -585,10 +604,10 @@ function heroClockNow() {
 
 interface ConsoleEls {
   counter: HTMLElement | null;
+  counterLink: HTMLAnchorElement | null;
   stamp: HTMLElement | null;
   clockFlap: HTMLElement | null;
   lbl: HTMLElement | null;
-  stats: HTMLElement | null;
   drop: HTMLElement | null;
   dropSub: HTMLElement | null;
   hist: HTMLElement | null;
@@ -599,10 +618,10 @@ function consoleEls(root: HTMLElement): ConsoleEls {
   const c = root.querySelector<HTMLElement>('.hm-tk-console');
   return {
     counter: c?.querySelector<HTMLElement>('[data-hm-flap]') ?? null,
+    counterLink: c?.querySelector<HTMLAnchorElement>('[data-hm-flap-link]') ?? null,
     stamp: c?.querySelector<HTMLElement>('[data-hm-stamp]') ?? null,
     clockFlap: c?.querySelector<HTMLElement>('[data-hm-clock-flap]') ?? null,
     lbl: c?.querySelector<HTMLElement>('.hm-tk-flap-lbl') ?? null,
-    stats: c?.querySelector<HTMLElement>('[data-hm-stats]') ?? null,
     drop: c?.querySelector<HTMLElement>('[data-hm-drop]') ?? null,
     dropSub: c?.querySelector<HTMLElement>('[data-hm-drop-sub]') ?? null,
     hist: c?.querySelector<HTMLElement>('.hm-tk-hist') ?? null,
@@ -629,16 +648,6 @@ function paintHeroClock(): void {
   if (els.dropSub) els.dropSub.textContent = now.sub;
 }
 
-function secondaryStatsHtml(slide: TickerSlideItem): string {
-  return slide.stats
-    .filter(st => st.label.toLowerCase() !== slide.flapLabel.toLowerCase())
-    .map(st => `
-      <div class="hm-tk-stat">
-        <dd class="hm-tk-stat-val${st.val === '—' ? ' is-empty' : ''}">${escapeHtml(st.val)}</dd>
-        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
-      </div>`).join('');
-}
-
 /** Roll the single persistent console to the values of `key`. */
 function applyConsole(key: string): void {
   const root = document.getElementById('hm-updates');
@@ -650,12 +659,25 @@ function applyConsole(key: string): void {
   if (els.counter) {
     if (!(consoleCounterNode && consoleCounterNode.isConnected && consoleCounterNode === els.counter && consoleCounterWidth === heroModel.flapWidth)) {
       consoleCounter?.destroy();
-      consoleCounter = createSplitFlap(els.counter, { width: heroModel.flapWidth, flipMs: 520, align: 'right' });
+      consoleCounter = createSplitFlap(els.counter, {
+        width: heroModel.flapWidth,
+        flipMs: 520,
+        align: 'right',
+        mode: 'count',
+        maxSteps: 6,
+        stepMs: 80,
+      });
       consoleCounterNode = els.counter;
       consoleCounterWidth = heroModel.flapWidth;
-      consoleCounter.set('');
+      consoleCounter.set(slide.flapValue);
+    } else {
+      consoleCounter?.update(slide.flapValue);
     }
-    consoleCounter?.update(slide.flapValue);
+    els.counter.dataset.hmFlap = slide.flapValue;
+  }
+  if (els.counterLink) {
+    els.counterLink.href = slide.flapHref;
+    els.counterLink.setAttribute('aria-label', `${slide.flapValue} ${slide.flapLabel} — open ${slide.label}`);
   }
   if (els.stamp) {
     const width = heroModel.stampWidth;
@@ -664,18 +686,13 @@ function applyConsole(key: string): void {
       consoleStamp = createSplitFlap(els.stamp, { width, flipMs: 420, staggerMs: 20 });
       consoleStampNode = els.stamp;
       consoleStampWidth = width;
-      consoleStamp.set('');
+      consoleStamp.set(slide.stamp);
+    } else {
+      consoleStamp?.update(slide.stamp);
     }
-    consoleStamp?.update(slide.stamp);
+    els.stamp.dataset.hmStamp = slide.stamp;
   }
   if (els.lbl) els.lbl.textContent = slide.flapLabel;
-  if (els.stats) {
-    const html = secondaryStatsHtml(slide);
-    if (els.stats.dataset.html !== html) {
-      els.stats.innerHTML = html;
-      els.stats.dataset.html = html;
-    }
-  }
   paintHeroClock();
 }
 
@@ -817,6 +834,48 @@ export function mountHomeHero(): void {
     if (label) label.textContent = '14-day activity';
   }, { signal });
 
+  // Histogram bar click / keyboard opens that day in the Calendar (falls back to Newsroom).
+  const histBarHref = (bar: Element): string => {
+    const iso = bar.getAttribute('data-iso') || '';
+    return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `#/calendar?date=${iso}` : '#/news';
+  };
+  root.addEventListener('click', (ev) => {
+    const t = ev.target as Element | null;
+    const histBar = t?.closest('.hm-hist-svg rect.has-data');
+    if (histBar) {
+      window.location.hash = histBarHref(histBar);
+      return;
+    }
+    const stepBtn = t?.closest<HTMLElement>('[data-hm-step]');
+    if (stepBtn) {
+      stepTickerTab(stepBtn.dataset.hmStep === 'prev' ? 'ArrowLeft' : 'ArrowRight');
+      return;
+    }
+    const stampBtn = t?.closest<HTMLElement>('[data-hm-console-act="stamp"]');
+    if (stampBtn) {
+      const stamp = stampBtn.dataset.hmStamp || 'CURRENT';
+      if (stamp === 'CLOSING') {
+        window.location.hash = '#/news?cat=rulemaking';
+      } else if (stamp === 'STALE') {
+        const updateAllBtn = root.querySelector<HTMLElement>('[data-hm-act="update-all-attention"]');
+        if (updateAllBtn) updateAllBtn.click();
+        else window.location.hash = '#/library';
+      } else {
+        const checkBtn = root.querySelector<HTMLElement>('[data-hm-act="check-updates"]');
+        if (checkBtn) checkBtn.click();
+        else window.location.hash = '#/library';
+      }
+    }
+  }, { signal });
+  root.addEventListener('keydown', (ev) => {
+    const e = ev as KeyboardEvent;
+    if (e.key !== 'Enter' && e.key !== ' ') return;
+    const bar = (e.target as Element | null)?.closest?.('.hm-hist-svg rect.has-data');
+    if (!bar) return;
+    e.preventDefault();
+    window.location.hash = histBarHref(bar);
+  }, { signal });
+
   // Histogram entrance grows once per page session; later patches stay calm.
   const svg = consoleEls(root).histSvg;
   if (svg) {
@@ -895,16 +954,17 @@ export function tickerHeroHtml(
   totalSections: number,
   totalRead: number,
   projectsCount: number,
+  frameworkFamilyCount?: number,
 ): string {
   const checkedAt = (state.navLibData as { checked_at?: number } | null)?.checked_at;
   const frSyncing = Boolean(status?.syncing);
   const openTab: TickerTabId = state.homeTickerTab || 'overview';
   const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
-  const { slides, bins, days } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+  const { slides, bins, days, isoDays } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
   const activeSlide = slides[activeSlideIdx] ?? slides[0]!;
   const flapWidth = Math.max(1, ...slides.map(s => s.flapValue.length));
   const stampWidth = Math.max(4, ...slides.map(s => s.stamp.length));
-  heroModel = { slides, bins, days, flapWidth, stampWidth };
+  heroModel = { slides, bins, days, isoDays, flapWidth, stampWidth };
 
   const uscCount = allFrameworks.filter(c => c.tier === 'federal-statute').length;
   const cfrCount = titles.length;
@@ -919,10 +979,10 @@ export function tickerHeroHtml(
       abbr: 'Desk',
       fullName: 'Overview',
       sub: totalRead
-        ? `${fmt(totalRead)} sections studied across ${plural(projectsCount, 'workspace')}`
+        ? `${plural(totalRead, 'section')} studied${projectsCount ? ` across ${plural(projectsCount, 'workspace')}` : ''}`
         : 'All systems, reading desk and workspaces',
-      metric: String(allFrameworks.length),
-      metricSub: allFrameworks.length === 1 ? 'framework' : 'frameworks',
+      metric: String(frameworkFamilyCount ?? allFrameworks.length),
+      metricSub: (frameworkFamilyCount ?? allFrameworks.length) === 1 ? 'framework' : 'frameworks',
       alert: attention.length > 0,
     },
     {
@@ -1025,19 +1085,18 @@ export function tickerHeroHtml(
 
   const consoleHtml = `
     <aside class="hm-tk-console" aria-label="${escapeHtml(activeSlide.label)} instruments">
-      <span class="hm-tk-stamp" data-hm-stamp="${activeSlide.stamp}" aria-hidden="true"></span>
-      <span class="hm-tk-flap" data-hm-flap="${escapeHtml(activeSlide.flapValue)}" aria-hidden="true"></span>
-      <span class="hm-tk-flap-lbl">${escapeHtml(activeSlide.flapLabel)}</span>
-      <span class="hm-tk-clock-wrap">
+      <button type="button" class="hm-tk-stamp hm-tk-console-btn" data-hm-stamp="${activeSlide.stamp}" data-hm-console-act="stamp" title="Check edition status or open updates" aria-label="Status: ${escapeHtml(activeSlide.stamp)}"></button>
+      <a class="hm-tk-flap-link" data-hm-flap-link href="${activeSlide.flapHref}" aria-label="${escapeHtml(activeSlide.flapValue)} ${escapeHtml(activeSlide.flapLabel)} — open ${escapeHtml(activeSlide.label)}">
+        <span class="hm-tk-flap" data-hm-flap="${escapeHtml(activeSlide.flapValue)}" aria-hidden="true"></span>
+        <span class="hm-tk-flap-lbl">${escapeHtml(activeSlide.flapLabel)}</span>
+      </a>
+      <a class="hm-tk-clock-wrap hm-tk-console-link" href="#/news?cat=public_inspection" title="Open Federal Register Public Inspection desk">
         <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
         <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
         <span class="hm-tk-drop" data-hm-drop></span>
         <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
-      </span>
-      <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
-      <dl class="hm-tk-slide-stats" data-hm-stats aria-label="${escapeHtml(activeSlide.label)} metrics">
-        ${secondaryStatsHtml(activeSlide)}
-      </dl>
+      </a>
+      <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days, isoDays)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
     </aside>`;
 
   const verifiedText = checkedAt
@@ -1117,6 +1176,10 @@ export function tickerHeroHtml(
           ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
           ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
         </span>
+        <div class="hm-tk-step-group" role="group" aria-label="Step hero tabs">
+          <button type="button" class="icon-btn hm-tk-step" data-hm-step="prev" aria-label="Previous framework tab" title="Previous tab ([)">‹</button>
+          <button type="button" class="icon-btn hm-tk-step" data-hm-step="next" aria-label="Next framework tab" title="Next tab (])">›</button>
+        </div>
         <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
       </div>
       <div class="hm-tk-attn-host" data-hm-attn>${attentionListHtml}</div>
@@ -1161,11 +1224,12 @@ export function patchHeroInPlace(
   totalSections: number,
   totalRead: number,
   projectsCount: number,
+  frameworkFamilyCount?: number,
 ): boolean {
   const root = document.getElementById('hm-updates');
   if (!root || !root.classList.contains('hm-ticker-hero')) return false;
   const tpl = document.createElement('template');
-  tpl.innerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount);
+  tpl.innerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount);
   const fresh = tpl.content.querySelector<HTMLElement>('#hm-updates');
   if (!fresh) return false;
 

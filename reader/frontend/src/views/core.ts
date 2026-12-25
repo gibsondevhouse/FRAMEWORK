@@ -458,7 +458,7 @@ function renderMostCitedHtml(data: TitleRefsExtended, titleNum: number): string 
   return `
     <div class="ts-rail-head">
       <span class="hm-kicker">Most-cited in Title ${titleNum}</span>
-      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} hubs</span>
+      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} sections</span>
     </div>
     <ol class="ts-cited-list">
       ${list.slice(0, 5).map((s, idx) => `

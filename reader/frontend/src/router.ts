@@ -289,7 +289,7 @@ export async function handleRoute(): Promise<void> {
     else await loadPart(rest);
   } else if (checkPath === '/library' || checkPath.startsWith('/library/')) {
     hideMainTabs();
-    // #/library (Overview) · #/library/usc[/{n}] · #/library/cfr[/{n}[/part/{p}]]; the older
+    // #/library (Overview) — #/library/usc[/{n}] — #/library/cfr[/{n}[/part/{p}]]; the older
     // #/library/{n}[/part/{p}] CFR links are rewritten to their /cfr/ form.
     const legacy = /^\/library\/(\d+)((?:\/part\/.+)?)\/?$/.exec(checkPath);
     const usc = /^\/library\/usc(?:\/(\d+))?\/?$/.exec(checkPath);

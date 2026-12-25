@@ -414,7 +414,7 @@ export function updateRailBadge(): void {
     badge.hidden = !busy && !stale;
     badge.className = `ar-badge${busy ? ' is-busy' : stale ? ' is-stale' : ''}`;
     const btn = badge.closest<HTMLElement>('.ar-btn');
-    if (btn) btn.dataset.tip = busy ? 'Library · downloading' : stale ? `Library · ${plural(stale, 'update')}` : 'Library';
+    if (btn) btn.dataset.tip = busy ? 'Library — downloading' : stale ? `Library — ${plural(stale, 'update')}` : 'Library';
   }
   if (libPill) {
     if (busy) {
@@ -447,7 +447,7 @@ export function updateRailBadge(): void {
     const btn = calPill.closest<HTMLElement>('.ar-btn');
     if (btn) {
       btn.setAttribute('aria-label', soon
-        ? `Calendar · ${soon} ${plural(soon, 'deadline')} closing in 7 days`
+        ? `Calendar — ${soon} ${plural(soon, 'deadline')} closing in 7 days`
         : 'Calendar');
     }
   }
@@ -590,7 +590,7 @@ export function renderCorpusDrawer(corpus: CorpusSummary | null = state.activeCo
       <h3 class="dr-label"><span>Other ${escapeHtml(meta.short)} Frameworks</span></h3>
       ${peerFrameworks.map(p => `<a class="dr-row" href="${escapeHtml(corpusHashFor(p))}">
         <span class="tier-pip${p.installed === false ? ' is-hollow' : ''}" data-ref-tier="${refTier}" aria-hidden="true"></span>
-        <span class="dr-name">${escapeHtml(p.code)} · ${escapeHtml(p.name)}</span>
+        <span class="dr-name">${escapeHtml(p.code)} — ${escapeHtml(p.name)}</span>
       </a>`).join('')}
     </section>` : '';
 

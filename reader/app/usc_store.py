@@ -28,7 +28,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from . import config, ids, store, usc_client
+from . import config, ids, migrate, store, usc_client
 
 SCHEMA = """
 CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT);
@@ -94,7 +94,7 @@ def installed_titles() -> list[int]:
     if config.DATA_DIR.exists():
         for f in config.DATA_DIR.iterdir():
             m = _FILE_RE.match(f.name)
-            if m:
+            if m and migrate.readable_store(f):
                 found.append(int(m.group(1)))
     found.sort()
     with _cache_lock:
@@ -117,7 +117,7 @@ def clear_caches(title: int | None = None) -> None:
 @contextmanager
 def read_con(title: int) -> Iterator[sqlite3.Connection | None]:
     p = db_path(title)
-    if not p.exists():
+    if not migrate.readable_store(p):
         yield None
         return
     con = None
@@ -187,14 +187,28 @@ def normalize_section_id(raw: str) -> str:
 # Reads
 # ---------------------------------------------------------------------------
 
+def display_name(title: int, stored: str = "") -> str:
+    """The catalog's mixed-case title name when known (USLM <docTitle> is often ALL CAPS,
+    which reads as shouting in the switcher and sidebar)."""
+    try:
+        from . import usc_build
+        name = ((usc_build.static_catalog().get("titles") or {}).get(str(title)) or {}).get("name")
+        if name:
+            return str(name)
+    except Exception:  # noqa: BLE001 - display fallback must never break a read path
+        pass
+    return stored
+
+
 def title_summary(title: int) -> dict | None:
     m = meta(title)
     if not m:
         return None
+    name = display_name(title, m.get("title_name", ""))
     return {
         "title": int(title),
-        "name": m.get("title_name", ""),
-        "title_name": m.get("title_name", ""),        # the name the reader pages read (FT-27)
+        "name": name,
+        "title_name": name,        # the name the reader pages read (FT-27)
         "release_point": m.get("release_point"),
         "current_through": m.get("current_through") or None,
         "built_at": m.get("built_at"),

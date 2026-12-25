@@ -54,7 +54,7 @@ export function docStepBtn(
   const title = (name || '').trim();
   return `<a class="doc-step-btn is-${prev ? 'prev' : 'next'}" href="${href}" data-step="${kind}-${prev ? 'prev' : 'next'}" aria-label="${escapeHtml(`${what}: ${label}${title ? ' ' + title : ''}`)}">`
     + `${prev ? chevron : ''}<span class="step-label">${labelHtml || escapeHtml(label)}</span>${prev ? '' : chevron}`
-    + `<span class="tip" aria-hidden="true"><span class="tip-kind">${what} · ${escapeHtml(label)}</span>${escapeHtml(title)}</span></a>`;
+    + `<span class="tip" aria-hidden="true"><span class="tip-kind">${what} — ${escapeHtml(label)}</span>${escapeHtml(title)}</span></a>`;
 }
 
 export function partNeighbors(partId: string | number): [TreeNode | null, TreeNode | null] {

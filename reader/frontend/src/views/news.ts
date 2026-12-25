@@ -880,16 +880,18 @@ export function renderNews(
     <div class="news-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom — ${escapeHtml(scope.agency)}</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
-        <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        <div class="news-head-tools">
+          <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+            placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
+          <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        </div>
       </div>
       ${newsBreakingHtml(articles)}
       <div class="news-bar">
         ${newsTabsHtml(view, status)}
-        <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
       </div>
       ${newsFilterChipsHtml(view)}
       ${newsFacetsHtml(view, status)}

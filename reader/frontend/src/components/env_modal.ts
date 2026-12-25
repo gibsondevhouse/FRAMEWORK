@@ -224,7 +224,7 @@ export async function submitEnvModal(e: SubmitEvent): Promise<void> {
     if (newsSt) state.navNewsStatus = newsSt;
     closeEnvModal(true);
     const queued = (res.news_sync_queued || []).length > 0;
-    showToast(queued ? 'Saved to reader/.env · Syncing DOL enforcement data…' : 'Saved to reader/.env — active immediately');
+    showToast(queued ? 'Saved to reader/.env — Syncing DOL enforcement data…' : 'Saved to reader/.env — active immediately');
     emit('env:saved');
   } catch (err) {
     if (errEl) { errEl.textContent = (err instanceof Error ? err.message : '') || 'Could not save reader/.env'; errEl.hidden = false; }

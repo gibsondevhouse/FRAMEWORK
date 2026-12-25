@@ -76,7 +76,7 @@ export function dockModel(j: TransferJob | null | undefined): DockModel {
     left = j.total ? `${fmtBytes(Math.min(j.done, j.total))} of ${fmtBytes(j.total)}` : fmtBytes(j.done);
     const speed = rate.id === j.id && rate.bps > 51200 ? `${fmtBytes(rate.bps)}/s` : '';
     const eta = speed && j.total ? fmtEta((j.total - j.done) / rate.bps) : '';
-    right = [speed, eta].filter(Boolean).join(' · ');
+    right = [speed, eta].filter(Boolean).join(' — ');
   } else if (j.phase === 'Downloading text' && has) {
     left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, 'file')}`;
   } else if ((j.phase === 'Reading text' || j.phase === 'Indexing') && has) {

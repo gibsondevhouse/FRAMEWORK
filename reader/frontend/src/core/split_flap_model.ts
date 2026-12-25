@@ -51,6 +51,70 @@ export function diffFlapCells(
 }
 
 /* ------------------------------------------------------------------ */
+/* Count-up / count-down step planner                                  */
+/* ------------------------------------------------------------------ */
+
+export type FlapDirection = 'up' | 'down' | 'none';
+
+export interface FlapStepPlan {
+  steps: string[];
+  direction: FlapDirection;
+}
+
+const NUMERIC_FLAP_RE = /^\d[\d,]*$/;
+const COMMA_FMT = new Intl.NumberFormat('en-US');
+
+/** Plan intermediate display strings when rolling a numeric flap board up or
+ *  down to a new target. Non-numeric values fall back to a single direct swap. */
+export function planFlapSteps(
+  from: string,
+  to: string,
+  opts: { maxSteps?: number } = {},
+): FlapStepPlan {
+  const fromTrim = String(from ?? '').trim();
+  const toTrim = String(to ?? '').trim();
+  if (fromTrim === toTrim) return { steps: [], direction: 'none' };
+  if (!NUMERIC_FLAP_RE.test(fromTrim) || !NUMERIC_FLAP_RE.test(toTrim)) {
+    return { steps: [toTrim], direction: 'none' };
+  }
+  const a = Number(fromTrim.replace(/,/g, ''));
+  const b = Number(toTrim.replace(/,/g, ''));
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) {
+    return { steps: a === b ? [] : [toTrim], direction: 'none' };
+  }
+  const direction: FlapDirection = b > a ? 'up' : 'down';
+  const sign = b > a ? 1 : -1;
+  const delta = Math.abs(b - a);
+  const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
+  const useCommas = toTrim.includes(',') || fromTrim.includes(',');
+  const format = (n: number): string => (useCommas && n >= 1000 ? COMMA_FMT.format(n) : String(n));
+
+  if (delta <= maxSteps) {
+    const steps: string[] = [];
+    for (let i = 1; i <= delta; i += 1) {
+      steps.push(format(a + sign * i));
+    }
+    return { steps, direction };
+  }
+
+  const steps: string[] = [];
+  let prevVal = a;
+  for (let i = 1; i <= maxSteps; i += 1) {
+    const t = i / maxSteps;
+    const eased = 1 - Math.pow(1 - t, 2.2);
+    const val = i === maxSteps ? b : Math.round(a + sign * delta * eased);
+    if ((sign > 0 && val > prevVal && val <= b) || (sign < 0 && val < prevVal && val >= b)) {
+      steps.push(format(val));
+      prevVal = val;
+    }
+  }
+  if (steps[steps.length - 1] !== format(b)) {
+    steps.push(format(b));
+  }
+  return { steps, direction };
+}
+
+/* ------------------------------------------------------------------ */
 /* Coalescing queue                                                    */
 /* ------------------------------------------------------------------ */
 

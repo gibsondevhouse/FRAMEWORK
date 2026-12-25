@@ -121,8 +121,8 @@ function templateBarHtml(): string {
   const saved = ds.templates.filter(t => !t.builtin);
   return tabLeadHtml({
     kickerHtml: 'Templates',
-    title: 'Start from a template, then tick your own boxes',
-    subHtml: 'A template fills in the whole checklist below. Nothing downloads until you review the changes and apply them. Unticking only stops updates; your data stays until you choose to remove it.',
+    title: 'Start from a template or pick sources yourself',
+    subHtml: 'A template fills in the choices below. Nothing downloads until you review the changes and apply them. Turning a source off stops updates; data already on this computer stays until you remove it.',
     actionsHtml: `<button type="button" class="btn" data-ds-act="export"${saved.length ? '' : ' disabled'}>Export my templates</button>
       <button type="button" class="btn" data-ds-act="import">Import</button>
       <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">`,
@@ -150,7 +150,7 @@ function statusLine(s: SourceDecl): string {
   } else bits.push('Nothing downloaded yet');
   if (st.last_refresh) bits.push(`updated ${timeAgo(Date.parse(st.last_refresh))}`);
   if (st.jobs?.length) bits.push('download in progress');
-  return `<p class="ds-status">${escapeHtml(bits.join(' · '))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ''}</p>`;
+  return `<p class="ds-status">${escapeHtml(bits.join(' — '))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ''}</p>`;
 }
 
 // Keys the in-app .env editor (env_modal.ts) can set; others get written guidance instead.
@@ -287,7 +287,7 @@ function reviewHtml(): string {
         ${list(p.actions, 'is-actions')}
         ${list(p.changes, 'is-changes')}
         ${p.keeps.length ? `<p class="dr-note">Kept on this computer without updates: ${escapeHtml(p.keeps.join(', '))}.</p>` : ''}
-        <label class="ds-check ds-remove"><input type="checkbox" data-ds-remove${ds.removeUnselected ? ' checked' : ''}> Also delete the data for anything I unticked</label>
+        <label class="ds-check ds-remove"><input type="checkbox" data-ds-remove${ds.removeUnselected ? ' checked' : ''}> Also delete the data for sources I turned off</label>
         <div class="ds-review-acts">
           <button type="button" class="btn" data-ds-act="cancel-review">Back</button>
           <button type="button" class="btn btn-accent" data-ds-act="apply"${ds.busy || !ds.planFor ? ' disabled' : ''}>${p.needs_confirm || ds.planFor?.remove ? 'Yes, apply these changes' : 'Apply'}</button>
@@ -308,7 +308,7 @@ export function dataSourcesHtml(): string {
   const byCat = (c: string) => ds.data!.sources.filter(s => s.category === c);
   return `<div class="ds" id="ds-root">
       ${templateBarHtml()}
-      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">You haven\'t saved a checklist yet, so the app follows what is already on this computer. Pick a template or tick boxes, then apply.</p>' : ''}
+      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">You haven\'t saved a checklist yet, so the app follows what is already on this computer. Pick a template or change a source below, then review and apply.</p>' : ''}
       ${cats.map(c => byCat(c).length ? `${flagHtml(c)}<div class="ds-grid">${byCat(c).map(sourceCardHtml).join('')}</div>` : '').join('')}
       <div id="ds-review-slot">${reviewHtml()}</div>
     </div>`;

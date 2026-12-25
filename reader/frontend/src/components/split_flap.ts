@@ -9,7 +9,14 @@
  *  - Reduced motion (prefers-reduced-motion or html[data-motion]="less"/"none")
  *    skips the 3D rotation entirely: a 100ms opacity snap instead. */
 
-import { createFlapQueue, diffFlapCells, normalizeFlapText, type FlapAlign } from '../core/split_flap_model';
+import {
+  createFlapQueue,
+  diffFlapCells,
+  normalizeFlapText,
+  planFlapSteps,
+  type FlapAlign,
+  type FlapDirection,
+} from '../core/split_flap_model';
 
 export interface SplitFlapOpts {
   width: number;
@@ -18,6 +25,12 @@ export interface SplitFlapOpts {
   flipMs?: number;
   /** Left-to-right stagger added per cell index. */
   staggerMs?: number;
+  /** Count mode steps numeric boards up/down instead of jumping in one flip. */
+  mode?: 'direct' | 'count';
+  /** Maximum intermediate steps when counting large deltas. */
+  maxSteps?: number;
+  /** Delay between consecutive count steps in milliseconds. */
+  stepMs?: number;
 }
 
 export interface SplitFlapHandle {
@@ -67,7 +80,12 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   const width = Math.max(1, Math.floor(opts.width));
   const flipMs = Math.max(80, opts.flipMs ?? 520);
   const staggerMs = Math.max(0, opts.staggerMs ?? DEFAULT_STAGGER_MS);
+  const mode = opts.mode ?? 'direct';
+  const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
+  const stepMs = Math.max(30, opts.stepMs ?? 80);
   let text = '';
+  let currentShown = ' '.repeat(width);
+  let stepGen = 0;
 
   const sr = document.createElement('span');
   sr.className = 'sr-only';
@@ -111,7 +129,17 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   }
 
   const timers = new Set<number>();
+  const stepTimers = new Set<number>();
   const cellTimers = new Map<number, number[]>();
+
+  const clearStepChain = () => {
+    stepGen += 1;
+    for (const t of stepTimers) {
+      window.clearTimeout(t);
+      timers.delete(t);
+    }
+    stepTimers.clear();
+  };
 
   const clearCellTimers = (index: number) => {
     const pending = cellTimers.get(index);
@@ -130,15 +158,26 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
     cell.fbF.textContent = char;
   };
 
-  const flip = (index: number, from: string, to: string) => {
+  const flip = (
+    index: number,
+    from: string,
+    to: string,
+    dir: FlapDirection = 'up',
+    customFlipMs?: number,
+    customStaggerMs?: number,
+  ) => {
     const cell = cells[index];
     if (!cell) return;
     // A newer target for this cell wins: cancel any in-flight flip timers first,
     // so overlapping rapid updates can never repaint a stale character.
     clearCellTimers(index);
+    const wasFlipping = cell.el.classList.contains('is-flip');
     cell.el.classList.remove('is-flip', 'is-snap');
     const level = motionLevel();
     if (level !== 'full') {
+      delete cell.el.dataset.sfDir;
+      cell.el.style.removeProperty('--sf-delay');
+      cell.el.style.removeProperty('--sf-flip');
       cell.el.classList.add('is-snap');
       paintRest(cell, to);
       const t = window.setTimeout(() => cell.el.classList.remove('is-snap'), 100);
@@ -146,22 +185,42 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
       cellTimers.set(index, [t]);
       return;
     }
-    const delay = index * staggerMs;
-    // Under the folding top flap sits the NEW top half; on the bottom half the
-    // OLD lower half shows until the unfolding flap covers it.
-    cell.stF.textContent = to;
-    cell.sbF.textContent = from;
-    cell.ftF.textContent = from;
-    cell.fbF.textContent = to;
+    const effFlip = customFlipMs ?? flipMs;
+    const effStagger = customStaggerMs ?? staggerMs;
+    const delay = index * effStagger;
+    cell.el.dataset.sfDir = dir === 'down' ? 'down' : 'up';
+    if (customFlipMs !== undefined) {
+      cell.el.style.setProperty('--sf-flip', `${effFlip}ms`);
+    } else {
+      cell.el.style.removeProperty('--sf-flip');
+    }
+    if (dir === 'down') {
+      // Reverse roll (bottom-to-top): bottom flap folds up showing `from`,
+      // top flap unfolds down showing `to`, revealing `to` on static bottom.
+      cell.stF.textContent = from;
+      cell.sbF.textContent = to;
+      cell.fbF.textContent = from;
+      cell.ftF.textContent = to;
+    } else {
+      // Forward roll (top-to-bottom): top flap folds away showing `from`,
+      // bottom flap unfolds showing `to`, revealing `to` on static top.
+      cell.stF.textContent = to;
+      cell.sbF.textContent = from;
+      cell.ftF.textContent = from;
+      cell.fbF.textContent = to;
+    }
     cell.el.style.setProperty('--sf-delay', `${delay}ms`);
+    if (wasFlipping) void cell.el.offsetWidth;
     cell.el.classList.add('is-flip');
     const t = window.setTimeout(() => {
       cell.el.classList.remove('is-flip');
+      delete cell.el.dataset.sfDir;
       cell.el.style.removeProperty('--sf-delay');
+      cell.el.style.removeProperty('--sf-flip');
       paintRest(cell, to);
       timers.delete(t);
       cellTimers.delete(index);
-    }, delay + flipMs);
+    }, delay + effFlip);
     timers.add(t);
     cellTimers.set(index, [t]);
   };
@@ -169,13 +228,17 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   const queue = createFlapQueue({ settleMs: flipMs, align: opts.align });
 
   const set = (next: string) => {
+    clearStepChain();
     for (let i = 0; i < width; i += 1) {
       clearCellTimers(i);
       const cell = cells[i]!;
       cell.el.classList.remove('is-flip', 'is-snap');
+      delete cell.el.dataset.sfDir;
       cell.el.style.removeProperty('--sf-delay');
+      cell.el.style.removeProperty('--sf-flip');
     }
     text = normalizeFlapText(next, width, opts.align);
+    currentShown = text;
     for (let i = 0; i < width; i += 1) paintRest(cells[i]!, text[i] ?? ' ');
     sr.textContent = text.trim();
     // The board now shows `text`: tell the queue so the next update flips only
@@ -184,9 +247,53 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   };
 
   const update = (next: string) => {
+    clearStepChain();
     const target = normalizeFlapText(next, width, opts.align);
+    if (mode === 'count' && motionLevel() === 'full') {
+      const plan = planFlapSteps(currentShown.trim(), next.trim(), { maxSteps });
+      if (plan.steps.length === 0) return;
+      if (plan.steps.length === 1) {
+        const single = normalizeFlapText(plan.steps[0]!, width, opts.align);
+        const event = queue.push(single, width);
+        for (const c of event.cells) flip(c.index, c.from, c.to, plan.direction);
+        currentShown = single;
+        if (event.cells.length || queue.pending() !== null) {
+          sr.textContent = single.trim();
+        }
+        return;
+      }
+      const myGen = stepGen;
+      sr.textContent = target.trim();
+      const effStagger = Math.min(staggerMs, 10);
+      plan.steps.forEach((stepVal, i) => {
+        const runStep = () => {
+          if (myGen !== stepGen) return;
+          const stepTarget = normalizeFlapText(stepVal, width, opts.align);
+          const diff = diffFlapCells(currentShown, stepTarget, width, opts.align);
+          currentShown = stepTarget;
+          queue.prime(stepTarget, width);
+          const isLast = i === plan.steps.length - 1;
+          const effFlip = isLast ? Math.min(flipMs, 180) : Math.min(flipMs, stepMs + 25);
+          for (const c of diff) flip(c.index, c.from, c.to, plan.direction, effFlip, effStagger);
+        };
+        if (i === 0) {
+          runStep();
+        } else {
+          const st = window.setTimeout(() => {
+            stepTimers.delete(st);
+            timers.delete(st);
+            runStep();
+          }, i * stepMs);
+          timers.add(st);
+          stepTimers.add(st);
+        }
+      });
+      return;
+    }
+
     const event = queue.push(target, width);
     for (const c of event.cells) flip(c.index, c.from, c.to);
+    currentShown = target;
     if (event.cells.length || queue.pending() !== null) {
       sr.textContent = target.trim();
     }
@@ -197,6 +304,7 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
     update,
     set,
     destroy() {
+      clearStepChain();
       for (const t of timers) window.clearTimeout(t);
       timers.clear();
       queue.destroy();

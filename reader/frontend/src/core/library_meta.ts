@@ -124,7 +124,7 @@ export function suiteState(s: LibrarySuite, d: LibraryCatalogData) {
   return { ts, total, pill, needs, label, busy };
 }
 
-/** A row name that repeats its own label ("[Reserved] · Reserved", "General — General")
+/** A row name that repeats its own label ("[Reserved] — Reserved", "General — General")
     renders the label once; eCFR descriptions often duplicate the heading verbatim. */
 export function rowName(num: string, name: string): string {
   const a = String(num || '').trim();

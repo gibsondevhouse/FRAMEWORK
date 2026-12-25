@@ -9,6 +9,7 @@ import { setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, safeHttpUrl } from '../dom';
 import { dom } from '../state_init';
 import { uscCite } from '../core/usc_label';
+import { shortDate } from './ui';
 import { anyFrameworkInstalled, otherFrameworkInstalled } from '../core/search_frameworks';
 
 // --- Federal Framework Switcher (top bar) ---
@@ -127,7 +128,8 @@ function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {
 
 export function fillTitleSelect(): void {
   if (!dom.titleSelect) return;
-  const corpora = syncCorporaState();
+  syncCorporaState();
+  const corpora = allSystemFrameworks();
   const kind = activeRouteKind();
   const numEl = document.getElementById('title-select-num');
   const nameEl = document.getElementById('title-select-name');
@@ -139,7 +141,7 @@ export function fillTitleSelect(): void {
     dom.titleSelect.title = 'Federal Register — switch federal framework';
     if (dom.edition) {
       const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || '';
-      dom.edition.textContent = frDate || 'Federal Register';
+      dom.edition.textContent = frDate ? `Updated ${shortDate(frDate)}` : 'Federal Register';
       dom.edition.title = 'Federal Register feed';
     }
   } else if (kind === 'usc' && state.currentUscTitle) {

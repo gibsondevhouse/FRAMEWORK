@@ -41,6 +41,61 @@ from .fr_client import DOC_NUM_RE as _FR_DOC_NUM_RE  # noqa: F401
 from .fr_client import is_fr_host as _is_fr_host  # noqa: F401
 from .fr_client import get_json as _get_json
 
+# DOL sends establishment and city names in ALL CAPS. `str.title()` mangles LLC/INC and
+# turns codes with digits (an establishment name can begin with the activity number) into
+# "Wa317991358"; this keeps acronyms, codes and small words readable.
+_ACRONYMS = {
+    "LLC": "LLC", "PLLC": "PLLC", "LLP": "LLP", "LP": "LP", "LTD": "Ltd.", "INC": "Inc.",
+    "CORP": "Corp.", "CO": "Co.", "USA": "USA", "US": "US", "II": "II", "III": "III",
+    "IV": "IV", "VI": "VI", "DBA": "dba", "PC": "PC", "PA": "PA", "MD": "MD",
+    "DDS": "DDS", "PHD": "PhD", "OSHA": "OSHA", "EPA": "EPA", "USDA": "USDA",
+}
+_SMALL_TITLE_WORDS = {
+    "a", "an", "and", "as", "at", "but", "by", "for", "in", "of", "on", "or", "the", "to", "with",
+}
+_APOSTROPHE_TAILS = {"s", "t", "re", "ve", "ll", "d", "m"}
+
+
+def smart_title(text: str) -> str:
+    """Title-case an ALL-CAPS DOL name without breaking LLC, INC, codes or O'Brien."""
+    cleaned = " ".join((text or "").split())
+    if not cleaned:
+        return ""
+    words = cleaned.split(" ")
+    out: list[str] = []
+    for i, word in enumerate(words):
+        core = word.strip("\"'()[],.;:")
+        if not core:
+            out.append(word)
+            continue
+        pre = word[: word.find(core)]
+        post = word[word.find(core) + len(core):]
+        upper = core.upper()
+        if upper in _ACRONYMS:
+            rep = _ACRONYMS[upper]
+            if rep.endswith(".") and post.startswith("."):
+                post = post[1:]
+            out.append(pre + rep + post)
+        elif any(ch.isdigit() for ch in core):
+            out.append(word)
+        elif upper in _SMALL_TITLE_WORDS and 0 < i < len(words) - 1:
+            out.append(pre + core.lower() + post)
+        else:
+            pieces: list[str] = []
+            for seg in re.split(r"([-/])", core):
+                if seg in ("-", "/"):
+                    pieces.append(seg)
+                elif seg:
+                    low = seg.lower()
+                    if "'" in low:
+                        head, tail = low.split("'", 1)
+                        tail = tail if tail in _APOSTROPHE_TAILS else (tail[:1].upper() + tail[1:])
+                        pieces.append(head[:1].upper() + head[1:] + "'" + tail)
+                    else:
+                        pieces.append(low[:1].upper() + low[1:])
+            out.append(pre + "".join(pieces) + post)
+    return " ".join(out)
+
 DOL_BASE = "https://apiprod.dol.gov/v4"
 
 FR_FIELDS = fr_client.NEWS_FIELDS
@@ -436,8 +491,8 @@ def _norm_violation_row(v: dict) -> dict:
 
 def build_enforcement_article(insp: dict, violations: list[dict]) -> dict:
     act_nr = int(insp["activity_nr"])
-    company = (insp.get("estab_name") or "Unknown establishment").strip().title()
-    city = (insp.get("site_city") or "").strip().title() or None
+    company = smart_title(insp.get("estab_name") or "Unknown establishment")
+    city = smart_title(insp.get("site_city") or "") or None
     state = (insp.get("site_state") or "").strip().upper() or None
     loc = ", ".join(p for p in (city, state) if p)
     insp_type_code = (insp.get("insp_type") or "").strip().upper()
@@ -489,7 +544,7 @@ def build_enforcement_article(insp: dict, violations: list[dict]) -> dict:
     scope_code = (insp.get("insp_scope") or "").strip().upper()
     owner_code = (insp.get("owner_type") or "").strip().upper()
     union_code = (insp.get("union_status") or "").strip().upper()
-    address = (insp.get("site_address") or "").strip().title() or None
+    address = smart_title(insp.get("site_address") or "") or None
 
     reduction_usd = round(max(0.0, initial_total - total), 2)
     reduction_pct = round((initial_total - total) / initial_total * 100.0, 1) if initial_total > total and initial_total > 0 else 0.0
@@ -811,8 +866,8 @@ def search_dol_inspections(
         it = str(r.get("insp_type") or "").strip().upper() or None
         out.append({
             "activity_nr": act,
-            "estab_name": (r.get("estab_name") or "Unknown establishment").strip().title(),
-            "site_city": (r.get("site_city") or "").strip().title() or None,
+            "estab_name": smart_title(r.get("estab_name") or "Unknown establishment"),
+            "site_city": smart_title(r.get("site_city") or "") or None,
             "site_state": (r.get("site_state") or "").strip().upper() or None,
             "naics_code": str(r.get("naics_code") or "").strip() or None,
             "open_date": _iso_day(r.get("open_date")),
@@ -900,8 +955,8 @@ def search_dol_violations(
         it = str(insp.get("insp_type") or "").strip().upper() or None
         out.append({
             "activity_nr": act,
-            "estab_name": (insp.get("estab_name") or "Unknown establishment").strip().title(),
-            "site_city": (insp.get("site_city") or "").strip().title() or None,
+            "estab_name": smart_title(insp.get("estab_name") or "Unknown establishment"),
+            "site_city": smart_title(insp.get("site_city") or "") or None,
             "site_state": st,
             "naics_code": str(insp.get("naics_code") or "").strip() or None,
             "open_date": _iso_day(insp.get("open_date")),

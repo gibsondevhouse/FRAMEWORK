@@ -282,9 +282,9 @@ export async function submitChat(): Promise<void> {
         audit.className = 'chat-audit';
         const open = ev.open;
         const body = open
-          ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
+          ? `${escapeHtml(open.citation)} — edition ${escapeHtml(open.edition || 'unknown')}${open.fetched_at ? ` — downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ''}`
           : 'No section or document was included as context for this turn.';
-        audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${body}${legalNoticeHtml('chat-legal')}</div>`;
+        audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${body}${legalNoticeHtml('chat-legal')}</div>`;
         assistantMsgEl.prepend(audit);
       } else if (ev.type === 'tool') {
         if (!toolsEl) {

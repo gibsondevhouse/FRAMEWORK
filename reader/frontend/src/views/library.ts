@@ -325,7 +325,7 @@ export function libStory(t: LibraryTitleRow): string {
   const auth = t.reserved ? [] : authorizedBy(t.title, lib.usc);
   const hay = `${t.title} title cfr ${t.name || ''} ${t.summary || ''} ${t.desk || ''} ${(t.agencies || []).join(' ')} ${auth.map(u => `${u.title} usc`).join(' ')}`.toLowerCase();
   return `<article class="lib-story has-tier-bar${t.reserved ? ' is-dim' : ''}" data-ref-tier="cfr" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${renderStatusPill(t, { bare: !inst })}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved ? renderStatusPill(t, { bare: !inst }) : ''}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.summary ? `<p class="story-dek">${escapeHtml(t.summary)}</p>` : ''}
     ${auth.length ? `<div class="story-links"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(auth)}</div>` : ''}
@@ -395,7 +395,7 @@ export function suiteHero(s: LibrarySuite, d: LibraryCatalogData): string {
           t.installed && t.installed.bytes ? `${fmtBytes(t.installed.bytes)} on disk` : '',
         ].map(x => x && `<span>${x}</span>`).filter(Boolean))}</div>
       </div>
-      ${renderStatusPill(t, { bare: true })}
+      ${t.installed || t.reserved ? renderStatusPill(t, { bare: true }) : ''}
     </li>`;
   }).join('');
   const action = st.label
@@ -637,7 +637,7 @@ function overviewHtml(d: LibraryCatalogData, cat: UscCatalog | null): string {
     {
       labelHtml: 'Installed',
       valueHtml: `${summary.totals.titles} ${summary.totals.titles === 1 ? 'corpus' : 'corpora'}`,
-      subHtml: libJoinSep([`${u.inst.length} U.S.C.`, `${inst.length} CFR`, constOn ? 'Constitution' : '', plawOn ? `${fmt(plawLaws)} public laws` : '']),
+      subHtml: [`${u.inst.length} U.S.C.`, `${inst.length} CFR`, constOn ? 'Constitution' : '', plawOn ? `${fmt(plawLaws)} laws` : ''].filter(Boolean).join(', '),
     },
     {
       labelHtml: 'Sections',
@@ -698,10 +698,15 @@ function cfrTabHtml(d: LibraryCatalogData): string {
 
 export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib.usc, tab: LibTab = lib.view?.tab || 'overview'): string {
   const live = cfrLive(d);
-  const inst = live.filter(t => t.installed);
   const u = uscStats(cat);
   const due = live.filter(isStale).length + u.stale.length;
   const { newest } = amendedWeek(d);
+  const summary = installedCorpusSummary({
+    catalog: d,
+    usc: state.installedUscTitles,
+    constitution: lib.constitution,
+    plaw: lib.plaw,
+  });
   const masthead = pageMastheadHtml({
     folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<span>Library</span>`,
     folioRightHtml: libJoinSep([
@@ -711,7 +716,7 @@ export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib
     title: 'Library',
     subHtml: libJoinSep([
       'Federal statutes and regulations on this computer',
-      plural(inst.length + u.inst.length, 'title') + ' installed',
+      `${plural(summary.totals.titles, 'corpus')} installed`,
       due ? `${plural(due, 'update')} due` : '',
     ]),
     actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update CFR &amp; U.S.C.</button>` : '')

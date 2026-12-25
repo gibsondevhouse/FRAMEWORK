@@ -305,7 +305,7 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
   dom.view.innerHTML = `
     <div class="doc-kicker" data-ref-tier="usc">
       <a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}</a> ${chapterLink}
-      ${meta?.release_point ? `<span class="sep" aria-hidden="true">·</span><span>Release ${escapeHtml(meta.release_point)}</span>` : ''}
+      ${meta?.release_point ? `<span class="sep" aria-hidden="true"> — </span><span>Release ${escapeHtml(meta.release_point)}</span>` : ''}
     </div>
     <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(d.heading)}</h1>
 

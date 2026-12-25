@@ -3,7 +3,7 @@ import { fmt } from '../usage';
 
 // --- Shared UI Primitives & Formatting Helpers ---
 
-export const SEP = '<span class="sep" aria-hidden="true">·</span>';
+export const SEP = '<span class="sep" aria-hidden="true"> — </span>';
 
 export const joinSep = (xs: Array<string | false | null | undefined>): string => xs.filter(Boolean).join(SEP);
 

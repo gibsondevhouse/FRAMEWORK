@@ -108,7 +108,7 @@ export function renderLibraryPanel(): void {
   }).join('');
   setPanel('library', `
     <a class="dr-cta" href="#/library">
-      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles · ${amendedWeek(d).recent} amended this week</span></span>${icon('chevronRight')}
+      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles — ${amendedWeek(d).recent} amended this week</span></span>${icon('chevronRight')}
     </a>
     ${transfers}
     <section class="dr-sec">${drLabel('Installed', `<span class="dr-count">${installed.length}</span>${stale.length ? `<button type="button" class="dr-link" data-act="update-all">Update ${stale.length}</button>` : ''}`)}

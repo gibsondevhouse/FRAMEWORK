@@ -15,7 +15,7 @@ interface LedgerGroupDef {
 }
 
 const LEDGER_GROUPS: LedgerGroupDef[] = [
-  { tier: 'usc', label: 'Federal Statutes · U.S.C.' },
+  { tier: 'usc', label: 'Federal Statutes — U.S.C.' },
   { tier: 'cfr', label: 'Current Title CFR' },
   { tier: 'cross', label: 'Cross-Title CFR' },
   { tier: 'state', label: 'State Authorities' },

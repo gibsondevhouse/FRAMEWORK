@@ -36,7 +36,7 @@
 .cal-toolbar.is-radar .cal-month { text-align: left; }
 .cal-count { flex: none; margin: 0; color: var(--fg-3); font-size: 12px; font-variant-numeric: tabular-nums; }
 
-.cal-body { display: grid; grid-template-columns: minmax(0, 1.5fr) minmax(300px, 1fr); gap: var(--space-6); align-items: start; }
+.cal-body { display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(280px, 0.9fr); gap: var(--space-6); align-items: start; }
 .cal-gridwrap { min-width: 0; }
 
 .cal-grid {
@@ -63,10 +63,10 @@
 .cal-today { color: var(--fg-3); font: var(--w-medium) 10px/1 var(--sans); }
 
 .cal-pills { display: flex; flex-direction: column; gap: 3px; margin-top: 6px; min-width: 0; }
-.cal-pill { display: flex; align-items: center; gap: 5px; min-width: 0; color: var(--fg-2); font: 11px/1.3 var(--sans); }
-.cal-pill::before { content: ''; flex: none; width: 5px; height: 5px; border-radius: 50%; background: var(--cal-hue, var(--fg-3)); }
-.cal-pill-k { flex: none; color: var(--cal-hue); font-weight: var(--w-medium); }
-.cal-pill-t { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--fg-3); }
+.cal-pill { display: flex; align-items: baseline; gap: var(--space-1); min-width: 0; color: var(--fg-2); font: 10.5px/1.3 var(--sans); }
+.cal-pill::before { content: ''; flex: none; align-self: center; width: 5px; height: 5px; border-radius: 50%; background: var(--cal-hue, var(--fg-3)); }
+.cal-pill-k { flex: 0 1 auto; min-width: 0; color: var(--cal-hue); font-weight: var(--w-medium); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cal-pill-n { flex: none; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .cal-more { align-self: flex-start; margin-top: 2px; padding: 0; border: 0; background: none; color: var(--fg-3); font: 11px/1.2 var(--sans); cursor: pointer; }
 .cal-more:hover { color: var(--fg); }
 
@@ -108,7 +108,7 @@
 
 .cal-day-empty { padding: var(--space-3) 0; }
 .cal-day-empty p { margin: 0 0 6px; color: var(--fg-3); font-size: 13px; }
-.cal-day-empty .cal-day-links { color: var(--fg-2); }
+.cal-day-empty .cal-day-links { display: flex; gap: var(--space-4); color: var(--fg-2); }
 
 .cal-source-note { margin: var(--space-4) 0 0; padding-top: var(--space-3); border-top: 1px solid var(--line-soft); color: var(--fg-4); font-size: 11px; line-height: 1.5; }
 

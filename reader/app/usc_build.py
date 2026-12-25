@@ -192,9 +192,8 @@ def build(
                 "xml_sha256": xml_sha,
                 "xml_member": member,
                 "title": str(title),
-                # An appendix's own <heading> names its first act (an OLRC quirk): use the catalog's name.
-                "title_name": ((static_catalog()["titles"].get(str(title)) or {}).get("name")
-                               if title in usc_client.APPENDIX else None)
+                # USLM's <docTitle> is often ALL CAPS; the catalog gives the display name.
+                "title_name": ((static_catalog()["titles"].get(str(title)) or {}).get("name"))
                               or info.get("name") or usc_client.title_name_prefix(title),
                 "positive_law": "1" if info.get("positive_law") else "0",
                 "publication": info.get("publication") or "",

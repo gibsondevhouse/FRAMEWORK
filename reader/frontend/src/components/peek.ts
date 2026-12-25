@@ -302,7 +302,7 @@ async function openSectionHrefPeek(
     citePop.open(trigger, `
       <div class="pop-head-row">
         <div class="pop-kicker">${parsed.title} CFR § ${escapeHtml(parsed.section)}${parsed.para ? ' ' + escapeHtml(parsed.para) : ''}</div>
-        <span class="peek-badge">${isCross ? `CROSS-TITLE · ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
+        <span class="peek-badge">${isCross ? `CROSS-TITLE — ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
         <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon('close')}</button>
       </div>
       <div class="peek-foot is-compact">
@@ -348,7 +348,7 @@ async function openSectionHrefPeek(
   citePop.open(trigger, `
     <div class="pop-head-row">
       <div class="pop-kicker">${parsed.title} CFR ${escapeHtml(label)}${parsed.para ? ' ' + escapeHtml(parsed.para) : ''}</div>
-      <span class="peek-badge">${isCross ? `CROSS-TITLE · ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
+      <span class="peek-badge">${isCross ? `CROSS-TITLE — ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
       ${interactive ? `<button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon('close')}</button>` : ''}
     </div>
     ${titleText ? `<div class="peek-title">${escapeHtml(titleText)}</div>` : ''}
@@ -377,7 +377,7 @@ function openPartHrefPeek(
   citePop.open(trigger, `
     <div class="pop-head-row">
       <div class="pop-kicker">${parsed.title} CFR Part ${escapeHtml(parsed.part)}</div>
-      <span class="peek-badge">${isCross ? `CROSS-TITLE · PART` : `PART ${escapeHtml(parsed.part)}`}</span>
+      <span class="peek-badge">${isCross ? `CROSS-TITLE — PART` : `PART ${escapeHtml(parsed.part)}`}</span>
       ${interactive ? `<button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon('close')}</button>` : ''}
     </div>
     <p class="peek-text">Open Part ${escapeHtml(parsed.part)} of Title ${parsed.title} CFR side-by-side or in a reader tab.</p>
@@ -407,7 +407,7 @@ function renderIbrPeek(trigger: HTMLElement, root: HTMLElement): string | null {
   return `
     <div class="pop-head-row">
       <div class="pop-kicker">${escapeHtml(item.code)}</div>
-      <span class="peek-badge">IBR · ${escapeHtml(item.org)}</span>
+      <span class="peek-badge">IBR — ${escapeHtml(item.org)}</span>
     </div>
     ${item.org_name ? `<div class="peek-title">${escapeHtml(item.org_name)}</div>` : ''}
     ${app

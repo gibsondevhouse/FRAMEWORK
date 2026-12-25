@@ -9,7 +9,8 @@
 
 .news-head { display: flex; align-items: flex-start; justify-content: space-between; gap: var(--space-4); margin-bottom: 18px; }
 .news-head .doc-title { margin: 2px 0 0; }
-.news-head-status { display: flex; align-items: center; gap: var(--space-2); flex: none; padding-top: 6px; }
+.news-head-tools { display: flex; align-items: center; gap: var(--space-3); flex: none; padding-top: 6px; }
+.news-head-status { display: flex; align-items: center; gap: var(--space-2); flex: none; }
 
 .news-breaking {
   position: relative; overflow: hidden;
@@ -32,7 +33,7 @@
 .news-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); margin-bottom: 14px; }
 /* Single-line underline tabs: labels never wrap or orphan onto a second row. */
 .news-bar .news-tabs {
-  flex: 0 1 auto; min-width: 0; max-width: 100%;
+  flex: 1 1 auto; min-width: 0; max-width: 100%;
   display: flex; align-items: center; gap: var(--space-5);
   flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
   border-bottom: 1px solid var(--line);
@@ -51,7 +52,7 @@
 .news-tabs [role="tab"]:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .news-tab-count { color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .news-q {
-  flex: 1 1 240px; max-width: 320px; height: 30px; padding: 0 10px;
+  flex: 0 0 auto; width: 248px; max-width: 32vw; height: 30px; padding: 0 10px;
   border: 1px solid var(--line); border-radius: var(--r-6);
   background: var(--field); color: var(--fg); outline: none; box-shadow: var(--shadow-inset-field);
   font: var(--w-regular) 13px/1 var(--sans);
@@ -97,13 +98,11 @@
 
 .news-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); }
 @container news (max-width: 900px) {
-  .news-bar { flex-direction: column; align-items: stretch; }
-  .news-q { flex-basis: auto; max-width: none; }
+  .news-head { flex-direction: column; }
+  .news-head-tools { width: 100%; flex-wrap: wrap; padding-top: 0; }
+  .news-q { flex: 1 1 220px; width: auto; max-width: none; }
 }
 @container news (max-width: 800px) { .news-grid { grid-template-columns: minmax(0, 1fr); } }
-@container news (max-width: 640px) {
-  .news-head { flex-direction: column; }
-}
 
 .news-card {
   position: relative;

@@ -124,10 +124,10 @@ def list_frameworks(response: Response) -> dict:
     return {
         "cfr": len(config.installed_titles()),
         "usc": len(usc_store.installed_titles()),
-        "constitution": constitution.db_path().exists(),
-        "plaw": plaw.db_path().exists(),
-        "agenda": agenda.db_path().exists(),
-        "fr": fr_store.db_path().exists(),
+        "constitution": constitution.exists(),
+        "plaw": plaw.exists(),
+        "agenda": agenda.exists(),
+        "fr": fr_store.exists(),
     }
 
 

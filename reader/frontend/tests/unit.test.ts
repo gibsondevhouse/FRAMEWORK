@@ -132,7 +132,7 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     buildReaderHref({ kind: 'part', title: 40, partId: '261', full: true }),
     '#/title/40/part/261/full',
   );
-  assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 · Full');
+  assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 — Full');
   assert.equal(
     tabIdentityMatch({ kind: 'part', title: 40, partId: '261', full: false }, { kind: 'part', title: 40, partId: '261', full: true }),
     false,
@@ -295,7 +295,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
 
 import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
 import { installedCorpusSummary, rowName } from '../src/core/library_meta';
-import { createFlapQueue, diffFlapCells, normalizeFlapText, registerScheduleState } from '../src/core/split_flap_model';
+import { createFlapQueue, diffFlapCells, normalizeFlapText, planFlapSteps, registerScheduleState } from '../src/core/split_flap_model';
 import { binActivityByDay } from '../src/components/home_hero';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
@@ -325,13 +325,13 @@ test('splitClauses splits numbered clauses and leaves plain text whole', () => {
   assert.ok(real[2].text.startsWith('[Representatives'));
 });
 
-test('GPO asterisk ellipses are wrapped in the quiet elision span', () => {
+test('GPO asterisk ellipses render as one quiet omission ellipsis', () => {
   assert.equal(
     markAsteriskElisions('chosen every second Year, * * * * * * and the Electors'),
-    'chosen every second Year,<span class="reg-elide" aria-hidden="true"> * * * * * *</span> and the Electors',
+    'chosen every second Year, <span class="reg-elide" role="img" aria-label="Text omitted">…</span> and the Electors',
   );
   assert.equal(markAsteriskElisions('plain text without markers'), 'plain text without markers');
-  assert.equal(markAsteriskElisions('two ** markers'), 'two<span class="reg-elide" aria-hidden="true"> **</span> markers');
+  assert.equal(markAsteriskElisions('two ** markers'), 'two <span class="reg-elide" role="img" aria-label="Text omitted">…</span> markers');
 });
 
 test('rowName drops names that repeat their own label', () => {
@@ -383,6 +383,43 @@ test('diffFlapCells flags only changed indices', () => {
   assert.deepEqual(diffFlapCells('ABC', 'ABC', 3), []);
   // width mismatch normalizes both sides before diffing
   assert.deepEqual(diffFlapCells('A', 'AB', 3), [{ index: 1, from: ' ', to: 'B' }]);
+});
+
+test('planFlapSteps counts up, counts down, caps large deltas, and handles non-numeric text', () => {
+  // Small count up
+  assert.deepEqual(planFlapSteps('3', '7', { maxSteps: 6 }), {
+    steps: ['4', '5', '6', '7'],
+    direction: 'up',
+  });
+  // Small count down
+  assert.deepEqual(planFlapSteps('7', '3', { maxSteps: 6 }), {
+    steps: ['6', '5', '4', '3'],
+    direction: 'down',
+  });
+  // Large count up: strictly increasing, capped at maxSteps, ends at exact target
+  const up = planFlapSteps('0', '263', { maxSteps: 6 });
+  assert.equal(up.direction, 'up');
+  assert.ok(up.steps.length <= 6 && up.steps.length >= 2);
+  assert.equal(up.steps[up.steps.length - 1], '263');
+  for (let i = 1; i < up.steps.length; i += 1) {
+    assert.ok(Number(up.steps[i]) > Number(up.steps[i - 1]));
+  }
+  // Large count down: strictly decreasing, ends at exact target
+  const down = planFlapSteps('263', '3', { maxSteps: 6 });
+  assert.equal(down.direction, 'down');
+  assert.ok(down.steps.length <= 6 && down.steps.length >= 2);
+  assert.equal(down.steps[down.steps.length - 1], '3');
+  for (let i = 1; i < down.steps.length; i += 1) {
+    assert.ok(Number(down.steps[i]) < Number(down.steps[i - 1]));
+  }
+  // Comma-formatted values keep commas for >= 1000
+  const commas = planFlapSteps('1,000', '1,003', { maxSteps: 6 });
+  assert.deepEqual(commas, { steps: ['1,001', '1,002', '1,003'], direction: 'up' });
+  // Equal values produce no steps
+  assert.deepEqual(planFlapSteps('42', '42'), { steps: [], direction: 'none' });
+  // Non-numeric text falls back to a direct swap
+  assert.deepEqual(planFlapSteps('CURRENT', 'STALE'), { steps: ['STALE'], direction: 'none' });
+  assert.deepEqual(planFlapSteps('—', '12'), { steps: ['12'], direction: 'none' });
 });
 
 test('createFlapQueue coalesces rapid targets and settles on the latest', () => {
@@ -581,7 +618,7 @@ test('cross-framework search blocks become one row shape, installed frameworks o
   assert.deepEqual([fr.rows[0].href, fr.rows[0].num, fr.rows[0].snippet], ['#/news/fr/2026-00001', '91 FR 100', 'An abstract.']);
   assert.equal(agenda.total, 3);                             // the API's distinct-rule count, unchanged
   assert.equal(agenda.rows[0].href, '#/news/agenda/1218-AD39?edition=202510');
-  assert.equal(agenda.rows[0].meta, 'DOL · Final rule · Fall 2025');
+  assert.equal(agenda.rows[0].meta, 'DOL — Final rule — Fall 2025');
   assert.equal(parseFrameworkFilter('usc'), 'usc');
   assert.equal(parseFrameworkFilter('state'), 'all');
   assert.equal(parseFrameworkFilter(null), 'all');
@@ -612,7 +649,7 @@ test('openItemFromHash names the non-CFR unit on screen for Claude (TL-09)', () 
   assert.equal(openItemFromHash('#/usc/42/'), null);
   assert.equal(openItemFromHash('#/usc/42/node/ch21'), null);
   assert.deepEqual(openItemFromHash('#/constitution/amdt14-s1'),
-    { corpus: 'constitution', key: 'amdt14-s1', label: 'U.S. Constitution \u00b7 amdt14-s1' });
+    { corpus: 'constitution', key: 'amdt14-s1', label: 'U.S. Constitution \u2014 amdt14-s1' });
   assert.equal(openItemFromHash('#/constitution/'), null);
   assert.equal(openItemFromHash('#/law/117-58/s1')?.key, '117-58');
   assert.equal(openItemFromHash('#/law/118-pvt-3')?.label, 'Private Law 118-3');

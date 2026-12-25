@@ -59,6 +59,17 @@ def _quick_check(con: sqlite3.Connection) -> tuple[str, str]:
     return (OK, "ok") if res == ["ok"] else (FAIL, "; ".join(res[:5]))
 
 
+def _has_schema(con: sqlite3.Connection) -> bool:
+    """A store built at least once has a `meta` table; a zero-byte or half-written file
+    answers quick_check OK but would crash on the first query."""
+    try:
+        return con.execute(
+            "SELECT 1 FROM sqlite_master WHERE type='table' AND name='meta'"
+        ).fetchone() is not None
+    except sqlite3.Error:
+        return False
+
+
 def _file_sha256(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -124,6 +135,10 @@ def check_cfr(titles: list[int] | None = None, online: bool = True) -> list[dict
             st, detail = _quick_check(con)
             items.append(_item("cfr", target, "database", st, f"{path.name}: {detail}"))
             if st == FAIL:
+                continue
+            if not _has_schema(con):
+                items.append(_item("cfr", target, "schema", FAIL,
+                                   f"{path.name} is empty or has no schema (the title was never built)"))
                 continue
             meta = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
             n = con.execute("SELECT count(*) FROM sections").fetchone()[0]
@@ -221,6 +236,10 @@ def check_fr(online: bool = True, now: datetime | None = None, govinfo_date: str
         st, detail = _quick_check(con)
         items.append(_item("fr", target, "database", st, f"{path.name}: {detail}"))
         if st == FAIL:
+            return items
+        if not _has_schema(con):
+            items.append(_item("fr", target, "schema", FAIL,
+                               f"{path.name} is empty or has no schema (the corpus was never built)"))
             return items
         meta = fr_store.get_meta(con)
         n = con.execute("SELECT count(*) FROM documents").fetchone()[0]
@@ -355,6 +374,10 @@ def check_usc(titles: list[int] | None = None, online: bool = True) -> list[dict
             items.append(_item("usc", target, "database", st, f"{path.name}: {detail}"))
             if st == FAIL:
                 continue
+            if not _has_schema(con):
+                items.append(_item("usc", target, "schema", FAIL,
+                                   f"{path.name} is empty or has no schema (the title was never built)"))
+                continue
             meta = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
             n = con.execute("SELECT count(*) FROM sections").fetchone()[0]
             notes = con.execute("SELECT count(*) FROM notes").fetchone()[0]
@@ -407,6 +430,11 @@ def _open_corpus(corpus: str, path: Path, missing: str) -> tuple[sqlite3.Connect
     st, detail = _quick_check(con)
     items = [_item(corpus, "corpus", "database", st, f"{path.name}: {detail}")]
     if st == FAIL:
+        con.close()
+        return None, items
+    if not _has_schema(con):
+        items.append(_item(corpus, "corpus", "schema", FAIL,
+                           f"{path.name} is empty or has no schema (the corpus was never built)"))
         con.close()
         return None, items
     return con, items

@@ -259,7 +259,7 @@ async function loadTreeForTitle(tNum: number, signal?: AbortSignal) {
 function renderSplitLoading(tNum: number, labelText: string): void {
   dom.splitPane.innerHTML = `
     ${splitTabsBarHtml()}
-    ${splitHeaderHtml({ splitTier: tNum !== state.currentTitle ? 'cross' : 'cfr', kickerHtml: `${tNum} CFR · ${escapeHtml(labelText)}`, titleText: 'Loading…', isLoading: true })}
+    ${splitHeaderHtml({ splitTier: tNum !== state.currentTitle ? 'cross' : 'cfr', kickerHtml: `${tNum} CFR — ${escapeHtml(labelText)}`, titleText: 'Loading…', isLoading: true })}
     <div class="split-body">${skeletonHtml('doc', `Loading ${labelText}…`)}</div>
   `;
 }
@@ -332,7 +332,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
     const heading = cleanInlineLabel(partNode?.d || partNode?.l || `Part ${partId}`);
     const splitTier = tNum !== state.currentTitle ? 'cross' : 'cfr';
     if (tab) {
-      tab.label = `${tNum} CFR Part ${partId} · Full`;
+      tab.label = `${tNum} CFR Part ${partId} — Full`;
       tab.heading = heading;
       persistSessionTabs();
     }
@@ -350,7 +350,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
 
     dom.splitPane.innerHTML = `
       ${splitTabsBarHtml()}
-      ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR · Full Part ${escapeHtml(partId)}`, titleText: heading, hasBack })}
+      ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — Full Part ${escapeHtml(partId)}`, titleText: heading, hasBack })}
       ${splitActionsBarHtml({ partId, partFull: false })}
       <div class="split-body">${sectionsHtml || '<p class="muted">No sections in this part.</p>'}</div>
     `;
@@ -392,7 +392,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
 
   dom.splitPane.innerHTML = `
     ${splitTabsBarHtml()}
-    ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR · ${escapeHtml(partNode.l)}`, titleText: partNode.d || partNode.l || `Part ${partId}`, hasBack })}
+    ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — ${escapeHtml(partNode.l)}`, titleText: partNode.d || partNode.l || `Part ${partId}`, hasBack })}
     ${splitActionsBarHtml({ partId, partFull: true })}
     <div class="split-body">
       ${front.part ? `<div class="front-matter"><details><summary>Authority and source</summary>${front.part}</details></div>` : ''}
@@ -454,7 +454,7 @@ export async function openSplitPane({
 
   const tNum = Number(title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   const nextEntry: SplitState = resolvedKind === 'part'
-    ? { kind: 'part', title: tNum, partId: String(partId), full: Boolean(full), label: label || `${tNum} CFR Part ${partId}${full ? ' · Full' : ''}`, heading }
+    ? { kind: 'part', title: tNum, partId: String(partId), full: Boolean(full), label: label || `${tNum} CFR Part ${partId}${full ? ' — Full' : ''}`, heading }
     : { kind: 'section', title: tNum, sectionId: String(sectionId), para: para || null, unit: unit || null, label: label || `${tNum} CFR § ${sectionId}`, heading };
 
   let targetTab = tabId ? state.splitTabs.find(t => t.id === tabId) || null : null;
@@ -555,7 +555,7 @@ export async function openSplitPane({
       : '';
 
     const partKicker = data.part
-      ? ` · <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>`
+      ? ` — <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>`
       : '';
     const isCrossTitle = tNum !== state.currentTitle;
     const splitTier = isCrossTitle ? 'cross' : 'cfr';

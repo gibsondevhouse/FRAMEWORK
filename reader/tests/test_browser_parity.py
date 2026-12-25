@@ -1512,7 +1512,7 @@ class BehaviorTests(BrowserCase):
         page.goto(f"{ENV.base_url}/#/help")
         page.wait_for_selector('.help-card .help-logo', timeout=5000)
         help_text = page.inner_text('#view')
-        self.assertIn("Connections & API Keys", help_text)
+        self.assertIn("Connections & keys", help_text)
         self.assertIn("What is a .env file?", help_text)
         self.assertEqual(page.locator(".help-card.is-left, .help-card.is-right").count(), 0)
         page.click('[data-open-env="dol_api_key"]')

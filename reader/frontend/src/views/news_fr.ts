@@ -5,6 +5,7 @@ import { updateChatContext } from '../components/chat';
 import { clearTreeSelection } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
 import { emptyStateHtml, fmtDate, joinSep } from '../components/ui';
+import { agencyLabel } from '../core/calendar_model';
 import { enterView, escapeHtml, icon, safeHttpUrl, sanitizeHtml, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 
@@ -50,8 +51,11 @@ export function renderFrDocument(data: FrBodyResponse): void {
     else metaBits.push(`${art.effective_status === 'Scheduled' ? 'Scheduled' : 'Effective'} ${fmtDate(art.effective_on)}`);
   }
   if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate(art.comments_close_on)}`);
-  if (art?.docket_ids?.length) metaBits.push(`Docket ${art.docket_ids[0]}`);
-  if (art?.agency) metaBits.push(art.agency.replace(/-/g, ' '));
+  if (art?.docket_ids?.length) {
+    const docket = String(art.docket_ids[0] || '').trim();
+    if (docket) metaBits.push(/^docket/i.test(docket) ? docket : `Docket ${docket}`);
+  }
+  if (art?.agency) metaBits.push(agencyLabel(art.agency));
 
   const actionsHtml = [
     `<a class="btn btn-sm" href="#/news">${icon('chevronLeft')} All news</a>`,

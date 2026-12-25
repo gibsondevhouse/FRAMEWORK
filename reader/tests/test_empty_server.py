@@ -73,10 +73,24 @@ class EmptyServerTests(HermeticTestCase):
         self.assertEqual(list(self.tmp.iterdir()), [])
 
     def test_frameworks_without_cfr(self):
-        """A server with other frameworks but no CFR title reports them, so the frontend keeps
-        Home and search open; CFR-wide search stays empty rather than failing."""
+        """Zero-byte leftovers are not installed frameworks; real stores (even minimal ones)
+        are reported, so the frontend keeps Home and search open; CFR-wide search stays empty
+        rather than failing."""
+        import sqlite3
+        from app import usc_store
         for name in ("constitution.sqlite3", "fr.sqlite3", "usc-4.sqlite3"):
             (self.tmp / name).write_bytes(b"")
+        with TestClient(app) as client:
+            self.assertEqual(client.get("/api/frameworks").json(), {
+                "cfr": 0, "usc": 0, "constitution": False, "plaw": False, "agenda": False, "fr": False,
+            })
+        for name in ("constitution.sqlite3", "fr.sqlite3", "usc-4.sqlite3"):
+            con = sqlite3.connect(self.tmp / name)
+            con.execute("CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT)")
+            con.execute("PRAGMA user_version = 1")
+            con.commit()
+            con.close()
+        usc_store.clear_caches()
         with TestClient(app) as client:
             self.assertEqual(client.get("/api/frameworks").json(), {
                 "cfr": 0, "usc": 1, "constitution": True, "plaw": False, "agenda": False, "fr": True,
@@ -84,6 +98,18 @@ class EmptyServerTests(HermeticTestCase):
             self.assertEqual(client.get("/api/titles").json(), [])
         self.assertEqual(sorted(p.name for p in self.tmp.iterdir()),
                          ["constitution.sqlite3", "fr.sqlite3", "usc-4.sqlite3"])
+
+    def test_integrity_survives_zero_byte_stores(self):
+        """A leftover empty store file must not 500 /api/integrity (or the Data integrity page)."""
+        for name in ("fr.sqlite3", "constitution.sqlite3", "plaw.sqlite3", "agenda.sqlite3"):
+            (self.tmp / name).write_bytes(b"")
+        with TestClient(app) as client:
+            r = client.get("/api/integrity", params={"offline": "true"})
+            self.assertEqual(r.status_code, 200)
+            schema = [i for i in r.json()["items"] if i["check"] == "schema"]
+            self.assertEqual({i["corpus"] for i in schema},
+                             {"fr", "constitution", "plaw", "agenda"})
+            self.assertTrue(all(i["status"] == "FAIL" for i in schema))
 
 
 if __name__ == "__main__":

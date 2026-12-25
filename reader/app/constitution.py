@@ -63,7 +63,7 @@ def db_path() -> Path:
 
 
 def exists() -> bool:
-    return db_path().exists()
+    return migrate.readable_store(db_path())
 
 
 def now_iso() -> str:
@@ -266,7 +266,7 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
 @contextmanager
 def read_con() -> Iterator[sqlite3.Connection | None]:
     p = db_path()
-    if not p.exists():
+    if not migrate.readable_store(p):
         yield None
         return
     con = None

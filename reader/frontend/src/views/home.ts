@@ -370,7 +370,7 @@ function workFootprintHtml(
       tone: idx === 0 ? 'cfr' : idx === 1 ? 'usc' : idx === 2 ? 'fr' : 'ibr',
     }));
 
-  const distHtml = slices.length ? `
+  const distHtml = slices.length > 1 ? `
     <div class="hm-fp-dist">
       <div class="hm-fp-bar" role="img" aria-label="Reading activity distribution across frameworks">
         ${slices.map(s => `<span class="hm-fp-seg" data-ref-tier="${s.tone}" style="width:${s.pct}%" title="${s.ti} CFR: ${s.pct}% of study sessions"></span>`).join('')}
@@ -380,30 +380,27 @@ function workFootprintHtml(
       </div>
     </div>` : '';
 
+  // Only the metrics with real activity: zero counters are noise, and no activity at all
+  // drops the whole block instead of printing a row of zeros on Home.
+  const stats = [
+    { n: totalRead, label: totalRead === 1 ? 'Section read' : 'Sections read' },
+    { n: partsExplored, label: partsExplored === 1 ? 'Part explored' : 'Parts explored' },
+    { n: totalPinned, label: 'Saved & clipped' },
+    { n: openTasks, label: openTasks === 1 ? 'Open task' : 'Open tasks' },
+  ].filter(s => s.n > 0);
+  if (!stats.length) return '';
+
   return `
     <div class="hm-footprint" aria-label="Your work across frameworks">
       <div class="hm-fp-metrics">
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(totalRead)}</span>
-          <span class="hm-fp-lbl">Sections read</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(partsExplored)}</span>
-          <span class="hm-fp-lbl">Parts explored</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(totalPinned)}</span>
-          <span class="hm-fp-lbl">Saved &amp; clipped</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(openTasks)}</span>
-          <span class="hm-fp-lbl">Open tasks</span>
-        </div>
+        ${stats.map(s => `<div class="hm-fp-stat">
+          <span class="hm-fp-num">${fmt(s.n)}</span>
+          <span class="hm-fp-lbl">${escapeHtml(s.label)}</span>
+        </div>`).join('')}
       </div>
       ${distHtml}
     </div>`;
 }
-
 function resumeCardHtml(
   recent: RecentSectionItem[],
   titles: TitleSnapshotRow[],
@@ -482,7 +479,7 @@ function resumeCardHtml(
         <span class="hm-kicker">Start here</span>
       </div>
       <div class="hm-resume-title is-static">Open a federal code or rulemaking feed</div>
-      <p class="hm-muted">Pick a framework below, check Federal Register updates, or search across federal codes from the bar above.</p>
+      <p class="hm-muted">Open a framework from the tabs above, check the Federal Register, or search across every installed framework from the top bar.</p>
       ${starters.length ? `
         <div class="hm-starter-grid">
           ${starters.map(s => `
@@ -521,11 +518,14 @@ function deadlinesCardHtml(): string {
         ${rows.map(row => {
           const countdown = countdownLabel(row.date, summary.reference_date);
           const when = countdown && countdown.state !== 'past' ? deadlineDaysText(countdown.days) : '';
+          const meta = hmJoinSep([escapeHtml(row.agency), when]);
           return `
-            <a class="hm-trail-row" href="${escapeHtml(row.href)}">
+            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
               <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
-              <span class="hm-row-text">${escapeHtml(row.title)}</span>
-              <span class="hm-row-val">${hmJoinSep([escapeHtml(row.agency), when])}</span>
+              <span class="hm-dead-body">
+                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
+                <span class="hm-dead-meta">${meta}</span>
+              </span>
             </a>`;
         }).join('')}
       </div>
@@ -586,7 +586,7 @@ function workspacesCardHtml(projects: WorkspaceRecord[]): string {
     </div>` : `
     <div class="hm-empty-block">
       <div class="hm-empty-title">Organize your federal research</div>
-      <p class="hm-muted">Curate pinned provisions, Federal Register filings, notes, and side-by-side reading sets in one place.</p>
+      <p class="hm-muted">Pin provisions, save clips, and keep side-by-side reading sets together.</p>
       <div class="hm-empty-acts">
         <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} Create workspace</button>
       </div>
@@ -1594,6 +1594,7 @@ function renderHomeTabBody(
   attention: UpdateAttentionItem[],
   articles: HomeNewsItem[],
   hasCachedNews: boolean,
+  frameworkCount?: number,
 ): string {
   const tab = state.homeTab || 'overview';
   if (tab === 'usc') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
@@ -1602,7 +1603,7 @@ function renderHomeTabBody(
 
   return `
     ${activeTransfersHtml()}
-    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length)}
+    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount ?? homeFrameworkFamilies(status).length)}
     <div class="hm-top">
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
@@ -1628,6 +1629,10 @@ function patchHomeDynamicBands(
   const allFrameworks = allSystemFrameworks(titles, titles, status);
   const attention = collectAttentionItems(titles, status);
 
+  const frameworkCount = homeFrameworkFamilies(status).length;
+  const folioRight = document.querySelector<HTMLElement>('.hm .pg-folio-right');
+  if (folioRight) folioRight.innerHTML = homeFolioRightHtml(status);
+
   const activeTab = state.homeTab || 'overview';
   const tabBody = document.getElementById('hm-tab-body');
   if (tabBody && activeTab === 'overview') {
@@ -1639,7 +1644,7 @@ function patchHomeDynamicBands(
       const prevSnapLoaded = document.getElementById('hm-titles')?.dataset.snapshotLoaded;
       const prevNewsLoaded = document.getElementById('hm-news')?.dataset.newsLoaded;
       tabBody.innerHTML = renderHomeTabBody(
-        titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true,
+        titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true, frameworkCount,
       );
       mountHomeHero();
       const nextTitles = document.getElementById('hm-titles');
@@ -1655,10 +1660,10 @@ function patchHomeDynamicBands(
     // Patch in place so the console's flap instances, ET clock, live-cycle
     // state and histogram survive background refreshes.
     const patched = patchHeroInPlace(
-      allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length,
+      allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount,
     );
     if (!patched) {
-      updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
+      updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount);
       mountHomeHero();
     }
   }
@@ -1735,6 +1740,29 @@ async function hydrateHome(seq: number): Promise<void> {
   await Promise.allSettled([titlesPromise, newsPromise, libPromise, constPromise]);
 }
 
+/** Framework families the app can actually open here, used by the Home folio and the Desk
+ *  tab so both show one number. The Federal Register counts once the Newsroom feed has any
+ *  status or cached filings, even before the search archive is built. */
+function homeFrameworkFamilies(status: NewsStatusSnapshot | null): string[] {
+  const fw = state.installedFrameworks;
+  const cached = lsGetJSON<{ data?: { articles?: HomeNewsItem[] } } | null>(HOME_NEWS_CACHE);
+  const frFeed = Boolean(fw.fr || status?.articles || status?.sources?.federal_register?.last_ok_at
+    || cached?.data?.articles?.length);
+  return [
+    fw.constitution ? 'Const.' : '',
+    (state.installedUscTitles || []).length || fw.usc ? 'U.S.C.' : '',
+    state.installedTitles.length || fw.cfr ? 'CFR' : '',
+    fw.plaw ? 'Pub. L.' : '',
+    frFeed ? 'FR' : '',
+    fw.agenda ? 'Agenda' : '',
+  ].filter(Boolean);
+}
+
+function homeFolioRightHtml(status: NewsStatusSnapshot | null): string {
+  const codes = homeFrameworkFamilies(status);
+  return `<span>${escapeHtml(plural(codes.length, 'federal framework'))}</span>${HM_SEP}<span>${codes.length ? escapeHtml(codes.join(' / ')) : 'Nothing installed yet'}</span>`;
+}
+
 export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): void {
   state.currentSection = null;
   state.currentPart = null;
@@ -1765,22 +1793,12 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
 
   const scrollTop = dom.main.scrollTop;
   const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : 'Local Archive';
-  const fw = state.installedFrameworks;
-  const fwCodes = [
-    fw.constitution ? 'Const.' : '',
-    fw.usc ? 'U.S.C.' : '',
-    fw.cfr ? 'CFR' : '',
-    fw.plaw ? 'Pub. L.' : '',
-    fw.fr ? 'FR' : '',
-    fw.agenda ? 'Agenda' : '',
-  ].filter(Boolean);
-  const installedCount = (fw.constitution ? 1 : 0) + (fw.plaw ? 1 : 0) + (fw.fr ? 1 : 0) + (fw.agenda ? 1 : 0)
-    + Number(fw.usc || 0) + Number(fw.cfr || 0);
+  const frameworkCount = homeFrameworkFamilies(status).length;
   dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({
         folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${HM_SEP}<span>${edText}</span>`,
-        folioRightHtml: `<span>${escapeHtml(plural(installedCount, 'federal framework'))}</span>${HM_SEP}<span>${fwCodes.length ? escapeHtml(fwCodes.join(' / ')) : 'Nothing installed yet'}</span>`,
+        folioRightHtml: homeFolioRightHtml(status),
         title: 'Home',
         subHtml: sub,
         actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} New workspace</button>
@@ -1799,6 +1817,7 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
           attention,
           cachedNews?.data?.articles || [],
           Boolean(cachedNews && cachedNews.data),
+          frameworkCount,
         )}
       </div>
     </div>`;

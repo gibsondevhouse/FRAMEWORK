@@ -45,7 +45,7 @@ function bodyHtml(u: ConstitutionUnitData): string {
     // GPO prints its elision markers as a bare line of asterisks; render them as the
     // reader's styled section-break stars instead of a raw "******" paragraph.
     if (/^\s*\*[\s*]+\*?$/.test(c.text)) {
-      return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
+      return '<p class="reg-stars" aria-hidden="true">…</p>';
     }
     // Mid-sentence asterisk ellipses mark omitted (superseded) text: style them quietly.
     const text = markAsteriskElisions(escapeHtml(c.text));

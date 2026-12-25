@@ -80,6 +80,19 @@ def _children(el: ET.Element) -> str:
     return "".join(out)
 
 
+def _heading_children(el: ET.Element) -> str:
+    """Heading/num children without Public Law margin notes: a `plawSidenote` inside a
+    heading is the codification cite ("41 USC 3313.") printed in the margin, not part of
+    the heading text — inlining it reads as a duplicated section number."""
+    out = [escape(el.text or "", quote=False)]
+    for c in el:
+        tag = c.tag.rsplit("}", 1)[-1]
+        if tag != "plawSidenote":
+            out.append(render_element(c))
+        out.append(escape(c.tail or "", quote=False))
+    return "".join(out)
+
+
 def render_element(el: ET.Element) -> str:
     tag = el.tag.rsplit("}", 1)[-1]
     if tag in _SKIP:
@@ -87,7 +100,7 @@ def render_element(el: ET.Element) -> str:
     if tag == "ref":
         return _ref(el, _children(el))
     if tag in ("num", "heading"):
-        return f'<span class="usc-{tag}">{_children(el)}</span> '
+        return f'<span class="usc-{tag}">{_heading_children(el)}</span> '
     if tag in _LEVEL_TAGS:
         return f'<div class="usc-level usc-{tag}">{_children(el)}</div>'
     if tag in _BLOCK:
@@ -204,7 +217,7 @@ class _FlatBody:
                 continue
             if tag in ("num", "heading", "headingText"):
                 if not root:
-                    text = _children(c).strip()
+                    text = _heading_children(c).strip()
                     if tag == "num":
                         self.mark, self.carry = self.carry + text, ""
                     else:

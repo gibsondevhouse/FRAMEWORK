@@ -49,7 +49,7 @@ export function openItemFromHash(hash: string): OpenItem | null {
   if (m) {
     const key = clean(dec(m[1]!));
     if (!key) return null;
-    return { corpus: 'constitution', key, label: `U.S. Constitution · ${key}` };
+    return { corpus: 'constitution', key, label: `U.S. Constitution — ${key}` };
   }
   m = /^\/law\/([^/]+)/.exec(path);
   if (m) {
