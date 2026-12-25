@@ -166,6 +166,11 @@ def _changes_schema() -> str:
     return changes_store.SCHEMA
 
 
+def _chats_schema() -> str:
+    from . import chats_store
+    return chats_store.SCHEMA
+
+
 def _migrate_workspaces_v2(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.MIGRATION_2_SQL)
@@ -204,6 +209,7 @@ KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("workspaces", "Workspaces & clips", "workspaces.sqlite3", "inplace", _workspaces_schema),
     StoreKind("accounts", "Accounts & sessions", "accounts.sqlite3", "inplace", _accounts_schema),
     StoreKind("changes", "Section change log", "changes.sqlite3", "inplace", _changes_schema),
+    StoreKind("chats", "Chat threads", "chats.sqlite3", "inplace", _chats_schema),
 )}
 
 
@@ -245,6 +251,7 @@ MIGRATIONS: dict[str, list[Migration]] = {
                  Migration(2, "accepted_terms_at on users (legal pages)", _migrate_accounts_v2),
                  Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3)],
     "changes": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("changes"))],
+    "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats"))],
 }
 
 

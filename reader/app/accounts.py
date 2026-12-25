@@ -377,6 +377,12 @@ def delete_user(user_id: int) -> bool:
         con.execute("DELETE FROM usage WHERE user_id = ?", (int(user_id),))
         n = con.execute("DELETE FROM users WHERE id = ?", (int(user_id),)).rowcount
         con.commit()
+    try:
+        from . import chats_store
+        chats_store.delete_for_user(str(user_id))
+    except Exception as exc:          # account deletion must not fail on a chat-store error
+        import logging
+        logging.getLogger("framework.accounts").warning("chat thread cascade delete failed: %s", type(exc).__name__)
     return n > 0
 
 

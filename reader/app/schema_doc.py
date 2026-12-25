@@ -97,6 +97,11 @@ STORES: dict[str, dict[str, str]] = {
         "built": "Created by the corpus builders as they promote an edition (or by `python -m "
                  "app.ingest_schedule`): the first build of a unit writes only its baseline.",
     },
+    "chats": {
+        "about": "Per-account assistant threads for the chat-first shell: one row per thread and one "
+                 "row per turn. Included in critical backups and deleted with the account.",
+        "built": "Created on the first thread write; reads never create the file.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -201,6 +206,12 @@ TABLES: dict[str, dict[str, str]] = {
         "upstream_seen": "Upstream source rows (`fr` document number, `plaw` law id, `agenda` "
                          "`rin:edition`) whose routing has been recorded, plus a `*` baseline row per source "
                          "so the first run records no historical flood.",
+    },
+    "chats": {
+        "chat_threads": "One row per assistant thread: `user_id` (`local` or the account id), title, "
+                         "kind (`chat` | `digest`), pinned flag, context JSON and timestamps.",
+        "chat_messages": "One row per turn: thread id (cascade-deleted with the thread), role "
+                         "(`user` | `assistant`), content, metadata JSON and timestamp.",
     },
 }
 

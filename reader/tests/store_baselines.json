@@ -131,5 +131,14 @@
    "CREATE INDEX IF NOT EXISTS idx_changes_section ON changes(corpus, unit, section_id)",
    "CREATE TABLE IF NOT EXISTS upstream_seen (\n    source_corpus TEXT NOT NULL,        -- fr | plaw | agenda\n    source_id TEXT NOT NULL,            -- document number | law id | rin:edition; '*' = baseline recorded\n    first_seen_at TEXT NOT NULL,\n    PRIMARY KEY (source_corpus, source_id)\n)"
   ]
+ },
+ "chats": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS chat_threads (\n    id TEXT PRIMARY KEY,\n    user_id TEXT NOT NULL DEFAULT 'local',\n    title TEXT NOT NULL,\n    kind TEXT NOT NULL DEFAULT 'chat',\n    pinned INTEGER NOT NULL DEFAULT 0,\n    context_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)",
+   "CREATE INDEX IF NOT EXISTS idx_chat_threads_user ON chat_threads(user_id, pinned DESC, updated_at DESC)",
+   "CREATE TABLE IF NOT EXISTS chat_messages (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,\n    role TEXT NOT NULL,\n    content TEXT NOT NULL,\n    meta_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL\n)",
+   "CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id ASC)"
+  ]
  }
 }

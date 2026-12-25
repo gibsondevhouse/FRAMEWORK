@@ -19,6 +19,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
 | [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 3 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
 | [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
+| [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 1 | `chat_threads`, `chat_messages` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -1052,3 +1053,45 @@ Upstream source rows (`fr` document number, `plaw` law id, `agenda` `rin:edition
 | `source_corpus` | TEXT | primary key, part 1 of 2, required | fr \| plaw \| agenda |
 | `source_id` | TEXT | primary key, part 2 of 2, required | document number \| law id \| rin:edition; '*' = baseline recorded |
 | `first_seen_at` | TEXT | required |  |
+
+## Chat threads: `chats.sqlite3`
+
+Per-account assistant threads for the chat-first shell: one row per thread and one row per turn. Included in critical backups and deleted with the account.
+
+- **Built by:** Created on the first thread write; reads never create the file.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("chats")`)
+- **Migrations:**
+  - Version 1: Baseline (schema version 1)
+
+### `chat_threads`
+
+One row per assistant thread: `user_id` (`local` or the account id), title, kind (`chat` | `digest`), pinned flag, context JSON and timestamps.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key |  |
+| `user_id` | TEXT | required, default `'local'` |  |
+| `title` | TEXT | required |  |
+| `kind` | TEXT | required, default `'chat'` |  |
+| `pinned` | INTEGER | required, default `0` |  |
+| `context_json` | TEXT | required, default `'{}'` |  |
+| `created_at` | TEXT | required |  |
+| `updated_at` | TEXT | required |  |
+
+- **Index** `idx_chat_threads_user`: user_id, pinned DESC, updated_at DESC
+
+### `chat_messages`
+
+One row per turn: thread id (cascade-deleted with the thread), role (`user` | `assistant`), content, metadata JSON and timestamp.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | INTEGER | primary key |  |
+| `thread_id` | TEXT | required, references `chat_threads.id` (on delete cascade) |  |
+| `role` | TEXT | required |  |
+| `content` | TEXT | required |  |
+| `meta_json` | TEXT | required, default `'{}'` |  |
+| `created_at` | TEXT | required |  |
+
+- **Index** `idx_chat_messages_thread`: thread_id, id
