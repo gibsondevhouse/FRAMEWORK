@@ -5,8 +5,10 @@
 // Node and reused by the view. Dates are ISO `YYYY-MM-DD` strings throughout;
 // the arithmetic runs on UTC midnights so a DST change can never shift a day.
 
-export type CalendarSource = 'fr' | 'pi';
-export type CalendarKind = 'comment_deadline' | 'effective_date' | 'scheduled_pi' | 'publication';
+export type CalendarSource = 'fr' | 'pi' | 'agenda' | 'plaw';
+export type CalendarKind =
+  | 'comment_deadline' | 'effective_date' | 'scheduled_pi' | 'publication'
+  | 'agenda_nprm' | 'agenda_final_rule' | 'agenda_comment_end' | 'plaw_enacted';
 export type CalendarPrecision = 'day' | 'month';
 
 export interface CalendarCfrRef {
@@ -38,6 +40,11 @@ export interface CalendarEvent {
   docket_ids: string[];
   rins: string[];
   lifecycle: CalendarLifecycle;
+  /** Unified Agenda milestones only: the RIN and the edition it came from. */
+  rin?: string;
+  edition?: string;
+  /** A Public Law event only: the law's id, for `#/law/{id}`. */
+  law_id?: string;
 }
 
 export interface CalendarResponse {
@@ -64,13 +71,20 @@ export interface CalendarViewState {
 }
 
 /** Reading order of the kinds wherever they share a day or a legend. */
-export const KIND_ORDER: CalendarKind[] = ['comment_deadline', 'effective_date', 'scheduled_pi', 'publication'];
+export const KIND_ORDER: CalendarKind[] = [
+  'comment_deadline', 'effective_date', 'scheduled_pi', 'publication',
+  'agenda_nprm', 'agenda_final_rule', 'agenda_comment_end', 'plaw_enacted',
+];
 
 export const KIND_LABELS: Record<CalendarKind, string> = {
   comment_deadline: 'Comments close',
   effective_date: 'Effective',
   scheduled_pi: 'On inspection',
   publication: 'Published',
+  agenda_nprm: 'Proposed rule (Agenda)',
+  agenda_final_rule: 'Final rule (Agenda)',
+  agenda_comment_end: 'Comments close (Agenda)',
+  plaw_enacted: 'Enacted',
 };
 
 export const KIND_SHORT_LABELS: Record<CalendarKind, string> = {
@@ -78,6 +92,22 @@ export const KIND_SHORT_LABELS: Record<CalendarKind, string> = {
   effective_date: 'Effective',
   scheduled_pi: 'Inspection',
   publication: 'Published',
+  agenda_nprm: 'Agenda NPRM',
+  agenda_final_rule: 'Agenda final',
+  agenda_comment_end: 'Agenda comment',
+  plaw_enacted: 'Enacted',
+};
+
+/** Which source emits each kind; the toolbar hides the kinds of a switched-off source. */
+export const KIND_SOURCE: Record<CalendarKind, CalendarSource> = {
+  comment_deadline: 'fr',
+  effective_date: 'fr',
+  publication: 'fr',
+  scheduled_pi: 'pi',
+  agenda_nprm: 'agenda',
+  agenda_final_rule: 'agenda',
+  agenda_comment_end: 'agenda',
+  plaw_enacted: 'plaw',
 };
 
 const ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
@@ -183,6 +213,8 @@ export function parseDateParam(raw: string | null | undefined, referenceDate: st
 
 /** The day a day-precision event belongs on, or null for a month-wide event. */
 export function eventDayKey(event: CalendarEvent): string | null {
+  // Enacted laws carry a signing date but belong to the month's list, not a day cell.
+  if (event.kind === 'plaw_enacted') return null;
   if (event.precision !== 'day') return null;
   return isIsoDay(event.date) ? event.date.slice(0, 10) : null;
 }
@@ -265,8 +297,27 @@ export const DEFAULT_CALENDAR_TYPES: readonly CalendarKind[] = ['comment_deadlin
 export type CalendarView = 'month' | 'radar';
 export type CalendarPreset = 'installed' | 'workspaces';
 
+/** The sources the calendar asks for unless the source chips say otherwise. */
+export const DEFAULT_CALENDAR_SOURCES: readonly CalendarSource[] = ['fr', 'pi'];
+
+/** Which kinds each source can emit — mirrors `calendar.SOURCE_KINDS` on the server. */
+export const SOURCE_KINDS: Record<CalendarSource, CalendarKind[]> = {
+  fr: ['comment_deadline', 'effective_date', 'publication'],
+  pi: ['scheduled_pi'],
+  agenda: ['agenda_nprm', 'agenda_final_rule', 'agenda_comment_end'],
+  plaw: ['plaw_enacted'],
+};
+
+/** The kinds a window of these sources asks for by default: all of theirs but the opt-in publication. */
+export function defaultKindsForSources(sources: readonly CalendarSource[]): CalendarKind[] {
+  return KIND_ORDER.filter((kind) => kind !== 'publication'
+    && sources.some((source) => SOURCE_KINDS[source].includes(kind)));
+}
+
 export interface CalendarFilters {
   types: CalendarKind[];
+  /** Server-side (`source=`): switching one refetches the window. */
+  sources: CalendarSource[];
   agency: string;
   title: string;
   part: string;
@@ -274,16 +325,38 @@ export interface CalendarFilters {
 }
 
 export function defaultFilters(): CalendarFilters {
-  return { types: [...DEFAULT_CALENDAR_TYPES], agency: '', title: '', part: '', doctype: '' };
+  return {
+    types: [...DEFAULT_CALENDAR_TYPES],
+    sources: [...DEFAULT_CALENDAR_SOURCES],
+    agency: '',
+    title: '',
+    part: '',
+    doctype: '',
+  };
 }
+
+const isDefaultSourceSet = (sources: readonly CalendarSource[]): boolean =>
+  sources.length === DEFAULT_CALENDAR_SOURCES.length
+  && DEFAULT_CALENDAR_SOURCES.every((source) => sources.includes(source));
 
 /** True when any filter narrows the fetched window. */
 export function filtersActive(filters: CalendarFilters): boolean {
   return (
     filters.types.length !== DEFAULT_CALENDAR_TYPES.length ||
     DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) ||
+    !isDefaultSourceSet(filters.sources) ||
     Boolean(filters.agency || filters.title || filters.part || filters.doctype)
   );
+}
+
+/** Month-precision milestones dated in `monthKey` (`YYYY-MM`), in stored order. */
+export function projectedEvents(events: CalendarEvent[], monthKey: string): CalendarEvent[] {
+  return events.filter((event) => event.precision === 'month' && event.date.slice(0, 7) === monthKey);
+}
+
+/** Enacted Public Laws of `monthKey` — a list, never a day cell. */
+export function enactedEvents(events: CalendarEvent[], monthKey: string): CalendarEvent[] {
+  return events.filter((event) => event.kind === 'plaw_enacted' && event.date.slice(0, 7) === monthKey);
 }
 
 export interface RadarBuckets {
@@ -331,6 +404,8 @@ export function filterEvents(events: CalendarEvent[], filters: CalendarFilters):
   const part = filters.part.trim();
   const doctype = filters.doctype.trim().toLowerCase();
   return events.filter((event) => {
+    // The source chips refetch server-side; this keeps a stale payload honest in the meantime.
+    if (!filters.sources.includes(event.source)) return false;
     if (!filters.types.includes(event.kind)) return false;
     if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
     if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
@@ -410,6 +485,15 @@ export function defaultQueryState(): CalendarQueryState {
   return { view: 'month', date: '', filters: defaultFilters(), preset: null };
 }
 
+export const parseSources = (raw: string | null): CalendarSource[] => {
+  if (raw === null) return [...DEFAULT_CALENDAR_SOURCES];
+  const picked = raw
+    .split(',')
+    .map((part) => part.trim() as CalendarSource)
+    .filter((source) => (['fr', 'pi', 'agenda', 'plaw'] as CalendarSource[]).includes(source));
+  return picked.length ? Array.from(new Set(picked)) : [...DEFAULT_CALENDAR_SOURCES];
+};
+
 const parseKinds = (raw: string | null): CalendarKind[] => {
   if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
   return raw
@@ -422,11 +506,14 @@ const parseKinds = (raw: string | null): CalendarKind[] => {
 export function decodeCalendarQuery(params: URLSearchParams): CalendarQueryState {
   const date = params.get('date') || '';
   const preset = params.get('preset');
+  const sources = parseSources(params.get('source'));
   return {
     view: params.get('view') === 'radar' ? 'radar' : 'month',
     date: isIsoDay(date) ? date : '',
     filters: {
-      types: parseKinds(params.get('types')),
+      // An omitted `types` follows the sources, exactly as the server's `default_kinds` does.
+      types: params.get('types') === null ? defaultKindsForSources(sources) : parseKinds(params.get('types')),
+      sources,
       agency: (params.get('agency') || '').trim(),
       title: (params.get('title') || '').trim(),
       part: (params.get('part') || '').trim(),
@@ -447,6 +534,7 @@ export function calendarQueryRecord(state: CalendarQueryState): Record<string, s
     view: state.view === 'radar' ? 'radar' : undefined,
     date: isIsoDay(state.date) ? state.date : undefined,
     types: defaultTypes ? undefined : types.join(','),
+    source: isDefaultSourceSet(state.filters.sources) ? undefined : state.filters.sources.join(','),
     agency: state.filters.agency.trim() || undefined,
     title: state.filters.title.trim() || undefined,
     part: state.filters.part.trim() || undefined,
@@ -476,11 +564,7 @@ export interface CalendarExportTarget {
   start: string;
   end: string;
   filters: CalendarFilters;
-  /** The source chips, when the page has them; the server defaults to FR and PI. */
-  sources?: readonly CalendarSource[];
 }
-
-const DEFAULT_EXPORT_SOURCES: readonly CalendarSource[] = ['fr', 'pi'];
 
 /**
  * The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
@@ -493,11 +577,7 @@ export function exportHref(target: { id: string } | CalendarExportTarget): strin
   params.set('start', target.start);
   params.set('end', target.end);
   if (!isDefaultTypeSet(target.filters.types)) params.set('types', target.filters.types.join(','));
-  const sources = target.sources;
-  if (sources && !(sources.length === DEFAULT_EXPORT_SOURCES.length
-    && DEFAULT_EXPORT_SOURCES.every((source) => sources.includes(source)))) {
-    params.set('source', sources.join(','));
-  }
+  if (!isDefaultSourceSet(target.filters.sources)) params.set('source', target.filters.sources.join(','));
   const agency = target.filters.agency.trim();
   if (agency) params.set('agency', agency);
   const title = target.filters.title.trim();

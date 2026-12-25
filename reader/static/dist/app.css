@@ -5397,6 +5397,10 @@ html.hosted-auth .main { padding: 0; }
 .cal-key[data-k="effective_date"], .cal-pill[data-k="effective_date"], .cal-kind[data-k="effective_date"], .cal-ev[data-k="effective_date"] { --cal-hue: var(--ref-cfr); }
 .cal-key[data-k="scheduled_pi"], .cal-pill[data-k="scheduled_pi"], .cal-kind[data-k="scheduled_pi"], .cal-ev[data-k="scheduled_pi"] { --cal-hue: var(--ref-fr); }
 .cal-key[data-k="publication"], .cal-pill[data-k="publication"], .cal-kind[data-k="publication"], .cal-ev[data-k="publication"] { --cal-hue: var(--fg-3); }
+.cal-key[data-k="agenda_nprm"], .cal-pill[data-k="agenda_nprm"], .cal-kind[data-k="agenda_nprm"], .cal-ev[data-k="agenda_nprm"] { --cal-hue: var(--ref-fr); }
+.cal-key[data-k="agenda_final_rule"], .cal-pill[data-k="agenda_final_rule"], .cal-kind[data-k="agenda_final_rule"], .cal-ev[data-k="agenda_final_rule"] { --cal-hue: var(--ref-cfr); }
+.cal-key[data-k="agenda_comment_end"], .cal-pill[data-k="agenda_comment_end"], .cal-kind[data-k="agenda_comment_end"], .cal-ev[data-k="agenda_comment_end"] { --cal-hue: var(--editorial-gold); }
+.cal-key[data-k="plaw_enacted"], .cal-pill[data-k="plaw_enacted"], .cal-kind[data-k="plaw_enacted"], .cal-ev[data-k="plaw_enacted"] { --cal-hue: var(--ref-usc); }
 
 .cal-toolbar {
   display: flex; align-items: center; gap: var(--space-4); flex-wrap: wrap;
@@ -5532,6 +5536,10 @@ html.hosted-auth .main { padding: 0; }
 .cal-check[data-k="effective_date"] { --cal-hue: var(--ref-cfr); }
 .cal-check[data-k="scheduled_pi"] { --cal-hue: var(--ref-fr); }
 .cal-check[data-k="publication"] { --cal-hue: var(--fg-3); }
+.cal-check[data-k="agenda_nprm"] { --cal-hue: var(--ref-fr); }
+.cal-check[data-k="agenda_final_rule"] { --cal-hue: var(--ref-cfr); }
+.cal-check[data-k="agenda_comment_end"] { --cal-hue: var(--editorial-gold); }
+.cal-check[data-k="plaw_enacted"] { --cal-hue: var(--ref-usc); }
 .cal-check span:first-of-type { color: var(--fg-2); }
 .cal-check-n { color: var(--cal-hue, var(--fg-4)); font-size: 11px; font-variant-numeric: tabular-nums; }
 .cal-field { display: flex; flex-direction: column; gap: 4px; color: var(--fg-4); font: var(--w-medium) 10.5px/1.2 var(--sans); text-transform: uppercase; letter-spacing: .06em; }
@@ -5540,6 +5548,29 @@ html.hosted-auth .main { padding: 0; }
 .cal-field input { width: 84px; }
 .cal-field input::placeholder { color: var(--fg-4); }
 .cal-field select:focus-visible, .cal-field input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+/* Projected Agenda milestones: a banner above the grid — month precision, never a day cell. */
+.cal-projected { margin: 0 0 var(--space-4); padding: var(--space-3) var(--space-4); border: 1px solid var(--line); border-radius: var(--r-8); background: var(--panel); }
+.cal-projected-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--space-4); flex-wrap: wrap; margin-bottom: var(--space-2); }
+.cal-projected-h { margin: 0; font: var(--w-medium) 15px/1.25 var(--serif); letter-spacing: -.006em; }
+.cal-projected-note { margin: 0; color: var(--fg-4); font-size: 11.5px; }
+.cal-projected-list { display: flex; flex-direction: column; margin: 0; padding: 0; list-style: none; }
+.cal-projected-row { display: grid; grid-template-columns: 96px minmax(0, 1fr) auto auto; gap: 2px var(--space-3); align-items: baseline; padding: 6px 0; border-top: 1px solid var(--line-soft); }
+.cal-projected-row:first-child { border-top: 0; }
+.cal-projected-title { min-width: 0; color: var(--fg); font: 13.5px/1.4 var(--serif); text-decoration: none; }
+.cal-projected-title[href]:hover, .cal-projected-title[href]:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.cal-projected-meta { color: var(--fg-3); font-size: 11.5px; }
+.cal-projected-when { color: var(--fg-4); font: 11px/1.3 var(--sans); font-variant-numeric: tabular-nums; }
+
+/* Enacted laws: a monthly list under the grid — a signing has no deadline duty. */
+.cal-enacted { margin-top: var(--space-4); padding-top: var(--space-3); border-top: 1px solid var(--line); }
+.cal-enacted-h { margin: 0 0 var(--space-2); font: var(--w-medium) 14px/1.25 var(--serif); letter-spacing: -.006em; }
+.cal-enacted-list { margin: 0; padding: 0; list-style: none; }
+.cal-enacted-row { display: flex; flex-wrap: wrap; gap: 2px var(--space-3); align-items: baseline; padding: 5px 0; border-top: 1px solid var(--line-soft); }
+.cal-enacted-row:first-child { border-top: 0; }
+.cal-enacted-title { color: var(--fg); font: 13px/1.4 var(--serif); text-decoration: none; }
+.cal-enacted-title[href]:hover, .cal-enacted-title[href]:focus-visible { text-decoration: underline; text-underline-offset: 2px; }
+.cal-enacted-meta { color: var(--fg-3); font: 11px/1.3 var(--mono); }
 
 /* Upcoming radar: three countdown bands of day-precision deadlines. */
 .cal-radar { display: flex; flex-direction: column; gap: var(--space-5); }
@@ -5568,4 +5599,7 @@ html.hosted-auth .main { padding: 0; }
   .cal-field select { max-width: 100%; }
   .cal-radar-row { grid-template-columns: 84px minmax(0, 1fr) auto; }
   .cal-radar-row .cal-kind { display: none; }
+  .cal-projected { padding: var(--space-3); }
+  .cal-projected-row { grid-template-columns: 88px minmax(0, 1fr) auto; }
+  .cal-projected-meta { display: none; }
 }

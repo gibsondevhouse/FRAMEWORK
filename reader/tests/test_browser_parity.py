@@ -467,6 +467,87 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(downloaded.value.suggested_filename, "framework-event.ics")
         self.assert_no_external_requests()
 
+    def test_calendar_agenda_and_public_law_sources(self):
+        import json as _json
+        # A window whose Agenda milestone is month-precision and whose law is an enactment:
+        # neither belongs in a day cell, and both need their source chip on to be fetched.
+        events = [
+            {"id": "fr:2026-17726:effective_date:2026-09-30", "source": "fr", "kind": "effective_date",
+             "date": "2026-09-30", "precision": "day", "title": "Powered industrial trucks rule",
+             "agency": "osha", "agencies": ["osha"], "doc_type": "Rule", "document_number": "2026-17726",
+             "citation": "91 FR 17726", "cfr_refs": [{"title": 29, "part": "1910", "section": "1910.178"}],
+             "docket_ids": [], "rins": [],
+             "lifecycle": {"publication_date": "2026-08-31", "comments_close_on": None,
+                           "effective_on": "2026-09-30", "scheduled_on": None}},
+            {"id": "agenda:RIN-1:agenda_nprm:2026-09-01", "source": "agenda", "kind": "agenda_nprm",
+             "date": "2026-09-01", "precision": "month", "title": "Powered industrial trucks standard",
+             "agency": "osha", "agencies": ["osha"], "doc_type": None, "document_number": "RIN-1",
+             "citation": None, "cfr_refs": [{"title": 29, "part": "1910", "section": ""}],
+             "docket_ids": [], "rins": ["RIN-1"],
+             "lifecycle": {"publication_date": None, "comments_close_on": None,
+                           "effective_on": None, "scheduled_on": None},
+             "rin": "RIN-1", "edition": "202610"},
+            {"id": "plaw:119-1:enacted:2026-09-30", "source": "plaw", "kind": "plaw_enacted",
+             "date": "2026-09-30", "precision": "day", "title": "An Act to test calendars",
+             "agency": None, "agencies": [], "doc_type": None, "document_number": "119-1",
+             "citation": "Public Law 119-1", "cfr_refs": [], "docket_ids": [], "rins": [],
+             "lifecycle": {"publication_date": None, "comments_close_on": None,
+                           "effective_on": None, "scheduled_on": None},
+             "law_id": "119-1"},
+        ]
+        payload = {"reference_date": "2026-09-15", "start": "2026-09-01", "end": "2026-09-30",
+                   "events": events}
+        requests = []
+
+        def handle(route):
+            url = route.request.url
+            if "/export.ics" in url:
+                return route.continue_()
+            requests.append(url)
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps(payload))
+
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/calendar", handle)
+        page.route("**/api/calendar?*", handle)
+        page.goto(f"{ENV.base_url}/#/calendar?date=2026-09-30&source=agenda,plaw")
+        page.wait_for_selector(".cal-projected", timeout=15000)
+        # The source chips lit from the hash, and a source-only link expands to its kinds.
+        self.assertEqual(page.get_attribute("[data-cal-source='agenda']", "aria-pressed"), "true")
+        self.assertEqual(page.get_attribute("[data-cal-source='plaw']", "aria-pressed"), "true")
+        self.assertEqual(page.get_attribute("[data-cal-source='fr']", "aria-pressed"), "false")
+        self.assertEqual(page.locator("[data-cal-kind='agenda_nprm']").count(), 1)
+        self.assertEqual(page.locator("[data-cal-kind='comment_deadline']").count(), 0)
+        # Projected month-only Agenda step: a banner with a link to its RIN, never a day pill.
+        banner = page.locator(".cal-projected")
+        self.assertIn("Projected this month", banner.inner_text())
+        self.assertEqual(banner.locator(".cal-projected-row").count(), 1)
+        self.assertIn("Powered industrial trucks standard", banner.inner_text())
+        self.assertEqual(
+            banner.locator("a.cal-projected-title").get_attribute("href"),
+            "#/news/agenda/RIN-1?edition=202610")
+        self.assertEqual(page.locator(".cal-grid td[data-day='2026-09-01'] .cal-pill").count(), 0)
+        # The enacted law is a row in the month's list, with no cell of its own.
+        self.assertEqual(page.locator(".cal-enacted-row").count(), 1)
+        self.assertIn("An Act to test calendars", page.inner_text(".cal-enacted"))
+        self.assertEqual(
+            page.locator("a.cal-enacted-title").get_attribute("href"), "#/law/119-1")
+        self.assertEqual(page.locator(".cal-grid td[data-day='2026-09-30'] .cal-pill").count(), 0)
+        # Switching the Federal Register chip on refetches with every source and its kinds.
+        page.click("[data-cal-source='fr']")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30'] .cal-pill", timeout=15000)
+        page.wait_for_function(
+            "() => document.activeElement?.dataset?.calSource === 'fr'", timeout=15000)
+        self.assertEqual(
+            page.locator(".cal-grid td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assertTrue(any("source=agenda,plaw,fr,pi" in url for url in requests), requests)
+        self.assertTrue(any("start=2026-09-01" in url for url in requests), requests)
+        self.assertIn("source=agenda%2Cplaw%2Cfr%2Cpi", page.evaluate("location.hash"))
+        self.assertIn("types=comment_deadline", page.evaluate("location.hash"))
+        # Enacted laws never become a pill, even with the source on in the same payload.
+        self.assertEqual(page.locator(".cal-grid .cal-pill[data-k='plaw_enacted']").count(), 0)
+        self.assert_no_external_requests()
+
     def test_calendar_empty_month_and_chord(self):
         # A month with no seeded deadline shows the empty state with its two source links.
         page = self.open_page("/calendar?date=2026-01-15", ".cal-front")

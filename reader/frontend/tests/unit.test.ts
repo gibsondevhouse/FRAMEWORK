@@ -567,7 +567,9 @@ import {
   deadlineRows,
   decodeCalendarQuery,
   defaultFilters,
+  defaultKindsForSources,
   defaultQueryState,
+  enactedEvents,
   eventDayKey,
   eventsByDay,
   exportHref,
@@ -581,8 +583,10 @@ import {
   monthMatrix,
   monthWindow,
   parseDateParam,
+  parseSources,
   pinMatchesEvent,
   pinPart,
+  projectedEvents,
   radarBuckets,
   scopeEvents,
   shiftMonth,
@@ -683,6 +687,38 @@ test('calendar model: day grouping drops month-precision events and sorts by kin
   assert.equal(eventDayKey(early), '2026-12-24');
 });
 
+test('calendar model: projected Agenda months and enacted laws stay off the day grid', () => {
+  const projected = calEvent({ id: 'ag', source: 'agenda', kind: 'agenda_nprm', precision: 'month', date: '2026-12-01', document_number: 'RIN-1', rin: 'RIN-1' });
+  const enacted = calEvent({ id: 'law', source: 'plaw', kind: 'plaw_enacted', date: '2026-12-20', document_number: '119-1', law_id: '119-1' });
+  const day = calEvent({ id: 'd' });
+  assert.deepEqual(projectedEvents([projected, enacted, day], '2026-12').map(e => e.id), ['ag']);
+  assert.deepEqual(projectedEvents([projected], '2027-01'), []);
+  assert.deepEqual(enactedEvents([projected, enacted, day], '2026-12').map(e => e.id), ['law']);
+  assert.equal(eventDayKey(enacted), null);
+  assert.equal(eventsByDay([enacted, projected]).size, 0);
+  // The radar's bands take the same two out: the month step is shown under Projected instead.
+  const bands = radarBuckets([projected, enacted, day], '2026-12-24');
+  assert.deepEqual([...bands.week, ...bands.days30, ...bands.days90].map(e => e.id), ['d']);
+  assert.deepEqual([projected, enacted].filter(e => e.precision === 'month').map(e => e.id), ['ag']);
+});
+
+test('calendar model: source chips ride the query and refetch only when they narrow it', () => {
+  assert.deepEqual(parseSources(null), ['fr', 'pi']);
+  assert.deepEqual(parseSources('agenda,plaw'), ['agenda', 'plaw']);
+  assert.deepEqual(parseSources('agenda,agenda,bogus'), ['agenda']);
+  assert.deepEqual(parseSources(''), ['fr', 'pi']);
+  const q = decodeCalendarQuery(new URLSearchParams('source=agenda,plaw&agency=osha'));
+  assert.deepEqual(q.filters.sources, ['agenda', 'plaw']);
+  assert.equal(calendarQueryRecord(q).source, 'agenda,plaw');
+  assert.equal(calendarQueryRecord(defaultQueryState()).source, undefined);
+  assert.equal(calendarHash({ ...defaultQueryState(), filters: { ...defaultFilters(), sources: ['agenda', 'plaw'] } }),
+    '#/calendar?source=agenda%2Cplaw');
+  // The pair in any order is still the default the server assumes.
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['pi', 'fr'] }), false);
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['fr'] }), true);
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['fr', 'pi', 'plaw'] }), true);
+});
+
 test('calendar model: APG grid keys move focus and clamp across months', () => {
   assert.deepEqual(gridKeyMove('ArrowRight', false, '2026-12-31'), { date: '2027-01-01', monthDelta: 0 });
   assert.deepEqual(gridKeyMove('ArrowLeft', false, '2027-01-01'), { date: '2026-12-31', monthDelta: 0 });
@@ -735,6 +771,10 @@ test('calendar model: filters narrow by type, agency, title, part and doc type',
   assert.equal(filtersActive(defaultFilters()), false);
   assert.equal(filtersActive({ ...defaultFilters(), agency: 'osha' }), true);
   assert.equal(filtersActive({ ...defaultFilters(), types: ['publication'] }), true);
+  // The source chips narrow client-side too, so a stale payload can't flash a hidden source.
+  assert.deepEqual(ids({ sources: ['pi'] }), []);
+  assert.deepEqual(ids({ sources: ['fr', 'pi', 'agenda'] }), ['r', 'n']);
+  assert.deepEqual(ids({ types: ['plaw_enacted'] }), []);
 });
 
 test('calendar model: facet counts rank options on the unfiltered window', () => {
@@ -754,6 +794,16 @@ test('calendar model: query decode, record and hash round-trip', () => {
   const defaults = decodeCalendarQuery(new URLSearchParams(''));
   assert.deepEqual(defaults, defaultQueryState());
   assert.deepEqual(defaults.filters.types, ['comment_deadline', 'effective_date', 'scheduled_pi']);
+  assert.deepEqual(defaults.filters.sources, ['fr', 'pi']);
+  // A source-only link expands to that source's kinds, as the server's default_kinds does.
+  assert.deepEqual(defaultKindsForSources(['fr', 'pi']), ['comment_deadline', 'effective_date', 'scheduled_pi']);
+  assert.deepEqual(defaultKindsForSources(['agenda']), ['agenda_nprm', 'agenda_final_rule', 'agenda_comment_end']);
+  assert.deepEqual(defaultKindsForSources(['plaw', 'fr']), ['comment_deadline', 'effective_date', 'plaw_enacted']);
+  assert.deepEqual(defaultKindsForSources([]), []);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('source=agenda')).filters.types,
+    ['agenda_nprm', 'agenda_final_rule', 'agenda_comment_end']);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('source=agenda&types=plaw_enacted')).filters.types,
+    ['plaw_enacted']);
 
   const parsed = decodeCalendarQuery(new URLSearchParams(
     'view=radar&date=2026-12-24&types=effective_date,publication&agency=osha&title=29&part=1910&doctype=Rule&preset=installed'));
@@ -882,7 +932,7 @@ test('calendar model: .ics export links a single deadline or the filtered window
     exportHref({
       start: '2026-12-15',
       end: '2027-03-15',
-      filters: { types: ['comment_deadline'], agency: ' osha ', title: '29', part: '1910', doctype: 'Rule' },
+      filters: { ...defaultFilters(), types: ['comment_deadline'], agency: ' osha ', title: '29', part: '1910', doctype: 'Rule' },
     }),
     '/api/calendar/export.ics?start=2026-12-15&end=2027-03-15&types=comment_deadline&agency=osha&title=29&part=1910&doc_type=Rule',
   );
@@ -892,11 +942,15 @@ test('calendar model: .ics export links a single deadline or the filtered window
     '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&types=',
   );
   // The default source pair adds nothing; a narrowed set travels after the kinds.
-  const sources = (list: Array<'fr' | 'pi'>) =>
-    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: defaultFilters(), sources: list });
-  assert.equal(sources(['fr', 'pi']), '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31');
+  const sources = (list: Array<'fr' | 'pi' | 'agenda' | 'plaw'>) =>
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: { ...defaultFilters(), sources: list } });
+  assert.equal(sources(['pi', 'fr']), '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31');
   assert.equal(
     sources(['fr']),
     '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=fr',
+  );
+  assert.equal(
+    sources(['agenda', 'plaw']),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=agenda%2Cplaw',
   );
 });
