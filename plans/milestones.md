@@ -8,7 +8,7 @@
 | --- | --- | --- | --- | --- |
 | [M1](#m1--design-system-foundation--global-chrome) | Design System Foundation & Global Chrome | `done` | `001`, `002` | Every route inherits the locked Obsidian Editorial Newsroom tokens/surfaces/motion from `design.md`; global Floor `FAIL`s, the ~280px Home void, crushed `#title-pop`, `#chat` input clipping, and `Data Sources` IA collision are resolved. |
 | [M2](#m2--broadsheet-front-page--editorial-newsroom) | Broadsheet Front Page & Editorial Newsroom | `done` | `003`, `004` | Home (`#/`) and Newsroom (`#/news`) hit the modern news media bar (*FT / Bloomberg / Economist / Politico Pro*): asymmetric broadsheet composition, ranked editorial desk, single-line underline tabs, zero card-soup, and zero `0 0 0 0` onboarding clutter. |
-| [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `draft` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
+| [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `done` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
 | [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `draft` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `draft` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `draft` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
@@ -63,7 +63,7 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
 
 ## M3 — Publication-Grade Legal Readers
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Working toward:** Every primary-law reader (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) delivers publication-grade serif-led reading without layout collisions or text-parsing defects.
 - **In scope:**
   - `07_reader.css`, CFR/U.S.C. readers (`reader.ts`, `reader_part.ts`, `reader_usc.ts`, `doc_utils.ts`, `view_head.ts`), Corpus Staging (`corpora.ts`).
@@ -73,12 +73,12 @@ starts. No M7 (split-flap hero) code lands while any M2–M5 campaign is open.
   - Final cross-repo Hallmark sweep and baseline re-recording (M5).
 - **Exit criteria:**
   - [x] Serif display headings (`--serif`) across all readers; sticky table headers offset by `var(--view-head-h)` (Gate `56`).
-  - [ ] `Art. I, § 2` Clauses 1–5 parse distinctly with regression tests; raw GPO `* * * * * *` asterisks styled or cleaned.
-  - [ ] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
-  - [ ] All `AGENTS.md` #9 reader invariants preserved.
+  - [x] `Art. I, § 2` Clauses 1–5 parse distinctly with regression tests; raw GPO `* * * * * *` asterisks styled or cleaned.
+  - [x] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
+  - [x] All `AGENTS.md` #9 reader invariants preserved.
 - **Campaigns:**
   - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`merged`)
-  - [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`draft`)
+  - [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`merged`)
 
 ## M4 — Library Truth, Search, Workspaces, Settings & Help
 

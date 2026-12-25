@@ -11164,6 +11164,10 @@ function splitClauses(text) {
 		text: out[0]?.text || t
 	}];
 }
+/** Wrap GPO's `* * * * * *` omission markers (escaped text) in the quiet elision span. */
+function markAsteriskElisions(html) {
+	return html.replace(/(?:\s*\*){2,}/g, (m) => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+}
 // src/views/doc_utils.ts
 var figModal = typeof document !== "undefined" ? document.getElementById("figure-modal") : null;
 var figReturnFocus = null;
@@ -25630,7 +25634,7 @@ function bodyHtml(u) {
 	const cite = constCitation(u.label);
 	return splitClauses(u.text).map((c) => {
 		if (/^\s*\*[\s*]+\*?$/.test(c.text)) return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
-		const text = escapeHtml(c.text).replace(/(?:\s*\*){2,}/g, (m) => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+		const text = markAsteriskElisions(escapeHtml(c.text));
 		return c.n == null ? `<p class="const-p">${text}</p>` : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${text}</p>`;
 	}).join("");
 }
@@ -25651,7 +25655,7 @@ function groupLabel(u) {
 		href: CONST_START_HREF
 	};
 	if (u.article) return {
-		text: `Article ${toRoman(u.article)} · ${articleName(u.article)}`,
+		text: `Article ${toRoman(u.article)} — ${articleName(u.article)}`,
 		href: CONST_START_HREF
 	};
 	return {
@@ -25661,13 +25665,13 @@ function groupLabel(u) {
 }
 function renderStart(c) {
 	setViewHead("");
-	document.title = "U.S. Constitution · FRAMEWORK";
+	document.title = "U.S. Constitution — FRAMEWORK";
 	const g = constGroups(c.outline);
 	const first = c.outline[0];
 	dom.view.innerHTML = `<div class="ts-front const-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="const">CONST. · U.S. CONSTITUTION</span>
+        <span class="ref-badge" data-ref-tier="const">U.S. Constitution</span>
         ${statPill("synced", "Installed")}
       </div>
       <h1 class="ts-title">The Constitution of the United States</h1>
@@ -25676,7 +25680,7 @@ function renderStart(c) {
 		`${g.articles.length} articles`,
 		`${g.amendments.length} amendments`,
 		`${c.note_count.toLocaleString()} annotations`
-	].filter(Boolean).join(" · "))}</p>
+	].filter(Boolean).join(" — "))}</p>
       <div class="ts-actions">
         ${first ? `<a class="btn btn-accent" href="${constHref(first.id)}">${icon("book")}<span>Start reading</span></a>` : ""}
         <a class="btn" href="${CONST_LIB_HREF}">${icon("grid")}<span>Constitution in Library</span></a>
@@ -25700,8 +25704,8 @@ function renderUnit(u, c) {
 	const name = constUnitName(u);
 	const cite = constCitation(u.label);
 	const grp = groupLabel(u);
-	document.title = `${cite} · FRAMEWORK`;
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	document.title = `${cite} — FRAMEWORK`;
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const notes = u.notes || [];
 	const notesHtml = notes.length ? `<section class="usc-notes const-notes" id="const-notes" aria-label="Annotations">
       <h2 class="usc-notes-head">Annotations <span class="usc-notes-count">${notes.length}</span></h2>
@@ -25735,7 +25739,7 @@ function renderUnit(u, c) {
 function renderConstDrawerHtml(c) {
 	const cur = state.currentConstUnit?.id || null;
 	const g = constGroups(c?.outline || []);
-	const row = (href, label, name, active) => `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(`${label}${name ? ` · ${name}` : ""}`)}">
+	const row = (href, label, name, active) => `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(`${label}${name ? ` — ${name}` : ""}`)}">
       <span class="tier-pip" data-ref-tier="const" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${name ? ` — ${escapeHtml(name)}` : ""}</span>
     </a>`;
@@ -25778,7 +25782,7 @@ async function loadConstitutionRoute(unitId) {
 	if (seq !== state.routeSeq) return;
 	if (!c?.installed) {
 		setViewHead("");
-		document.title = "U.S. Constitution · FRAMEWORK";
+		document.title = "U.S. Constitution — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: "The Constitution isn’t installed",
 			body: "Download it from the Constitution tab in the Library (it takes a few seconds), then come back here.",
@@ -25925,8 +25929,8 @@ function renderLaw(law, t, full) {
 	}, reading, (key) => unitHref(law.id, key)));
 	const short = lawShort(law);
 	const cite = lawCitation(law);
-	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} · FRAMEWORK`;
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} — FRAMEWORK`;
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const toggle = t.mode !== "units" ? "" : full ? `<a class="btn" href="${lawHref(law.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${lawHref(law.id, "full")}">${icon("expand")} See full law</a>`;
 	const banner = cur ? `<div class="unit-context"><span>${escapeHtml(cur.group_label || short)}</span>${sep}<span class="unit-pos">Section ${idx + 1} of ${outline.length}</span></div>` : "";
 	const head = cur && cur.key !== "preamble" && cur.label ? `<h2 class="plaw-sec-head">${escapeHtml(cur.label)}${cur.title ? ` <span class="plaw-sec-title">${escapeHtml(cur.title)}</span>` : ""}</h2>` : "";
@@ -25955,7 +25959,7 @@ function renderLaw(law, t, full) {
     ${banner}
     <div class="reg-body usc-body plaw-body" id="reg-body">${head}${t.html}</div>
     ${plawUscPanelHtml(links)}
-    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} · SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
+    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} — SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
 	enhanceDomAnchors(dom.view);
 	enterView();
 	bindRail();
@@ -26004,7 +26008,7 @@ async function loadLawRoute(id, view) {
 		setViewHead("");
 		const msg = err instanceof Error ? err.message : String(err);
 		if (/isn't installed|No such law/i.test(msg)) {
-			document.title = "Public Law · FRAMEWORK";
+			document.title = "Public Law — FRAMEWORK";
 			dom.view.innerHTML = emptyStateHtml({
 				title: "This law isn’t in your library",
 				body: "Public Laws download by Congress from the Library’s Public Laws tab.",

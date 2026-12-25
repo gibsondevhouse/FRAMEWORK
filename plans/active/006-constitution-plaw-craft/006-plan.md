@@ -5,7 +5,7 @@
 - Milestone: M3 — Publication-Grade Legal Readers
 - Domain: frontend
 - Lifecycle: implementation
-- Status: draft
+- Status: merged (`dev`)
 - Owner: TBD
 - Source revision: `HEAD`
 - Target: `reader/frontend/src/core/constitution_text.ts`, `views/reader_constitution.ts`, `views/reader_plaw.ts`, `reader/app/render/plaw_html.py`, `reader/app/render/uslm_html.py`, unit tests
@@ -49,11 +49,11 @@ Fix the live text-parsing and rendering defects in the U.S. Constitution and Pub
 
 ## Acceptance criteria
 
-- [ ] `Art. I, § 2` Clauses 1–5 parse as 5 separate clauses in `constitution_text.ts` (unit-tested).
-- [ ] Raw GPO `* * * * * *` asterisks are cleanly styled/handled in `reader_constitution.ts`.
-- [ ] Public Law outline drawer badge reads `Pub. L.` (not `U.S.C.`).
-- [ ] Public Law inline USLM text renders without mid-sentence breaks and with proper spacing before `[H.R. ...]`, covered by unit tests.
-- [ ] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
+- [x] `Art. I, § 2` Clauses 1–5 parse as 5 separate clauses in `constitution_text.ts` (unit-tested, including the real GPO text with bracketed clause 3 and asterisk markers).
+- [x] Raw GPO `* * * * * *` asterisks are cleanly styled/handled in `reader_constitution.ts` (`markAsteriskElisions`, unit-tested).
+- [x] Public Law outline drawer badge reads `Pub. L.` (not `U.S.C.`).
+- [x] Public Law inline USLM text renders without mid-sentence breaks and with proper spacing before `[H.R. ...]`, covered by unit tests.
+- [x] `cd reader/frontend && npx tsc --noEmit && npm run lint && npm test && npm run build` passes; fast pytest suite passes.
 
 ## Risks
 

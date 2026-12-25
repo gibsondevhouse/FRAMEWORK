@@ -145,3 +145,8 @@ export function splitClauses(text: string): Array<{ n: number | null; text: stri
   return out.length > 1 ? out : [{ n: null, text: out[0]?.text || t }];
 }
 
+/** Wrap GPO's `* * * * * *` omission markers (escaped text) in the quiet elision span. */
+export function markAsteriskElisions(html: string): string {
+  return html.replace(/(?:\s*\*){2,}/g, m => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+}
+

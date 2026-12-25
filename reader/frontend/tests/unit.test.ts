@@ -293,7 +293,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
   assert.equal(paragraphPathFrom(paras, 9), '');
 });
 
-import { constCitation, constGroups, splitClauses, toRoman } from '../src/core/constitution_text';
+import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
   assert.equal(constCitation('Art. I, § 8'), 'U.S. Const. art. I, § 8');
@@ -316,6 +316,19 @@ test('splitClauses splits numbered clauses and leaves plain text whole', () => {
   // Art. I § 2 regression: bracketed clause heads must still split (Clauses 3–5 were merging into 2).
   const art1s2 = splitClauses('1 The House shall be chosen every second Year. 2 No Person shall be a Representative under 25. 3 [Representatives] shall be apportioned. 4 When vacancies happen. 5 The House shall choose.');
   assert.deepEqual(art1s2.map(c => c.n), [1, 2, 3, 4, 5]);
+  // The real GPO text: clause 3 carries the bracketed superseded form and GPO asterisks.
+  const real = splitClauses('1 The House of Representatives shall be composed of Members chosen every second Year, * * * * * * and the Electors in each State shall have the Qualifications requisite. 2 No Person shall be a Representative who shall not have attained to the Age of twenty five Years. 3 [Representatives and direct Taxes shall be apportioned among the several States, three fifths of all other Persons.] * * * * * * The actual Enumeration shall be made within three Years. 4 When vacancies happen in the Representation from any State, the Executive Authority thereof shall issue Writs of Election. 5 The House of Representatives shall chuse their Speaker and other Officers.');
+  assert.deepEqual(real.map(c => c.n), [1, 2, 3, 4, 5]);
+  assert.ok(real[2].text.startsWith('[Representatives'));
+});
+
+test('GPO asterisk ellipses are wrapped in the quiet elision span', () => {
+  assert.equal(
+    markAsteriskElisions('chosen every second Year, * * * * * * and the Electors'),
+    'chosen every second Year,<span class="reg-elide" aria-hidden="true"> * * * * * *</span> and the Electors',
+  );
+  assert.equal(markAsteriskElisions('plain text without markers'), 'plain text without markers');
+  assert.equal(markAsteriskElisions('two ** markers'), 'two<span class="reg-elide" aria-hidden="true"> **</span> markers');
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {
