@@ -2,7 +2,7 @@
 
 - Campaign: [011](../011-plan.md)
 - Linear issue: `DEV-146` (`[CAL-3]`)
-- Status: draft
+- Status: push-ready
 - Depends on: [Campaign 010](../../010-calendar-api-month-grid/010-plan.md)
 - Line budget: 800 changed lines (300 + 350 + 150)
 
@@ -50,7 +50,14 @@ Add the chronological **Upcoming Deadline Radar** view toggle (*This Week*, *Nex
 
 ## Evidence
 
-Pending execution.
+Executed 2026-12-25: frontend gates and the browser suite on Node 26 / Chromium; commits `73cfb2e` (Part 001), `a30e79f` (Part 002), `f8a9de2` (workspace pins moved into `state.calendar`), and this commit (Part 003).
+
+- Frontend gates at every commit: `npx tsc --noEmit` clean, `npm run lint` (oxlint, deny-warnings) clean, `npm test` **39 passed** (calendar model: radar boundaries 0/7/8/30/31/90/91, month-precision exclusion, each filter, facet counts, query decode/record/hash round-trip, Node no-op `writeCalendarHash`, installed-title and workspace-pin predicates), `npm run build` rebuilt `static/dist/` and `build-stamp.json`.
+- `pytest tests/test_build_stamp.py -q` → **2 passed** at each frontend commit.
+- Browser parity, darwin: `REQUIRE_BROWSER=1 pytest tests/test_browser_parity.py -q` → **46 passed, 8 subtests**, zero CSP violations, zero external requests. New coverage: `test_calendar_radar_buckets_and_links` (three bands against the frozen 2026-09-15 reference; the 09-30 effective rule links to `#/news/fr/2026-17726`; the 12-15 comment deadline is day 91 and excluded), `test_calendar_filters_narrow_write_hash_and_reset` (unchecking a kind shows `.cal-filtered`, hash `#/calendar?types=…`, focus kept; Reset restores `#/calendar`; `history.length` unchanged), `test_calendar_scope_preset_narrows_to_installed_titles`, `test_calendar_scope_preset_follows_workspace_pins` (seeded `framework_projects_v1`), `test_calendar_scope_preset_with_no_installed_title`, and `DarkDesktopScreens.test_calendar_radar`.
+- Baselines: `calendar-dark-desktop.png` re-recorded for `darwin` (the toolbar and filter bar are intended changes, verified by eye), and the new `calendar-radar-dark-desktop.png` recorded. `overview`, `library`, `news` and `section-units` did not change. `linux` recording was run through `make baselines-linux` against pre-stage sources; the calendar screens are re-recorded once in the Stage 002 verification pass together with Home, so this stage leaves them to that single run. `tests/baselines/win32/` still needs the Windows re-record — noted on the PR.
+- Backend untouched: non-browser suite **838 passed, 564 subtests**; `ruff check app tests` clean; `mypy app` no issues.
+- Line actuals vs budget: **695 changed source lines** (695 insertions, 55 deletions across the five source/test/doc files) against 800; generated `static/dist/` and PNG baselines excluded from the count.
 
 ## Risks and rollback
 
@@ -60,6 +67,6 @@ Pending execution.
 
 Parts register: [011-0001-parts.md](011-0001-parts.md)
 
-- [ ] 001: Radar bucketing, filter/query model and scope predicates in `core/calendar_model.ts` + unit tests
-- [ ] 002: Radar view, filter bar, preset controls, "Reset filters" and `13_calendar.css`
-- [ ] 003: Browser coverage for radar/filters, docs note and verification pass
+- [x] 001: Radar bucketing, filter/query model and scope predicates in `core/calendar_model.ts` + unit tests
+- [x] 002: Radar view, filter bar, preset controls, "Reset filters" and `13_calendar.css`
+- [x] 003: Browser coverage for radar/filters, docs note and verification pass

@@ -473,6 +473,122 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.locator(".cal-grid td[data-day]").count(), 42)
         self.assert_no_external_requests()
 
+    def test_calendar_radar_buckets_and_links(self):
+        # The radar counts from the server's Eastern today (2026-09-15) to 90 days ahead.
+        page = self.open_page("/calendar?view=radar", ".cal-radar-sec[data-cal-bucket='days30']")
+        page.wait_for_selector("[data-cal-bucket='days30'] .cal-radar-row", timeout=15000)
+        # A browsed day is meaningless to a window that starts today, so the hash carries no date.
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?view=radar")
+        bands = page.locator(".cal-radar-sec")
+        self.assertEqual(bands.count(), 3)
+        self.assertEqual(
+            [band.get_attribute("data-cal-bucket") for band in bands.all()],
+            ["week", "days30", "days90"],
+        )
+        week = page.locator("[data-cal-bucket='week']")
+        self.assertEqual(week.locator(".cal-radar-row").count(), 0)
+        self.assertIn("Nothing due this week", week.inner_text())
+        # The seeded final rule takes effect 2026-09-30, fifteen days out.
+        days30 = page.locator("[data-cal-bucket='days30']")
+        self.assertEqual(days30.locator(".cal-radar-row").count(), 1)
+        rule = days30.locator(".cal-radar-row").first
+        self.assertEqual(rule.get_attribute("data-k"), "effective_date")
+        self.assertIn("Sep 30, 2026", rule.inner_text())
+        self.assertEqual(
+            rule.locator("a.cal-radar-title").get_attribute("href"), "#/news/fr/2026-17726")
+        # The public-inspection filing (2026-11-18) is in days 31–90; the comment deadline
+        # (2026-12-15) lands on day 91 and stays outside the window.
+        days90 = page.locator("[data-cal-bucket='days90']")
+        self.assertEqual(days90.locator(".cal-radar-row").count(), 1)
+        self.assertIn("Nov 18, 2026", days90.inner_text())
+        # Month returns the grid and the plain hash.
+        page.click("[data-cal-view='month']")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        self.assert_no_external_requests()
+
+    def test_calendar_filters_narrow_write_hash_and_reset(self):
+        page = self.open_page("/calendar", ".cal-grid td[data-day]")
+        history_before = page.evaluate("history.length")
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assertIn("1 deadline this month", page.inner_text(".cal-count"))
+        # Unticking a kind hides its deadline; the filter box keeps focus through the repaint.
+        page.locator("[data-cal-kind='effective_date']").click()
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertIn("No deadlines match these filters", page.inner_text(".cal-filtered"))
+        self.assertEqual(
+            page.evaluate("location.hash"),
+            "#/calendar?types=comment_deadline%2Cscheduled_pi",
+        )
+        self.assertEqual(
+            page.evaluate("document.activeElement.dataset.calKind"), "effective_date")
+        # Reset clears every filter and restores the grid.
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30']", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        # A title with no deadlines in the window narrows to the same filtered empty state.
+        page.fill("[data-cal-filter='title']", "40")
+        page.press("[data-cal-filter='title']", "Enter")
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?title=40")
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30']", timeout=15000)
+        # Every control writes through replaceState: the history stack never grows.
+        self.assertEqual(page.evaluate("history.length"), history_before)
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_narrows_to_installed_titles(self):
+        page = self.open_page("/calendar?preset=installed", ".cal-grid td[data-day='2026-09-30']")
+        self.assertEqual(
+            page.evaluate("location.hash"), "#/calendar?preset=installed")
+        # The seeded deadlines all cite installed titles, so they survive the preset.
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        page.click("[data-cal-preset='installed']")
+        page.wait_for_function("() => location.hash === '#/calendar'", timeout=15000)
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_follows_workspace_pins(self):
+        import json as _json
+        # One workspace pins 29 CFR 42.1; only the effective-date event cites that part.
+        workspace = {"id": "ws_cal", "name": "Calendar pins", "description": "", "tags": [],
+                     "sections": [{"tier": "cfr", "title": 29, "id": "42.1", "label": "§ 42.1"}]}
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        seeded = _json.dumps(_json.dumps([workspace]))
+        page.add_init_script(
+            "try{localStorage.setItem('framework_projects_v1', " + seeded + ")}catch(e){}")
+        page.goto(f"{ENV.base_url}/#/calendar?view=radar&preset=workspaces")
+        page.wait_for_selector("[data-cal-bucket='days30'] .cal-radar-row", timeout=15000)
+        self.assertEqual(
+            page.locator("[data-cal-bucket='days30'] .cal-radar-row").count(), 1)
+        self.assertIn("Sep 30, 2026", page.locator("[data-cal-bucket='days30']").inner_text())
+        # The inspection filing cites no CFR part, so the pinned scope drops it.
+        self.assertEqual(
+            page.locator("[data-cal-bucket='days90'] .cal-radar-row").count(), 0)
+        self.assertIn("Nothing due in days 31–90", page.locator("[data-cal-bucket='days90']").inner_text())
+        # Dropping the preset brings the whole window back.
+        page.click("[data-cal-preset='workspaces']")
+        page.wait_for_selector("[data-cal-bucket='days90'] .cal-radar-row", timeout=15000)
+        self.assertEqual(
+            page.evaluate("location.hash"), "#/calendar?view=radar")
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_with_no_installed_title(self):
+        # Scope means "deadlines that cite a title installed here": with none installed,
+        # the preset narrows to nothing and its Reset control clears it.
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/titles", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='[]'))
+        page.goto(f"{ENV.base_url}/#/calendar?preset=installed")
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertIn("No deadlines match these filters", page.inner_text(".cal-filtered"))
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        self.assert_no_external_requests()
+
     def test_secondary_drawer_scoped_to_legal_frameworks_and_home_updates(self):
         import json as _json
         page = self.context.new_page()
@@ -1424,6 +1540,12 @@ class DarkDesktopScreens(ScreenshotCase):
         page = self.open_page("/calendar", ".cal-front")
         page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
         self.assert_baseline(page, "calendar-dark-desktop")
+        self.assert_no_external_requests()
+
+    def test_calendar_radar(self):
+        page = self.open_page("/calendar?view=radar", ".cal-front")
+        page.wait_for_selector(".cal-radar-list", timeout=15000)
+        self.assert_baseline(page, "calendar-radar-dark-desktop")
         self.assert_no_external_requests()
 
 

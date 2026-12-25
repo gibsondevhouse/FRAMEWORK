@@ -117,5 +117,5 @@ Revert the PR; `reader/static/dist/` is rebuilt and committed with the source re
 
 ## Stages
 
-- [ ] [Stage 001: Upcoming Deadline Radar, Faceted Filters & My Scope Presets](phase-011-0001/phase-001.md) (`DEV-146`, budget: 800 lines)
+- [x] [Stage 001: Upcoming Deadline Radar, Faceted Filters & My Scope Presets](phase-011-0001/phase-001.md) (`DEV-146`, budget: 800 lines)
 - [ ] [Stage 002: Cross-App Jumps, Edition Freshness, Nav Pill & Home Card](phase-011-0002/phase-002.md) (`DEV-147`, budget: 700 lines)
