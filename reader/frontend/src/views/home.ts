@@ -38,7 +38,7 @@ import { uscCite } from '../core/usc_label';
 import { CONST_LIB_HREF, constCached, constHref, fetchConstitution } from '../core/constitution';
 import { cfrSectionHref, uscSectionHref } from '../core/routes';
 import {
-  articlePrimaryHref, destroyHomeHero, frCategoryLabel, mountHomeHero, sectionLinkHref,
+  articlePrimaryHref, destroyHomeHero, frCategoryLabel, mountHomeHero, patchHeroInPlace, sectionLinkHref,
   stepTickerTab, syncTickerTabState, tickerHeroHtml,
   type HomeNewsItem, type RecentSectionItem, type UpdateAttentionItem,
 } from '../components/home_hero';
@@ -1652,8 +1652,15 @@ function patchHomeDynamicBands(
 
   const updEl = document.getElementById('hm-updates');
   if (updEl) {
-    updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
-    mountHomeHero();
+    // Patch in place so the console's flap instances, ET clock, live-cycle
+    // state and histogram survive background refreshes.
+    const patched = patchHeroInPlace(
+      allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length,
+    );
+    if (!patched) {
+      updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
+      mountHomeHero();
+    }
   }
 
   const box = document.getElementById('hm-titles');

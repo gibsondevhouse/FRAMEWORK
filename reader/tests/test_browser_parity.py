@@ -334,13 +334,12 @@ class BehaviorTests(BrowserCase):
         rail_text = page.inner_text(".hm-tk-rail")
         for num in ("01", "02", "03", "04", "05"):
             self.assertIn(num, rail_text)
-        # Instrument cluster on the active slide: flap counter, clock, histogram.
-        active = page.locator(".hm-tk-slide.is-active")
-        self.assertGreaterEqual(active.locator("[data-hm-flap]").count(), 1)
-        self.assertGreaterEqual(active.locator("[data-hm-clock-flap]").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-hist-svg").count(), 1)
+        # Persistent instrument console: flap counter, flip clock, histogram.
+        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-flap]").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-clock-flap]").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-console .hm-hist-svg").count(), 1)
         # The ET clock paints a real wall-clock reading into its flap board.
-        clock_text = active.locator(".hm-tk-clock-flap .sr-only").inner_text()
+        clock_text = page.locator(".hm-tk-console .hm-tk-clock-flap .sr-only").inner_text()
         self.assertRegex(clock_text, r"\d{1,2}:\d{2} (AM|PM)")
         # Roving tabindex: exactly the open tab is in the Tab order.
         self.assertEqual(page.locator(".hm-tk-tab[aria-selected='true']").get_attribute("tabindex"), "0")
@@ -358,7 +357,7 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
         self.assertEqual(page.get_attribute("#hm-updates", "data-slide-key"), "pulse")
         self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
-        page.wait_for_timeout(700)
+        page.wait_for_timeout(900)
         self.assertEqual(page.locator(".sf-cell.is-flip").count(), 0)
         self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
         self.assert_no_external_requests()

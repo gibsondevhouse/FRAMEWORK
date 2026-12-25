@@ -20,7 +20,7 @@ import { canManage } from '../core/hosted';
 import { CONST_LIB_HREF, CONST_START_HREF, constCached, constGroups, constJob } from '../core/constitution';
 import { constEdition } from '../views/library_constitution';
 import { corpusHashFor, SYSTEM_TIERS, TIER_META } from './corpora';
-import { createSplitFlap, type SplitFlapHandle } from './split_flap';
+import { createSplitFlap, motionLevel, type SplitFlapHandle } from './split_flap';
 import { registerScheduleState } from '../core/split_flap_model';
 
 /* ------------------------------------------------------------------ */
@@ -497,138 +497,314 @@ function tickerActiveSlideIndex(tab: TickerTabId, slideIdx: number): number {
   return ((slideIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
 }
 
+let slideGen = 0;
+let slideTimerA: number | null = null;
+let slideTimerB: number | null = null;
+
 function transitionTickerSlide(nextIdx: number): void {
   const stage = document.getElementById('hm-tk-stage');
   if (!stage) return;
+  const deck = stage.querySelector<HTMLElement>('#hm-tk-deck');
+  if (!deck) return;
   const safeIdx = ((nextIdx % TICKER_SLIDE_KEYS.length) + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
-  const slides = Array.from(stage.querySelectorAll<HTMLElement>('.hm-tk-slide'));
+  const slides = Array.from(deck.querySelectorAll<HTMLElement>('.hm-tk-slide'));
+  const prevIdx = slides.findIndex(el => el.classList.contains('is-active'));
+  const gen = ++slideGen;
+  if (prevIdx >= 0 && prevIdx !== safeIdx) {
+    stage.dataset.dir = safeIdx > prevIdx ? 'next' : 'prev';
+  }
+  // One transition at a time: cancel the previous cleanup timers so rapid
+  // scrubbing (→, ], clicks) never strips a class mid-flight.
+  if (slideTimerA !== null) { window.clearTimeout(slideTimerA); slideTimerA = null; }
+  if (slideTimerB !== null) { window.clearTimeout(slideTimerB); slideTimerB = null; }
   slides.forEach((el, idx) => {
     if (idx === safeIdx) {
       el.classList.remove('is-leaving');
       if (!el.classList.contains('is-active')) {
-        el.classList.add('is-active');
-        // Entrance motion plays on tab switches only, never on background re-renders.
-        el.classList.add('is-entering');
-        window.setTimeout(() => el.classList.remove('is-entering'), 420);
+        el.classList.add('is-active', 'is-entering');
+        slideTimerA = window.setTimeout(() => {
+          if (gen === slideGen) el.classList.remove('is-entering');
+        }, 420);
         el.setAttribute('aria-hidden', 'false');
       }
     } else if (el.classList.contains('is-active')) {
       el.classList.remove('is-active', 'is-entering');
       el.classList.add('is-leaving');
       el.setAttribute('aria-hidden', 'true');
-      window.setTimeout(() => {
-        el.classList.remove('is-leaving');
-      }, 300);
+      slideTimerB = window.setTimeout(() => {
+        if (gen === slideGen) el.classList.remove('is-leaving');
+      }, 220);
     } else {
+      el.classList.remove('is-leaving', 'is-entering');
       el.setAttribute('aria-hidden', 'true');
     }
   });
 
   const root = document.getElementById('hm-updates');
-  if (root) {
-    root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || 'const';
-  }
-  armHeroFlap();
-  paintHeroClock();
+  if (root) root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || 'const';
+  applyConsole(TICKER_SLIDE_KEYS[safeIdx] || 'const');
 }
 
 /* ------------------------------------------------------------------ */
-/* Instrument cluster: flap counter, clock, histogram                  */
+/* Persistent instrument console (mounted once, rolls across tabs)     */
 /* ------------------------------------------------------------------ */
 
-let heroFlap: SplitFlapHandle | null = null;
-let heroFlapNode: HTMLElement | null = null;
-let heroStampFlap: SplitFlapHandle | null = null;
-let heroStampNode: HTMLElement | null = null;
-let heroClockFlap: SplitFlapHandle | null = null;
-let heroClockNode: HTMLElement | null = null;
+interface HeroModel {
+  slides: TickerSlideItem[];
+  bins: number[];
+  days: string[];
+  flapWidth: number;
+  stampWidth: number;
+}
+let heroModel: HeroModel | null = null;
+
+let consoleCounter: SplitFlapHandle | null = null;
+let consoleCounterNode: HTMLElement | null = null;
+let consoleCounterWidth = 0;
+let consoleStamp: SplitFlapHandle | null = null;
+let consoleStampNode: HTMLElement | null = null;
+let consoleStampWidth = 0;
+let consoleClock: SplitFlapHandle | null = null;
+let consoleClockNode: HTMLElement | null = null;
 let heroClockTimer: number | null = null;
 let heroLiveTimer: number | null = null;
+let heroLiveRemaining = 7500;
+let heroLiveStartedAt = 0;
+let heroLivePaused = false;
 let heroAbort: AbortController | null = null;
-/* Continuity: the counter and stamp flip FROM the last board values, so a
-   tab switch reads like one mechanical board rolling to the next figure. */
-let lastFlapValue = '';
-let lastStamp = '';
+let heroInkObserver: ResizeObserver | null = null;
+let heroHistBooted = false;
 let lastClockText = '';
 const CLOCK_FLAP_WIDTH = 8;
+const LIVE_CYCLE_MS = 7500;
 
 function heroClockNow() {
   const s = registerScheduleState(new Date());
   return { time: s.clockEt, drop: s.countdownLabel, sub: s.statusLabel };
 }
 
+interface ConsoleEls {
+  counter: HTMLElement | null;
+  stamp: HTMLElement | null;
+  clockFlap: HTMLElement | null;
+  lbl: HTMLElement | null;
+  stats: HTMLElement | null;
+  drop: HTMLElement | null;
+  dropSub: HTMLElement | null;
+  hist: HTMLElement | null;
+  histSvg: HTMLElement | null;
+}
+
+function consoleEls(root: HTMLElement): ConsoleEls {
+  const c = root.querySelector<HTMLElement>('.hm-tk-console');
+  return {
+    counter: c?.querySelector<HTMLElement>('[data-hm-flap]') ?? null,
+    stamp: c?.querySelector<HTMLElement>('[data-hm-stamp]') ?? null,
+    clockFlap: c?.querySelector<HTMLElement>('[data-hm-clock-flap]') ?? null,
+    lbl: c?.querySelector<HTMLElement>('.hm-tk-flap-lbl') ?? null,
+    stats: c?.querySelector<HTMLElement>('[data-hm-stats]') ?? null,
+    drop: c?.querySelector<HTMLElement>('[data-hm-drop]') ?? null,
+    dropSub: c?.querySelector<HTMLElement>('[data-hm-drop-sub]') ?? null,
+    hist: c?.querySelector<HTMLElement>('.hm-tk-hist') ?? null,
+    histSvg: c?.querySelector<HTMLElement>('.hm-hist-svg') ?? null,
+  };
+}
+
 function paintHeroClock(): void {
   const root = document.getElementById('hm-updates');
   if (!root) return;
-  const slide = root.querySelector<HTMLElement>('.hm-tk-slide.is-active');
-  if (!slide) return;
+  const els = consoleEls(root);
   const now = heroClockNow();
-  const host = slide.querySelector<HTMLElement>('[data-hm-clock-flap]');
-  if (host) {
-    if (!(heroClockNode && heroClockNode.isConnected && heroClockNode === host)) {
-      if (heroClockFlap) heroClockFlap.destroy();
-      heroClockFlap = createSplitFlap(host, { width: CLOCK_FLAP_WIDTH, flipMs: 420, align: 'right' });
-      heroClockNode = host;
-      heroClockFlap.set(lastClockText);
+  if (els.clockFlap) {
+    if (!(consoleClockNode && consoleClockNode.isConnected && consoleClockNode === els.clockFlap)) {
+      consoleClock?.destroy();
+      consoleClock = createSplitFlap(els.clockFlap, { width: CLOCK_FLAP_WIDTH, flipMs: 440, align: 'right', staggerMs: 18 });
+      consoleClockNode = els.clockFlap;
+      consoleClock.set(lastClockText);
     }
-    heroClockFlap?.update(now.time);
+    consoleClock?.update(now.time);
     lastClockText = now.time;
   }
-  const drop = slide.querySelector<HTMLElement>('[data-hm-drop]');
-  if (drop) drop.textContent = now.drop;
-  const sub = slide.querySelector<HTMLElement>('[data-hm-drop-sub]');
-  if (sub) sub.textContent = now.sub;
+  if (els.drop) els.drop.textContent = now.drop;
+  if (els.dropSub) els.dropSub.textContent = now.sub;
 }
 
-function armHeroFlap(): void {
+function secondaryStatsHtml(slide: TickerSlideItem): string {
+  return slide.stats
+    .filter(st => st.label.toLowerCase() !== slide.flapLabel.toLowerCase())
+    .map(st => `
+      <div class="hm-tk-stat">
+        <dd class="hm-tk-stat-val${st.val === '—' ? ' is-empty' : ''}">${escapeHtml(st.val)}</dd>
+        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
+      </div>`).join('');
+}
+
+/** Roll the single persistent console to the values of `key`. */
+function applyConsole(key: string): void {
   const root = document.getElementById('hm-updates');
-  if (!root) return;
-  const slide = root.querySelector<HTMLElement>('.hm-tk-slide.is-active');
+  if (!root || !heroModel) return;
+  const slide = heroModel.slides.find(s => s.key === key) ?? heroModel.slides[0];
   if (!slide) return;
-  const target = slide.querySelector<HTMLElement>('[data-hm-flap]');
-  const stamp = slide.querySelector<HTMLElement>('[data-hm-stamp]');
-  if (target) {
-    const width = Math.max(1, Number(target.dataset.hmFlapW) || (target.dataset.hmFlap || '0').length);
-    if (!(heroFlapNode && heroFlapNode.isConnected && heroFlapNode === target)) {
-      if (heroFlap) {
-        heroFlap.destroy();
-        heroFlap = null;
-      }
-      heroFlap = createSplitFlap(target, { width, flipMs: 560, align: 'right' });
-      heroFlapNode = target;
-      heroFlap.set(lastFlapValue);
+  const els = consoleEls(root);
+
+  if (els.counter) {
+    if (!(consoleCounterNode && consoleCounterNode.isConnected && consoleCounterNode === els.counter && consoleCounterWidth === heroModel.flapWidth)) {
+      consoleCounter?.destroy();
+      consoleCounter = createSplitFlap(els.counter, { width: heroModel.flapWidth, flipMs: 520, align: 'right' });
+      consoleCounterNode = els.counter;
+      consoleCounterWidth = heroModel.flapWidth;
+      consoleCounter.set('');
     }
-    const next = target.dataset.hmFlap || '0';
-    heroFlap?.update(next);
-    lastFlapValue = next;
+    consoleCounter?.update(slide.flapValue);
   }
-  if (stamp) {
-    const width = Math.max(4, Number(stamp.dataset.hmStampW) || (stamp.dataset.hmStamp || 'CURRENT').length);
-    if (!(heroStampNode && heroStampNode.isConnected && heroStampNode === stamp)) {
-      if (heroStampFlap) {
-        heroStampFlap.destroy();
-        heroStampFlap = null;
-      }
-      heroStampFlap = createSplitFlap(stamp, { width, flipMs: 420 });
-      heroStampNode = stamp;
-      heroStampFlap.set(lastStamp);
+  if (els.stamp) {
+    const width = heroModel.stampWidth;
+    if (!(consoleStampNode && consoleStampNode.isConnected && consoleStampNode === els.stamp && consoleStampWidth === width)) {
+      consoleStamp?.destroy();
+      consoleStamp = createSplitFlap(els.stamp, { width, flipMs: 420, staggerMs: 20 });
+      consoleStampNode = els.stamp;
+      consoleStampWidth = width;
+      consoleStamp.set('');
     }
-    const next = stamp.dataset.hmStamp || 'CURRENT';
-    heroStampFlap?.update(next);
-    lastStamp = next;
+    consoleStamp?.update(slide.stamp);
+  }
+  if (els.lbl) els.lbl.textContent = slide.flapLabel;
+  if (els.stats) {
+    const html = secondaryStatsHtml(slide);
+    if (els.stats.dataset.html !== html) {
+      els.stats.innerHTML = html;
+      els.stats.dataset.html = html;
+    }
   }
   paintHeroClock();
 }
 
-/** Hover readout for the 14-day activity histogram (delegated on the hero root). */
-function bindHistogramHover(root: HTMLElement): void {
+/* ------------------------------------------------------------------ */
+/* Ink bar, live cycle, hover readouts                                 */
+/* ------------------------------------------------------------------ */
+
+function positionHeroInk(animate: boolean): void {
+  const root = document.getElementById('hm-updates');
+  if (!root) return;
+  const rail = root.querySelector<HTMLElement>('.hm-tk-rail');
+  const ink = rail?.querySelector<HTMLElement>('.hm-tk-ink');
+  const openBtn = root.querySelector<HTMLElement>('.hm-tk-tab.is-open');
+  if (!rail || !ink || !openBtn) return;
+  ink.classList.toggle('is-static', !animate);
+  ink.dataset.refTier = openBtn.dataset.refTier || '';
+  const rr = rail.getBoundingClientRect();
+  const br = openBtn.getBoundingClientRect();
+  const x = Math.round(br.left - rr.left);
+  const y = Math.max(0, Math.round(br.bottom - rr.top - 2));
+  ink.style.transform = `translate(${x}px, ${y}px) scaleX(${Math.max(1, Math.round(br.width))})`;
+  if (!animate) {
+    void ink.offsetWidth;
+    ink.classList.remove('is-static');
+  }
+}
+
+function restartLiveSweep(): void {
+  const root = document.getElementById('hm-updates');
+  const ink = root?.querySelector<HTMLElement>('.hm-tk-ink');
+  if (!ink) return;
+  ink.classList.remove('is-sweep');
+  void ink.offsetWidth;
+  if (root?.dataset.live === '1') ink.classList.add('is-sweep');
+}
+
+function stopLiveSweep(): void {
+  document.getElementById('hm-updates')?.querySelector<HTMLElement>('.hm-tk-ink')?.classList.remove('is-sweep');
+}
+
+function advanceLive(): void {
+  const root = document.getElementById('hm-updates');
+  if (!root || root.dataset.live !== '1' || heroLivePaused) return;
+  const order: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
+  const cur = (root.dataset.activeTier === 'desk' ? 'overview' : root.dataset.activeTier) as TickerTabId;
+  const next = order[(order.indexOf(cur) + 1) % order.length]!;
+  state.homeTickerTab = next;
+  syncTickerTabState(next);
+}
+
+function armLiveTimer(): void {
+  if (heroLiveTimer !== null) return;
+  heroLiveStartedAt = Date.now();
+  heroLiveTimer = window.setTimeout(() => {
+    heroLiveTimer = null;
+    if (document.getElementById('hm-updates')?.dataset.live !== '1' || heroLivePaused) return;
+    advanceLive();
+    heroLiveRemaining = LIVE_CYCLE_MS;
+    restartLiveSweep();
+    armLiveTimer();
+  }, heroLiveRemaining);
+}
+
+function pauseLive(): void {
+  if (heroLivePaused) return;
+  heroLivePaused = true;
+  if (heroLiveTimer !== null) {
+    window.clearTimeout(heroLiveTimer);
+    heroLiveTimer = null;
+    heroLiveRemaining = Math.max(200, heroLiveRemaining - (Date.now() - heroLiveStartedAt));
+  }
+}
+
+function resumeLive(): void {
+  if (!heroLivePaused) return;
+  heroLivePaused = false;
+  if (document.getElementById('hm-updates')?.dataset.live === '1') armLiveTimer();
+}
+
+function stopLiveCycle(): void {
+  if (heroLiveTimer !== null) {
+    window.clearTimeout(heroLiveTimer);
+    heroLiveTimer = null;
+  }
+  heroLiveRemaining = LIVE_CYCLE_MS;
+  heroLivePaused = false;
+  stopLiveSweep();
+}
+
+/* ------------------------------------------------------------------ */
+/* Mount / destroy                                                     */
+/* ------------------------------------------------------------------ */
+
+export function mountHomeHero(): void {
+  const root = document.getElementById('hm-updates');
+  if (!root) return;
   heroAbort?.abort();
   heroAbort = new AbortController();
   const { signal } = heroAbort;
+
+  // Live-cycle toggle (a real button, outside the aria-hidden keycaps).
+  const liveBtn = root.querySelector<HTMLElement>('[data-hm-live]');
+  liveBtn?.addEventListener('click', () => {
+    const on = root.dataset.live !== '1';
+    root.dataset.live = on ? '1' : '';
+    liveBtn.setAttribute('aria-pressed', String(on));
+    liveBtn.textContent = on ? 'Live cycle: on' : 'Live cycle';
+    if (on) {
+      heroLivePaused = false;
+      heroLiveRemaining = LIVE_CYCLE_MS;
+      armLiveTimer();
+      restartLiveSweep();
+    } else {
+      stopLiveCycle();
+    }
+  }, { signal });
+
+  // Pause both the sweep and the timer while the reader is on the board.
+  root.addEventListener('pointerenter', pauseLive, { signal });
+  root.addEventListener('pointerleave', resumeLive, { signal });
+  root.addEventListener('focusin', pauseLive, { signal });
+  root.addEventListener('focusout', resumeLive, { signal });
+
+  // Histogram hover readout.
+  const histLabel = () => root.querySelector<HTMLElement>('.hm-tk-console [data-hm-hist-lbl]');
   root.addEventListener('pointerover', (ev) => {
     const bar = (ev.target as Element | null)?.closest?.('.hm-hist-svg rect');
     if (!bar) return;
-    const label = root.querySelector<HTMLElement>('.hm-tk-slide.is-active [data-hm-hist-lbl]');
+    const label = histLabel();
     if (!label) return;
     const count = Number(bar.getAttribute('data-count') || 0);
     const day = bar.getAttribute('data-day') || '';
@@ -637,15 +813,28 @@ function bindHistogramHover(root: HTMLElement): void {
   root.addEventListener('pointerout', (ev) => {
     const bar = (ev.target as Element | null)?.closest?.('.hm-hist-svg rect');
     if (!bar) return;
-    const label = root.querySelector<HTMLElement>('.hm-tk-slide.is-active [data-hm-hist-lbl]');
+    const label = histLabel();
     if (label) label.textContent = '14-day activity';
   }, { signal });
-}
 
-/** Live-cycle: off by default; when on, the board advances every 7.5 s. */
-const LIVE_CYCLE_MS = 7500;
+  // Histogram entrance grows once per page session; later patches stay calm.
+  const svg = consoleEls(root).histSvg;
+  if (svg) {
+    const boot = !heroHistBooted;
+    heroHistBooted = true;
+    if (boot && motionLevel() === 'full') {
+      svg.classList.add('is-boot');
+      window.setTimeout(() => svg.classList.remove('is-boot'), 1200);
+    }
+  }
 
-function startHeroTimers(): void {
+  // Ink bar follows layout shifts (sidebar collapse, Ask Claude, resize).
+  const rail = root.querySelector<HTMLElement>('.hm-tk-rail');
+  if (rail && typeof ResizeObserver !== 'undefined') {
+    heroInkObserver = new ResizeObserver(() => positionHeroInk(false));
+    heroInkObserver.observe(rail);
+  }
+
   if (heroClockTimer === null) {
     heroClockTimer = window.setInterval(() => {
       if (!document.getElementById('hm-updates')) {
@@ -655,44 +844,10 @@ function startHeroTimers(): void {
       paintHeroClock();
     }, 30_000);
   }
-  if (heroLiveTimer === null && document.getElementById('hm-updates')?.dataset.live === '1') {
-    heroLiveTimer = window.setInterval(() => {
-      const root = document.getElementById('hm-updates');
-      if (!root || root.dataset.live !== '1') return;
-      const order: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];
-      const cur = (root.dataset.activeTier === 'desk' ? 'overview' : root.dataset.activeTier) as TickerTabId;
-      const idx = order.indexOf(cur);
-      const next = order[(idx + 1) % order.length]!;
-      state.homeTickerTab = next;
-      syncTickerTabState(next);
-    }, LIVE_CYCLE_MS);
-  }
-}
 
-export function mountHomeHero(): void {
-  const root = document.getElementById('hm-updates');
-  if (!root) return;
-  // Live-cycle toggle, delegated on the hero root.
-  const liveBtn = root.querySelector<HTMLElement>('[data-hm-live]');
-  if (liveBtn) {
-    liveBtn.addEventListener('click', () => {
-      const on = root.dataset.live !== '1';
-      root.dataset.live = on ? '1' : '';
-      liveBtn.setAttribute('aria-pressed', String(on));
-      liveBtn.textContent = on ? 'Live cycle: on' : 'Live cycle';
-      if (on) startHeroTimers();
-      else if (heroLiveTimer !== null) {
-        window.clearInterval(heroLiveTimer);
-        heroLiveTimer = null;
-      }
-    });
-  }
-  paintHeroClock();
-  armHeroFlap();
-  startHeroTimers();
-  bindHistogramHover(root);
-  // Apply the initial roving tabindex and slide state without animation.
   syncTickerTabState(state.homeTickerTab || 'overview');
+  positionHeroInk(false);
+  if (root.dataset.live === '1') { armLiveTimer(); restartLiveSweep(); }
 }
 
 /** Stop every hero timer; the clock interval re-arms on the next mount. */
@@ -702,26 +857,28 @@ export function destroyHomeHero(): void {
     heroClockTimer = null;
   }
   if (heroLiveTimer !== null) {
-    window.clearInterval(heroLiveTimer);
+    window.clearTimeout(heroLiveTimer);
     heroLiveTimer = null;
   }
-  if (heroFlap) {
-    heroFlap.destroy();
-    heroFlap = null;
-    heroFlapNode = null;
-  }
-  if (heroStampFlap) {
-    heroStampFlap.destroy();
-    heroStampFlap = null;
-    heroStampNode = null;
-  }
-  if (heroClockFlap) {
-    heroClockFlap.destroy();
-    heroClockFlap = null;
-    heroClockNode = null;
-  }
+  if (slideTimerA !== null) { window.clearTimeout(slideTimerA); slideTimerA = null; }
+  if (slideTimerB !== null) { window.clearTimeout(slideTimerB); slideTimerB = null; }
+  consoleCounter?.destroy();
+  consoleCounter = null;
+  consoleCounterNode = null;
+  consoleCounterWidth = 0;
+  consoleStamp?.destroy();
+  consoleStamp = null;
+  consoleStampNode = null;
+  consoleStampWidth = 0;
+  consoleClock?.destroy();
+  consoleClock = null;
+  consoleClockNode = null;
   heroAbort?.abort();
   heroAbort = null;
+  heroInkObserver?.disconnect();
+  heroInkObserver = null;
+  heroLivePaused = false;
+  heroLiveRemaining = LIVE_CYCLE_MS;
 }
 
 /* ------------------------------------------------------------------ */
@@ -744,6 +901,10 @@ export function tickerHeroHtml(
   const openTab: TickerTabId = state.homeTickerTab || 'overview';
   const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
   const { slides, bins, days } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+  const activeSlide = slides[activeSlideIdx] ?? slides[0]!;
+  const flapWidth = Math.max(1, ...slides.map(s => s.flapValue.length));
+  const stampWidth = Math.max(4, ...slides.map(s => s.stamp.length));
+  heroModel = { slides, bins, days, flapWidth, stampWidth };
 
   const uscCount = allFrameworks.filter(c => c.tier === 'federal-statute').length;
   const cfrCount = titles.length;
@@ -838,13 +999,6 @@ export function tickerHeroHtml(
   const slidesHtml = slides.map((s, idx) => {
     const isActive = idx === activeSlideIdx;
     const idAttr = s.key === 'const' ? ' id="hm-sys-const"' : '';
-    const statsHtml = s.stats
-      .filter(st => st.label.toLowerCase() !== s.flapLabel.toLowerCase())
-      .map(st => `
-      <div class="hm-tk-stat">
-        <dd class="hm-tk-stat-val${st.val === '—' ? ' is-empty' : ''}">${escapeHtml(st.val)}</dd>
-        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
-      </div>`).join('');
     const rowsHtml = s.rows.map(r => {
       const inner = `
         <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
@@ -866,23 +1020,25 @@ export function tickerHeroHtml(
           <div class="hm-tk-rows">${rowsHtml}</div>
           <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
         </div>
-        <div class="hm-tk-slide-cluster" aria-label="${escapeHtml(s.label)} instruments">
-          <span class="hm-tk-stamp" data-hm-stamp="${s.stamp}" data-hm-stamp-w="${s.stamp.length}" aria-hidden="true"></span>
-          <span class="hm-tk-flap" data-hm-flap="${escapeHtml(s.flapValue)}" data-hm-flap-w="${Math.max(1, s.flapValue.length)}" aria-hidden="true"></span>
-          <span class="hm-tk-flap-lbl">${escapeHtml(s.flapLabel)}</span>
-          <span class="hm-tk-clock-wrap">
-            <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
-            <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
-            <span class="hm-tk-drop" data-hm-drop></span>
-            <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
-          </span>
-          <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
-          <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
-            ${statsHtml}
-          </dl>
-        </div>
       </div>`;
   }).join('');
+
+  const consoleHtml = `
+    <aside class="hm-tk-console" aria-label="${escapeHtml(activeSlide.label)} instruments">
+      <span class="hm-tk-stamp" data-hm-stamp="${activeSlide.stamp}" aria-hidden="true"></span>
+      <span class="hm-tk-flap" data-hm-flap="${escapeHtml(activeSlide.flapValue)}" aria-hidden="true"></span>
+      <span class="hm-tk-flap-lbl">${escapeHtml(activeSlide.flapLabel)}</span>
+      <span class="hm-tk-clock-wrap">
+        <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
+        <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
+        <span class="hm-tk-drop" data-hm-drop></span>
+        <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
+      </span>
+      <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
+      <dl class="hm-tk-slide-stats" data-hm-stats aria-label="${escapeHtml(activeSlide.label)} metrics">
+        ${secondaryStatsHtml(activeSlide)}
+      </dl>
+    </aside>`;
 
   const verifiedText = checkedAt
     ? `Checked ${timeAgo(checkedAt * 1000)}`
@@ -938,14 +1094,6 @@ export function tickerHeroHtml(
     ? ` data-active-tier="${openTab}"`
     : ' data-active-tier="desk"';
 
-  const keycaps = `
-    <span class="hm-tk-keycaps" aria-hidden="true">
-      <span class="hm-tk-keycap-set"><kbd>←</kbd><kbd>→</kbd> tabs</span>
-      ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
-      ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
-      <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
-    </span>`;
-
   return `
     <section
       class="hm-updates hm-ticker-hero hm-systems ${attention.length ? 'is-attention' : 'is-synced'} has-open-tab"
@@ -959,13 +1107,19 @@ export function tickerHeroHtml(
         <span class="hm-tk-ink" aria-hidden="true"></span>
       </div>
       <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
-        ${slidesHtml}
+        <div class="hm-tk-deck" id="hm-tk-deck">${slidesHtml}</div>
+        ${consoleHtml}
       </div>
       <div class="hm-tk-base">
-        ${statusLineHtml}
-        ${keycaps}
+        <div class="hm-tk-base-status">${statusLineHtml}</div>
+        <span class="hm-tk-keycaps" aria-hidden="true">
+          <span class="hm-tk-keycap-set"><kbd>←</kbd><kbd>→</kbd> tabs</span>
+          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
+          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
+        </span>
+        <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
       </div>
-      ${attentionListHtml}
+      <div class="hm-tk-attn-host" data-hm-attn>${attentionListHtml}</div>
     </section>`;
 }
 
@@ -988,21 +1142,72 @@ export function syncTickerTabState(nextTab: TickerTabId): void {
     if (expand) expand.setAttribute('aria-hidden', String(!isOpen));
   });
 
-  // Slide the ink bar under the active tab (transform only).
-  const rail = root.querySelector<HTMLElement>('.hm-tk-rail');
-  const ink = rail?.querySelector<HTMLElement>('.hm-tk-ink');
-  const openBtn = root.querySelector<HTMLElement>('.hm-tk-tab.is-open');
-  if (rail && ink && openBtn) {
-    const rr = rail.getBoundingClientRect();
-    const br = openBtn.getBoundingClientRect();
-    ink.dataset.refTier = openBtn.dataset.refTier || '';
-    const x = Math.round(br.left - rr.left);
-    const y = Math.max(0, Math.round(br.bottom - rr.top - 2));
-    ink.style.transform = `translate(${x}px, ${y}px) scaleX(${Math.max(1, Math.round(br.width))})`;
-  }
+  positionHeroInk(true);
 
   const nextSlideIdx = tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0);
   transitionTickerSlide(nextSlideIdx);
+}
+
+/** Patch the live hero in place on background refreshes: deck, tabs, status
+ *  and attention list swap while the persistent console (flap instances,
+ *  clock, histogram) keeps running. Returns false if the hero is absent. */
+export function patchHeroInPlace(
+  allFrameworks: CorpusSummary[],
+  titles: TitleSnapshotRow[],
+  status: NewsStatusSnapshot | null,
+  attention: UpdateAttentionItem[],
+  articles: HomeNewsItem[],
+  recent: RecentSectionItem[],
+  totalSections: number,
+  totalRead: number,
+  projectsCount: number,
+): boolean {
+  const root = document.getElementById('hm-updates');
+  if (!root || !root.classList.contains('hm-ticker-hero')) return false;
+  const tpl = document.createElement('template');
+  tpl.innerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount);
+  const fresh = tpl.content.querySelector<HTMLElement>('#hm-updates');
+  if (!fresh) return false;
+
+  root.className = fresh.className;
+  root.dataset.slideKey = fresh.dataset.slideKey || root.dataset.slideKey || 'const';
+  root.setAttribute('aria-label', fresh.getAttribute('aria-label') || '');
+  const liveBtn = root.querySelector<HTMLElement>('[data-hm-live]');
+  if (liveBtn && root.dataset.live === '1') liveBtn.textContent = 'Live cycle: on';
+
+  // Tabs: patch metrics/alerts in place, preserving focus + roving tabindex.
+  root.querySelectorAll<HTMLElement>('[data-hm-tk-tab]').forEach(btn => {
+    const id = btn.dataset.hmTkTab || '';
+    const freshBtn = fresh.querySelector<HTMLElement>(`[data-hm-tk-tab="${id}"]`);
+    if (!freshBtn) return;
+    btn.classList.toggle('has-alert', freshBtn.classList.contains('has-alert'));
+    const num = btn.querySelector('.hm-tk-mini-num');
+    const freshNum = freshBtn.querySelector('.hm-tk-mini-num');
+    if (num && freshNum) num.innerHTML = freshNum.innerHTML;
+    const sub = btn.querySelector('.hm-tk-sub');
+    const freshSub = freshBtn.querySelector('.hm-tk-sub');
+    if (sub && freshSub) sub.textContent = freshSub.textContent || '';
+  });
+
+  const deck = root.querySelector<HTMLElement>('#hm-tk-deck');
+  const freshDeck = fresh.querySelector<HTMLElement>('#hm-tk-deck');
+  if (deck && freshDeck) deck.innerHTML = freshDeck.innerHTML;
+
+  const statusHost = root.querySelector<HTMLElement>('.hm-tk-base-status');
+  const freshStatus = fresh.querySelector<HTMLElement>('.hm-tk-base-status');
+  if (statusHost && freshStatus) statusHost.innerHTML = freshStatus.innerHTML;
+
+  const attnHost = root.querySelector<HTMLElement>('[data-hm-attn]');
+  const freshAttn = fresh.querySelector<HTMLElement>('[data-hm-attn]');
+  if (attnHost && freshAttn) attnHost.innerHTML = freshAttn.innerHTML;
+
+  // Histogram bars refresh without replaying the entrance (no is-boot class).
+  const oldSvg = root.querySelector<HTMLElement>('.hm-tk-console .hm-hist-svg');
+  const newSvg = fresh.querySelector<HTMLElement>('.hm-tk-console .hm-hist-svg');
+  if (oldSvg && newSvg) oldSvg.replaceWith(newSvg.cloneNode(true));
+
+  syncTickerTabState(state.homeTickerTab || 'overview');
+  return true;
 }
 
 const HERO_TAB_ORDER: TickerTabId[] = ['overview', 'usc', 'cfr', 'fr', 'pulse'];

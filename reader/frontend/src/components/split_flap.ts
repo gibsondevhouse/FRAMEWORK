@@ -1,9 +1,11 @@
 /** Split-flap board component: anodized-aluminum mechanical cells driven by
  *  the pure engine in core/split_flap_model.ts.
  *
- *  - Visual halves are aria-hidden; one .sr-only node carries the readout.
- *  - Flips are two-phase (top fold, bottom unfold) via CSS keyframes with
- *    per-cell timers that destroy() clears.
+ *  - Visual layers are aria-hidden; one .sr-only node carries the readout.
+ *  - Each cell has 4 layers: static top (shows `to`), static bottom (shows
+ *    `from`), flap-top (folds 0 -> -90 deg showing `from`) and flap-bottom
+ *    (unfolds 90 -> 0 deg showing `to` half a cycle later). Sequential
+ *    hinge physics, per-cell left-to-right stagger, hinge shading.
  *  - Reduced motion (prefers-reduced-motion or html[data-motion]="less"/"none")
  *    skips the 3D rotation entirely: a 100ms opacity snap instead. */
 
@@ -12,8 +14,10 @@ import { createFlapQueue, diffFlapCells, normalizeFlapText, type FlapAlign } fro
 export interface SplitFlapOpts {
   width: number;
   align?: FlapAlign;
-  /** Flip duration; the fold/unfold halves each take half of it. */
+  /** Full top+bottom flip cycle for one cell (before any stagger). */
   flipMs?: number;
+  /** Left-to-right stagger added per cell index. */
+  staggerMs?: number;
 }
 
 export interface SplitFlapHandle {
@@ -34,22 +38,35 @@ export function motionLevel(): 'full' | 'less' | 'none' {
   return motionReduced() ? 'none' : 'full';
 }
 
+const DEFAULT_STAGGER_MS = 26;
+
 function cellMarkup(char: string): string {
   return `<span class="sf-cell" aria-hidden="true">` +
-    `<span class="sf-top"><span class="sf-face">${char}</span></span>` +
-    `<span class="sf-bottom"><span class="sf-face">${char}</span></span>` +
+    `<span class="sf-half sf-static-top"><span class="sf-face">${char}</span></span>` +
+    `<span class="sf-half sf-static-bottom"><span class="sf-face">${char}</span></span>` +
+    `<span class="sf-half sf-flap sf-flap-top"><span class="sf-face">${char}</span></span>` +
+    `<span class="sf-half sf-flap sf-flap-bottom"><span class="sf-face">${char}</span></span>` +
     `</span>`;
 }
 
-/** Static board markup for one row. */
+/** Static board markup for one row (rest state: statics and flaps agree). */
 export function splitFlapHtml(text: string, width: number, align: FlapAlign = 'left'): string {
   const chars = [...normalizeFlapText(text, width, align)];
   return `<span class="sf-row" data-sf-row>${chars.map(cellMarkup).join('')}</span>`;
 }
 
+interface CellLayers {
+  el: HTMLElement;
+  stF: HTMLElement; // static top face (target char, revealed as flap folds)
+  sbF: HTMLElement; // static bottom face (old char until flap unfolds)
+  ftF: HTMLElement; // flap top face (old char, folds away)
+  fbF: HTMLElement; // flap bottom face (new char, unfolds)
+}
+
 export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFlapHandle {
   const width = Math.max(1, Math.floor(opts.width));
-  const flipMs = Math.max(60, opts.flipMs ?? 600);
+  const flipMs = Math.max(80, opts.flipMs ?? 520);
+  const staggerMs = Math.max(0, opts.staggerMs ?? DEFAULT_STAGGER_MS);
   let text = '';
 
   const sr = document.createElement('span');
@@ -59,27 +76,38 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
   host.style.setProperty('--sf-flip', `${flipMs}ms`);
   host.append(sr);
 
-  const cells: Array<{ top: HTMLElement; bottom: HTMLElement }> = [];
-  for (let i = 0; i < width; i += 1) {
-    const cell = document.createElement('span');
-    cell.className = 'sf-cell';
-    cell.setAttribute('aria-hidden', 'true');
-    const top = document.createElement('span');
-    top.className = 'sf-top';
-    const bottom = document.createElement('span');
-    bottom.className = 'sf-bottom';
-    top.append(el('sf-face', ' '));
-    bottom.append(el('sf-face', ' '));
-    cell.append(top, bottom);
-    host.append(cell);
-    cells.push({ top, bottom });
-  }
-
-  function el(cls: string, char: string): HTMLElement {
+  const mkFace = (cls: string): HTMLElement => {
     const n = document.createElement('span');
     n.className = cls;
-    n.textContent = char;
+    n.textContent = ' ';
     return n;
+  };
+  const mkHalf = (cls: string): HTMLElement => {
+    const n = document.createElement('span');
+    n.className = cls;
+    return n;
+  };
+
+  const cells: CellLayers[] = [];
+  for (let i = 0; i < width; i += 1) {
+    const el = mkHalf('sf-cell');
+    el.setAttribute('aria-hidden', 'true');
+    const parts: Array<[string, string]> = [
+      ['sf-half sf-static-top', 'st'],
+      ['sf-half sf-static-bottom', 'sb'],
+      ['sf-half sf-flap sf-flap-top', 'ft'],
+      ['sf-half sf-flap sf-flap-bottom', 'fb'],
+    ];
+    const faces: Record<string, HTMLElement> = {};
+    for (const [cls, key] of parts) {
+      const half = mkHalf(cls);
+      const face = mkFace('sf-face');
+      half.append(face);
+      el.append(half);
+      faces[key] = face;
+    }
+    host.append(el);
+    cells.push({ el, stF: faces.st!, sbF: faces.sb!, ftF: faces.ft!, fbF: faces.fb! });
   }
 
   const timers = new Set<number>();
@@ -95,9 +123,11 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
     cellTimers.delete(index);
   };
 
-  const paint = (cell: { top: HTMLElement; bottom: HTMLElement }, char: string) => {
-    (cell.top.firstChild as HTMLElement).textContent = char;
-    (cell.bottom.firstChild as HTMLElement).textContent = char;
+  const paintRest = (cell: CellLayers, char: string) => {
+    cell.stF.textContent = char;
+    cell.sbF.textContent = char;
+    cell.ftF.textContent = char;
+    cell.fbF.textContent = char;
   };
 
   const flip = (index: number, from: string, to: string) => {
@@ -106,35 +136,34 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
     // A newer target for this cell wins: cancel any in-flight flip timers first,
     // so overlapping rapid updates can never repaint a stale character.
     clearCellTimers(index);
-    const cellEl = cell.top.parentElement!;
-    cellEl.classList.remove('is-flip', 'is-snap');
+    cell.el.classList.remove('is-flip', 'is-snap');
     const level = motionLevel();
-    if (level === 'none' || level === 'less') {
-      cellEl.classList.add('is-snap');
-      paint(cell, to);
-      const t = window.setTimeout(() => cellEl.classList.remove('is-snap'), 100);
+    if (level !== 'full') {
+      cell.el.classList.add('is-snap');
+      paintRest(cell, to);
+      const t = window.setTimeout(() => cell.el.classList.remove('is-snap'), 100);
       timers.add(t);
       cellTimers.set(index, [t]);
       return;
     }
-    // Two-phase: the top half keeps the old char and folds away; the bottom
-    // half swaps to the new char and unfolds from the hinge.
-    (cell.top.firstChild as HTMLElement).textContent = from;
-    (cell.bottom.firstChild as HTMLElement).textContent = to;
-    cellEl.classList.add('is-flip');
-    const t1 = window.setTimeout(() => {
-      (cell.top.firstChild as HTMLElement).textContent = to;
-      timers.delete(t1);
-    }, flipMs / 2);
-    const t2 = window.setTimeout(() => {
-      cellEl.classList.remove('is-flip');
-      paint(cell, to);
-      timers.delete(t2);
-      if (cellTimers.get(index)?.[1] === t2) cellTimers.delete(index);
-    }, flipMs);
-    timers.add(t1);
-    timers.add(t2);
-    cellTimers.set(index, [t1, t2]);
+    const delay = index * staggerMs;
+    // Under the folding top flap sits the NEW top half; on the bottom half the
+    // OLD lower half shows until the unfolding flap covers it.
+    cell.stF.textContent = to;
+    cell.sbF.textContent = from;
+    cell.ftF.textContent = from;
+    cell.fbF.textContent = to;
+    cell.el.style.setProperty('--sf-delay', `${delay}ms`);
+    cell.el.classList.add('is-flip');
+    const t = window.setTimeout(() => {
+      cell.el.classList.remove('is-flip');
+      cell.el.style.removeProperty('--sf-delay');
+      paintRest(cell, to);
+      timers.delete(t);
+      cellTimers.delete(index);
+    }, delay + flipMs);
+    timers.add(t);
+    cellTimers.set(index, [t]);
   };
 
   const queue = createFlapQueue({ settleMs: flipMs, align: opts.align });
@@ -143,10 +172,11 @@ export function createSplitFlap(host: HTMLElement, opts: SplitFlapOpts): SplitFl
     for (let i = 0; i < width; i += 1) {
       clearCellTimers(i);
       const cell = cells[i]!;
-      cell.top.parentElement!.classList.remove('is-flip', 'is-snap');
+      cell.el.classList.remove('is-flip', 'is-snap');
+      cell.el.style.removeProperty('--sf-delay');
     }
     text = normalizeFlapText(next, width, opts.align);
-    for (let i = 0; i < width; i += 1) paint(cells[i]!, text[i] ?? ' ');
+    for (let i = 0; i < width; i += 1) paintRest(cells[i]!, text[i] ?? ' ');
     sr.textContent = text.trim();
     // The board now shows `text`: tell the queue so the next update flips only
     // the digits that actually change.

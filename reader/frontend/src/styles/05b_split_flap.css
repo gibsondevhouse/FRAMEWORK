@@ -2,6 +2,11 @@
    Split-flap board (Solari departure board) — M7 / Campaign 013.
    Tokens only: no colour literals outside :root. Motion is transform/opacity
    only, GPU-composited, with a hinge slit and a top specular hairline.
+
+   4-layer cell: static top (shows the new upper half as the old flap falls),
+   static bottom (keeps the old lower half until the new one covers it),
+   flap-top (folds 0 -> -90deg, shows old upper half) and flap-bottom
+   (unfolds 90 -> 0deg half a cycle later, shows new lower half).
    ========================================================================== */
 
 .sf-board {
@@ -19,7 +24,7 @@
   display: inline-block;
   width: max(1ch, .74em);
   height: 1.42em;
-  perspective: 400px;
+  perspective: 420px;
   border-radius: var(--r-4);
   background: color-mix(in oklab, var(--fg) 5%, var(--panel));
   box-shadow:
@@ -27,6 +32,7 @@
     inset 0 -1px 0 color-mix(in oklab, var(--fg) 6%, transparent);
   overflow: hidden;
   contain: layout style;
+  transform-style: preserve-3d;
 }
 
 /* The hinge: a 1px slit across the vertical middle. */
@@ -38,33 +44,35 @@
   margin-top: -1px;
   background: color-mix(in oklab, var(--fg) 22%, transparent);
   pointer-events: none;
+  z-index: 3;
 }
 
-.sf-top,
-.sf-bottom {
+.sf-half {
   position: absolute;
   left: 0; right: 0;
   display: block;
   height: 50%;
   overflow: hidden;
   backface-visibility: hidden;
-  transform-origin: center;
 }
 
-.sf-top {
+.sf-static-top,
+.sf-flap-top {
   top: 0;
   border-radius: var(--r-4) var(--r-4) 0 0;
   background: color-mix(in oklab, var(--fg) 7%, var(--panel));
-  transform-origin: bottom;
 }
 
-.sf-bottom {
+.sf-static-bottom,
+.sf-flap-bottom {
   bottom: 0;
   border-radius: 0 0 var(--r-4) var(--r-4);
   background: color-mix(in oklab, var(--fg) 4%, var(--panel));
-  transform-origin: top;
 }
 
+/* Faces are full-cell-height glyph boxes clipped by their half's window:
+   top windows show the upper half of the character, bottom windows the
+   lower half (offset up by one half-height). */
 .sf-face {
   position: absolute;
   left: 0; right: 0; top: 0;
@@ -75,21 +83,62 @@
   color: var(--fg);
 }
 
-/* Each half clips a full-height glyph face: the top window shows the upper
-   half of the character, the bottom window the lower half (offset up by one
-   half-height), so the two tiles meet at the hinge like a real split-flap. */
-.sf-top .sf-face { top: 0; }
+.sf-static-top .sf-face,
+.sf-flap-top .sf-face { top: 0; }
 
-.sf-bottom .sf-face { top: -100%; }
+.sf-static-bottom .sf-face,
+.sf-flap-bottom .sf-face { top: -100%; }
 
-/* ---- Two-phase flip: top folds down, bottom unfolds up ---- */
-
-.sf-cell.is-flip .sf-top {
-  animation: sf-fold-top calc(var(--sf-flip, 560ms) / 2) cubic-bezier(0.5, 0, 0.75, 1) forwards;
+/* Flaps only exist while a cell is flipping. */
+.sf-flap {
+  visibility: hidden;
+  transform-origin: center;
+  will-change: transform;
 }
 
-.sf-cell.is-flip .sf-bottom {
-  animation: sf-fold-bottom calc(var(--sf-flip, 560ms) / 2) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.sf-flap-top {
+  transform-origin: bottom center;
+  z-index: 2;
+}
+
+.sf-flap-bottom {
+  transform-origin: top center;
+  z-index: 2;
+}
+
+/* Hinge cast shadow: the folding top darkens as it nears edge-on; the
+   unfolding bottom catches light as it opens. */
+.sf-flap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---- Sequential flip: top folds (first half), bottom unfolds (second half) ---- */
+
+.sf-cell.is-flip .sf-flap {
+  visibility: visible;
+}
+
+.sf-cell.is-flip .sf-flap-top {
+  animation: sf-fold-top calc(var(--sf-flip, 520ms) / 2) cubic-bezier(0.55, 0.05, 0.85, 0.35) var(--sf-delay, 0ms) both;
+}
+
+.sf-cell.is-flip .sf-flap-bottom {
+  animation: sf-fold-bottom calc(var(--sf-flip, 520ms) / 2) cubic-bezier(0.18, 0.9, 0.32, 1)
+    calc(var(--sf-delay, 0ms) + var(--sf-flip, 520ms) / 2) both;
+}
+
+.sf-cell.is-flip .sf-flap-top::before {
+  animation: sf-shade-in calc(var(--sf-flip, 520ms) / 2) linear var(--sf-delay, 0ms) both;
+}
+
+.sf-cell.is-flip .sf-flap-bottom::before {
+  animation: sf-shade-out calc(var(--sf-flip, 520ms) / 2) linear
+    calc(var(--sf-delay, 0ms) + var(--sf-flip, 520ms) / 2) both;
 }
 
 @keyframes sf-fold-top {
@@ -100,6 +149,16 @@
 @keyframes sf-fold-bottom {
   from { transform: rotateX(90deg); }
   to   { transform: rotateX(0deg); }
+}
+
+@keyframes sf-shade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes sf-shade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 
 /* ---- Reduced motion: a 100ms opacity snap, zero 3D rotation ---- */
@@ -113,10 +172,10 @@
   to   { opacity: 1; }
 }
 
-html[data-motion="less"] .sf-cell.is-flip .sf-top,
-html[data-motion="less"] .sf-cell.is-flip .sf-bottom,
-html[data-motion="none"] .sf-cell.is-flip .sf-top,
-html[data-motion="none"] .sf-cell.is-flip .sf-bottom {
+html[data-motion="less"] .sf-cell.is-flip .sf-flap,
+html[data-motion="none"] .sf-cell.is-flip .sf-flap,
+html[data-motion="less"] .sf-cell.is-flip .sf-flap::before,
+html[data-motion="none"] .sf-cell.is-flip .sf-flap::before {
   animation: none;
 }
 

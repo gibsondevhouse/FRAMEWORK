@@ -1767,8 +1767,34 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   width: 1px;
   background: var(--tk-hue, var(--fg-strong));
   transform-origin: left center;
-  transition: transform var(--t-ui) var(--ease-out);
+  transition: transform var(--t-ui) var(--ease-out), background-color var(--t-ui) var(--ease-out);
   pointer-events: none;
+}
+.hm-tk-ink.is-static { transition: none; }
+/* Live-cycle progress sweep: a bright hairline that fills the ink bar over
+   the dwell time; pauses with the timer while the reader hovers or focuses. */
+.hm-tk-ink::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: var(--fg-strong);
+  opacity: .55;
+  transform-origin: left center;
+  transform: scaleX(0);
+}
+.hm-tk-ink.is-sweep::after { animation: liveSweep 7500ms linear both; }
+@keyframes liveSweep {
+  from { transform: scaleX(0); }
+  to { transform: scaleX(1); }
+}
+#hm-updates:hover .hm-tk-ink.is-sweep::after,
+#hm-updates:focus-within .hm-tk-ink.is-sweep::after {
+  animation-play-state: paused;
+}
+html[data-motion="less"] .hm-tk-ink.is-sweep::after,
+html[data-motion="none"] .hm-tk-ink.is-sweep::after {
+  animation: none;
+  transform: scaleX(0);
 }
 .hm-tk-ink[data-ref-tier="usc"] { --tk-hue: var(--ref-usc); }
 .hm-tk-ink[data-ref-tier="cfr"] { --tk-hue: var(--ref-cfr); }
@@ -1851,24 +1877,31 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   text-overflow: clip;
 }
 
-/* Cardless broadsheet 2-column ticker stage (transform + opacity only) */
+/* Broadsheet stage: editorial deck (left) + one persistent instrument console
+   (right). Only the deck swaps slides; the console stays mounted. */
 .hm-tk-stage {
   position: relative;
   display: grid;
-  grid-template-columns: minmax(0, 1fr);
+  grid-template-columns: minmax(0, 1.9fr) minmax(250px, 0.85fr);
+  gap: 36px;
+  align-items: start;
   padding: var(--space-5) 0 var(--space-6);
   min-height: 196px;
   border-bottom: 1px solid var(--line-soft);
 }
+.hm-tk-stage[data-dir="next"] { --tk-dir: 1; }
+.hm-tk-stage[data-dir="prev"] { --tk-dir: -1; }
+.hm-tk-deck {
+  position: relative;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+}
 /* Gate 62: slides are visible by default; the single-active-slide state is scoped
    under .js (set by state_init before any view paints). The ACTIVE slide is the
-   only one in flow, so the stage hugs its content instead of the tallest slide. */
+   only one in flow, so the deck hugs its content. */
 .hm-tk-slide {
   grid-area: 1 / 1;
-  display: grid;
-  grid-template-columns: minmax(0, 1.9fr) minmax(240px, 0.85fr);
-  gap: 36px;
-  align-items: start;
   min-width: 0;
   color: inherit;
   opacity: 1;
@@ -1878,13 +1911,13 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
 }
 .js .hm-tk-slide:not(.is-active) {
   position: absolute;
-  top: 20px;
+  top: 0;
   left: 0;
   right: 0;
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translateY(8px);
+  transform: translateX(calc(var(--tk-dir, 1) * 14px));
 }
 .hm-tk-slide.is-active {
   position: relative;
@@ -1893,60 +1926,55 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   pointer-events: auto;
   transform: none;
 }
-.hm-tk-slide.is-entering {
-  animation: tkSmokeIn .28s var(--ease-out) both;
-}
+/* Exit: fast fade + slide in the travel direction. The incoming content does
+   the choreography (staggered children), never a second fade on the whole. */
 .js .hm-tk-slide.is-leaving {
   position: absolute;
-  top: 20px;
+  top: 0;
   left: 0;
   right: 0;
   visibility: visible;
   pointer-events: none;
-  animation: tkSmokeOut .26s var(--ease-out) both;
+  animation: tkSlideOut .16s var(--ease-out) both;
 }
-@keyframes tkSmokeIn {
-  from {
-    opacity: 0;
-    transform: translateY(8px);
-  }
-  to {
-    opacity: 1;
-    transform: translateY(0);
-  }
-}
-@keyframes tkSmokeOut {
+@keyframes tkSlideOut {
   from {
     opacity: 1;
-    transform: translateY(0);
+    transform: translateX(0);
   }
   to {
     opacity: 0;
-    transform: translateY(-10px);
+    transform: translateX(calc(var(--tk-dir, 1) * -12px));
   }
 }
-/* Stagger the slide's rows in like briefings hitting a desk — on tab switches
-   only (.is-entering), so background polls never replay the entrance. */
+/* Staggered directional entrance — on tab switches only (.is-entering), so
+   background patches never replay it. */
 .hm-tk-slide.is-entering .hm-tk-slide-meta,
 .hm-tk-slide.is-entering .hm-tk-slide-headline,
-.hm-tk-slide.is-entering .hm-tk-rows,
-.hm-tk-slide.is-entering .hm-tk-slide-acts,
-.hm-tk-slide.is-entering .hm-tk-slide-cluster {
-  animation: tkRise .26s var(--ease-out) both;
+.hm-tk-slide.is-entering .hm-tk-row,
+.hm-tk-slide.is-entering .hm-tk-slide-acts {
+  animation: tkSlideIn .24s var(--ease-out) both;
 }
 .hm-tk-slide.is-entering .hm-tk-slide-meta { animation-delay: 0ms; }
-.hm-tk-slide.is-entering .hm-tk-slide-cluster { animation-delay: 20ms; }
-.hm-tk-slide.is-entering .hm-tk-slide-headline { animation-delay: 45ms; }
-.hm-tk-slide.is-entering .hm-tk-rows { animation-delay: 70ms; }
-.hm-tk-slide.is-entering .hm-tk-slide-acts { animation-delay: 95ms; }
-@keyframes tkRise {
-  from { opacity: 0; transform: translateY(6px); }
-  to { opacity: 1; transform: none; }
+.hm-tk-slide.is-entering .hm-tk-slide-headline { animation-delay: 24ms; }
+.hm-tk-slide.is-entering .hm-tk-row:nth-child(1) { animation-delay: 48ms; }
+.hm-tk-slide.is-entering .hm-tk-row:nth-child(2) { animation-delay: 72ms; }
+.hm-tk-slide.is-entering .hm-tk-row:nth-child(3) { animation-delay: 96ms; }
+.hm-tk-slide.is-entering .hm-tk-slide-acts { animation-delay: 120ms; }
+@keyframes tkSlideIn {
+  from {
+    opacity: 0;
+    transform: translateX(calc(var(--tk-dir, 1) * 14px));
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
 }
 html[data-motion="less"] .hm-tk-slide-main > *,
-html[data-motion="less"] .hm-tk-slide-cluster,
+html[data-motion="less"] .hm-tk-row,
 html[data-motion="none"] .hm-tk-slide-main > *,
-html[data-motion="none"] .hm-tk-slide-cluster {
+html[data-motion="none"] .hm-tk-row {
   animation: none;
 }
 
@@ -1993,6 +2021,7 @@ html[data-motion="none"] .hm-tk-slide-cluster {
   border-top: 1px solid var(--line-soft);
 }
 .hm-tk-row {
+  position: relative;
   display: grid;
   grid-template-columns: 92px minmax(0, 1fr) auto;
   align-items: baseline;
@@ -2005,11 +2034,29 @@ html[data-motion="none"] .hm-tk-slide-cluster {
   text-decoration: none;
   font-size: 13px;
   line-height: 1.35;
-  transition: background-color var(--t-quick) var(--ease), transform var(--t-quick) var(--ease-out);
+  transition: background-color var(--t-quick) var(--ease);
+}
+/* Tactile hover: a tier-coloured left hairline grows in and the text nudges
+   right — the date column never moves. */
+.hm-tk-row::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 4px;
+  bottom: 4px;
+  width: 2px;
+  border-radius: 1px;
+  background: var(--tk-hue, var(--accent));
+  transform: scaleY(0);
+  transform-origin: center top;
+  transition: transform 140ms var(--ease-out);
 }
 .hm-tk-row.is-link:hover {
   background: var(--hover);
-  transform: translateX(2px);
+}
+.hm-tk-row.is-link:hover::before,
+.hm-tk-row.is-link:focus-visible::before {
+  transform: scaleY(1);
 }
 .hm-tk-row.is-link:focus-visible {
   outline: 2px solid var(--focus);
@@ -2017,6 +2064,7 @@ html[data-motion="none"] .hm-tk-slide-cluster {
 }
 a.hm-tk-row.is-link:hover .hm-tk-row-text {
   color: var(--fg-strong);
+  transform: translateX(3px);
 }
 .hm-tk-row-tag {
   font: var(--w-medium) 12px/1.2 var(--sans);
@@ -2032,7 +2080,7 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  transition: color var(--t-ui) var(--ease-out);
+  transition: color var(--t-ui) var(--ease-out), transform 140ms var(--ease-out);
 }
 .hm-tk-row-meta {
   font: var(--w-regular) 11.5px/1.2 var(--sans);
@@ -2062,9 +2110,9 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
   padding: 0;
   border-left: 0;
 }
-/* Mechanical instrument cluster (M7/014): flap counter + stamp, ET clock,
-   14-day histogram, then the stat rows. */
-.hm-tk-slide-cluster {
+/* Mechanical instrument console (M7/014, persistent across tab switches):
+   flap counter + stamp, ET clock flap, 14-day histogram, stat rows. */
+.hm-tk-console {
   display: flex;
   flex-direction: column;
   gap: var(--space-3);
@@ -2129,19 +2177,26 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
 .hm-hist-svg rect {
   transform-box: fill-box;
   transform-origin: 50% 100%;
-  animation: histGrow .5s var(--ease-out) both;
+  transition: opacity 120ms var(--ease-out), transform 140ms var(--ease-out);
+}
+/* Entrance growth runs once per mount (is-boot), never on background patches. */
+.hm-hist-svg.is-boot rect {
+  animation: histGrow .5s var(--ease-out) backwards;
   animation-delay: calc(var(--i, 0) * 24ms);
 }
 @keyframes histGrow {
   from { transform: scaleY(0); opacity: .35; }
   to { transform: scaleY(1); opacity: 1; }
 }
+.hm-hist-svg .has-data { fill: var(--cal-hue, var(--accent)); opacity: .85; cursor: pointer; }
+.hm-hist-svg .is-empty { fill: var(--line-soft); }
+/* Spotlight: dim sibling bars on hover, pop the hovered one. */
+.hm-hist-svg:hover rect.has-data:not(:hover) { opacity: .3; }
+.hm-hist-svg rect.has-data:hover { opacity: 1; transform: scaleY(1.12); }
 html[data-motion="less"] .hm-hist-svg rect,
 html[data-motion="none"] .hm-hist-svg rect {
   animation: none;
 }
-.hm-hist-svg .has-data { fill: var(--cal-hue, var(--accent)); opacity: .85; cursor: pointer; }
-.hm-hist-svg .is-empty { fill: var(--line-soft); }
 .hm-tk-hist-lbl {
   font-size: 10.5px;
   color: var(--fg-4);
@@ -2170,7 +2225,15 @@ html[data-motion="none"] .hm-hist-svg rect {
   font: var(--w-medium) 10px/1 var(--mono);
   box-shadow: 0 1px 0 color-mix(in oklab, var(--fg) 8%, transparent);
 }
-.hm-tk-live { font-size: 11px; }
+.hm-tk-live { font-size: 11px; margin-left: var(--space-1); }
+.hm-tk-base-status { display: contents; }
+.hm-tk-attn-host { display: contents; }
+/* Slide tier hues feed the row hover hairlines. */
+.hm-tk-slide[data-ref-tier="const"] { --tk-hue: var(--accent); }
+.hm-tk-slide[data-ref-tier="usc"] { --tk-hue: var(--ref-usc); }
+.hm-tk-slide[data-ref-tier="cfr"] { --tk-hue: var(--ref-cfr); }
+.hm-tk-slide[data-ref-tier="fr"] { --tk-hue: var(--ref-fr); }
+.hm-tk-slide[data-ref-tier="pulse"] { --tk-hue: var(--ok); }
 .hm-tk-index {
   min-width: 22px;
   font: var(--w-medium) 10px/1.2 var(--mono);
@@ -2222,11 +2285,11 @@ html[data-motion="none"] .hm-hist-svg rect {
 }
 
 @container hm (max-width: 820px) {
-  .hm-tk-slide {
+  .hm-tk-stage {
     grid-template-columns: minmax(0, 1fr);
     gap: var(--space-5);
   }
-  .hm-tk-slide-cluster {
+  .hm-tk-console {
     flex-direction: row;
     flex-wrap: wrap;
     align-items: center;
@@ -3028,6 +3091,11 @@ a.lib-main:hover .lib-name { color: var(--fg); }
    Split-flap board (Solari departure board) — M7 / Campaign 013.
    Tokens only: no colour literals outside :root. Motion is transform/opacity
    only, GPU-composited, with a hinge slit and a top specular hairline.
+
+   4-layer cell: static top (shows the new upper half as the old flap falls),
+   static bottom (keeps the old lower half until the new one covers it),
+   flap-top (folds 0 -> -90deg, shows old upper half) and flap-bottom
+   (unfolds 90 -> 0deg half a cycle later, shows new lower half).
    ========================================================================== */
 
 .sf-board {
@@ -3045,7 +3113,7 @@ a.lib-main:hover .lib-name { color: var(--fg); }
   display: inline-block;
   width: max(1ch, .74em);
   height: 1.42em;
-  perspective: 400px;
+  perspective: 420px;
   border-radius: var(--r-4);
   background: color-mix(in oklab, var(--fg) 5%, var(--panel));
   box-shadow:
@@ -3053,6 +3121,7 @@ a.lib-main:hover .lib-name { color: var(--fg); }
     inset 0 -1px 0 color-mix(in oklab, var(--fg) 6%, transparent);
   overflow: hidden;
   contain: layout style;
+  transform-style: preserve-3d;
 }
 
 /* The hinge: a 1px slit across the vertical middle. */
@@ -3064,33 +3133,35 @@ a.lib-main:hover .lib-name { color: var(--fg); }
   margin-top: -1px;
   background: color-mix(in oklab, var(--fg) 22%, transparent);
   pointer-events: none;
+  z-index: 3;
 }
 
-.sf-top,
-.sf-bottom {
+.sf-half {
   position: absolute;
   left: 0; right: 0;
   display: block;
   height: 50%;
   overflow: hidden;
   backface-visibility: hidden;
-  transform-origin: center;
 }
 
-.sf-top {
+.sf-static-top,
+.sf-flap-top {
   top: 0;
   border-radius: var(--r-4) var(--r-4) 0 0;
   background: color-mix(in oklab, var(--fg) 7%, var(--panel));
-  transform-origin: bottom;
 }
 
-.sf-bottom {
+.sf-static-bottom,
+.sf-flap-bottom {
   bottom: 0;
   border-radius: 0 0 var(--r-4) var(--r-4);
   background: color-mix(in oklab, var(--fg) 4%, var(--panel));
-  transform-origin: top;
 }
 
+/* Faces are full-cell-height glyph boxes clipped by their half's window:
+   top windows show the upper half of the character, bottom windows the
+   lower half (offset up by one half-height). */
 .sf-face {
   position: absolute;
   left: 0; right: 0; top: 0;
@@ -3101,21 +3172,62 @@ a.lib-main:hover .lib-name { color: var(--fg); }
   color: var(--fg);
 }
 
-/* Each half clips a full-height glyph face: the top window shows the upper
-   half of the character, the bottom window the lower half (offset up by one
-   half-height), so the two tiles meet at the hinge like a real split-flap. */
-.sf-top .sf-face { top: 0; }
+.sf-static-top .sf-face,
+.sf-flap-top .sf-face { top: 0; }
 
-.sf-bottom .sf-face { top: -100%; }
+.sf-static-bottom .sf-face,
+.sf-flap-bottom .sf-face { top: -100%; }
 
-/* ---- Two-phase flip: top folds down, bottom unfolds up ---- */
-
-.sf-cell.is-flip .sf-top {
-  animation: sf-fold-top calc(var(--sf-flip, 560ms) / 2) cubic-bezier(0.5, 0, 0.75, 1) forwards;
+/* Flaps only exist while a cell is flipping. */
+.sf-flap {
+  visibility: hidden;
+  transform-origin: center;
+  will-change: transform;
 }
 
-.sf-cell.is-flip .sf-bottom {
-  animation: sf-fold-bottom calc(var(--sf-flip, 560ms) / 2) cubic-bezier(0.22, 1, 0.36, 1) forwards;
+.sf-flap-top {
+  transform-origin: bottom center;
+  z-index: 2;
+}
+
+.sf-flap-bottom {
+  transform-origin: top center;
+  z-index: 2;
+}
+
+/* Hinge cast shadow: the folding top darkens as it nears edge-on; the
+   unfolding bottom catches light as it opens. */
+.sf-flap::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: color-mix(in oklab, var(--bg) 55%, transparent);
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* ---- Sequential flip: top folds (first half), bottom unfolds (second half) ---- */
+
+.sf-cell.is-flip .sf-flap {
+  visibility: visible;
+}
+
+.sf-cell.is-flip .sf-flap-top {
+  animation: sf-fold-top calc(var(--sf-flip, 520ms) / 2) cubic-bezier(0.55, 0.05, 0.85, 0.35) var(--sf-delay, 0ms) both;
+}
+
+.sf-cell.is-flip .sf-flap-bottom {
+  animation: sf-fold-bottom calc(var(--sf-flip, 520ms) / 2) cubic-bezier(0.18, 0.9, 0.32, 1)
+    calc(var(--sf-delay, 0ms) + var(--sf-flip, 520ms) / 2) both;
+}
+
+.sf-cell.is-flip .sf-flap-top::before {
+  animation: sf-shade-in calc(var(--sf-flip, 520ms) / 2) linear var(--sf-delay, 0ms) both;
+}
+
+.sf-cell.is-flip .sf-flap-bottom::before {
+  animation: sf-shade-out calc(var(--sf-flip, 520ms) / 2) linear
+    calc(var(--sf-delay, 0ms) + var(--sf-flip, 520ms) / 2) both;
 }
 
 @keyframes sf-fold-top {
@@ -3126,6 +3238,16 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 @keyframes sf-fold-bottom {
   from { transform: rotateX(90deg); }
   to   { transform: rotateX(0deg); }
+}
+
+@keyframes sf-shade-in {
+  from { opacity: 0; }
+  to   { opacity: 1; }
+}
+
+@keyframes sf-shade-out {
+  from { opacity: 1; }
+  to   { opacity: 0; }
 }
 
 /* ---- Reduced motion: a 100ms opacity snap, zero 3D rotation ---- */
@@ -3139,10 +3261,10 @@ a.lib-main:hover .lib-name { color: var(--fg); }
   to   { opacity: 1; }
 }
 
-html[data-motion="less"] .sf-cell.is-flip .sf-top,
-html[data-motion="less"] .sf-cell.is-flip .sf-bottom,
-html[data-motion="none"] .sf-cell.is-flip .sf-top,
-html[data-motion="none"] .sf-cell.is-flip .sf-bottom {
+html[data-motion="less"] .sf-cell.is-flip .sf-flap,
+html[data-motion="none"] .sf-cell.is-flip .sf-flap,
+html[data-motion="less"] .sf-cell.is-flip .sf-flap::before,
+html[data-motion="none"] .sf-cell.is-flip .sf-flap::before {
   animation: none;
 }
 
