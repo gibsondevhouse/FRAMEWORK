@@ -702,8 +702,6 @@ export interface AppState {
   homeTab: HomeTab;
   homeTickerTab: TickerTabId;
   homeTickerSlide: number;
-  homeTickerTimer: number | null;
-  homeTickerPaused: boolean;
   homeFrCat: HomeFrCat;
   homeTierFilter: 'all' | AuthorityTier;
   homeHistoryExpanded: boolean;
@@ -800,8 +798,6 @@ export const state: AppState = {
   homeTab: 'overview',
   homeTickerTab: 'overview',
   homeTickerSlide: 0,
-  homeTickerTimer: null,
-  homeTickerPaused: false,
   homeFrCat: 'all',
   homeTierFilter: 'all',
   homeHistoryExpanded: false,

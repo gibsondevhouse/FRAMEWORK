@@ -1440,7 +1440,12 @@ a.ts-auth-node:hover { border-color: color-mix(in oklab, var(--tier-hue) 50%, va
   font-variant-numeric: tabular-nums; transition: color var(--t-quick) var(--ease);
 }
 a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
-.hm-chain-arrow { color: var(--fg-4); font-size: 11px; }
+.hm-chain-arrow {
+  width: 5px; height: 5px; flex: 0 0 auto;
+  border-right: 1px solid var(--fg-4);
+  border-bottom: 1px solid var(--fg-4);
+  transform: rotate(-45deg);
+}
 .hm-usc-block {
   display: flex; flex-direction: column; gap: 6px; margin-top: 12px; padding-top: 11px;
   border-top: 1px solid var(--line-soft);
@@ -1725,8 +1730,7 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
 .hm-tk-tab[data-ref-tier="cfr"] { --tk-hue: var(--ref-cfr); }
 .hm-tk-tab[data-ref-tier="fr"] { --tk-hue: var(--ref-fr); }
 .hm-tk-tab[data-ref-tier="pulse"] { --tk-hue: var(--ok); }
-.hm-tk-slide[data-ref-tier="pulse"],
-.hm-tk-dot[data-ref-tier="pulse"] { --tier-hue: var(--ok); }
+.hm-tk-slide[data-ref-tier="pulse"] { --tier-hue: var(--ok); }
 
 .hm-tk-tab::before,
 .hm-tk-tab::after {
@@ -1820,31 +1824,6 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   text-overflow: ellipsis;
 }
 
-/* Subtle timer hairline along the folder baseline while DESK cycles */
-.hm-tk-progress {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: -1px;
-  height: 1px;
-  transform-origin: left center;
-  transform: scaleX(0);
-  background: linear-gradient(90deg, transparent 0%, color-mix(in oklab, var(--tk-active-hue) 70%, transparent) 100%);
-  pointer-events: none;
-}
-.hm-tk-progress.is-running {
-  opacity: 0.72;
-  animation: tkProgressFill 7.5s linear forwards;
-}
-.hm-updates.hm-ticker-hero:hover .hm-tk-progress.is-running,
-.hm-updates.hm-ticker-hero:focus-within .hm-tk-progress.is-running {
-  animation-play-state: paused;
-}
-@keyframes tkProgressFill {
-  from { transform: scaleX(0); }
-  to { transform: scaleX(1); }
-}
-
 /* Cardless broadsheet 2-column ticker stage (transform + opacity only) */
 .hm-tk-stage {
   position: relative;
@@ -1853,6 +1832,8 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   min-height: 212px;
   border-bottom: 1px solid var(--line-soft);
 }
+/* Gate 62: slides are visible by default; the single-active-slide state is scoped
+   under .js (set by state_init before any view paints). */
 .hm-tk-slide {
   grid-area: 1 / 1;
   display: grid;
@@ -1861,6 +1842,12 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   align-items: stretch;
   min-width: 0;
   color: inherit;
+  opacity: 1;
+  visibility: visible;
+  pointer-events: auto;
+  transform: none;
+}
+.js .hm-tk-slide:not(.is-active) {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
@@ -1873,7 +1860,7 @@ a.hm-chain-node:hover { color: var(--fg-strong); text-decoration: none; }
   transform: translateY(0);
   animation: tkSmokeIn .38s var(--ease-out) both;
 }
-.hm-tk-slide.is-leaving {
+.js .hm-tk-slide.is-leaving {
   visibility: visible;
   pointer-events: none;
   animation: tkSmokeOut .3s var(--ease-out) both;
@@ -2031,13 +2018,6 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
 .hm-tk-resume:hover {
   color: var(--fg-strong);
 }
-.hm-tk-pause {
-  color: var(--fg-3);
-  font-variant-numeric: tabular-nums;
-}
-.hm-tk-pause:hover {
-  color: var(--fg-strong);
-}
 
 @container hm (max-width: 820px) {
   .hm-tk-slide {
@@ -2060,31 +2040,6 @@ a.hm-tk-row.is-link:hover .hm-tk-row-text {
   .hm-tk-slide-headline {
     font-size: 28px;
   }
-}
-
-.hm-tk-dots {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  margin-right: 4px;
-}
-.hm-tk-dot {
-  width: 6px;
-  height: 6px;
-  padding: 0;
-  border: 0;
-  border-radius: 50%;
-  background: var(--line-strong);
-  cursor: pointer;
-  transition: background-color var(--t-ui) var(--ease-out), transform var(--t-ui) var(--ease-out);
-}
-.hm-tk-dot:hover {
-  background: var(--fg-3);
-}
-.hm-tk-dot.is-current {
-  transform: scaleX(2.34); transform-origin: center;
-  border-radius: var(--r-pill);
-  background: var(--tier-hue, var(--fg-strong));
 }
 
 /* Open-canvas ticker status row directly under the folder baseline */
@@ -2226,15 +2181,15 @@ a.hm-sys-card { text-decoration: none; }
   white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
 }
 
-/* Band 2: Asymmetric Editorial Desk (60% Cover Feature & Study Summary | 40% Workspaces Rail) */
+/* Band 2: Asymmetric Editorial Desk (60% Cover Feature & Study Summary | 40% Workspaces Rail)
+   Gate 4: the desk is open columns separated by the grid gutter; inner rows use hairlines. */
 .hm-top {
   display: grid; grid-template-columns: minmax(0, 60fr) minmax(0, 40fr); align-items: stretch; gap: 14px;
 }
 .hm-resume,
 .hm-ws {
   display: flex; flex-direction: column; min-width: 0;
-  padding: 24px 26px; border-radius: 14px;
-  border: 1px solid var(--line-soft); background: var(--card-bg); box-shadow: var(--card-top);
+  padding: 0; border: 0; background: transparent; box-shadow: none;
 }
 .hm-card-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
 .hm-kicker {
@@ -2266,11 +2221,11 @@ a.hm-resume-title:hover { color: var(--brand-hover); text-decoration: none; }
 .hm-part-link { font-size: 12.5px; color: var(--fg-2); }
 .hm-resume-acts .btn .icon, .hm-empty-acts .btn .icon { width: 14px; height: 14px; }
 
-/* Cushioned Reading Summary Well (sculpted serif figures + rounded pill bar) */
+/* Cushioned Reading Summary Well → hairline-separated metrics block (Gate 4: no nested well) */
 .hm-footprint {
-  margin-top: 22px; padding: 15px 18px;
-  border-radius: var(--r-12); border: 1px solid var(--line-soft);
-  background: color-mix(in oklab, var(--bg) 38%, var(--field));
+  margin-top: 22px; padding: 16px 0 0;
+  border-top: 1px solid var(--line); border-radius: 0;
+  background: transparent;
   display: flex; flex-direction: column; gap: 12px;
 }
 .hm-fp-metrics { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
@@ -2295,8 +2250,8 @@ a.hm-resume-title:hover { color: var(--brand-hover); text-decoration: none; }
 .hm-trail-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
 .hm-trail-list { display: flex; flex-direction: column; gap: 4px; }
 .hm-trail-row {
-  display: flex; align-items: baseline; gap: 10px; padding: 8px 10px;
-  border-radius: var(--r-8); background: color-mix(in oklab, var(--fg) 1.8%, transparent);
+  display: flex; align-items: baseline; gap: 10px; padding: 8px 2px;
+  border-radius: 0; background: transparent;
   font-size: 13px; color: var(--fg-2); transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease);
 }
 .hm-trail-row:hover { background: var(--hover); color: var(--fg-strong); text-decoration: none; }
@@ -2305,13 +2260,13 @@ a.hm-resume-title:hover { color: var(--brand-hover); text-decoration: none; }
 .hm-row-text { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .hm-row-val { flex: 0 0 auto; font: var(--w-regular) 11.5px/1 var(--sans); color: var(--fg-4); font-variant-numeric: tabular-nums; }
 
-.hm-starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; }
+.hm-starter-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; margin-top: 16px; border-top: 1px solid var(--line-soft); padding-top: 4px; }
 .hm-starter {
-  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 14px;
-  border-radius: var(--r-10); border: 1px solid var(--line-soft); background: var(--field); color: var(--fg);
-  transition: background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out), color var(--t-ui) var(--ease-out);
+  display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 12px 2px;
+  border-radius: 0; border: 0; background: transparent; color: var(--fg);
+  transition: color var(--t-ui) var(--ease-out);
 }
-.hm-starter:hover { background: var(--hover); border-color: var(--line); color: var(--fg-strong); text-decoration: none; }
+.hm-starter:hover { color: var(--fg-strong); text-decoration: none; }
 .hm-starter-kicker { font: var(--w-medium) 11px/1.2 var(--sans); color: var(--fg-3); }
 .hm-starter-name { font: 400 15px/1.3 var(--serif); color: var(--hm-ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
@@ -2324,14 +2279,15 @@ a.hm-resume-title:hover { color: var(--brand-hover); text-decoration: none; }
 .hm-count { font: var(--w-regular) 12px/1 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .hm-panel-acts { display: flex; align-items: center; gap: 14px; flex-wrap: wrap; }
 
-.hm-ws-list { display: flex; flex-direction: column; gap: 10px; }
+.hm-ws-list { display: flex; flex-direction: column; gap: 0; }
 .hm-ws-item {
-  display: flex; flex-direction: column; gap: 6px; padding: 13px 15px;
-  border-radius: var(--r-10); border: 1px solid var(--line-soft);
-  background: color-mix(in oklab, var(--fg) 2%, transparent);
-  transition: background-color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease);
+  display: flex; flex-direction: column; gap: 6px; padding: 12px 2px;
+  border-radius: 0; border: 0;
+  background: transparent;
+  transition: background-color var(--t-quick) var(--ease);
 }
-.hm-ws-item:hover { background: var(--hover); border-color: var(--line); }
+.hm-ws-item + .hm-ws-item { border-top: 1px solid var(--line-soft); }
+.hm-ws-item:hover { background: var(--hover); }
 .hm-ws-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
 .hm-ws-name {
   display: inline-flex; align-items: center; gap: 8px; min-width: 0;
@@ -2535,28 +2491,30 @@ a.hm-resume-title:hover { color: var(--brand-hover); text-decoration: none; }
 /* First run: the profile picker (shown while nothing is installed) */
 .welcome { max-width: 640px; }
 .welcome-head { margin-top: 6px; }
-.welcome-head p { margin: 8px 0 0; color: var(--fg-2); font-size: 14px; line-height: 1.6; max-width: 540px; }
-.welcome-list { display: grid; gap: 10px; margin-top: 28px; }
+.welcome-head p { margin: var(--space-2) 0 0; color: var(--fg-2); font-size: 14px; line-height: 1.6; max-width: 540px; }
+.welcome-list { display: grid; gap: 0; margin-top: var(--space-6); border-top: 1px solid var(--line-strong); }
+/* Gate 3/F7: profile rows are hairline-separated editorial rows, not cards. */
 .welcome-card {
-  display: flex; flex-direction: column; gap: 4px; width: 100%; text-align: left;
-  padding: 20px 24px; border: 1px solid var(--line); border-radius: var(--r-12); background: var(--card-bg); box-shadow: var(--card-top);
-  color: var(--fg); font: inherit; cursor: pointer; appearance: none;
-  transition: transform var(--t-ui) var(--ease-out), background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out), box-shadow var(--t-ui) var(--ease-out);
+  display: flex; flex-direction: column; gap: var(--space-1); width: 100%; text-align: left;
+  padding: var(--space-4) var(--space-1); border: 0; border-radius: 0; background: transparent; box-shadow: none;
+  color: var(--fg); font: inherit; cursor: pointer; appearance: none; text-decoration: none;
+  transition: background-color var(--t-ui) var(--ease-out);
 }
-.welcome-card:hover { transform: translateY(-1px); background: var(--card-hover); border-color: var(--line-strong); box-shadow: var(--shadow-card-hover); text-decoration: none; }
+.welcome-card + .welcome-card { border-top: 1px solid var(--line-soft); }
+.welcome-card:hover { background: var(--hover); text-decoration: none; }
 .welcome-card:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
-.welcome-card:active { transform: scale(.98); }
-.welcome-card:disabled { opacity: .5; cursor: not-allowed; transform: none; border-color: var(--line-soft); background: var(--field); box-shadow: none; }
+.welcome-card:active { background: var(--line-soft); }
+.welcome-card:disabled { opacity: .5; cursor: not-allowed; background: transparent; }
 .welcome-card-name { font-size: 14.5px; font-weight: var(--w-semibold); letter-spacing: -.015em; }
 .welcome-card-desc { font-size: 13px; line-height: 1.5; color: var(--fg-2); }
-.welcome-card-meta { margin-top: 4px; font-size: 12px; line-height: 1.6; color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.welcome-card-meta .sep { margin: 0 6px; color: var(--fg-4); }
+.welcome-card-meta { margin-top: var(--space-1); font-size: 12px; line-height: 1.6; color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.welcome-card-meta .sep { margin: 0 var(--space-1); color: var(--fg-4); }
 .welcome-item-num { font-weight: var(--w-medium); color: var(--fg-2); }
 .welcome-own { background: transparent; box-shadow: none; }
 .welcome-own .welcome-card-name { color: var(--fg); }
-.welcome-progress { margin-top: 28px; }
+.welcome-progress { margin-top: var(--space-6); }
 .welcome-job { box-shadow: var(--shadow-card); }
-.welcome-note { margin: 12px 0 0; color: var(--fg-3); font-size: 13px; line-height: 1.5; }
+.welcome-note { margin: var(--space-3) 0 0; color: var(--fg-3); font-size: 13px; line-height: 1.5; }
 
 /* ---------- Library (#/library…): download titles, parts, sections ----------
    A plain list per level, like Linear's issue lists: hairline-separated rows, a muted status
@@ -2816,9 +2774,11 @@ a.lib-main:hover .lib-name { color: var(--fg); }
 .transfer-dock {
   position: fixed; right: calc(var(--gutter) + 18px); bottom: calc(var(--gutter) + 18px); z-index: var(--z-dock);
   width: 360px; max-width: calc(100% - 32px); /* fixed-position: containing block is the viewport */
-  opacity: 0; transform: translateY(10px) scale(.98); transform-origin: bottom right; pointer-events: none;
+  opacity: 1; transform: none; transform-origin: bottom right; pointer-events: auto;
   transition: opacity var(--t-slow) var(--ease-out), transform var(--t-slow) var(--ease-out);
 }
+/* Gate 62: hidden-until-shown state is scoped under .js; the dock's JS toggles .is-visible. */
+.js .transfer-dock:not(.is-visible) { opacity: 0; transform: translateY(10px) scale(.98); pointer-events: none; }
 .transfer-dock.is-visible { opacity: 1; transform: none; pointer-events: auto; }
 .transfer-dock.is-min { width: auto; }
 .layout.chat-open ~ .transfer-dock { right: calc(var(--chat-w) + var(--gutter) * 2 + 18px); }
