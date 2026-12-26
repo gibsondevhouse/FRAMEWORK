@@ -15261,11 +15261,28 @@ onView("click", (ev) => {
 	if (cal.data && monthWindow(day).start !== cal.month) fetchWindow(day, { focus: true });
 	else selectDay(day, true);
 });
+function applyFilterField(field, raw) {
+	const next = raw.trim();
+	if (state.calendarFilters[field] === next) return;
+	state.calendarFilters = {
+		...state.calendarFilters,
+		[field]: next
+	};
+	writeHash();
+	paintCalendar({ focusFilter: field });
+}
 onView("keydown", (ev) => {
 	if (!dom.view.querySelector(".cal-front")) return;
 	if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
 	const target = ev.target;
-	if (!target || target.closest("button, a, input, select, textarea")) return;
+	if (!target) return;
+	const filterField = target.dataset.calFilter;
+	if (ev.key === "Enter" && (filterField === "title" || filterField === "part")) {
+		ev.preventDefault();
+		applyFilterField(filterField, target.value);
+		return;
+	}
+	if (target.closest("button, a, input, select, textarea")) return;
 	const cell = target.closest("td[data-day]");
 	if (!cell?.dataset.day) return;
 	const move = gridKeyMove(ev.key, ev.shiftKey, cell.dataset.day);
@@ -15292,14 +15309,7 @@ onView("change", (ev) => {
 		return;
 	}
 	const field = target.dataset.calFilter;
-	if (field === "agency" || field === "title" || field === "part" || field === "doctype") {
-		state.calendarFilters = {
-			...state.calendarFilters,
-			[field]: target.value.trim()
-		};
-		writeHash();
-		paintCalendar({ focusFilter: field });
-	}
+	if (field === "agency" || field === "title" || field === "part" || field === "doctype") applyFilterField(field, target.value);
 });
 // src/components/external_web.ts
 /** Opt-in external-web research results (Campaign 022). Deliberately separate from
