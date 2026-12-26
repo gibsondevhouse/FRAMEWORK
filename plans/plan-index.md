@@ -22,7 +22,7 @@ None.
 
 ## Ready to start
 
-- [021 — Multi-Provider Assistant Adapter & BYOK](active/021-multi-provider-byok/021-plan.md) (`M8`, `DEV-155`, depends on `016`)
+None.
 
 ## Draft campaigns
 
@@ -50,3 +50,4 @@ None.
 - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, `merged` in `490b5b6`)
 - [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`M8`, `DEV-152`, `merged` in `6750740`)
 - [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`M8`, `DEV-154`, `merged` in `a833075`)
+- [021 — Multi-Provider Assistant Adapter & BYOK](merged/021-multi-provider-byok/021-plan.md) (`M8`, `DEV-155`, `merged` in `bca6f57`)

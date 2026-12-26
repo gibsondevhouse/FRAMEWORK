@@ -6,7 +6,7 @@
 - Linear issue: `DEV-155` (`[HOST-6]`)
 - Domain: full-stack
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `6a670c8` (`dev`, after Campaigns `016`–`020` merged)
 - Target: `reader/requirements.in`, `reader/requirements*.txt`, `THIRD_PARTY_NOTICES.md`, `reader/app/llm/__init__.py` *(new)*, `reader/app/llm/openai_compat.py` *(new)*, `reader/app/llm/anthropic_adapter.py` *(new)*, `reader/app/llm/models.py` *(new)*, `reader/app/llm/keys.py` *(new)*, `reader/app/config.py`, `hosted.env.example`, `reader/app/accounts.py`, `reader/app/migrate.py`, `reader/DATA_DICTIONARY.md`, `reader/app/routers/auth.py` (or `reader/app/routers/keys.py` *(new)* + `main.py`), `reader/app/routers/deps.py`, `reader/app/routers/chat.py`, `reader/app/chat.py`, `reader/tests/snapshots/`, `reader/frontend/src/views/hosted.ts`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/views/chat_home.ts`, `reader/static/dist/`, `reader/tests/test_llm_providers.py` *(new)*, `reader/tests/test_secrets.py`, `reader/tests/test_hosted_browser.py`, `reader/API.md`, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`
