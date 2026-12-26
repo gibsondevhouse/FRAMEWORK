@@ -40,8 +40,9 @@ class SbomTests(HermeticTestCase):
             lock_pins[name.lower().replace("_", "-")] = version
         self.assertEqual(self.by_purl["pkg:pypi/fastapi"]["version"], lock_pins["fastapi"])
         self.assertEqual(self.by_purl["pkg:pypi/httpx"]["version"], lock_pins["httpx"])
-        self.assertEqual(self.by_purl["pkg:npm/marked"]["version"], "18.4.0")
-        self.assertEqual(self.by_purl["pkg:npm/dompurify"]["version"], "3.5.0")
+        npm_pkgs = json.loads((REPO / "reader" / "frontend" / "package-lock.json").read_text(encoding="utf-8"))["packages"]
+        self.assertEqual(self.by_purl["pkg:npm/marked"]["version"], npm_pkgs["node_modules/marked"]["version"])
+        self.assertEqual(self.by_purl["pkg:npm/dompurify"]["version"], npm_pkgs["node_modules/dompurify"]["version"])
         self.assertIn("(MPL-2.0 OR Apache-2.0)", json.dumps(self.by_purl["pkg:npm/dompurify"]))
 
     def test_npm_runtime_components_include_transitive_deps_and_integrity_hashes(self):

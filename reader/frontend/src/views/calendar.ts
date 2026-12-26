@@ -861,11 +861,26 @@ onView<MouseEvent>('click', (ev) => {
   else selectDay(day, true);
 });
 
+function applyFilterField(field: 'agency' | 'title' | 'part' | 'doctype', raw: string): void {
+  const next = raw.trim();
+  if (state.calendarFilters[field] === next) return;
+  state.calendarFilters = { ...state.calendarFilters, [field]: next };
+  writeHash();
+  paintCalendar({ focusFilter: field });
+}
+
 onView<KeyboardEvent>('keydown', (ev) => {
   if (!dom.view.querySelector('.cal-front')) return;
   if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
   const target = ev.target as HTMLElement | null;
-  if (!target || target.closest('button, a, input, select, textarea')) return;
+  if (!target) return;
+  const filterField = target.dataset.calFilter;
+  if (ev.key === 'Enter' && (filterField === 'title' || filterField === 'part')) {
+    ev.preventDefault();
+    applyFilterField(filterField, (target as HTMLInputElement).value);
+    return;
+  }
+  if (target.closest('button, a, input, select, textarea')) return;
   const cell = target.closest('td[data-day]') as HTMLElement | null;
   if (!cell?.dataset.day) return;
   const move = gridKeyMove(ev.key, ev.shiftKey, cell.dataset.day);
@@ -891,8 +906,6 @@ onView<Event>('change', (ev) => {
   }
   const field = target.dataset.calFilter;
   if (field === 'agency' || field === 'title' || field === 'part' || field === 'doctype') {
-    state.calendarFilters = { ...state.calendarFilters, [field]: target.value.trim() };
-    writeHash();
-    paintCalendar({ focusFilter: field });
+    applyFilterField(field, target.value);
   }
 });
