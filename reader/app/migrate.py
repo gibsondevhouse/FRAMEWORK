@@ -176,6 +176,11 @@ def _follows_schema() -> str:
     return follows_store.SCHEMA
 
 
+def _research_schema() -> str:
+    from . import research_store
+    return research_store.SCHEMA
+
+
 def _migrate_workspaces_v2(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.MIGRATION_2_SQL)
@@ -230,6 +235,7 @@ KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("changes", "Section change log", "changes.sqlite3", "inplace", _changes_schema),
     StoreKind("chats", "Chat threads", "chats.sqlite3", "inplace", _chats_schema),
     StoreKind("follows", "Whole-title follows", "follows.sqlite3", "inplace", _follows_schema),
+    StoreKind("research", "Web research cache & quota", "research.sqlite3", "inplace", _research_schema),
 )}
 
 
@@ -274,6 +280,7 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "changes": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("changes"))],
     "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats"))],
     "follows": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("follows"))],
+    "research": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("research"))],
 }
 
 

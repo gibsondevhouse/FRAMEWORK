@@ -21,6 +21,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
 | [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 1 | `chat_threads`, `chat_messages` |
 | [Whole-title follows](#whole-title-follows-followssqlite3) | `follows.sqlite3` | 1 | `follows`, `follow_seen` |
+| [Web research cache & quota](#web-research-cache--quota-researchsqlite3) | `research.sqlite3` | 1 | `research_cache`, `research_quota` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -1148,3 +1149,38 @@ Per-follow unread watermark: the highest `changes.id` the account has seen for t
 | `unit` | TEXT | primary key, part 3 of 3, required |  |
 | `seen_change_id` | INTEGER | required, default `0` | highest changes.id marked read |
 | `updated_at` | TEXT | required |  |
+
+## Web research cache & quota: `research.sqlite3`
+
+Ephemeral external-web research cache (Perplexity responses with a TTL) and the per-account daily research quota (UTC date). Not in critical backups; safe to delete.
+
+- **Built by:** Created on the first research write; reads never create the file.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("research")`)
+- **Migrations:**
+  - Version 1: Baseline (schema version 1)
+
+### `research_cache`
+
+Cached Perplexity response per normalized cache key: `kind` (`web` | `summarize` | `admin`), normalized query, response JSON and created/expires timestamps.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `cache_key` | TEXT | primary key |  |
+| `kind` | TEXT | required | web \| summarize \| admin |
+| `query_norm` | TEXT | required |  |
+| `response_json` | TEXT | required |  |
+| `created_at` | TEXT | required |  |
+| `expires_at` | TEXT | required |  |
+
+- **Index** `idx_research_cache_expires`: expires_at
+
+### `research_quota`
+
+Per-account billable call count per UTC day (`YYYY-MM-DD`); cache hits never increment it.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | TEXT | primary key, part 1 of 2, required |  |
+| `day` | TEXT | primary key, part 2 of 2, required | UTC date YYYY-MM-DD |
+| `count` | INTEGER | required, default `0` |  |

@@ -116,6 +116,43 @@ def any_provider_key() -> bool:
     return any(provider_key(p) for p in ("ollama", "openrouter", "anthropic"))
 
 
+def perplexity_api_key() -> str | None:
+    key = os.getenv("PERPLEXITY_API_KEY", "").strip()
+    return key or None
+
+
+def perplexity_enabled() -> bool:
+    """Opt-in switch (`PERPLEXITY_ENABLED`, default `0` — disabled unless explicitly enabled)."""
+    raw = os.getenv("PERPLEXITY_ENABLED", "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def perplexity_configured() -> bool:
+    return bool(perplexity_enabled() and perplexity_api_key())
+
+
+def perplexity_daily_quota() -> int:
+    """Per-account daily web-research quota (UTC day; default 20; `0` = unlimited)."""
+    raw = os.getenv("PERPLEXITY_DAILY_QUOTA", "").strip()
+    if not raw:
+        return 20
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 20
+
+
+def perplexity_cache_ttl_sec() -> int:
+    """Research cache TTL in seconds (default 86400); `0` disables caching."""
+    raw = os.getenv("PERPLEXITY_CACHE_TTL_SEC", "").strip()
+    if not raw:
+        return 86400
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 86400
+
+
 def dol_api_key() -> str | None:
     key = os.getenv("DOL_API_KEY", "").strip()
     return key or None
@@ -494,8 +531,8 @@ def write_env_updates(updates: dict[str, str | None]) -> dict:
 # record made in this process has its keys removed before any handler sees it.
 
 LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "BYOK_ENCRYPTION_KEY",
-                   "GOVINFO_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
-                   "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL")
+                   "PERPLEXITY_API_KEY", "GOVINFO_API_KEY", "STRIPE_SECRET_KEY",
+                   "STRIPE_WEBHOOK_SECRET", "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL")
 REDACTED = "[redacted]"
 MIN_SECRET_CHARS = 8          # shorter values are not keys, and replacing them would mangle text
 # The lookahead skips a value that is already the marker, so redacting twice changes nothing

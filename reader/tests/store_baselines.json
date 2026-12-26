@@ -148,5 +148,13 @@
    "CREATE INDEX IF NOT EXISTS idx_follows_user ON follows(user_id, created_at)",
    "CREATE TABLE IF NOT EXISTS follow_seen (\n    user_id TEXT NOT NULL DEFAULT 'local',\n    corpus TEXT NOT NULL,\n    unit TEXT NOT NULL,\n    seen_change_id INTEGER NOT NULL DEFAULT 0,  -- highest changes.id marked read\n    updated_at TEXT NOT NULL,\n    PRIMARY KEY (user_id, corpus, unit)\n)"
   ]
+ },
+ "research": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS research_cache (\n    cache_key TEXT PRIMARY KEY,\n    kind TEXT NOT NULL,                 -- web | summarize | admin\n    query_norm TEXT NOT NULL,\n    response_json TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    expires_at TEXT NOT NULL\n);",
+   "CREATE INDEX IF NOT EXISTS idx_research_cache_expires ON research_cache(expires_at);",
+   "CREATE TABLE IF NOT EXISTS research_quota (\n    user_id TEXT NOT NULL,\n    day TEXT NOT NULL,                  -- UTC date YYYY-MM-DD\n    count INTEGER NOT NULL DEFAULT 0,\n    PRIMARY KEY (user_id, day)\n);"
+  ]
  }
 }

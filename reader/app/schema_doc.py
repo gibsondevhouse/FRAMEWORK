@@ -108,6 +108,11 @@ STORES: dict[str, dict[str, str]] = {
                  "and deleted with the account.",
         "built": "Created on the first follow write; reads never create the file.",
     },
+    "research": {
+        "about": "Ephemeral external-web research cache (Perplexity responses with a TTL) and the "
+                 "per-account daily research quota (UTC date). Not in critical backups; safe to delete.",
+        "built": "Created on the first research write; reads never create the file.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -230,6 +235,12 @@ TABLES: dict[str, dict[str, str]] = {
                    "label and creation time.",
         "follow_seen": "Per-follow unread watermark: the highest `changes.id` the account has seen for "
                        "that `(user_id, corpus, unit)`; a change is unread when its id is greater.",
+    },
+    "research": {
+        "research_cache": "Cached Perplexity response per normalized cache key: `kind` (`web` | `summarize` | "
+                          "`admin`), normalized query, response JSON and created/expires timestamps.",
+        "research_quota": "Per-account billable call count per UTC day (`YYYY-MM-DD`); cache hits never "
+                          "increment it.",
     },
 }
 
