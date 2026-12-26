@@ -17,7 +17,8 @@ from tests.base import HermeticTestCase
 from tests.test_hosted import HostedCase
 
 
-async def _fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local"):
+async def _fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local",
+                       provider=None, api_key=None, key_source="platform"):
     yield 'data: {"type": "context_manifest", "open": null, "workspace_notes_sent": false}\n\n'
     yield 'data: {"type": "text", "text": "Hello "}\n\n'
     yield 'data: {"type": "text", "text": "there."}\n\n'

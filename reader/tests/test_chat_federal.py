@@ -353,7 +353,10 @@ class ChatWithoutCfrTitleTests(FederalChatTestCase):
             self.assertIn("U.S. Code titles 42", calls[0]["system"][0]["text"])
             models = client.get("/api/29/models")
             self.assertEqual(models.status_code, 200)
-            self.assertEqual(models.json()["models"], [{"id": "m", "name": "Model M"}])
+            self.assertEqual(models.json()["models"], [{
+            "id": "m", "name": "Model M", "provider": "anthropic", "provider_label": "Anthropic",
+            "tools": True, "streaming": True, "context_window": None, "key_source": "platform",
+        }])
             self.assertEqual(client.get("/api/29/models").headers.get("cache-control"), None)
             # Out-of-range title numbers are still rejected by the path validator.
             self.assertEqual(client.get("/api/99/models").status_code, 422)

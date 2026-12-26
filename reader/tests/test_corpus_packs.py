@@ -203,7 +203,7 @@ class ToolCardTests(ChangesTestCase):
         tid = client.post("/api/threads", json={"title": "Cards"}).json()["id"]
 
         async def fake_stream(messages, section_id, model, title=None, open_item=None,
-                              on_usage=None, owner="local"):
+                              on_usage=None, owner="local", provider=None, api_key=None, key_source="platform"):
             yield 'data: {"type": "text", "text": "See the card."}\n\n'
             yield "data: " + json.dumps({
                 "type": "tool_result", "name": "read_section", "summary": "Read § 1910.134", "cards": [CARD],

@@ -9,11 +9,11 @@ import re
 import sqlite3
 import time
 from datetime import datetime, timedelta, timezone
-from typing import Any, AsyncIterator, Callable, cast
+from typing import Any, AsyncIterator, Callable
 
 import anthropic
 
-from . import changes_store, config, corpus_packs, follows, ids, news_store, retrieval, store
+from . import changes_store, config, corpus_packs, follows, ids, llm, news_store, retrieval, store
 
 logger = logging.getLogger("framework.chat")
 
@@ -233,22 +233,7 @@ def pick_default_model(models: list[dict]) -> str | None:
 
 
 def friendly_error(exc: Exception) -> str:
-    if isinstance(exc, anthropic.AuthenticationError):
-        return "Anthropic rejected the API key. Check ANTHROPIC_API_KEY in reader/.env and restart the app."
-    if isinstance(exc, anthropic.PermissionDeniedError):
-        return "Anthropic says this API key cannot use the requested model."
-    if isinstance(exc, anthropic.RateLimitError):
-        return "Hit the Anthropic rate limit. Wait a few seconds and try again."
-    if isinstance(exc, anthropic.BadRequestError):
-        msg = _api_message(exc)
-        if "credit balance is too low" in msg.lower():
-            return "Anthropic account has no credits left. Add credits at console.anthropic.com/settings/plans."
-        return f"Anthropic request error: {msg}"
-    if isinstance(exc, anthropic.APIConnectionError):
-        return "Couldn't reach the Anthropic API. Check your internet connection."
-    if isinstance(exc, anthropic.APIStatusError):
-        return f"Anthropic API error ({exc.status_code}): {_api_message(exc)}"
-    return f"Unexpected error: {exc}"
+    return llm.friendly_error(exc)
 
 
 def _api_message(exc: anthropic.APIStatusError) -> str:
@@ -799,11 +784,21 @@ async def stream_chat(
     open_item: dict | None = None,
     on_usage: Callable[[int, int], None] | None = None,
     owner: str = "local",
+    provider: str | None = None,
+    api_key: str | None = None,
+    key_source: str = "platform",
 ) -> AsyncIterator[str]:
-    convo = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")]
-    api = None
+    """Stream one assistant turn through the provider adapter layer (`app/llm/`).
+
+    The SSE contract is provider-independent and unchanged: `context_manifest`, `text`,
+    `tool`, `tool_result` (with optional `cards`), `done` (with usage) and `error`. When
+    `provider` is None the legacy Anthropic path is used (`chat.client()`)."""
+    convo: list[dict[str, Any]] = [
+        {"role": m["role"], "content": m["content"]} for m in messages if m.get("content")
+    ]
     total_in = 0
     total_out = 0
+    adapter: Any = None
     try:
         open_ref_item = open_ref(open_item)
         system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref_item)
@@ -812,43 +807,54 @@ async def stream_chat(
             "open": _open_provenance(section_id, title, open_ref_item),
             "workspace_notes_sent": False,
         })
-        api = client()
+        adapter = llm.get_adapter(provider or "anthropic", api_key=api_key)
         for _ in range(MAX_TOOL_ROUNDS):
-            async with api.messages.stream(
-                model=model, max_tokens=8000, system=cast(Any, system), messages=cast(Any, convo),
-                tools=cast(Any, TOOLS),
-            ) as stream:
-                async for event in stream:
-                    if event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield sse({"type": "text", "text": event.delta.text})
-                final = await stream.get_final_message()
-
-            usage = final.usage
-            total_in += int(getattr(usage, "input_tokens", 0) or 0)
-            total_out += int(getattr(usage, "output_tokens", 0) or 0)
-            if final.stop_reason != "tool_use":
-                if final.stop_reason == "max_tokens":
+            final: dict[str, Any] | None = None
+            async for event in adapter.stream_turn(
+                model=model, system=system, messages=convo, tools=TOOLS, max_tokens=8000,
+            ):
+                if event.get("type") == "text":
+                    yield sse({"type": "text", "text": str(event.get("text") or "")})
+                elif event.get("type") == "final":
+                    final = event
+            if final is None:
+                raise llm.ProviderError("The assistant provider returned no response.")
+            usage_obj = final.get("usage")
+            usage: dict[str, Any] = usage_obj if isinstance(usage_obj, dict) else {}
+            total_in += int(usage.get("input_tokens", 0) or 0)
+            total_out += int(usage.get("output_tokens", 0) or 0)
+            stop_reason = str(final.get("stop_reason") or "")
+            if stop_reason != "tool_use":
+                if stop_reason == "max_tokens":
                     yield sse({"type": "text", "text": "\n\n*(Reply cut off at length limit. Ask me to continue.)*"})
-                yield sse({"type": "done", "usage": final.usage.model_dump()})
+                raw_usage_obj: Any = usage.get("raw")
+                raw_usage: dict[str, Any] = raw_usage_obj if isinstance(raw_usage_obj, dict) else {
+                    "input_tokens": total_in, "output_tokens": total_out}
+                yield sse({"type": "done", "usage": raw_usage})
                 return
 
-            convo.append({"role": "assistant", "content": final.content})
+            content = list(final.get("content") or [])
+            convo.append({"role": "assistant", "content": content})
             results = []
-            for block in final.content:
-                if block.type != "tool_use":
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
                     continue
-                yield sse({"type": "tool", "name": block.name, "input": block.input})
+                name = str(block.get("name") or "")
+                raw_input = block.get("input")
+                tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
+                yield sse({"type": "tool", "name": name, "input": tool_input})
                 try:
                     output, summary, cards = await asyncio.to_thread(
-                        run_tool_cards, block.name, dict(block.input), default_title=title, owner=owner
+                        run_tool_cards, name, dict(tool_input), default_title=title, owner=owner
                     )
                 except Exception as exc:
-                    output, summary, cards = f"Tool error: {exc}", f"{block.name} failed", []
-                result_event: dict[str, Any] = {"type": "tool_result", "name": block.name, "summary": summary}
+                    output, summary, cards = f"Tool error: {exc}", f"{name} failed", []
+                result_event: dict[str, Any] = {"type": "tool_result", "name": name, "summary": summary}
                 if cards:
                     result_event["cards"] = cards
                 yield sse(result_event)
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": fence(block.name, output)})
+                results.append({"type": "tool_result", "tool_use_id": str(block.get("id") or ""),
+                                "content": fence(name, output)})
             convo.append({"role": "user", "content": results})
             yield sse({"type": "text", "text": "\n\n"})
 
@@ -856,12 +862,15 @@ async def stream_chat(
     except Exception as exc:
         yield sse({"type": "error", "message": friendly_error(exc)})
     finally:
+        if adapter is not None:
+            close = getattr(adapter, "aclose", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception as exc:
+                    logger.warning("provider client close failed: %s", type(exc).__name__)
         if on_usage is not None and (total_in or total_out):
             try:
                 on_usage(total_in, total_out)
             except Exception as exc:  # metering must never break the stream
                 logger.warning("chat usage metering failed: %s", type(exc).__name__)
-        if api is not None:
-            await _close_client(api)
-
-

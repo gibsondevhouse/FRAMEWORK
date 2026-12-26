@@ -1,9 +1,11 @@
-"""Chat routers: model listing and the streaming Claude chat, both title-scoped
-(/api/{title}/models, /api/{title}/chat) and legacy (/api/models, /api/chat).
+"""Chat routers: capability-gated model listing and the streaming assistant chat, both
+title-scoped (/api/{title}/models, /api/{title}/chat) and legacy (/api/models, /api/chat).
 
-In hosted mode a subscriber's assistant tokens (input + output) are metered per UTC month and
-capped by `HOSTED_MONTHLY_TOKEN_CAP`; the cap is checked before the request and the usage from
-the finished stream is recorded against the signed-in account.
+Providers come from `app.llm` (Ollama Cloud, OpenRouter, Anthropic optional); `provider` is
+optional on the request and defaults to the first provider with a usable key (Anthropic first,
+preserving the original single-provider behavior). Keys resolve account BYOK → platform env →
+clear 400. Platform-key tokens (input + output) are metered per UTC month and capped by
+`HOSTED_MONTHLY_TOKEN_CAP`; BYOK usage is recorded uncapped in the separate `byok_*` columns.
 
 When `thread_id` is supplied (Campaign 019), the turn is persisted to the caller's thread in
 `chats.sqlite3`: the new user message before streaming and the completed assistant reply after
@@ -19,7 +21,9 @@ from typing import AsyncIterator
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
 
-from .. import accounts, chat, chats_store, config, hosted
+from .. import accounts, chat, chats_store, config, hosted, llm
+from ..llm import keys as llm_keys
+from ..llm import models as llm_models
 from . import deps
 
 logger = logging.getLogger("framework.chat_api")
@@ -28,23 +32,91 @@ title_router = APIRouter(prefix="/api/{title}")
 legacy_router = APIRouter()
 
 
-@title_router.get("/models")
-async def title_models(_: int = Depends(deps.title_number)) -> dict:
-    if not config.anthropic_key():
+async def _models_payload(request: Request) -> dict:
+    """Tool-capable models across every provider the caller can use (BYOK or platform)."""
+    owner = hosted.account_id(request)
+    models: list[dict] = []
+    providers: list[dict] = []
+    errors: list[str] = []
+    configured_any = False
+    for provider_name in llm.PROVIDER_ORDER:
+        label = llm.provider_label(provider_name)
+        try:
+            api_key, source = llm_keys.resolve_api_key(owner, provider_name)
+        except llm_keys.KeyStorageError as exc:
+            providers.append({"provider": provider_name, "label": label,
+                              "configured": False, "source": "error"})
+            errors.append(str(exc))
+            continue
+        if not api_key:
+            providers.append({"provider": provider_name, "label": label,
+                              "configured": False, "source": "none"})
+            continue
+        configured_any = True
+        providers.append({"provider": provider_name, "label": label,
+                          "configured": True, "source": source})
+        try:
+            models.extend(await llm_models.fetch_provider_models(
+                provider_name, api_key, key_source=source))
+        except Exception as exc:
+            errors.append(llm.friendly_error(exc))
+    if not configured_any:
         return {"configured": False, "models": [], "default": None}
+    payload: dict = {
+        "configured": True,
+        "models": models,
+        "default": chat.pick_default_model(models),
+        "providers": providers,
+    }
+    if errors:
+        payload["error"] = errors[0]
+    return payload
+
+
+@title_router.get("/models")
+async def title_models(request: Request, _: int = Depends(deps.title_number)) -> dict:
+    return await _models_payload(request)
+
+
+def _resolve_chat(request: Request, req: deps.ChatRequest) -> tuple[str, str, str, str, int | None]:
+    """(owner, provider, api_key, key_source, user_id) or a clear 4xx; never logs a key."""
+    account = hosted.current_account(request)
+    owner = hosted.account_id(request)
+    user_id = int(account["id"]) if account is not None else None
+    requested = (req.provider or "").strip().lower() or None
+    if requested is not None and requested not in llm.PROVIDERS:
+        raise HTTPException(422, "Unknown assistant provider. Use ollama, openrouter or anthropic.")
+    if requested is None:
+        chosen: str | None = None
+        for candidate in ("anthropic",) + tuple(p for p in llm.PROVIDER_ORDER if p != "anthropic"):
+            try:
+                candidate_key, _source = llm_keys.resolve_api_key(owner, candidate)
+            except llm_keys.KeyStorageError:
+                continue
+            if candidate_key:
+                chosen = candidate
+                break
+        provider = chosen or "anthropic"
+    else:
+        provider = requested
     try:
-        available = await chat.list_models()
-    except Exception as exc:
-        return {"configured": True, "models": [], "default": config.preferred_model(), "error": chat.friendly_error(exc)}
-    return {"configured": True, "models": available, "default": chat.pick_default_model(available)}
+        api_key, key_source = llm_keys.resolve_api_key(owner, provider)
+    except llm_keys.KeyStorageError as exc:
+        raise HTTPException(400, str(exc)) from None
+    if not api_key:
+        raise HTTPException(400, llm_keys.missing_key_message(provider))
+    return owner, provider, api_key, key_source, user_id
 
 
-def _usage_cap_check(request: Request) -> int | None:
-    """The signed-in account id in hosted mode, after refusing a request over the monthly cap."""
+def _usage_cap_check(request: Request, *, byok: bool = False) -> int | None:
+    """The signed-in account id in hosted mode, after refusing a request over the monthly cap.
+    BYOK usage is uncapped, so the cap check is skipped when the key came from the account."""
     account = hosted.current_account(request)
     if account is None:
         return None
     user_id = int(account["id"])
+    if byok:
+        return user_id
     cap = config.hosted_monthly_token_cap()
     if cap > 0:
         used = accounts.usage_for(user_id)
@@ -89,13 +161,12 @@ async def _persisting_stream(stream: AsyncIterator[str], owner: str, thread_id: 
 @title_router.post("/chat")
 async def post_title_chat(req: deps.ChatRequest, request: Request,
                           title: int = Depends(deps.title_number)) -> StreamingResponse:
-    deps.require_key()
     if not req.messages or req.messages[-1].role != "user":
         raise HTTPException(400, "The last message must be from the user.")
     if not (req.messages[-1].content or "").strip():
         raise HTTPException(400, "The message is empty.")
-    user_id = _usage_cap_check(request)
-    owner = hosted.account_id(request)
+    owner, provider, api_key, key_source, user_id = _resolve_chat(request, req)
+    user_id = _usage_cap_check(request) if key_source != "byok" else user_id
     thread_id = (req.thread_id or "").strip() or None
     if thread_id is not None:
         if chats_store.get_thread(owner, thread_id) is None:
@@ -104,7 +175,7 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
 
     def on_usage(input_tokens: int, output_tokens: int) -> None:
         if user_id is not None:
-            accounts.record_usage(user_id, input_tokens, output_tokens)
+            accounts.record_usage(user_id, input_tokens, output_tokens, byok=(key_source == "byok"))
 
     stream = chat.stream_chat(
         [m.model_dump() for m in req.messages],
@@ -114,6 +185,9 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
         open_item=req.open.model_dump() if req.open else None,
         on_usage=on_usage if user_id is not None else None,
         owner=owner,
+        provider=provider,
+        api_key=api_key,
+        key_source=key_source,
     )
     if thread_id is not None:
         stream = _persisting_stream(stream, owner, thread_id)
@@ -121,8 +195,8 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
 
 
 @legacy_router.get("/api/models")
-async def models() -> dict:
-    return await title_models(_=config.LEGACY_ALIAS_TITLE)
+async def models(request: Request) -> dict:
+    return await _models_payload(request)
 
 
 @legacy_router.post("/api/chat")
