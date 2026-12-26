@@ -84,6 +84,38 @@ def anthropic_key() -> str | None:
     return key or None
 
 
+def ollama_key() -> str | None:
+    key = os.getenv("OLLAMA_API_KEY", "").strip()
+    return key or None
+
+
+def openrouter_key() -> str | None:
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    return key or None
+
+
+def byok_encryption_key() -> str | None:
+    """Fernet key encrypting per-account BYOK API keys (`BYOK_ENCRYPTION_KEY`)."""
+    key = os.getenv("BYOK_ENCRYPTION_KEY", "").strip()
+    return key or None
+
+
+def provider_key(provider: str) -> str | None:
+    """The platform key for `provider` (`ollama` | `openrouter` | `anthropic`), or None."""
+    name = str(provider or "").strip().lower()
+    if name == "ollama":
+        return ollama_key()
+    if name == "openrouter":
+        return openrouter_key()
+    if name == "anthropic":
+        return anthropic_key()
+    return None
+
+
+def any_provider_key() -> bool:
+    return any(provider_key(p) for p in ("ollama", "openrouter", "anthropic"))
+
+
 def dol_api_key() -> str | None:
     key = os.getenv("DOL_API_KEY", "").strip()
     return key or None
@@ -461,7 +493,8 @@ def write_env_updates(updates: dict[str, str | None]) -> dict:
 # default, but one `logging.basicConfig(level=logging.INFO)` anywhere would. So every log
 # record made in this process has its keys removed before any handler sees it.
 
-LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "GOVINFO_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
+LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "BYOK_ENCRYPTION_KEY",
+                   "GOVINFO_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
                    "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL")
 REDACTED = "[redacted]"
 MIN_SECRET_CHARS = 8          # shorter values are not keys, and replacing them would mangle text

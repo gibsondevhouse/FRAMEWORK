@@ -11,6 +11,14 @@ their own licenses and are not redistributed here. The federal source data FRAME
 downloads at runtime (eCFR, U.S. Code/OLRC, GovInfo, Federal Register, Unified Agenda) is
 public-domain U.S. Government material.
 
+## cryptography 46 — Apache License 2.0 OR BSD 3-Clause License (runtime Python dependency)
+
+`cryptography` (https://github.com/pyca/cryptography), Copyright (c) Python Cryptographic Authority
+and individual contributors, is installed from PyPI (not bundled in this repository) and is used by
+FRAMEWORK to encrypt per-account BYOK API keys at rest (Fernet). It is dual-licensed under the
+Apache License, Version 2.0 (https://www.apache.org/licenses/LICENSE-2.0) and the BSD 3-Clause
+License (https://opensource.org/licenses/BSD-3-Clause); both are compatible with AGPL-3.0-only.
+
 ## Fonts (SIL Open Font License 1.1)
 
 Bundled in `reader/static/fonts/`:
