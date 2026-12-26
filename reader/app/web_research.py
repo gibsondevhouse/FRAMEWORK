@@ -254,7 +254,14 @@ def _parse_response(body: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
             if isinstance(item, dict):
                 add_citation(item.get("url") or item.get("link"), item.get("title") or item.get("name"))
 
-    answer = "\n".join(t for t in texts if t.strip()).strip()
+    seen_texts: set[str] = set()
+    kept_texts: list[str] = []
+    for text in texts:
+        cleaned = text.strip()
+        if cleaned and cleaned not in seen_texts:
+            seen_texts.add(cleaned)
+            kept_texts.append(text)
+    answer = "\n".join(kept_texts).strip()
     citations: list[dict[str, str]] = []
     seen: set[str] = set()
     for raw_url, raw_title in citation_pairs:
@@ -311,7 +318,7 @@ def _result(kind: str, query: str, answer: str, citations: list[dict[str, str]],
         "kind": kind,
         "query": query,
         "answer": answer,
-        "citations": citations,
+        "citations": clean_citation_list(citations),
         "cached": bool(cached),
         "model": PERPLEXITY_MODEL,
     }
@@ -327,7 +334,9 @@ def _cached_result(hit: dict[str, Any], *, kind: str, query: str, **extra: Any) 
     payload["provenance_label"] = PROVENANCE_LABEL
     payload["kind"] = kind
     payload["query"] = query
-    payload.setdefault("citations", [])
+    raw_cites: Any = payload.get("citations")
+    citations_src: list[Any] = raw_cites if isinstance(raw_cites, list) else []
+    payload["citations"] = clean_citation_list(citations_src)
     payload["cached"] = True
     payload.update(extra)
     return payload
