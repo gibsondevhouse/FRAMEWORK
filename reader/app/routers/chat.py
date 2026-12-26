@@ -58,8 +58,9 @@ def _usage_cap_check(request: Request) -> int | None:
 
 
 async def _persisting_stream(stream: AsyncIterator[str], owner: str, thread_id: str) -> AsyncIterator[str]:
-    """Tee the SSE stream and persist the assistant's visible text when the reply completes."""
+    """Tee the SSE stream; persist the visible reply and any result cards when it completes."""
     parts: list[str] = []
+    cards: list[dict] = []
     try:
         async for chunk in stream:
             for frame in str(chunk).split("\n\n"):
@@ -72,12 +73,15 @@ async def _persisting_stream(stream: AsyncIterator[str], owner: str, thread_id: 
                     continue
                 if isinstance(event, dict) and event.get("type") == "text" and isinstance(event.get("text"), str):
                     parts.append(event["text"])
+                elif isinstance(event, dict) and event.get("type") == "tool_result" and isinstance(event.get("cards"), list):
+                    cards.extend(c for c in event["cards"] if isinstance(c, dict))
             yield chunk
     finally:
         reply = "".join(parts).strip()
         if reply:
             try:
-                chats_store.append_message(owner, thread_id, "assistant", reply)
+                meta = {"cards": cards[:20]} if cards else None
+                chats_store.append_message(owner, thread_id, "assistant", reply, meta=meta)
             except Exception as exc:      # persistence must never break an already-streamed reply
                 logger.warning("chat turn persistence failed: %s", type(exc).__name__)
 
@@ -109,6 +113,7 @@ async def post_title_chat(req: deps.ChatRequest, request: Request,
         title=title,
         open_item=req.open.model_dump() if req.open else None,
         on_usage=on_usage if user_id is not None else None,
+        owner=owner,
     )
     if thread_id is not None:
         stream = _persisting_stream(stream, owner, thread_id)

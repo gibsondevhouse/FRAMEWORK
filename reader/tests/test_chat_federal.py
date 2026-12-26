@@ -237,9 +237,9 @@ class ReadOnlyTests(HermeticTestCase):
             self.assertEqual(list(tmp.iterdir()), [])
         usc_store.clear_caches()
 
-    def test_every_tool_is_a_known_read_only_tool(self):
+    def test_every_tool_is_a_known_tool(self):
         self.assertEqual(chat.TOOL_NAMES, {"search_regulations", "read_section", "list_part", "search_enforcement",
-                                           "search_federal", "read_provision"})
+                                           "search_federal", "read_provision", "diff_title", "follow_title"})
 
 
 class RetrievedTextIsDataTests(FederalChatTestCase):

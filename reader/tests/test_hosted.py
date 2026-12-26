@@ -885,7 +885,7 @@ class UsageTests(HostedCase):
         uid = member.get("/api/auth/session").json()["user"]["id"]
         calls: list[dict] = []
 
-        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None):
+        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local"):
             calls.append({"messages": messages, "model": model})
             if on_usage:
                 on_usage(40, 20)
@@ -981,7 +981,7 @@ class UsageTests(HostedCase):
         os.environ["ANTHROPIC_API_KEY"] = "test-key-1234567890"
         captured: dict = {}
 
-        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None):
+        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local"):
             captured["on_usage"] = on_usage
             yield 'data: {"type": "done", "usage": {}}\n\n'
 
