@@ -1,4 +1,4 @@
-import type { ChatCard, ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
+import type { ChatCard, ChatModelOption, ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
 import { state } from '../state';
 import { fetchTitleModels, getJSON } from '../api/client';
 import { streamChatTurn } from '../core/chat_stream';
@@ -8,6 +8,7 @@ import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
 import { escapeHtml, icon, renderMarkdown } from '../dom';
 import { cardsFromMeta, resultCardsHtml } from '../components/result_cards';
+import { findModel, modelOptionLabel, modelSourceLabel, toolCapableModels } from '../core/models';
 import { dom } from '../state_init';
 
 /** Chat-first home (`#/chat`; the hosted subscriber landing): threads in `chats.sqlite3` on
@@ -151,6 +152,32 @@ function paintHeader(root: HTMLElement): void {
     exp.hidden = !thread;
     if (thread) exp.href = `/api/threads/${encodeURIComponent(thread.id)}/export?format=md`;
   }
+  const picker = root.querySelector<HTMLSelectElement>('.ch-model');
+  const badge = root.querySelector<HTMLElement>('.ch-model-badge');
+  const models = shellModels();
+  if (picker) {
+    if (models.length && state.chatShell.configured) {
+      picker.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}"${m.id === state.chatShell.model ? ' selected' : ''}>${escapeHtml(modelOptionLabel(m))}</option>`).join('');
+      picker.hidden = false;
+      const current = findModel(models, state.chatShell.model) || models[0];
+      if (badge && current) {
+        badge.hidden = false;
+        badge.textContent = `${current.provider_label || current.provider || ''} · ${modelSourceLabel(current)}`;
+        badge.className = `ch-model-badge is-${current.key_source === 'byok' ? 'byok' : 'platform'}`;
+      }
+    } else {
+      picker.innerHTML = '';
+      picker.hidden = true;
+      if (badge) {
+        badge.hidden = true;
+        badge.textContent = '';
+      }
+    }
+  }
+}
+
+function shellModels(): ChatModelOption[] {
+  return state.chatShell.models || [];
 }
 
 function paintMessages(root: HTMLElement): void {
@@ -284,6 +311,9 @@ async function sendMessage(root: HTMLElement): Promise<void> {
     paintComposer(root);
     return;
   }
+  const chosen = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel);
+  const model = chosen ? chosen.id : shell.defaultModel;
+  const provider = chosen?.provider || shell.provider || null;
   shell.error = null;
   let thread = activeThread();
   if (!thread) {
@@ -323,7 +353,8 @@ async function sendMessage(root: HTMLElement): Promise<void> {
     for await (const ev of streamChatTurn({
       title: chatTitle(),
       messages: history,
-      model: shell.defaultModel,
+      model,
+      ...(provider ? { provider } : {}),
       threadId,
       signal: controller?.signal,
     })) {
@@ -372,6 +403,15 @@ async function sendMessage(root: HTMLElement): Promise<void> {
 }
 
 function bind(root: HTMLElement): void {
+  root.addEventListener('change', (e) => {
+    const sel = e.target as HTMLSelectElement | null;
+    if (!sel || !sel.matches('.ch-model')) return;
+    const shell = state.chatShell;
+    const chosen = findModel(shellModels(), sel.value);
+    shell.model = chosen ? chosen.id : null;
+    shell.provider = chosen?.provider || null;
+    paintHeader(root);
+  });
   root.addEventListener('click', (e) => {
     const btn = (e.target as Element | null)?.closest<HTMLElement>('[data-ch]');
     if (!btn || !root.contains(btn)) return;
@@ -556,6 +596,8 @@ export async function renderChatHome(): Promise<void> {
       <header class="ch-head">
         <input class="ch-title-input" type="text" maxlength="200" placeholder="New thread">
         <div class="ch-head-actions">
+          <select class="ch-model" aria-label="Assistant model" title="Assistant model" hidden></select>
+          <span class="ch-model-badge" hidden></span>
           <button type="button" class="ch-icon-btn" data-ch="pin-active" aria-label="Pin thread" title="Pin" hidden>${icon('bookmark')}</button>
           <a class="ch-icon-btn ch-export" href="#" download title="Export thread as Markdown" aria-label="Export thread" hidden>${icon('download')}</a>
           <button type="button" class="ch-icon-btn is-danger" data-ch="delete" aria-label="Delete thread" title="Delete thread" hidden>${icon('close')}</button>
@@ -587,8 +629,13 @@ export async function renderChatHome(): Promise<void> {
     ]);
     if (seq !== state.routeSeq) return;
     shell.threads = list.threads || [];
+    shell.models = toolCapableModels(cfg?.models || []);
     shell.configured = Boolean(cfg?.configured);
     shell.defaultModel = cfg?.default || null;
+    const chosenModel = findModel(shell.models, shell.model)
+      || findModel(shell.models, shell.defaultModel) || shell.models[0] || null;
+    shell.model = chosenModel ? chosenModel.id : null;
+    shell.provider = chosenModel?.provider || null;
     if (!shell.activeId || !shell.threads.some(t => t.id === shell.activeId)) {
       shell.activeId = shell.threads[0]?.id ?? null;
       shell.messages = [];

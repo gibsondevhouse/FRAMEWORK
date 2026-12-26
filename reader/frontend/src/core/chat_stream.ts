@@ -29,6 +29,7 @@ export interface ChatTurnOptions {
   sectionId?: string | null;
   open?: ChatStreamOpen | null;
   threadId?: string | null;
+  provider?: string | null;
   signal?: AbortSignal;
 }
 
@@ -77,6 +78,7 @@ export async function* streamChatTurn(opts: ChatTurnOptions): AsyncGenerator<Cha
       section_id: opts.sectionId ?? null,
       open: opts.open ?? null,
       model: opts.model,
+      ...(opts.provider ? { provider: opts.provider } : {}),
       ...(opts.threadId ? { thread_id: opts.threadId } : {}),
     }),
   });

@@ -20,6 +20,7 @@ import { bindSwitchboardKeys, pageMastheadHtml, switchboardHtml } from '../compo
 import { dataSourcesHtml, loadDataSources } from '../views/data_sources';
 import { integrityHtml, loadIntegrity } from '../views/integrity';
 import { canManage, isHosted, isHostedAdmin } from '../core/hosted';
+import { modelOptionLabel, toolCapableModels } from '../core/models';
 
 // --- Settings panel ---
 state.navStorage = null;
@@ -79,14 +80,15 @@ export const settingSeg = (name: string, value: string, opts: Array<[string, str
 });
 
 export function settingsClaudeHtml(): string {
-  if (state.chatConfig.configured && state.chatConfig.models.length) {
-    return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map(m =>
-        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>`;
+  const models = toolCapableModels(state.chatConfig.models);
+  if (state.chatConfig.configured && models.length) {
+    return `<select class="set-select" data-set-model aria-label="Assistant model">${models.map(m =>
+        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(modelOptionLabel(m))}</option>`).join('')}</select>`;
   }
   if (isHosted()) {
-    return '<p class="dr-note">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>';
+    return '<p class="dr-note">The assistant is not configured for this account. Ask the administrator to set a provider key (<code>OLLAMA_API_KEY</code>, <code>OPENROUTER_API_KEY</code> or <code>ANTHROPIC_API_KEY</code>) or save your own key on the <a class="dr-inline-link" href="#/account">Account</a> page.</p>';
   }
-  return '<p class="dr-note">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
+  return '<p class="dr-note">The assistant requires a provider key — <code>ANTHROPIC_API_KEY</code>, <code>OLLAMA_API_KEY</code> or <code>OPENROUTER_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
 }
 
 export function settingsStorageHtml(): string {

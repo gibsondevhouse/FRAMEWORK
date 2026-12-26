@@ -69,8 +69,9 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 - **Narrow it to your work.** The filter bar keeps its counts beside each kind, and the **My Scope** presets keep only deadlines that cite an installed CFR title or a section pinned in one of your Workspaces. Every control writes the hash query (`#/calendar?view=radar&types=comment_deadline&agency=osha&title=29&part=1910&preset=installed`) through `replaceState`, so a narrowed calendar is a link you can paste, and Back never walks through each keystroke.
 - **Take it with you.** **Add to Calendar (.ics)** on any deadline, or **Export view (.ics)** in the toolbar for the filtered month or radar window, downloads a standard iCalendar file that imports into Google Calendar, Outlook and Apple Calendar with no account or key. The file carries the same filters the page shows, gives each deadline a stable identity and a full-day date, and never invents a day for a month-only projection.
 
-### Optional Claude assistant
-- **Grounded in your local text.** When enabled, Claude uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
+### Optional assistant (Anthropic, Ollama Cloud or OpenRouter)
+- **Bring your own provider.** Add `ANTHROPIC_API_KEY`, `OLLAMA_API_KEY` or `OPENROUTER_API_KEY` to `reader/.env` (any combination). The model picker tags each tool-capable model `BYOK` or `Platform` and hides models that cannot call tools; hosted subscribers can save their own provider keys on `#/account`.
+- **Grounded in your local text.** When enabled, the assistant uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
 - **Select to ask.** Highlight any text in a regulation to pop up a one-click **"Ask about this"** prompt.
 - **Completely optional.** Everything else in FRAMEWORK works offline without an API key.
 
@@ -97,7 +98,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ### 1. What you'll need
 - **Python 3.10 or newer** (the code uses `X | None` type annotations). No Node.js is needed to run the app: the frontend ships pre-built in `reader/static/dist/` with self-hosted fonts.
-- **Optional:** An Anthropic API key from [console.anthropic.com](https://console.anthropic.com) if you want to use the Claude assistant.
+- **Optional:** An Anthropic API key from [console.anthropic.com](https://console.anthropic.com), an Ollama Cloud key from [ollama.com](https://ollama.com), or an OpenRouter key from [openrouter.ai](https://openrouter.ai) if you want to use the assistant (any one suffices).
 
 ### 2. Install dependencies
 
@@ -234,6 +235,7 @@ FRAMEWORK/
     │   ├── constitution.py    # U.S. Constitution ingest & store (GovInfo HMAN USLM)
     │   ├── plaw.py            # Public Laws ingest & store (GovInfo PLAW USLM)
     │   ├── agenda.py          # Unified Agenda ingest & store (reginfo.gov XML)
+    │   ├── llm/               # Multi-provider assistant adapters (ollama/openrouter openai_compat, anthropic), model catalog, BYOK Fernet keys
     │   ├── chats_store.py     # chats.sqlite3: per-account assistant threads, messages, export & account cascade
     │   ├── follows_store.py   # follows.sqlite3: per-account whole-title follows + unread watermarks
     │   ├── follows.py         # Served-title validation, feed day/part grouping, digest, mark-seen
@@ -249,7 +251,7 @@ FRAMEWORK/
     │   ├── news_schedule.py   # Publication windows, staleness, backoff (pure functions)
     │   ├── news_worker.py     # Schedule-gated background sync thread
     │   ├── routers/           # Domain routers: settings, library, news, fr, usc, integrity, sources, corpora, threads, follows, reader, chat (+deps)
-    │   ├── chat.py            # Claude streaming tool-use loop, tool packs, diff/follow tools, result cards
+    │   ├── chat.py            # Streaming tool-use loop over app/llm adapters, tool packs, diff/follow tools, result cards
     │   ├── main.py            # App init + router mounting (order is a contract)
     │   ├── title_blurbs.json  # Editorial summaries, desks, agencies, and size estimates for CFR titles
     │   └── usc_titles.json    # Static catalog, desks, and CFR mappings for U.S. Code titles

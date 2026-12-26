@@ -1,5 +1,7 @@
 import { state } from '../state';
 import type {
+  AccountKeysResponse,
+  AccountKeyStatus,
   ChatConfig,
   EnvStatusSnapshot,
   HomeSnapshot,
@@ -398,6 +400,20 @@ export function hostedChangePassword(currentPassword: string, newPassword: strin
 
 export function hostedDeleteAccount(password: string): Promise<{ ok: boolean }> {
   return postBody<{ ok: boolean }>('/api/account/delete', { password });
+}
+
+export function fetchAccountKeys(opts?: RequestInit): Promise<AccountKeysResponse> {
+  return getJSON<AccountKeysResponse>('/api/account/keys', opts);
+}
+
+export function saveAccountKey(provider: string, key: string): Promise<{ key: AccountKeyStatus; encryption_configured: boolean }> {
+  return postBody<{ key: AccountKeyStatus; encryption_configured: boolean }>(
+    `/api/account/keys/${encodeURIComponent(provider)}`, { key }, 'PUT');
+}
+
+export function deleteAccountKey(provider: string): Promise<{ key: AccountKeyStatus; deleted: boolean; encryption_configured: boolean }> {
+  return postBody<{ key: AccountKeyStatus; deleted: boolean; encryption_configured: boolean }>(
+    `/api/account/keys/${encodeURIComponent(provider)}`, undefined, 'DELETE');
 }
 
 export function startCheckout(): Promise<{ url: string; id?: string }> {

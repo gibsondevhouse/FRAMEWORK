@@ -3,6 +3,7 @@
 addresses that carry a key as a query parameter."""
 import contextlib
 import importlib
+import json
 import logging
 import os
 import shutil
@@ -375,6 +376,56 @@ class NoKeyInLogsOrErrorsTests(SecretsCase):
         # The client did log its requests. Newer SDKs log the relative path rather than
         # the absolute URL, so accept either form.
         self.assertTrue("api.anthropic.com" in said or "/v1/messages" in said)
+
+
+class ProviderKeyRedactionTests(SecretsCase):
+    """Campaign 021: the new provider/BYOK env keys are registered for redaction and never
+    reach a DEBUG log line, an error message or an SSE error event."""
+
+    OLLAMA = "ollama-secret-key-7001"
+    OPENROUTER = "sk-or-v1-secret-key-8002"
+    BYOK = "byok-fernet-value-9003"
+
+    def test_new_provider_secret_names_are_registered_and_redacted(self):
+        for name in ("OLLAMA_API_KEY", "OPENROUTER_API_KEY", "BYOK_ENCRYPTION_KEY"):
+            self.assertIn(name, config.LOG_SECRET_KEYS)
+        with mock.patch.dict(os.environ, {"OLLAMA_API_KEY": self.OLLAMA,
+                                          "OPENROUTER_API_KEY": self.OPENROUTER,
+                                          "BYOK_ENCRYPTION_KEY": self.BYOK}):
+            with everything_logged() as lines:
+                logging.getLogger("probe").error("provider keys: %s %s %s", self.OLLAMA, self.OPENROUTER, self.BYOK)
+            said = "\n".join(lines)
+            for key in (self.OLLAMA, self.OPENROUTER, self.BYOK):
+                self.assertNotIn(key, said)
+            self.assertIn("[redacted]", said)
+
+    def test_byok_key_never_reaches_logs_or_api_responses(self):
+        from app import accounts
+        tmp = Path(tempfile.mkdtemp(prefix="secret-byok-"))
+        self.addCleanup(shutil.rmtree, tmp, True)
+        p = mock.patch.object(config, "DATA_DIR", tmp)
+        p.start()
+        self.addCleanup(p.stop)
+        store.reset_connections()
+        self.addCleanup(store.reset_connections)
+        from cryptography.fernet import Fernet
+        fernet_key = Fernet.generate_key().decode()
+        from app.llm import keys as llm_keys
+        raw = "sk-or-v1-live-secret-key-5555"
+        with mock.patch.dict(os.environ, {"BYOK_ENCRYPTION_KEY": fernet_key}):
+            user = accounts.create_user("s@example.com", "correct-horse-battery", email_verified=True)
+            uid = int(user["id"])
+            accounts.set_account_key(uid, "openrouter", llm_keys.encrypt_key(raw), llm_keys.mask_key(raw))
+            with everything_logged() as lines:
+                status = llm_keys.provider_key_status(uid, "openrouter")
+            said = "\n".join(lines) + json.dumps(status, ensure_ascii=False)
+            self.assertNotIn(raw, said)
+            self.assertNotIn(fernet_key, said)
+            self.assertNotIn("ciphertext", status)
+            self.assertEqual(status["key_hint"], "••••5555")
+        # Env-registered secrets are redacted even when they appear outside key=value shapes.
+        with mock.patch.dict(os.environ, {"OPENROUTER_API_KEY": raw}):
+            self.assertNotIn(raw, config.redact_secrets("x " + raw))
 
 
 if __name__ == "__main__":

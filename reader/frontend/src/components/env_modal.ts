@@ -1,5 +1,6 @@
 import { EnvStatusSnapshot, NewsStatusSnapshot, state, StorageSnapshot } from '../state';
 import { fetchTitleModels, getJSON } from '../api/client';
+import { modelOptionLabel, syncBadgeFor, toolCapableModels } from '../core/models';
 import { emit, on } from '../core/events';
 import { statPill } from './ui';
 import { escapeHtml, icon, reduceMotion, setModalBackgroundInert, showToast, trapFocusKeydown } from '../dom';
@@ -169,22 +170,29 @@ export function closeEnvModal(restoreFocus = true): void {
   state.envModalReturnFocus = null;
 }
 
+function syncModelBadge(): void {
+  syncBadgeFor(dom.modelSelect, document.getElementById('model-source-badge'));
+}
+
 export async function refreshModelsConfig(): Promise<void> {
   try {
     const cfg = await fetchTitleModels(state.currentTitle);
     if (!cfg) return;
     state.chatConfig = cfg;
     const modelSelect = dom.modelSelect;
-    if (state.chatConfig.configured && state.chatConfig.models.length > 0) {
-      modelSelect.innerHTML = state.chatConfig.models.map(m => `
-        <option value="${escapeHtml(m.id)}" ${m.id === state.chatConfig.default ? 'selected' : ''}>
-          ${escapeHtml(m.name)}
+    const models = toolCapableModels(state.chatConfig.models);
+    if (state.chatConfig.configured && models.length > 0) {
+      modelSelect.innerHTML = models.map(m => `
+        <option value="${escapeHtml(m.id)}" data-provider="${escapeHtml(m.provider || '')}" data-source="${escapeHtml(m.key_source || 'platform')}" ${m.id === state.chatConfig.default ? 'selected' : ''}>
+          ${escapeHtml(modelOptionLabel(m))}
         </option>
       `).join('');
       modelSelect.hidden = false;
+      syncModelBadge();
     } else {
       modelSelect.innerHTML = '';
       modelSelect.hidden = true;
+      syncModelBadge();
     }
     emit('models:updated');
   } catch { /* keep existing chatConfig */ }

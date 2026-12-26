@@ -4,7 +4,7 @@ Welcome to **FRAMEWORK**, a calm, local-first, **federal-only** platform for rea
 
 Working with federal law shouldn't feel like wrestling with clunky government websites or waiting on slow page loads. FRAMEWORK puts federal texts right on your own machine in fast, offline SQLite databases—so searching across thousands of pages takes milliseconds, citations link straight to where they belong, and your notes and workspaces stay with you.
 
-The only times FRAMEWORK reaches out to the internet are when you choose to download or update corpora from official federal sources (eCFR, OLRC U.S. Code, GovInfo bulk data for the Constitution and Public Laws, reginfo.gov for the Unified Agenda, Federal Register API, or optional DOL API), or optionally hook up an Anthropic API key to chat with Claude about the text you have open. Everything else—reading, searching, organizing workspaces—works completely offline.
+The only times FRAMEWORK reaches out to the internet are when you choose to download or update corpora from official federal sources (eCFR, OLRC U.S. Code, GovInfo bulk data for the Constitution and Public Laws, reginfo.gov for the Unified Agenda, Federal Register API, or optional DOL API), or optionally configure an assistant provider key (Anthropic, Ollama Cloud or OpenRouter) to chat about the text you have open. Everything else—reading, searching, organizing workspaces—works completely offline.
 
 *(Scope note: FRAMEWORK focuses exclusively on federal codes and laws. State-law coverage and HSE-specific suites are out of scope.)*
 
@@ -29,7 +29,7 @@ The only times FRAMEWORK reaches out to the internet are when you choose to down
 - **Keep the deadlines in view.** The Federal Register corpus and the Newsroom's public-inspection filings already carry the dates that matter — comment deadlines, effective dates, pre-publication schedules — and the Unified Agenda and Public Laws add planned milestones and enactments. `GET /api/calendar` (see [`reader/API.md`](reader/API.md)) collects them into one typed, de-duplicated timeline for any date range, filtered by kind, source, agency, CFR title or part, with every event keeping its document's full lifecycle so a proposed rule and its final rule line up. Month-only Agenda projections never get an invented date: they sit in a **Projected milestones** banner, grouped by agency with a short capped preview and the edition's undated placeholders set apart, beside an **Enacted this month** list, and any deadline or filtered view downloads as an **`.ics`** file for Google Calendar, Outlook or Apple Calendar — no account, no OAuth.
 - **Choose exactly what data you keep, with checkboxes.** **Settings → Data sources** lets you switch each federal source (Constitution, U.S. Code, Public Laws, CFR, Federal Register archive, Unified Agenda, Newsroom, and optional DOL enforcement) on or off, pick how often it updates, and tick the titles, Congresses, agencies, or stages you want. Start from a template, save your own, and share it as a file; nothing downloads until you review and apply the exact plan on screen.
 - **Navigate across federal frameworks cleanly.** A two-layer sidebar separates app-level navigation (Home, Workspaces, Newsroom, Library, Settings, API & Sources) from the contextual framework drawer that opens while you are inside a legal framework.
-- **Ask Claude when you want a second pair of eyes (optional).** Highlight any passage to ask about it, or open the assistant drawer. Claude reads directly from your local regulatory databases so its answers stay grounded in the actual text.
+- **Ask the assistant when you want a second pair of eyes (optional).** Highlight any passage to ask about it, or open the assistant drawer. Pick a model from Anthropic, Ollama Cloud or OpenRouter (only tool-capable models are listed, tagged `BYOK` or `Platform`); it reads directly from your local regulatory databases so answers stay grounded in the actual text. On a hosted server, subscribers can save their own provider key on `#/account` — encrypted at rest, masked after save, and uncapped.
 
 ---
 
@@ -74,9 +74,9 @@ cd reader
 ../.venv/bin/python -m app.agenda                # Unified Agenda
 ```
 
-### Setting up the Claude assistant (optional)
+### Setting up the assistant (optional)
 
-Reading, searching, and project dossiers all work without an API key. If you'd like to use the built-in Claude assistant, copy `reader/.env.example` to `reader/.env` and add your `ANTHROPIC_API_KEY`.
+Reading, searching, and project dossiers all work without an API key. To use the built-in assistant, copy `reader/.env.example` to `reader/.env` and add at least one provider key — `ANTHROPIC_API_KEY`, `OLLAMA_API_KEY` (Ollama Cloud) or `OPENROUTER_API_KEY`; each provider's tool-capable models then appear in the model picker. Hosted servers can also set `BYOK_ENCRYPTION_KEY` so subscribers may save their own keys on `#/account`.
 
 ### Setting up OSHA enforcement news (optional)
 

@@ -1,5 +1,5 @@
 {
-  "sha256": "b98e92de2eb920caf34a622335476ec9220c33c0fb3a7f6563ddc4d61c4b9404",
+  "sha256": "ba7983c524ad9c9e7f5412dfa7cd3d79c48c8a1ebe60a23cc02e037d946ce55d",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -43,6 +43,7 @@
     "src/core/hosted.ts",
     "src/core/integrity.ts",
     "src/core/library_meta.ts",
+    "src/core/models.ts",
     "src/core/news_format.ts",
     "src/core/plaw.ts",
     "src/core/projects_store.ts",

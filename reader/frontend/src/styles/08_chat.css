@@ -97,3 +97,9 @@
 .chat-legal { display: flex; align-items: flex-start; gap: var(--space-1); margin: 0 0 var(--space-2); padding: 0 var(--space-1); font-size: 11px; line-height: 1.4; color: var(--fg-4); }
 .chat-legal svg { flex: 0 0 auto; margin-top: 2px; }
 .chat-audit-body .chat-legal { margin: var(--space-1) 0 0; padding: 0; }
+
+
+/* Provider + BYOK/Platform badge beside the sidebar model picker */
+.chat-model-badge { margin-left: 6px; font: var(--w-medium) 10px/1.2 var(--sans); letter-spacing: .04em; padding: 2px 5px; border-radius: var(--r-6); border: 1px solid var(--line); color: var(--fg-3); white-space: nowrap; }
+.chat-model-badge.is-byok { color: var(--accent); border-color: var(--accent); }
+.chat-model-badge.is-platform { color: var(--fg-2); }

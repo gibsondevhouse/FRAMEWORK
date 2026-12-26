@@ -181,6 +181,35 @@ export interface SectionDocData {
 export interface ChatModelOption {
   id: string;
   name: string;
+  provider?: string;
+  provider_label?: string;
+  tools?: boolean;
+  streaming?: boolean;
+  context_window?: number | null;
+  key_source?: 'byok' | 'platform' | string;
+}
+
+export interface ChatProviderStatus {
+  provider: string;
+  label: string;
+  configured: boolean;
+  source: string;
+}
+
+export interface AccountKeyStatus {
+  provider: string;
+  label: string;
+  has_key: boolean;
+  key_hint: string;
+  source: 'byok' | 'platform' | 'none' | string;
+  platform_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountKeysResponse {
+  keys: AccountKeyStatus[];
+  encryption_configured: boolean;
 }
 
 export interface ChatConfig {
@@ -189,6 +218,7 @@ export interface ChatConfig {
   default: string | null;
   selected?: string | null;
   error?: string;
+  providers?: ChatProviderStatus[];
 }
 
 export interface ChatMessage {
@@ -237,6 +267,9 @@ export interface ChatShellState {
   notice: string | null;
   configured: boolean;
   defaultModel: string | null;
+  models: ChatModelOption[];
+  model: string | null;
+  provider: string | null;
   draft: string;
   frame: number;
   abort: AbortController | null;
@@ -752,6 +785,10 @@ export interface HostedUsage {
   requests: number;
   cap: number;
   remaining: number | null;
+  byok_input_tokens?: number;
+  byok_output_tokens?: number;
+  byok_total_tokens?: number;
+  all_total_tokens?: number;
 }
 
 export interface HostedBilling {
@@ -942,7 +979,8 @@ export const state: AppState = {
   isGenerating: false,
   chatShell: {
     loaded: false, threads: [], activeId: null, messages: [], streaming: false,
-    error: null, notice: null, configured: false, defaultModel: null, draft: '', frame: 0, abort: null, digest: null,
+    error: null, notice: null, configured: false, defaultModel: null,
+    models: [], model: null, provider: null, draft: '', frame: 0, abort: null, digest: null,
   },
   follows: null,
   feed: { data: null, loading: false, error: null, unreadOnly: false, days: 30 },

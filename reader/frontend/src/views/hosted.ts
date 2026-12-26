@@ -1,7 +1,9 @@
-import { HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, state } from '../state';
+import { AccountKeyStatus, HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, state } from '../state';
 import {
   ApiError,
   createAdminInvite,
+  deleteAccountKey,
+  fetchAccountKeys,
   fetchAdminInvites,
   fetchAdminUsers,
   getJSON,
@@ -17,6 +19,7 @@ import {
   openBillingPortal,
   patchAdminUser,
   revokeAdminInvite,
+  saveAccountKey,
   startCheckout,
 } from '../api/client';
 import { onView } from '../core/view_dispatch';
@@ -246,6 +249,7 @@ function usageCard(usage: HostedUsage | null): string {
     <dl class="hg-dl">
       <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in — ${fmtInt(usage.output_tokens)} out</dd>
       <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
+      ${usage.byok_total_tokens ? `<dt>BYOK (uncapped)</dt><dd>${fmtInt(usage.byok_total_tokens)} tokens</dd>` : ''}
       <dt>Resets</dt><dd>1st of each month (UTC)</dd>
     </dl>
   </section>`;
@@ -290,6 +294,48 @@ function planCard(session: HostedSession, user: HostedUser): string {
   </section>`;
 }
 
+function keyStatusLabel(k: AccountKeyStatus): string {
+  if (k.has_key) return `BYOK · ${k.key_hint}`;
+  if (k.platform_configured) return 'Platform key available';
+  return 'No key saved';
+}
+
+function keyRowHtml(k: AccountKeyStatus, encryption: boolean): string {
+  const provider = escapeHtml(k.provider);
+  const label = escapeHtml(k.label);
+  const status = keyStatusLabel(k);
+  const statusClass = k.has_key ? 'is-byok' : (k.platform_configured ? 'is-platform' : 'is-none');
+  const disabled = encryption ? '' : ' disabled';
+  const inputName = `key-${provider}`;
+  return `<form class="hg-form hg-key-form" data-hosted-form="byok-key" data-provider="${provider}" novalidate>
+    <div class="hg-key-head">
+      <span class="hg-key-name">${label}</span>
+      <span class="hg-key-status ${statusClass}">${escapeHtml(status)}</span>
+    </div>
+    <label class="hg-field" for="${inputName}"><span>${k.has_key ? 'Replace key' : 'Paste API key'}</span>
+      <input id="${inputName}" type="password" name="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your ${label} API key"${disabled}></label>
+    <p class="hg-error" role="alert" hidden></p>
+    <p class="hg-ok" role="status" hidden></p>
+    <div class="hg-actions">
+      <button type="submit" class="btn btn-sm"${disabled}>${icon('key')} ${k.has_key ? 'Rotate key' : 'Save key'}</button>
+      ${k.has_key ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="byok-delete" data-provider="${provider}">${icon('close')} Remove key</button>` : ''}
+    </div>
+  </form>`;
+}
+
+function keysCard(keys: AccountKeyStatus[] | null, encryption: boolean): string {
+  const note = '<p class="hg-hint">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>';
+  if (!keys) {
+    return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
+  }
+  const warning = encryption ? '' : '<p class="hg-key-warn">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>';
+  return `<section class="hg-card" data-byok-card>
+    <h2 class="hg-card-label">API keys (BYOK)</h2>
+    ${note}${warning}
+    <div class="hg-key-list">${keys.map(k => keyRowHtml(k, encryption)).join('')}</div>
+  </section>`;
+}
+
 export async function renderHostedAccount(params?: URLSearchParams): Promise<void> {
   if (typeof document === 'undefined') return;
   hideMainTabs();
@@ -305,6 +351,15 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
     state.hostedSession = fresh;
   } catch {
     /* keep the session snapshot fetched at start-up */
+  }
+  let keysData: AccountKeyStatus[] | null = null;
+  let keysEncryption = true;
+  try {
+    const keysRes = await fetchAccountKeys();
+    keysData = keysRes.keys || [];
+    keysEncryption = Boolean(keysRes.encryption_configured);
+  } catch {
+    keysData = null;
   }
   if (state.activeRoute !== '/account' && state.activeRoute !== '/account/') return;
   const session = state.hostedSession;
@@ -363,6 +418,7 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
     <div class="hg-grid">
       ${planCard(session, user)}
       ${usageCard(session.usage)}
+      ${keysCard(keysData, keysEncryption)}
       <section class="hg-card">
         <h2 class="hg-card-label">Change password</h2>
         <form class="hg-form" data-hosted-form="change-password" novalidate>
@@ -586,6 +642,30 @@ function handleHostedSubmit(ev: Event): void {
         setFormBusy(form, false);
       }
     })();
+  } else if (kind === 'byok-key') {
+    const provider = form.dataset.provider || '';
+    const input = form.elements.namedItem('key');
+    let raw = input instanceof HTMLInputElement ? input.value.trim() : '';
+    if (input instanceof HTMLInputElement) input.value = '';
+    if (!raw) {
+      setFormMessage(form, 'error', 'Paste an API key first.');
+      return;
+    }
+    setFormBusy(form, true);
+    void (async () => {
+      try {
+        await saveAccountKey(provider, raw);
+        raw = '';
+        showToast('API key saved');
+        if (state.activeRoute === '/account' || state.activeRoute === '/account/') {
+          void renderHostedAccount(new URLSearchParams());
+        }
+      } catch (err) {
+        raw = '';
+        setFormMessage(form, 'error', errText(err));
+        setFormBusy(form, false);
+      }
+    })();
   } else if (kind === 'change-password') {
     const current = fieldVal(form, 'current_password');
     const next = fieldVal(form, 'new_password');
@@ -672,6 +752,29 @@ function handleHostedClick(ev: Event): void {
         showToast(errText(err), 5000);
       }
       el.disabled = false;
+    })();
+  } else if (act === 'byok-delete') {
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.classList.add('is-armed');
+      btn.textContent = 'Click again to remove';
+      return;
+    }
+    const provider = btn.dataset.provider || '';
+    btn.setAttribute('aria-busy', 'true');
+    void (async () => {
+      try {
+        await deleteAccountKey(provider);
+        showToast('API key removed');
+        if (state.activeRoute === '/account' || state.activeRoute === '/account/') {
+          void renderHostedAccount(new URLSearchParams());
+        }
+      } catch (err) {
+        btn.removeAttribute('aria-busy');
+        btn.dataset.armed = '';
+        btn.classList.remove('is-armed');
+        showToast(errText(err), 5000);
+      }
     })();
   } else if (act === 'checkout') {
     const el = btn as HTMLButtonElement;

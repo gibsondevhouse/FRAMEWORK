@@ -609,6 +609,104 @@ class HostedBrowserCase(unittest.TestCase):
         sub.wait_for_url("**/#/title/29/section/1910.134**", timeout=15000)
         self.assert_no_external_requests()
 
+    def test_byok_account_flow_and_model_picker_badge(self):
+        # A subscriber saves, rotates and removes their own OpenRouter key on #/account; the
+        # key is masked on screen, never echoed, and the chat-first model picker shows the
+        # provider + BYOK badge (tool-capable models only).
+        from cryptography.fernet import Fernet
+        from app.llm import models as llm_models
+        fern = Fernet.generate_key().decode()
+        env = mock.patch.dict("os.environ", {"BYOK_ENCRYPTION_KEY": fern})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        os.environ.pop("OLLAMA_API_KEY", None)
+        os.environ.pop("OPENROUTER_API_KEY", None)
+
+        async def fake_fetch(provider, api_key, *, key_source="platform", transport=None, client_factory=None):
+            if provider == "openrouter":
+                return [{"id": "anthropic/claude-sonnet", "name": "Claude Sonnet", "provider": "openrouter",
+                         "provider_label": "OpenRouter", "tools": True, "streaming": True,
+                         "context_window": 200000, "key_source": key_source}]
+            if provider == "ollama":
+                return [{"id": "gpt-oss:120b", "name": "gpt-oss:120b", "provider": "ollama",
+                         "provider_label": "Ollama Cloud", "tools": True, "streaming": True,
+                         "context_window": None, "key_source": key_source}]
+            return []
+
+        fetch_patch = mock.patch.object(llm_models, "fetch_provider_models", fake_fetch)
+        fetch_patch.start()
+        self.addCleanup(fetch_patch.stop)
+
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "byok@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector("[data-byok-card]", timeout=15000)
+        self.assertIn("API keys (BYOK)", sub.inner_text("[data-byok-card]"))
+
+        form = "form[data-hosted-form='byok-key'][data-provider='openrouter']"
+        status = f"{form} .hg-key-status"
+        self.assertEqual(sub.inner_text(status), "No key saved")
+        raw = "sk-or-v1-browser-key-4321"
+        sub.fill(f"{form} input[name='key']", raw)
+        sub.click(f"{form} button[type='submit']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent.includes('4321'); }",
+            arg=status, timeout=15000,
+        )
+        self.assertEqual(sub.inner_text(status), "BYOK · ••••4321")
+        self.assertNotIn(raw, sub.content())
+        self.assertEqual(sub.input_value(f"{form} input[name='key']"), "")
+
+        # Rotate: the hint changes, the old hint is gone, the input is cleared again.
+        rotated = "sk-or-v1-browser-rotated-8765"
+        sub.fill(f"{form} input[name='key']", rotated)
+        sub.click(f"{form} button[type='submit']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent.includes('8765'); }",
+            arg=status, timeout=15000,
+        )
+        self.assertEqual(sub.inner_text(status), "BYOK · ••••8765")
+        self.assertNotIn(rotated, sub.content())
+        self.assertNotIn("4321", sub.inner_text(".hosted-gate.is-account"))
+        self.assertEqual(sub.input_value(f"{form} input[name='key']"), "")
+
+        # The chat-first model picker lists the provider + BYOK badge for the subscriber's key.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-model:not([hidden])", timeout=15000)
+        option_text = sub.inner_text(".ch-model option")
+        self.assertIn("OpenRouter", option_text)
+        self.assertIn("BYOK", option_text)
+        self.assertIn("Claude Sonnet", option_text)
+        badge = sub.inner_text(".ch-model-badge")
+        self.assertEqual(badge, "OpenRouter · BYOK")
+        self.assertTrue(sub.is_visible(".ch-model-badge.is-byok"))
+
+        # Remove is two-click: the first click arms, the second removes.
+        sub.goto(f"{ENV.base_url}/#/account")
+        sub.wait_for_selector("[data-byok-card]", timeout=15000)
+        sub.click("[data-hosted-act='byok-delete']")
+        self.assertEqual(sub.inner_text("[data-hosted-act='byok-delete']"), "Click again to remove")
+        self.assertTrue(sub.inner_text(status).startswith("BYOK"))
+        sub.click("[data-hosted-act='byok-delete']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent === 'No key saved'; }",
+            arg=status, timeout=15000,
+        )
+        res = self.api_status(sub, "/api/account/keys")
+        self.assertEqual(res["status"], 200)
+        self.assertFalse(any(k["has_key"] for k in res["json"]["keys"]))
+        self.assertNotIn(rotated, json.dumps(res["json"]))
+        self.assertFalse(any(r == "https://openrouter.ai" for r in ENV.external_requests))
+        self.assert_no_external_requests()
+
     def test_password_reset_flow(self):
         page = self.open_page("/signup", "form[data-hosted-form='signup']")
         self.signup_via_ui(page, "resetter@example.com")

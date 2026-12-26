@@ -1,6 +1,7 @@
 import { ChatMessage, state } from '../state';
 import { on } from '../core/events';
 import { ChatStreamEvent, TOOL_LABELS, streamChatTurn } from '../core/chat_stream';
+import { selectedModel, syncBadgeFor, toolCapableModels } from '../core/models';
 import type { ChatCard } from '../state';
 import { resultCardsHtml } from './result_cards';
 export { TOOL_LABELS };
@@ -189,8 +190,10 @@ export async function submitChat(): Promise<void> {
     openChat();
     return;
   }
-  if (!(dom.modelSelect.value || state.chatConfig.default)) {
-    showToast(state.chatConfig.error || 'Claude isn’t available right now.', 5000);
+  const chosen = selectedModel(toolCapableModels(state.chatConfig.models),
+    dom.modelSelect.value || state.chatConfig.default);
+  if (!chosen) {
+    showToast(state.chatConfig.error || 'The assistant isn’t available right now.', 5000);
     return;
   }
 
@@ -204,7 +207,8 @@ export async function submitChat(): Promise<void> {
   state.isGenerating = true;
   dom.chatSend.disabled = true;
 
-  const model = dom.modelSelect.value || state.chatConfig.default || '';
+  const model = chosen.id;
+  const provider = chosen.provider || null;
   const includeContext = dom.contextToggle.checked;
   const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
   const openItem = includeContext ? currentOpenItem() : null;
@@ -292,6 +296,7 @@ export async function submitChat(): Promise<void> {
       model,
       sectionId,
       open,
+      ...(provider ? { provider } : {}),
       signal: chatAbort?.signal,
     })) {
       if (seq !== chatGenSeq) break;
@@ -372,6 +377,16 @@ if (typeof document !== 'undefined') {
   }
 }
 
+function syncChatModelBadge(): void {
+  syncBadgeFor(dom.modelSelect, document.getElementById('model-source-badge'));
+}
+
+if (dom.modelSelect) {
+  dom.modelSelect.addEventListener('change', syncChatModelBadge);
+  syncChatModelBadge();
+}
+
 on('models:updated', () => {
+  syncChatModelBadge();
   if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });

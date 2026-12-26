@@ -27,6 +27,7 @@ import { dockModel, fmtEta } from '../src/components/transfer_dock';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
+import { findModel, modelOptionLabel, modelSourceLabel, selectedModel, toolCapableModels } from '../src/core/models';
 import {
   allSystemFrameworks, authorityForCorpus, corpusHashFor,
   FOUNDATIONAL_ADMIN_STATUTES, parseCorpusPath, refTierForCorpus,
@@ -1243,4 +1244,21 @@ test('result cards escape text, keep only in-app routes and filter meta', () => 
   assert.equal(fromMeta.length, 2);
   assert.equal(fromMeta[1].route, '');
   assert.ok(resultCardsHtml(fromMeta).includes('rc-card is-static'));
+});
+
+test('model picker filters non-tool models and labels provider + BYOK/Platform badge', () => {
+  const models = [
+    { id: 'gpt-oss:120b', name: 'gpt-oss:120b', provider: 'ollama', provider_label: 'Ollama Cloud', tools: true, key_source: 'platform' },
+    { id: 'nomic-embed-text', name: 'nomic-embed-text', provider: 'ollama', provider_label: 'Ollama Cloud', tools: false, key_source: 'platform' },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet', provider: 'anthropic', provider_label: 'Anthropic', tools: true, key_source: 'byok' },
+  ];
+  const usable = toolCapableModels(models);
+  assert.deepEqual(usable.map(m => m.id), ['gpt-oss:120b', 'claude-sonnet-5-5']);
+  assert.equal(modelOptionLabel(usable[0]), 'Ollama Cloud · Platform — gpt-oss:120b');
+  assert.equal(modelOptionLabel(usable[1]), 'Anthropic · BYOK — Claude Sonnet');
+  assert.equal(modelSourceLabel(usable[0]), 'Platform');
+  assert.equal(modelSourceLabel(usable[1]), 'BYOK');
+  assert.equal(findModel(usable, 'nope'), null);
+  assert.equal(selectedModel(usable, 'missing')?.id, 'gpt-oss:120b');
+  assert.equal(selectedModel([], 'missing'), null);
 });

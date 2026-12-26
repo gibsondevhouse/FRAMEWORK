@@ -53,6 +53,9 @@ var state = {
 		notice: null,
 		configured: false,
 		defaultModel: null,
+		models: [],
+		model: null,
+		provider: null,
 		draft: "",
 		frame: 0,
 		abort: null,
@@ -478,6 +481,15 @@ function hostedChangePassword(currentPassword, newPassword) {
 }
 function hostedDeleteAccount(password) {
 	return postBody("/api/account/delete", { password });
+}
+function fetchAccountKeys(opts) {
+	return getJSON("/api/account/keys", opts);
+}
+function saveAccountKey(provider, key) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, { key }, "PUT");
+}
+function deleteAccountKey(provider) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, void 0, "DELETE");
 }
 function startCheckout() {
 	return postBody("/api/billing/checkout");
@@ -10539,6 +10551,7 @@ async function* streamChatTurn(opts) {
 			section_id: opts.sectionId ?? null,
 			open: opts.open ?? null,
 			model: opts.model,
+			...opts.provider ? { provider: opts.provider } : {},
 			...opts.threadId ? { thread_id: opts.threadId } : {}
 		})
 	});
@@ -10572,6 +10585,43 @@ async function* streamChatTurn(opts) {
 			if (ev) yield ev;
 		}
 	}
+}
+// src/core/models.ts
+/** Helpers for the multi-provider model pickers (Campaign 021): tool-capable filtering,
+*  provider + BYOK/Platform labels and badge text. Only tool-capable models ever appear. */
+function toolCapableModels(models) {
+	return (models || []).filter((m) => m.tools !== false);
+}
+function modelSourceLabel(m) {
+	return m?.key_source === "byok" ? "BYOK" : "Platform";
+}
+function modelOptionLabel(m) {
+	const provider = m.provider_label || m.provider || "";
+	const source = modelSourceLabel(m);
+	return provider ? `${provider} · ${source} — ${m.name}` : m.name;
+}
+function findModel(models, id) {
+	if (!id) return null;
+	return models.find((m) => m.id === id) ?? null;
+}
+function selectedModel(models, selectedId) {
+	return findModel(models, selectedId) || models[0] || null;
+}
+/** Provider + BYOK/Platform badge beside a model `<select>` (sidebar picker). */
+function syncBadgeFor(select, badge) {
+	if (!badge) return;
+	const opt = select && !select.hidden ? select.options[select.selectedIndex] : void 0;
+	if (!select || select.hidden || !opt) {
+		badge.hidden = true;
+		badge.textContent = "";
+		badge.className = "chat-model-badge";
+		return;
+	}
+	const source = opt.dataset.source === "byok" ? "BYOK" : "Platform";
+	const provider = opt.dataset.provider || "";
+	badge.hidden = false;
+	badge.textContent = provider ? `${provider} · ${source}` : source;
+	badge.className = `chat-model-badge is-${source === "BYOK" ? "byok" : "platform"}`;
 }
 // src/components/result_cards.ts
 /** Result cards (Campaign 020): one card per tool result, linking into the reader at the exact
@@ -10874,8 +10924,9 @@ async function submitChat() {
 		openChat();
 		return;
 	}
-	if (!(dom.modelSelect.value || state.chatConfig.default)) {
-		showToast(state.chatConfig.error || "Claude isn’t available right now.", 5e3);
+	const chosen = selectedModel(toolCapableModels(state.chatConfig.models), dom.modelSelect.value || state.chatConfig.default);
+	if (!chosen) {
+		showToast(state.chatConfig.error || "The assistant isn’t available right now.", 5e3);
 		return;
 	}
 	dom.chatText.value = "";
@@ -10888,7 +10939,8 @@ async function submitChat() {
 	const assistantMsgEl = appendChatMessage("assistant", "");
 	state.isGenerating = true;
 	dom.chatSend.disabled = true;
-	const model = dom.modelSelect.value || state.chatConfig.default || "";
+	const model = chosen.id;
+	const provider = chosen.provider || null;
 	const includeContext = dom.contextToggle.checked;
 	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
 	const openItem = includeContext ? currentOpenItem() : null;
@@ -10970,6 +11022,7 @@ async function submitChat() {
 			model,
 			sectionId,
 			open,
+			...provider ? { provider } : {},
 			signal: chatAbort?.signal
 		})) {
 			if (seq !== chatGenSeq) break;
@@ -11038,7 +11091,15 @@ if (typeof document !== "undefined") {
 		chatHead.after(note);
 	}
 }
+function syncChatModelBadge() {
+	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
+}
+if (dom.modelSelect) {
+	dom.modelSelect.addEventListener("change", syncChatModelBadge);
+	syncChatModelBadge();
+}
 on$1("models:updated", () => {
+	syncChatModelBadge();
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
 // src/components/env_modal.ts
@@ -11190,22 +11251,28 @@ function closeEnvModal(restoreFocus = true) {
 	if (restoreFocus && state.envModalReturnFocus && document.contains(state.envModalReturnFocus)) state.envModalReturnFocus.focus?.();
 	state.envModalReturnFocus = null;
 }
+function syncModelBadge() {
+	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
+}
 async function refreshModelsConfig() {
 	try {
 		const cfg = await fetchTitleModels(state.currentTitle);
 		if (!cfg) return;
 		state.chatConfig = cfg;
 		const modelSelect = dom.modelSelect;
-		if (state.chatConfig.configured && state.chatConfig.models.length > 0) {
-			modelSelect.innerHTML = state.chatConfig.models.map((m) => `
-        <option value="${escapeHtml(m.id)}" ${m.id === state.chatConfig.default ? "selected" : ""}>
-          ${escapeHtml(m.name)}
+		const models = toolCapableModels(state.chatConfig.models);
+		if (state.chatConfig.configured && models.length > 0) {
+			modelSelect.innerHTML = models.map((m) => `
+        <option value="${escapeHtml(m.id)}" data-provider="${escapeHtml(m.provider || "")}" data-source="${escapeHtml(m.key_source || "platform")}" ${m.id === state.chatConfig.default ? "selected" : ""}>
+          ${escapeHtml(modelOptionLabel(m))}
         </option>
       `).join("");
 			modelSelect.hidden = false;
+			syncModelBadge();
 		} else {
 			modelSelect.innerHTML = "";
 			modelSelect.hidden = true;
+			syncModelBadge();
 		}
 		emit("models:updated");
 	} catch {}
@@ -12980,9 +13047,10 @@ var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
 	}))
 });
 function settingsClaudeHtml() {
-	if (state.chatConfig.configured && state.chatConfig.models.length) return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>`;
-	if (isHosted()) return "<p class=\"dr-note\">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>";
-	return "<p class=\"dr-note\">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
+	const models = toolCapableModels(state.chatConfig.models);
+	if (state.chatConfig.configured && models.length) return `<select class="set-select" data-set-model aria-label="Assistant model">${models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(modelOptionLabel(m))}</option>`).join("")}</select>`;
+	if (isHosted()) return "<p class=\"dr-note\">The assistant is not configured for this account. Ask the administrator to set a provider key (<code>OLLAMA_API_KEY</code>, <code>OPENROUTER_API_KEY</code> or <code>ANTHROPIC_API_KEY</code>) or save your own key on the <a class=\"dr-inline-link\" href=\"#/account\">Account</a> page.</p>";
+	return "<p class=\"dr-note\">The assistant requires a provider key — <code>ANTHROPIC_API_KEY</code>, <code>OLLAMA_API_KEY</code> or <code>OPENROUTER_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
 }
 function settingsStorageHtml() {
 	const st = state.navStorage;
@@ -14915,6 +14983,7 @@ function usageCard(usage) {
     <dl class="hg-dl">
       <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in — ${fmtInt(usage.output_tokens)} out</dd>
       <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
+      ${usage.byok_total_tokens ? `<dt>BYOK (uncapped)</dt><dd>${fmtInt(usage.byok_total_tokens)} tokens</dd>` : ""}
       <dt>Resets</dt><dd>1st of each month (UTC)</dd>
     </dl>
   </section>`;
@@ -14946,6 +15015,42 @@ function planCard(session, user) {
     ${actions.length ? `<div class="hg-actions">${actions.join("")}</div>` : ""}
   </section>`;
 }
+function keyStatusLabel(k) {
+	if (k.has_key) return `BYOK · ${k.key_hint}`;
+	if (k.platform_configured) return "Platform key available";
+	return "No key saved";
+}
+function keyRowHtml(k, encryption) {
+	const provider = escapeHtml(k.provider);
+	const label = escapeHtml(k.label);
+	const status = keyStatusLabel(k);
+	const statusClass = k.has_key ? "is-byok" : k.platform_configured ? "is-platform" : "is-none";
+	const disabled = encryption ? "" : " disabled";
+	const inputName = `key-${provider}`;
+	return `<form class="hg-form hg-key-form" data-hosted-form="byok-key" data-provider="${provider}" novalidate>
+    <div class="hg-key-head">
+      <span class="hg-key-name">${label}</span>
+      <span class="hg-key-status ${statusClass}">${escapeHtml(status)}</span>
+    </div>
+    <label class="hg-field" for="${inputName}"><span>${k.has_key ? "Replace key" : "Paste API key"}</span>
+      <input id="${inputName}" type="password" name="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your ${label} API key"${disabled}></label>
+    <p class="hg-error" role="alert" hidden></p>
+    <p class="hg-ok" role="status" hidden></p>
+    <div class="hg-actions">
+      <button type="submit" class="btn btn-sm"${disabled}>${icon("key")} ${k.has_key ? "Rotate key" : "Save key"}</button>
+      ${k.has_key ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="byok-delete" data-provider="${provider}">${icon("close")} Remove key</button>` : ""}
+    </div>
+  </form>`;
+}
+function keysCard(keys, encryption) {
+	const note = "<p class=\"hg-hint\">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>";
+	if (!keys) return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
+	return `<section class="hg-card" data-byok-card>
+    <h2 class="hg-card-label">API keys (BYOK)</h2>
+    ${note}${encryption ? "" : "<p class=\"hg-key-warn\">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>"}
+    <div class="hg-key-list">${keys.map((k) => keyRowHtml(k, encryption)).join("")}</div>
+  </section>`;
+}
 async function renderHostedAccount(params) {
 	if (typeof document === "undefined") return;
 	hideMainTabs();
@@ -14959,6 +15064,15 @@ async function renderHostedAccount(params) {
 	try {
 		state.hostedSession = await getJSON("/api/account");
 	} catch {}
+	let keysData = null;
+	let keysEncryption = true;
+	try {
+		const keysRes = await fetchAccountKeys();
+		keysData = keysRes.keys || [];
+		keysEncryption = Boolean(keysRes.encryption_configured);
+	} catch {
+		keysData = null;
+	}
 	if (state.activeRoute !== "/account" && state.activeRoute !== "/account/") return;
 	const session = state.hostedSession;
 	const user = session?.user;
@@ -15002,6 +15116,7 @@ async function renderHostedAccount(params) {
     <div class="hg-grid">
       ${planCard(session, user)}
       ${usageCard(session.usage)}
+      ${keysCard(keysData, keysEncryption)}
       <section class="hg-card">
         <h2 class="hg-card-label">Change password</h2>
         <form class="hg-form" data-hosted-form="change-password" novalidate>
@@ -15213,6 +15328,28 @@ function handleHostedSubmit(ev) {
 				setFormBusy(form, false);
 			}
 		})();
+	} else if (kind === "byok-key") {
+		const provider = form.dataset.provider || "";
+		const input = form.elements.namedItem("key");
+		let raw = input instanceof HTMLInputElement ? input.value.trim() : "";
+		if (input instanceof HTMLInputElement) input.value = "";
+		if (!raw) {
+			setFormMessage(form, "error", "Paste an API key first.");
+			return;
+		}
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				await saveAccountKey(provider, raw);
+				raw = "";
+				showToast("API key saved");
+				if (state.activeRoute === "/account" || state.activeRoute === "/account/") renderHostedAccount(new URLSearchParams());
+			} catch (err) {
+				raw = "";
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
 	} else if (kind === "change-password") {
 		const current = fieldVal(form, "current_password");
 		const next = fieldVal(form, "new_password");
@@ -15296,6 +15433,27 @@ function handleHostedClick(ev) {
 				showToast(errText(err), 5e3);
 			}
 			el.disabled = false;
+		})();
+	} else if (act === "byok-delete") {
+		if (btn.dataset.armed !== "1") {
+			btn.dataset.armed = "1";
+			btn.classList.add("is-armed");
+			btn.textContent = "Click again to remove";
+			return;
+		}
+		const provider = btn.dataset.provider || "";
+		btn.setAttribute("aria-busy", "true");
+		(async () => {
+			try {
+				await deleteAccountKey(provider);
+				showToast("API key removed");
+				if (state.activeRoute === "/account" || state.activeRoute === "/account/") renderHostedAccount(new URLSearchParams());
+			} catch (err) {
+				btn.removeAttribute("aria-busy");
+				btn.dataset.armed = "";
+				btn.classList.remove("is-armed");
+				showToast(errText(err), 5e3);
+			}
 		})();
 	} else if (act === "checkout") {
 		const el = btn;
@@ -22609,6 +22767,31 @@ function paintHeader(root) {
 		exp.hidden = !thread;
 		if (thread) exp.href = `/api/threads/${encodeURIComponent(thread.id)}/export?format=md`;
 	}
+	const picker = root.querySelector(".ch-model");
+	const badge = root.querySelector(".ch-model-badge");
+	const models = shellModels();
+	if (picker) {
+		if (models.length && state.chatShell.configured) {
+			picker.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === state.chatShell.model ? " selected" : ""}>${escapeHtml(modelOptionLabel(m))}</option>`).join("");
+			picker.hidden = false;
+			const current = findModel(models, state.chatShell.model) || models[0];
+			if (badge && current) {
+				badge.hidden = false;
+				badge.textContent = `${current.provider_label || current.provider || ""} · ${modelSourceLabel(current)}`;
+				badge.className = `ch-model-badge is-${current.key_source === "byok" ? "byok" : "platform"}`;
+			}
+		} else {
+			picker.innerHTML = "";
+			picker.hidden = true;
+			if (badge) {
+				badge.hidden = true;
+				badge.textContent = "";
+			}
+		}
+	}
+}
+function shellModels() {
+	return state.chatShell.models || [];
 }
 function paintMessages(root) {
 	const shell = state.chatShell;
@@ -22733,6 +22916,9 @@ async function sendMessage(root) {
 		paintComposer(root);
 		return;
 	}
+	const chosen = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel);
+	const model = chosen ? chosen.id : shell.defaultModel;
+	const provider = chosen?.provider || shell.provider || null;
 	shell.error = null;
 	let thread = activeThread();
 	if (!thread) {
@@ -22782,7 +22968,8 @@ async function sendMessage(root) {
 		for await (const ev of streamChatTurn({
 			title: chatTitle(),
 			messages: history,
-			model: shell.defaultModel,
+			model,
+			...provider ? { provider } : {},
 			threadId,
 			signal: controller?.signal
 		})) {
@@ -22828,6 +23015,15 @@ async function sendMessage(root) {
 	}
 }
 function bind(root) {
+	root.addEventListener("change", (e) => {
+		const sel = e.target;
+		if (!sel || !sel.matches(".ch-model")) return;
+		const shell = state.chatShell;
+		const chosen = findModel(shellModels(), sel.value);
+		shell.model = chosen ? chosen.id : null;
+		shell.provider = chosen?.provider || null;
+		paintHeader(root);
+	});
 	root.addEventListener("click", (e) => {
 		const btn = e.target?.closest("[data-ch]");
 		if (!btn || !root.contains(btn)) return;
@@ -22990,6 +23186,8 @@ async function renderChatHome() {
       <header class="ch-head">
         <input class="ch-title-input" type="text" maxlength="200" placeholder="New thread">
         <div class="ch-head-actions">
+          <select class="ch-model" aria-label="Assistant model" title="Assistant model" hidden></select>
+          <span class="ch-model-badge" hidden></span>
           <button type="button" class="ch-icon-btn" data-ch="pin-active" aria-label="Pin thread" title="Pin" hidden>${icon("bookmark")}</button>
           <a class="ch-icon-btn ch-export" href="#" download title="Export thread as Markdown" aria-label="Export thread" hidden>${icon("download")}</a>
           <button type="button" class="ch-icon-btn is-danger" data-ch="delete" aria-label="Delete thread" title="Delete thread" hidden>${icon("close")}</button>
@@ -23016,8 +23214,12 @@ async function renderChatHome() {
 		const [list, cfg] = await Promise.all([getJSON("/api/threads", { signal: state.routeAbort?.signal }), fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null)]);
 		if (seq !== state.routeSeq) return;
 		shell.threads = list.threads || [];
+		shell.models = toolCapableModels(cfg?.models || []);
 		shell.configured = Boolean(cfg?.configured);
 		shell.defaultModel = cfg?.default || null;
+		const chosenModel = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel) || shell.models[0] || null;
+		shell.model = chosenModel ? chosenModel.id : null;
+		shell.provider = chosenModel?.provider || null;
 		if (!shell.activeId || !shell.threads.some((t) => t.id === shell.activeId)) {
 			shell.activeId = shell.threads[0]?.id ?? null;
 			shell.messages = [];

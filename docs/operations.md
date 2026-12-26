@@ -99,7 +99,8 @@ the committed frontend bundle) and `docker-compose.yml` with Caddy for automatic
 
 1. On a Linux host with Docker Compose, copy `hosted.env.example` to `hosted.env` (gitignored)
    and fill it in. At minimum set `PUBLIC_BASE_URL`, `FRAMEWORK_DOMAIN` (same host), and
-   `ANTHROPIC_API_KEY` if subscribers should have the assistant; `HOSTED_INVITE_ONLY=1` keeps
+   `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` and/or `ANTHROPIC_API_KEY` if subscribers should have the
+   assistant, and `BYOK_ENCRYPTION_KEY` if they may store their own keys; `HOSTED_INVITE_ONLY=1` keeps
    signups invitation-only.
 2. Start it:
 
@@ -146,8 +147,11 @@ docker compose exec app sh -c 'python -m app.backup create --out /data/backups/f
 docker compose cp app:/data/backups/framework-$(date +%Y%m%d).zip .
 ```
 
-The backup includes `accounts.sqlite3` and per-account workspaces; `hosted.env` is not in the
-data folder and must be backed up separately.
+The backup includes `accounts.sqlite3` (including encrypted per-account BYOK keys), per-account
+workspaces, threads, follows and the change log; `hosted.env` is not in the data folder and must be
+backed up separately — **back up `BYOK_ENCRYPTION_KEY` with it**, because stored BYOK keys cannot be
+decrypted without it. Rotating `BYOK_ENCRYPTION_KEY` invalidates stored BYOK keys: subscribers must
+re-enter them (platform keys are unaffected).
 
 ### Automated hosted ingest (the compose `ingest` sidecar)
 
@@ -216,7 +220,8 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `FRAMEWORK_LOG_FILE` | unset | Also write logs to this file, rotating at 5 MB with 3 backups. |
 | `SERVER_ALLOWED_HOSTS` | unset | Extra `Host` names the server answers to (comma-separated). |
 | `SERVER_REQUIRE_TOKEN` | unset | `1` requires the access token on every request, local ones included. |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | unset / `claude-sonnet-5-5` | Enable and configure the optional Claude assistant. |
+| `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | unset / `claude-sonnet-5-5` | Platform assistant provider keys (any combination; only tool-capable models are listed) and optional preferred Anthropic model. |
+| `BYOK_ENCRYPTION_KEY` | unset | Fernet key encrypting subscribers' per-account BYOK API keys in `accounts.sqlite3`. Required for `#/account` key storage; generate once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep it with the deployment secrets. |
 | `DOL_API_KEY` | unset | Optional DOL Open Data key for OSHA enforcement data. |
 | `GOVINFO_API_KEY` | unset | Optional api.data.gov key for the GovInfo Federal Register cross-check. |
 | `NEWS_AGENCIES`, `NEWS_SYNC`, `NEWS_RETENTION_DAYS` | OSHA slug, `1`, `365` | Newsroom scope, background sync switch and retention. |
@@ -233,7 +238,7 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` | unset | Hosted billing with Stripe (omit all three for invite/comp mode). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_SSL`, `MAIL_FROM` | unset / `587` / `1` / unset | Hosted account email delivery (verification and password reset links). Without `SMTP_HOST`, no email is sent. |
 
-Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
+Secrets (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BYOK_ENCRYPTION_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
 (mode `0600` where the OS supports it) and the access token in `<data dir>/access-token`
 (owner-only). Logs redact all configured key values.
 

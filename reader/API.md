@@ -82,9 +82,27 @@ current one stays valid.
 The signed-in account's session snapshot (same shape as `GET /api/auth/session`). Allowed while
 unverified/without a subscription so the account page can show the gate and billing controls.
 
+### `GET /api/account/keys`
+Signed-in (hosted mode only; `404` in local mode). The caller's per-provider assistant key status —
+masked hints only, never plaintext or ciphertext: `{keys: [{provider, label, has_key, key_hint, source
+("byok" | "platform" | "none"), platform_configured, created_at, updated_at}, …], encryption_configured}`
+for `ollama`, `openrouter`, `anthropic`. `Cache-Control: no-store`.
+
+### `PUT /api/account/keys/{provider}`
+Signed-in + `X-CSRF-Token`. `{key}` → encrypts the key with `BYOK_ENCRYPTION_KEY` (Fernet) and stores it
+(or rotates it) for the account; returns `{key: {provider, has_key: true, key_hint: "••••last4", source:
+"byok", …}, encryption_configured: true}`. Plaintext keys and ciphertext never appear in any response or
+log. Unknown provider `404`; malformed key `422` with a generic message that does not echo the value; when
+`BYOK_ENCRYPTION_KEY` is unset/invalid `400` with a secret-free message.
+
+### `DELETE /api/account/keys/{provider}`
+Signed-in + `X-CSRF-Token`. Deletes the account's stored BYOK key (idempotent) and returns
+`{key: <updated status>, deleted: bool, encryption_configured: bool}`. A provider key from the deployment
+environment (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) is unaffected.
+
 ### `POST /api/account/delete`
-`{password}` → deletes the account, its sessions and its workspaces; the last administrator cannot be
-deleted (`400`).
+`{password}` → deletes the account, its sessions, its workspaces, its threads, its follows and its stored
+BYOK keys; the last administrator cannot be deleted (`400`).
 
 ### `GET /api/billing/status`
 Signed-in; `{billing, entitlement, usage, user}`.
@@ -938,16 +956,29 @@ Create or update `reader/.env` and apply the change live (no restart). Body fiel
 ## Claude assistant
 
 ### `GET /api/{title}/models`
-Models the configured key can access. `{title}` must be a valid CFR title number (1–50) but does not have to be installed.
+Tool-capable models across every provider the caller can use — platform keys (`OLLAMA_API_KEY`,
+`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) or the caller's own BYOK keys in hosted mode. `{title}` must be a
+valid CFR title number (1–50) but does not have to be installed. Models that cannot call tools are
+filtered out (corpus tool use is mandatory).
 
 ```json
-{"configured": true, "models": [{"id": "…", "name": "…"}], "default": "…"}
+{"configured": true,
+ "models": [{"id": "…", "name": "…", "provider": "ollama", "provider_label": "Ollama Cloud",
+             "tools": true, "streaming": true, "context_window": 131072, "key_source": "platform"}],
+ "default": "…",
+ "providers": [{"provider": "ollama", "label": "Ollama Cloud", "configured": true, "source": "platform"},
+               {"provider": "openrouter", "label": "OpenRouter", "configured": false, "source": "none"},
+               {"provider": "anthropic", "label": "Anthropic", "configured": false, "source": "none"}]}
 ```
 
-With no `ANTHROPIC_API_KEY`: `{"configured": false, "models": [], "default": null}`.
+With no provider key configured: `{"configured": false, "models": [], "default": null}`. A provider whose
+model list fails is skipped and its scrubbed error is returned in `error`. `key_source` is `byok` or
+`platform`. The legacy `GET /api/models` returns the same payload.
 
 ### `POST /api/{title}/chat`
-Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user. `{title}` must be a valid CFR title number (1–50) but does not have to be installed: when that CFR title is installed it is the conversation's active title for `section_id` and CFR tools, and when it is not installed the assistant still works over the other frameworks (Constitution, U.S. Code, Public Laws, Federal Register, Unified Agenda). In hosted mode the signed-in subscriber's monthly cap (`HOSTED_MONTHLY_TOKEN_CAP`, input+output tokens per UTC month, `0` unlimited) is checked before streaming and the finished stream's usage is recorded against the account; over the cap the route answers `402`.
+Streams a grounded conversation. The last message must be from the user. `{title}` must be a valid CFR title number (1–50) but does not have to be installed: when that CFR title is installed it is the conversation's active title for `section_id` and CFR tools, and when it is not installed the assistant still works over the other frameworks (Constitution, U.S. Code, Public Laws, Federal Register, Unified Agenda).
+
+`provider` (optional) selects `ollama`, `openrouter` or `anthropic`; an unknown value is `422`. Omitted, the first provider with a usable key is used (Anthropic first, preserving the original single-provider behavior). The key resolves **account BYOK key → platform env key → clear `400`** (`No API key is configured for …`). Base URLs are a fixed allowlist (`https://ollama.com/v1`, `https://openrouter.ai/api/v1`, Anthropic) — no caller-supplied base URL is accepted. In hosted mode a subscriber using a **platform** key is metered against `HOSTED_MONTHLY_TOKEN_CAP` (input+output tokens per UTC month, `0` unlimited) checked before streaming and recorded when the stream finishes; over the cap answers `402`. A **BYOK** key (the caller's own key saved on `#/account`) skips the cap check and its tokens are recorded separately in `byok_input_tokens` / `byok_output_tokens` (uncapped, reported as `byok_total_tokens` in usage).
 
 Request:
 
@@ -955,7 +986,8 @@ Request:
 {
   "messages": [{"role": "user", "content": "What must a hazard communication program include?"}],
   "section_id": "1910.1200",
-  "model": "<model id from /api/{title}/models>"
+  "model": "<model id from /api/{title}/models>",
+  "provider": "ollama"
 }
 ```
 
@@ -963,7 +995,7 @@ Request:
 
 `thread_id` (optional) persists the turn to one of the caller's threads (see Assistant threads below): the new user message is stored before streaming and the completed assistant reply after the stream finishes; a missing or foreign thread answers `404` before anything is stored. **Never send another user's thread id**: threads are scoped to the caller's account id (`local` in local mode).
 
-Claude may call eight tools, organized as one pack per federal corpus (`app/corpus_packs.py` declares each corpus's capabilities — search / list / read / diff / follow — its tool names, its follow mode (`direct` for CFR, U.S.C. and the Constitution; `routed` for Federal Register, Public Laws and the Unified Agenda) and its canonical `#/` deep-link pattern): `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search); `diff_title` (recent recorded whole-title changes for a served CFR title, U.S.C. title or the Constitution from `changes.sqlite3`: added/amended/removed sections plus routed upstream documents); and `follow_title` (adds a served title to the caller's own follows so its changes appear in their feed — the only tool that writes, and it writes only the caller's own `follows.sqlite3` row). `search_enforcement` reads locally cached `osha_news.sqlite3` only. No tool makes a network request. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
+The assistant (whichever provider is selected) may call eight tools, organized as one pack per federal corpus (`app/corpus_packs.py` declares each corpus's capabilities — search / list / read / diff / follow — its tool names, its follow mode (`direct` for CFR, U.S.C. and the Constitution; `routed` for Federal Register, Public Laws and the Unified Agenda) and its canonical `#/` deep-link pattern): `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search); `diff_title` (recent recorded whole-title changes for a served CFR title, U.S.C. title or the Constitution from `changes.sqlite3`: added/amended/removed sections plus routed upstream documents); and `follow_title` (adds a served title to the caller's own follows so its changes appear in their feed — the only tool that writes, and it writes only the caller's own `follows.sqlite3` row). `search_enforcement` reads locally cached `osha_news.sqlite3` only. No tool makes a network request. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
 
 Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type`s:
 

@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-155` (`[HOST-6]`)
 - Domain: full-stack
-- Lifecycle: architecture
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `6a670c8` (`dev`, after Campaigns `016`–`020` merged)
 - Target: `reader/requirements.in`, `reader/requirements*.txt`, `THIRD_PARTY_NOTICES.md`, `reader/app/llm/__init__.py` *(new)*, `reader/app/llm/openai_compat.py` *(new)*, `reader/app/llm/anthropic_adapter.py` *(new)*, `reader/app/llm/models.py` *(new)*, `reader/app/llm/keys.py` *(new)*, `reader/app/config.py`, `hosted.env.example`, `reader/app/accounts.py`, `reader/app/migrate.py`, `reader/DATA_DICTIONARY.md`, `reader/app/routers/auth.py` (or `reader/app/routers/keys.py` *(new)* + `main.py`), `reader/app/routers/deps.py`, `reader/app/routers/chat.py`, `reader/app/chat.py`, `reader/tests/snapshots/`, `reader/frontend/src/views/hosted.ts`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/views/chat_home.ts`, `reader/static/dist/`, `reader/tests/test_llm_providers.py` *(new)*, `reader/tests/test_secrets.py`, `reader/tests/test_hosted_browser.py`, `reader/API.md`, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`
@@ -80,13 +80,13 @@ FRAMEWORK's assistant works cleanly across Ollama Cloud, OpenRouter (via one Ope
 
 ## Acceptance criteria
 
-- [ ] `cryptography` added cleanly in `requirements.in` with all 3 hashed locks recompiled and `THIRD_PARTY_NOTICES.md` updated (`tests/test_dependency_locks.py` passes).
-- [ ] Ollama Cloud and OpenRouter stream and execute tool calls through one shared OpenAI-compatible adapter; Anthropic remains optional.
-- [ ] Model picker hides non-tool-capable models and tags `BYOK` / `Platform`.
-- [ ] Fixed base-URL allowlist enforced; no user-supplied `base_url` accepted anywhere.
-- [ ] `account_keys` encrypted at rest with `BYOK_ENCRYPTION_KEY`, masked in all responses, never logged (`tests/test_secrets.py`), deleted on `accounts.delete_user`, and included in `accounts.sqlite3` critical backups.
-- [ ] Resolution order: account BYOK key → platform key → clear 400 error. Platform usage enforces `HOSTED_MONTHLY_TOKEN_CAP`; BYOK usage is recorded in `byok_*_tokens` uncapped.
-- [ ] `ruff`, `mypy`, `schema_doc --check`, `test_llm_providers.py`, `test_secrets.py`, `test_dependency_locks.py`, `test_api_snapshots.py`, frontend checks, and `test_hosted_browser.py` all pass with zero CSP violations.
+- [x] `cryptography` added cleanly in `requirements.in` with all 3 hashed locks recompiled and `THIRD_PARTY_NOTICES.md` updated (`tests/test_dependency_locks.py` passes).
+- [x] Ollama Cloud and OpenRouter stream and execute tool calls through one shared OpenAI-compatible adapter; Anthropic remains optional.
+- [x] Model picker hides non-tool-capable models and tags `BYOK` / `Platform`.
+- [x] Fixed base-URL allowlist enforced; no user-supplied `base_url` accepted anywhere.
+- [x] `account_keys` encrypted at rest with `BYOK_ENCRYPTION_KEY`, masked in all responses, never logged (`tests/test_secrets.py`), deleted on `accounts.delete_user`, and included in `accounts.sqlite3` critical backups.
+- [x] Resolution order: account BYOK key → platform key → clear 400 error. Platform usage enforces `HOSTED_MONTHLY_TOKEN_CAP`; BYOK usage is recorded in `byok_*_tokens` uncapped.
+- [x] `ruff`, `mypy`, `schema_doc --check`, `test_llm_providers.py`, `test_secrets.py`, `test_dependency_locks.py`, `test_api_snapshots.py`, frontend checks, and `test_hosted_browser.py` all pass with zero CSP violations.
 
 ## Decisions taken
 
@@ -104,3 +104,15 @@ FRAMEWORK's assistant works cleanly across Ollama Cloud, OpenRouter (via one Ope
 ## Rollback
 
 Revert the PR (including lock files, `static/dist/`, and `DATA_DICTIONARY.md`). `accounts.sqlite3` migration 4 is additive (new table + defaulted columns), so rollbacks should keep a pre-deploy backup per `docs/operations.md`.
+
+
+## Evidence
+
+- Branch `feat/c021-multi-provider-byok` from `dev` at `6a670c8` (scaffolded plan committed first as `4ed0b31`).
+- Backend gates: `../.venv/bin/ruff check app tests` → All checks passed!; `../.venv/bin/mypy app` → Success: no issues found in 115 source files; `../.venv/bin/python -m app.schema_doc --check` → DATA_DICTIONARY.md is up to date (accounts migration 4: `account_keys` table + `usage.byok_input_tokens` / `byok_output_tokens`).
+- Focused suites: `../.venv/bin/python -m pytest tests/test_dependency_locks.py tests/test_migrate.py tests/test_llm_providers.py tests/test_secrets.py tests/test_api_snapshots.py tests/test_corpus_packs.py tests/test_hosted.py tests/test_build_stamp.py -q` → **164 passed, 21 subtests passed** (`test_llm_providers.py`: 24 passed; includes Ollama/OpenRouter SSE streaming + tool calls, Anthropic parity, capability filtering, base-URL allowlist, error scrubbing, Fernet encrypt/decrypt/mask/rotate/delete, key resolution order, platform cap vs BYOK uncapped recording, `delete_user` cascade, `/api/account/keys` masking/CSRF/scoping, models payload across providers, `chat.stream_chat` tool round with Campaign 020 cards preserved).
+- Full fast suite: `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` → **965 passed, 589 subtests passed**.
+- Frontend: `npx tsc --noEmit` clean; `npm run lint` clean (oxlint `--deny-warnings`); `npm test` → **57 passed** (new model-picker label/filter test); `npm run build` rebuilt `reader/static/dist/` (`app.css 384.69 kB`, `app.js 1,265.51 kB`).
+- Browser (Playwright, local): `REQUIRE_BROWSER=1 ../.venv/bin/python -m pytest tests/test_hosted_browser.py tests/test_browser_parity.py tests/test_milestone2_browser.py tests/test_milestone3_browser.py -q` → **76 passed, 10 subtests passed in 69.55s** (`test_byok_account_flow_and_model_picker_badge`: save/rotate/two-click remove on `#/account`, masked hints only, raw keys absent from DOM, `OpenRouter · BYOK` picker badge, zero CSP violations and zero external requests; local `#/` pixel baselines unchanged).
+- Goldens moved: `reader/tests/snapshots/route_inventory.json` (+3 `/api/account/keys` routes); `reader/DATA_DICTIONARY.md`; `requirements.in`/`requirements.txt`/`requirements-dev.txt` (`cryptography>=44,<47` → 46.0.7 + cffi 2.1.1 + pycparser 3.12); `THIRD_PARTY_NOTICES.md`. `*models*.json` and `sse_chat_*.json` snapshots did not change (unconfigured models payload keeps the legacy shape; SSE contract preserved). `hosted.env.example` and `reader/.env.example` document `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `BYOK_ENCRYPTION_KEY`.
+- Notes: `requirements-audit.txt` recompiled unchanged (dev-only audit input, no runtime dependency); base URLs are an immutable allowlist (`llm.PROVIDERS`) and `get_adapter` accepts no `base_url`; upstream error bodies/keys scrubbed (`from None`); `BYOK_ENCRYPTION_KEY` invalid/missing blocks only BYOK storage with a secret-free 400 and `accounts doctor()` `!!`; platform-cap math uses `input_tokens`/`output_tokens` only while BYOK tokens accumulate in `byok_*` columns.
