@@ -22,6 +22,7 @@
 @import url("13_calendar.css");
 @import url("14_chat_home.css");
 @import url("15_feed.css");
+@import url("16_cards.css");
 
 /* Global focus ring lives at the manifest root so every surface inherits it (Gate 26). */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

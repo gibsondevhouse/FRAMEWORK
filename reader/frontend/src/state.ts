@@ -207,11 +207,24 @@ export interface ChatThreadSummary {
   message_count: number;
 }
 
+export interface ChatCard {
+  v: number;
+  corpus: string;
+  kind: string;
+  title: string;
+  subtitle?: string;
+  citation?: string;
+  route: string;
+  excerpt?: string;
+  meta?: Record<string, unknown>;
+}
+
 export interface ChatThreadMessage {
   id?: number;
   role: 'user' | 'assistant';
   content: string;
   created_at?: string;
+  meta?: Record<string, unknown>;
 }
 
 export interface ChatShellState {

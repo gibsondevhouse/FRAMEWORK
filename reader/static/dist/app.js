@@ -10573,6 +10573,65 @@ async function* streamChatTurn(opts) {
 		}
 	}
 }
+// src/components/result_cards.ts
+/** Result cards (Campaign 020): one card per tool result, linking into the reader at the exact
+*  provision. Pure + DOM-free so both chat surfaces and the node unit tests share it. */
+var CORPUS_KICKER = {
+	cfr: "CFR",
+	usc: "U.S.C.",
+	constitution: "U.S. Const.",
+	plaw: "Pub. L.",
+	fr: "Fed. Reg.",
+	agenda: "Unified Agenda"
+};
+function str(value, max) {
+	return typeof value === "string" ? value.slice(0, max) : "";
+}
+function safeCardRoute(value) {
+	const route = str(value, 400).trim();
+	return route.startsWith("#/") ? route : "";
+}
+function cardHtml(card) {
+	const corpus = str(card.corpus, 24);
+	const kicker = CORPUS_KICKER[corpus] || corpus.toUpperCase();
+	const title = escapeHtml(str(card.title, 160) || str(card.citation, 160));
+	const subtitle = str(card.subtitle, 160);
+	const excerpt = str(card.excerpt, 260);
+	const citation = str(card.citation, 160);
+	const route = safeCardRoute(card.route);
+	const inner = `<span class="rc-kicker">${escapeHtml(kicker)}</span><span class="rc-title">${title}</span>` + (subtitle ? `<span class="rc-sub">${escapeHtml(subtitle)}</span>` : "") + (excerpt ? `<span class="rc-excerpt">${escapeHtml(excerpt)}</span>` : "") + (citation ? `<span class="rc-cite">${escapeHtml(citation)}</span>` : "");
+	return route ? `<a class="rc-card" href="${escapeHtml(route)}" data-rc-corpus="${escapeHtml(corpus)}">${inner}</a>` : `<div class="rc-card is-static" data-rc-corpus="${escapeHtml(corpus)}">${inner}</div>`;
+}
+/** Cards persisted on a thread message's `meta` (or carried by any unknown meta object). */
+function cardsFromMeta(meta) {
+	if (!meta || typeof meta !== "object") return [];
+	const raw = meta.cards;
+	if (!Array.isArray(raw)) return [];
+	const out = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const r = item;
+		const title = str(r.title, 160) || str(r.citation, 160);
+		if (!title) continue;
+		out.push({
+			v: typeof r.v === "number" ? r.v : 1,
+			corpus: str(r.corpus, 24),
+			kind: str(r.kind, 32) || "result",
+			title,
+			subtitle: str(r.subtitle, 160),
+			citation: str(r.citation, 160),
+			route: safeCardRoute(r.route),
+			excerpt: str(r.excerpt, 260)
+		});
+		if (out.length >= 12) break;
+	}
+	return out;
+}
+function resultCardsHtml(cards) {
+	const valid = (cards || []).filter((c) => c && typeof c.title === "string" && c.title.trim());
+	if (!valid.length) return "";
+	return `<div class="rc-list" aria-label="Sources">${valid.slice(0, 12).map(cardHtml).join("")}</div>`;
+}
 // src/core/chat_context.ts
 /**
 * What Claude should know is open when the reader is on a non-CFR page (TL-09).
@@ -10859,6 +10918,8 @@ async function submitChat() {
 		if (!renderRaf) renderRaf = requestAnimationFrame(flushMarkdown);
 	};
 	let toolsEl = null;
+	let cardsHost = null;
+	const turnCards = [];
 	const handleEvent = (ev) => {
 		if (ev.type === "context_manifest") {
 			const audit = document.createElement("details");
@@ -10881,6 +10942,16 @@ async function submitChat() {
 			if (toolsEl && toolsEl.lastElementChild) {
 				toolsEl.lastElementChild.className = "tool-chip";
 				toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
+			}
+			if (ev.cards && ev.cards.length) {
+				turnCards.push(...ev.cards);
+				if (!cardsHost) {
+					cardsHost = document.createElement("div");
+					cardsHost.className = "rc-host";
+					assistantMsgEl.appendChild(cardsHost);
+				}
+				cardsHost.innerHTML = resultCardsHtml(turnCards);
+				dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
 			}
 		} else if (ev.type === "text") {
 			replyText += ev.text || "";
@@ -22555,7 +22626,8 @@ function paintMessages(root) {
 	}
 	box.innerHTML = shell.messages.map((m) => {
 		if (m.role === "user") return `<div class="ch-msg is-user">${escapeHtml(m.content)}</div>`;
-		return `<div class="ch-msg is-assistant">${m.content ? `<div class="md">${renderMarkdown(m.content)}</div>` : "<div class=\"ch-thinking\">Thinking…</div>"}</div>`;
+		const cards = cardsFromMeta(m.meta);
+		return `<div class="ch-msg is-assistant">${m.content ? `<div class="md">${renderMarkdown(m.content)}</div>` : cards.length ? "" : "<div class=\"ch-thinking\">Thinking…</div>"}${resultCardsHtml(cards)}</div>`;
 	}).join("");
 	box.scrollTop = box.scrollHeight;
 }
@@ -22628,7 +22700,8 @@ async function openThread(root, id) {
 			id: m.id,
 			role: m.role,
 			content: m.content,
-			created_at: m.created_at
+			created_at: m.created_at,
+			meta: m.meta
 		}));
 		const summary = {
 			id: detail.id,
@@ -22704,6 +22777,7 @@ async function sendMessage(root) {
 	paintMessages(root);
 	paintComposer(root);
 	let reply = "";
+	const turnCards = [];
 	try {
 		for await (const ev of streamChatTurn({
 			title: chatTitle(),
@@ -22723,6 +22797,10 @@ async function sendMessage(root) {
 				schedulePaint(root);
 			} else if (ev.type === "tool_result") {
 				shell.notice = ev.summary || null;
+				if (ev.cards && ev.cards.length) {
+					turnCards.push(...ev.cards);
+					assistantMsg.meta = { cards: [...turnCards] };
+				}
 				schedulePaint(root);
 			} else if (ev.type === "error") {
 				shell.error = ev.message || "Chat error";
@@ -22735,7 +22813,7 @@ async function sendMessage(root) {
 		shell.streaming = false;
 		shell.abort = null;
 		shell.notice = null;
-		if (!reply.trim()) {
+		if (!reply.trim() && !turnCards.length) {
 			const idx = shell.messages.indexOf(assistantMsg);
 			if (idx >= 0) shell.messages.splice(idx, 1);
 		}
@@ -22951,7 +23029,8 @@ async function renderChatHome() {
 				id: m.id,
 				role: m.role,
 				content: m.content,
-				created_at: m.created_at
+				created_at: m.created_at,
+				meta: m.meta
 			}));
 			const summary = {
 				id: detail.id,

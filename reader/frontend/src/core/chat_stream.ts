@@ -1,4 +1,4 @@
-import type { ChatMessage } from '../state';
+import type { ChatCard, ChatMessage } from '../state';
 
 /** DOM-agnostic chat transport, shared by the reader's sidebar chat (`components/chat.ts`)
  *  and the chat-first home (`views/chat_home.ts`). It owns the POST and SSE framing only;
@@ -19,6 +19,7 @@ export interface ChatStreamEvent {
   open?: { urri: string; citation: string; edition?: string | null; fetched_at?: string | null } | null;
   workspace_notes_sent?: boolean;
   usage?: Record<string, unknown>;
+  cards?: ChatCard[];
 }
 
 export interface ChatTurnOptions {

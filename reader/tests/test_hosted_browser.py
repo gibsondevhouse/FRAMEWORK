@@ -36,7 +36,7 @@ except ImportError:
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import billing, mail, news_store, news_worker, workspaces_store
+from app import billing, chats_store, mail, news_store, news_worker, workspaces_store
 from app.main import app
 from app.routers import news as news_api
 from fake_titles import FakeTitles
@@ -563,6 +563,50 @@ class HostedBrowserCase(unittest.TestCase):
         sub.wait_for_selector(".fd-rail-empty", timeout=15000)
         self.assertIn("Follow a whole title", sub.inner_text(".fd-rail-empty"))
         self.assertEqual(self.api_status(sub, "/api/follows")["json"]["count"], 0)
+        self.assert_no_external_requests()
+
+    def test_result_cards_link_into_the_reader(self):
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "cardreader@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        created = sub.evaluate(
+            """async () => {
+              const res = await fetch('/api/threads', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title: 'Card thread'}),
+              });
+              return {status: res.status, json: await res.json()};
+            }"""
+        )
+        self.assertEqual(created["status"], 201, created)
+        tid = created["json"]["id"]
+        card = {
+            "v": 1, "corpus": "cfr", "kind": "section", "title": "§ 1910.134",
+            "subtitle": "Title 29 · Part 1910", "citation": "29 CFR 1910.134",
+            "route": "#/title/29/section/1910.134", "excerpt": "Respiratory protection.",
+        }
+        self.assertIsNotNone(chats_store.append_message(
+            str(uid), tid, "assistant", "See the section.", meta={"cards": [card]}))
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-thread-title", timeout=15000)
+        sub.click(".ch-thread")
+        sub.wait_for_selector(".rc-card", timeout=15000)
+        self.assertEqual(sub.inner_text(".rc-title"), "§ 1910.134")
+        self.assertEqual(sub.inner_text(".rc-cite"), "29 CFR 1910.134")
+        self.assertEqual(sub.get_attribute(".rc-card", "href"), "#/title/29/section/1910.134")
+        sub.click(".rc-card")
+        sub.wait_for_url("**/#/title/29/section/1910.134**", timeout=15000)
         self.assert_no_external_requests()
 
     def test_password_reset_flow(self):

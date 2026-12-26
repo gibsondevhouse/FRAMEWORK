@@ -1,4 +1,4 @@
-import type { ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
+import type { ChatCard, ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
 import { state } from '../state';
 import { fetchTitleModels, getJSON } from '../api/client';
 import { streamChatTurn } from '../core/chat_stream';
@@ -7,6 +7,7 @@ import { fetchDigest, markFeedSeen } from '../core/follows';
 import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
 import { escapeHtml, icon, renderMarkdown } from '../dom';
+import { cardsFromMeta, resultCardsHtml } from '../components/result_cards';
 import { dom } from '../state_init';
 
 /** Chat-first home (`#/chat`; the hosted subscriber landing): threads in `chats.sqlite3` on
@@ -19,7 +20,8 @@ interface ThreadListResponse {
 }
 
 interface ThreadDetail extends ChatThreadSummary {
-  messages: Array<{ id?: number; role: 'user' | 'assistant'; content: string; created_at?: string }>;
+  messages: Array<{ id?: number; role: 'user' | 'assistant'; content: string; created_at?: string;
+    meta?: Record<string, unknown> }>;
 }
 
 const SUGGESTIONS = [
@@ -169,10 +171,11 @@ function paintMessages(root: HTMLElement): void {
     if (m.role === 'user') {
       return `<div class="ch-msg is-user">${escapeHtml(m.content)}</div>`;
     }
+    const cards = cardsFromMeta(m.meta);
     const body = m.content
       ? `<div class="md">${renderMarkdown(m.content)}</div>`
-      : '<div class="ch-thinking">Thinking…</div>';
-    return `<div class="ch-msg is-assistant">${body}</div>`;
+      : (cards.length ? '' : '<div class="ch-thinking">Thinking…</div>');
+    return `<div class="ch-msg is-assistant">${body}${resultCardsHtml(cards)}</div>`;
   }).join('');
   box.scrollTop = box.scrollHeight;
 }
@@ -253,7 +256,7 @@ async function openThread(root: HTMLElement, id: string): Promise<void> {
     });
     if (seq !== state.routeSeq || shell.activeId !== id) return;
     shell.messages = detail.messages.map(m => ({
-      id: m.id, role: m.role, content: m.content, created_at: m.created_at,
+      id: m.id, role: m.role, content: m.content, created_at: m.created_at, meta: m.meta,
     }));
     const summary: ChatThreadSummary = {
       id: detail.id, title: detail.title, kind: detail.kind, pinned: detail.pinned,
@@ -315,6 +318,7 @@ async function sendMessage(root: HTMLElement): Promise<void> {
   paintMessages(root);
   paintComposer(root);
   let reply = '';
+  const turnCards: ChatCard[] = [];
   try {
     for await (const ev of streamChatTurn({
       title: chatTitle(),
@@ -334,6 +338,10 @@ async function sendMessage(root: HTMLElement): Promise<void> {
         schedulePaint(root);
       } else if (ev.type === 'tool_result') {
         shell.notice = ev.summary || null;
+        if (ev.cards && ev.cards.length) {
+          turnCards.push(...ev.cards);
+          assistantMsg.meta = { cards: [...turnCards] };
+        }
         schedulePaint(root);
       } else if (ev.type === 'error') {
         shell.error = ev.message || 'Chat error';
@@ -348,7 +356,7 @@ async function sendMessage(root: HTMLElement): Promise<void> {
     shell.streaming = false;
     shell.abort = null;
     shell.notice = null;
-    if (!reply.trim()) {
+    if (!reply.trim() && !turnCards.length) {
       const idx = shell.messages.indexOf(assistantMsg);
       if (idx >= 0) shell.messages.splice(idx, 1);
     }
@@ -591,7 +599,7 @@ export async function renderChatHome(): Promise<void> {
       });
       if (seq !== state.routeSeq) return;
       shell.messages = detail.messages.map(m => ({
-        id: m.id, role: m.role, content: m.content, created_at: m.created_at,
+        id: m.id, role: m.role, content: m.content, created_at: m.created_at, meta: m.meta,
       }));
       const summary: ChatThreadSummary = {
         id: detail.id, title: detail.title, kind: detail.kind, pinned: detail.pinned,

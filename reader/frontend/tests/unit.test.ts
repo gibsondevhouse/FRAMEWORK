@@ -32,6 +32,7 @@ import {
   FOUNDATIONAL_ADMIN_STATUTES, parseCorpusPath, refTierForCorpus,
 } from '../src/components/corpora';
 import { isFrameworkRoute } from '../src/nav';
+import { cardHtml, cardsFromMeta, resultCardsHtml } from '../src/components/result_cards';
 import { formatCfrCitation, parseCfrHref } from '../src/views/doc_utils';
 import {
   articleNewsTitle,
@@ -1209,4 +1210,37 @@ test('calendar model: .ics export links a single deadline or the filtered window
     sources(['agenda', 'plaw']),
     '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=agenda%2Cplaw',
   );
+});
+
+const CARD_BASE = { v: 1, corpus: 'cfr', kind: 'section', title: '', subtitle: '', citation: '', route: '', excerpt: '' };
+test('result cards escape text, keep only in-app routes and filter meta', () => {
+  const unsafe = cardHtml({
+    ...CARD_BASE, title: '<b>§ 1910.134</b>', subtitle: 'Title 29 · Part 1910', citation: '29 CFR 1910.134',
+    route: 'javascript:alert(1)', excerpt: 'a & b',
+  });
+  assert.ok(!unsafe.includes('<b>'));
+  assert.ok(unsafe.includes('&lt;b&gt;§ 1910.134&lt;/b&gt;'));
+  assert.ok(!unsafe.includes('javascript:'));
+  assert.ok(unsafe.includes('class="rc-card is-static"'));
+  assert.ok(unsafe.includes('rc-kicker">CFR'));
+  assert.ok(unsafe.includes('a &amp; b'));
+
+  const linked = cardHtml({ ...CARD_BASE, corpus: 'usc', title: '§ 2000e-2', route: '#/usc/42/section/2000e-2' });
+  assert.ok(linked.includes('href="#/usc/42/section/2000e-2"'));
+  assert.ok(linked.includes('rc-kicker">U.S.C.'));
+
+  assert.equal(resultCardsHtml([]), '');
+  assert.equal(resultCardsHtml(null), '');
+  const fromMeta = cardsFromMeta({
+    cards: [
+      { corpus: 'cfr', title: '§ 1', route: '#/title/29/section/1' },
+      { title: '' },
+      { corpus: 'cfr', title: 'Bad route', route: 'http://evil.example' },
+      null,
+      'nope',
+    ],
+  });
+  assert.equal(fromMeta.length, 2);
+  assert.equal(fromMeta[1].route, '');
+  assert.ok(resultCardsHtml(fromMeta).includes('rc-card is-static'));
 });

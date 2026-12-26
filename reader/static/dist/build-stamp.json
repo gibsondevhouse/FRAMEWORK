@@ -1,5 +1,5 @@
 {
-  "sha256": "b6d292d7104f1ba50e69de8b7124132e11a0198f6900000af40d65c3059fe59b",
+  "sha256": "b98e92de2eb920caf34a622335476ec9220c33c0fb3a7f6563ddc4d61c4b9404",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -22,6 +22,7 @@
     "src/components/rail.ts",
     "src/components/reader_tabs.ts",
     "src/components/refs_popovers.ts",
+    "src/components/result_cards.ts",
     "src/components/search_bar.ts",
     "src/components/selection_tool.ts",
     "src/components/sidebar.ts",
@@ -81,6 +82,7 @@
     "src/styles/13_calendar.css",
     "src/styles/14_chat_home.css",
     "src/styles/15_feed.css",
+    "src/styles/16_cards.css",
     "src/styles/styles.css",
     "src/usage.ts",
     "src/views/calendar.ts",

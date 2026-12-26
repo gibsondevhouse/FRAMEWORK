@@ -1,6 +1,8 @@
 import { ChatMessage, state } from '../state';
 import { on } from '../core/events';
 import { ChatStreamEvent, TOOL_LABELS, streamChatTurn } from '../core/chat_stream';
+import type { ChatCard } from '../state';
+import { resultCardsHtml } from './result_cards';
 export { TOOL_LABELS };
 import { OpenItem, openItemFromHash } from '../core/chat_context';
 import { escapeHtml, icon, renderMarkdown, showToast } from '../dom';
@@ -233,6 +235,8 @@ export async function submitChat(): Promise<void> {
   };
 
   let toolsEl: HTMLDivElement | null = null;
+  let cardsHost: HTMLDivElement | null = null;
+  const turnCards: ChatCard[] = [];
 
   const handleEvent = (ev: ChatStreamEvent) => {
     if (ev.type === 'context_manifest') {
@@ -259,6 +263,16 @@ export async function submitChat(): Promise<void> {
       if (toolsEl && toolsEl.lastElementChild) {
         toolsEl.lastElementChild.className = 'tool-chip';
         toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || 'tool'}`;
+      }
+      if (ev.cards && ev.cards.length) {
+        turnCards.push(...ev.cards);
+        if (!cardsHost) {
+          cardsHost = document.createElement('div');
+          cardsHost.className = 'rc-host';
+          assistantMsgEl.appendChild(cardsHost);
+        }
+        cardsHost.innerHTML = resultCardsHtml(turnCards);
+        dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
       }
     } else if (ev.type === 'text') {
       replyText += ev.text || '';

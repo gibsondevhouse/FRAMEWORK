@@ -963,7 +963,7 @@ Request:
 
 `thread_id` (optional) persists the turn to one of the caller's threads (see Assistant threads below): the new user message is stored before streaming and the completed assistant reply after the stream finishes; a missing or foreign thread answers `404` before anything is stored. **Never send another user's thread id**: threads are scoped to the caller's account id (`local` in local mode).
 
-Claude may call six local, read-only tools: `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR-only work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search) and `search_enforcement` (reads locally cached `osha_news.sqlite3` only). No tool makes a network request or writes anything. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
+Claude may call eight tools, organized as one pack per federal corpus (`app/corpus_packs.py` declares each corpus's capabilities — search / list / read / diff / follow — its tool names, its follow mode (`direct` for CFR, U.S.C. and the Constitution; `routed` for Federal Register, Public Laws and the Unified Agenda) and its canonical `#/` deep-link pattern): `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search); `diff_title` (recent recorded whole-title changes for a served CFR title, U.S.C. title or the Constitution from `changes.sqlite3`: added/amended/removed sections plus routed upstream documents); and `follow_title` (adds a served title to the caller's own follows so its changes appear in their feed — the only tool that writes, and it writes only the caller's own `follows.sqlite3` row). `search_enforcement` reads locally cached `osha_news.sqlite3` only. No tool makes a network request. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
 
 Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type`s:
 
@@ -971,9 +971,18 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 |:---|:---|:---|
 | `text` | `{"type": "text", "text": "…"}` | A chunk of the reply (Markdown). |
 | `tool` | `{"type": "tool", "name": "read_section", "input": {…}}` | Claude is calling a tool. |
-| `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
+| `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…", "cards": [ … ]}` | Short description of what the tool returned; `cards` is present only when the tool produced result cards (see below). |
 | `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
+
+Tool results may carry **result cards** in `cards` (omitted when empty): normalized
+`{v: 1, corpus, kind, title, subtitle, citation, route, excerpt}` objects with a canonical `#/` route into
+the reader (`route` is `""` when a unit has no addressable link). Search hits, read units, parts, change
+rows and follows each produce cards, e.g. `{"v": 1, "corpus": "cfr", "kind": "section", "title": "§ 1910.134",
+"subtitle": "Title 29 · Part 1910", "citation": "29 CFR 1910.134", "route": "#/title/29/section/1910.134", "excerpt": "…"}`.
+The reader sidebar chat and the chat-first home render them as escaped cards linking to the exact
+provision; when a turn is persisted on a thread, up to 20 cards are stored in the assistant message's
+`meta.cards` (`GET /api/threads/{thread_id}` messages include `meta`), so a reloaded thread keeps them.
 
 ## Follows & feed
 

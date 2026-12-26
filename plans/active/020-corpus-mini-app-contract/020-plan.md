@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-154` (`[HOST-5]`)
 - Domain: full-stack
-- Lifecycle: architecture
-- Status: active
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `4a48131` (`dev`, with 016–019 merged and 018 archived; `019`'s chat-first home and `017`'s change log are in place)
 - Target: `reader/app/corpus_packs.py` *(new)*, `reader/app/chat.py`, `reader/app/routers/chat.py`, `reader/tests/test_corpus_packs.py` *(new)*, `reader/tests/test_hosted.py`, `reader/tests/test_threads.py`, `reader/tests/snapshots/sse_chat_*.json`, `reader/frontend/src/state.ts`, `reader/frontend/src/core/chat_stream.ts`, `reader/frontend/src/components/result_cards.ts` *(new)*, `reader/frontend/src/styles/16_cards.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_hosted_browser.py`, `reader/static/dist/`, plus docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)
@@ -56,12 +56,18 @@ keep them. Prose still narrates; every claim can open the exact section.
 
 ## Acceptance criteria
 
-- [ ] `corpus_packs.packs()` describes all six corpora with the five capabilities and `direct`/`routed` follow modes; `make_card` rejects non-`#/` routes and clips strings.
-- [ ] `run_tool_cards` returns canonical cards (with routes like `#/title/29/section/1910.134`) for CFR search/read/list, federal search/read, `diff_title` change rows and `follow_title`; `follow_title` adds a served title to the caller's own follows; unserved titles produce no cards.
-- [ ] `stream_chat` emits `cards` on `tool_result` only when present; a persisted thread stores cards in `assistant.meta.cards`; old snapshot flows refreshed for the intended payload change.
-- [ ] Cards render escaped in both chat surfaces with `#/` links; unsafe routes render static; thread reload keeps cards; zero CSP violations; local `#/` baselines unchanged.
-- [ ] Hermetic + frontend + browser suites, ruff, mypy, schema_doc, build stamp, docs updated.
+- [x] `corpus_packs.packs()` describes all six corpora with the five capabilities and `direct`/`routed` follow modes; `make_card` rejects non-`#/` routes and clips strings.
+- [x] `run_tool_cards` returns canonical cards (with routes like `#/title/29/section/1910.134`) for CFR search/read/list, federal search/read, `diff_title` change rows and `follow_title`; `follow_title` adds a served title to the caller's own follows; unserved titles produce no cards.
+- [x] `stream_chat` emits `cards` on `tool_result` only when present; a persisted thread stores cards in `assistant.meta.cards`; old snapshot flows refreshed for the intended payload change.
+- [x] Cards render escaped in both chat surfaces with `#/` links; unsafe routes render static; thread reload keeps cards; zero CSP violations; local `#/` baselines unchanged.
+- [x] Hermetic + frontend + browser suites, ruff, mypy, schema_doc, build stamp, docs updated.
 
 ## Evidence
 
-- (filled at close-out)
+- Branch `feat/c020-corpus-mini-app-contract` from `dev` at `3743523` (016–019 merged; 020 plan scaffolded).
+- `../.venv/bin/python -m pytest tests/test_corpus_packs.py -q` -> 8 passed, 6 subtests passed.
+- `../.venv/bin/ruff check app tests` -> All checks passed!; `../.venv/bin/mypy app` -> Success: no issues found in 110 source files; `../.venv/bin/python -m app.schema_doc --check` -> DATA_DICTIONARY.md is up to date (no store/schema changes in 020).
+- `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` -> 937 passed, 589 subtests passed. Snapshots `sse_chat_legacy.json` / `sse_chat_title.json` refreshed (only the intended `tool_result.cards` addition, +24 lines).
+- Frontend: `npx tsc --noEmit` clean; `npm run lint` clean; `npm test` 56 passed (incl. new result-card escaping/route test); `npm run build` rebuilt `static/dist/`.
+- Browser (Playwright, local): `REQUIRE_BROWSER=1 ../.venv/bin/python -m pytest tests/test_hosted_browser.py -q` -> 9 passed (incl. `test_result_cards_link_into_the_reader`: seeded assistant message `meta.cards` renders `.rc-card` with citation `29 CFR 1910.134`, href `#/title/29/section/1910.134`, click navigates to the reader, zero external requests); `tests/test_browser_parity.py tests/test_milestone2_browser.py tests/test_milestone3_browser.py` -> 66 passed, 10 subtests passed (local `#/` pixel baselines unchanged; CSP screens clean).
+- Notes: no new store, migration, route or navigation change; `follow_title` writes only the caller's own `follows.sqlite3` row via `follows.add_follow(owner, ...)`; cards persisted in `chat_messages.meta_json` (`meta.cards`, max 20) by `_persisting_stream`.

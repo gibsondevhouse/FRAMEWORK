@@ -4,7 +4,7 @@
 
 - Campaign: `020` — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards
 - Linear issue: `DEV-154`
-- Status: active
+- Status: push-ready
 - Line budget: 900 changed lines
 
 ## Scope
