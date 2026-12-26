@@ -707,6 +707,123 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertFalse(any(r == "https://openrouter.ai" for r in ENV.external_requests))
         self.assert_no_external_requests()
 
+    def test_external_web_opt_in_and_admin_research_console(self):
+        # External web research is opt-in: the chat-first panel stays hidden while the
+        # server is disabled (default), appears only when enabled + configured, renders
+        # explicitly outside-corpus cards with safe web citations, and the operator-only
+        # Research Console is visible only to the administrator.
+        from app import web_research
+
+        web_token = "pplx-browser-secret-key-4321"
+        calls: list[str] = []
+
+        async def fake_call(prompt: str, *, transport=None):
+            calls.append(prompt)
+            n = len(calls)
+            return (f"External web answer {n}.",
+                    [{"title": "OSHA", "url": "https://www.osha.gov/laws-regs"},
+                     {"title": "Bad scheme", "url": "javascript:alert(1)"}])
+
+        fetch_patch = mock.patch.object(web_research, "_call_perplexity", fake_call)
+        fetch_patch.start()
+        self.addCleanup(fetch_patch.stop)
+
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "webresearcher@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+
+        # Default (PERPLEXITY_ENABLED unset/0): status says disabled and the panel is hidden.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+        self.assertFalse(sub.locator("[data-ch-web]").is_visible())
+        status = self.api_status(sub, "/api/research/status")["json"]
+        self.assertFalse(status["enabled"])
+        self.assertFalse(status["configured"])
+        self.assertEqual(self.api_status(sub, "/api/research/web", "POST",
+                                         json.dumps({"query": "state law"}))["status"], 503)
+
+        env = mock.patch.dict("os.environ", {
+            "PERPLEXITY_ENABLED": "1", "PERPLEXITY_API_KEY": web_token,
+            "PERPLEXITY_DAILY_QUOTA": "3", "PERPLEXITY_CACHE_TTL_SEC": "3600",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+        # Enabled + configured: opt-in panel with remaining quota and the non-corpus banner.
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector("[data-ch-web]:not([hidden])", timeout=15000)
+        panel_text = sub.inner_text("[data-ch-web]")
+        self.assertIn("External web research", panel_text)
+        self.assertIn("3 of 3 searches left today", panel_text)
+        self.assertIn("External web — outside FRAMEWORK corpus", panel_text)
+
+        # Opt-in web search renders a distinctly styled external-web card (not a corpus card).
+        sub.fill("[data-ch-web] input[name='query']", "state respirator rules")
+        sub.click("[data-ch-web] button[type='submit']")
+        sub.wait_for_selector(".ch-web-result .web-card", timeout=15000)
+        self.assertEqual(sub.inner_text(".ch-web-result .web-banner"), "External web — outside FRAMEWORK corpus")
+        self.assertIn("External web answer 1.", sub.inner_text(".ch-web-result .web-answer"))
+        self.assertEqual(sub.locator(".ch-web-result .rc-card").count(), 0)
+        self.assertEqual(sub.get_attribute(".ch-web-result .web-cite-link", "href"),
+                         "https://www.osha.gov/laws-regs")
+        self.assertNotIn("javascript:", sub.inner_html(".ch-web-result"))
+        self.assertNotIn(web_token, sub.content())
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-web-quota')?.textContent?.includes('2 of 3')",
+            timeout=15000,
+        )
+
+        # Summarize URL mode calls the same non-corpus card path.
+        sub.click("[data-ch-web] [data-ch='web-mode'][data-mode='url']")
+        sub.wait_for_selector("[data-ch-web] form[data-ch-form='url']", timeout=15000)
+        sub.fill("[data-ch-web] input[name='url']", "https://93.184.216.34/page")
+        sub.fill("[data-ch-web] input[name='question']", "what changed?")
+        sub.click("[data-ch-web] button[type='submit']")
+        sub.wait_for_function(
+            "() => (document.querySelector('.ch-web-result .web-answer')?.textContent || '').includes('External web answer 2.')",
+            timeout=15000,
+        )
+        self.assertIn("https://93.184.216.34/page", sub.inner_text(".ch-web-result .web-query"))
+        self.assertEqual(len(calls), 2)
+
+        # Subscribers never see the Research Console and the admin endpoint refuses them.
+        sub.goto(f"{ENV.base_url}/#/admin")
+        sub.wait_for_timeout(500)
+        self.assertEqual(sub.locator("[data-research-console]").count(), 0)
+        admin_post = self.api_status(sub, "/api/admin/research", "POST",
+                                     json.dumps({"query": "29 CFR 1910", "task": "verify"}))
+        self.assertEqual(admin_post["status"], 403)
+
+        # Administrator console: Research Console visible, runs a task, renders the external card.
+        admin_ctx = self.new_context()
+        admin = admin_ctx.new_page()
+        admin.clock.set_fixed_time(FROZEN)
+        self.login_via_ui(admin, ADMIN_EMAIL)
+        admin.wait_for_selector("[data-research-console]", timeout=15000)
+        self.assertIn("Research Console", admin.inner_text("[data-research-console]"))
+        admin.select_option("form[data-hosted-form='admin-research'] select[name='task']", "verify")
+        admin.fill("form[data-hosted-form='admin-research'] input[name='query']", "29 CFR 1910")
+        admin.click("form[data-hosted-form='admin-research'] button[type='submit']")
+        admin.wait_for_selector("[data-admin-research-result]:not([hidden]) .web-card", timeout=15000)
+        result_text = admin.inner_text("[data-admin-research-result]")
+        self.assertIn("External web — outside FRAMEWORK corpus", result_text)
+        self.assertIn("External web answer 3.", result_text)
+        self.assertEqual(admin.locator("[data-admin-research-result] .rc-card").count(), 0)
+        self.assertEqual(admin.get_attribute("[data-admin-research-result] .web-cite-link", "href"),
+                         "https://www.osha.gov/laws-regs")
+        self.assertIn("Verify the official federal source", calls[-1])
+        self.assertNotIn(web_token, admin.content())
+        self.assert_no_external_requests()
+
     def test_password_reset_flow(self):
         page = self.open_page("/signup", "form[data-hosted-form='signup']")
         self.signup_via_ui(page, "resetter@example.com")
