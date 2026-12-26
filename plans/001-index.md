@@ -64,5 +64,5 @@ Campaign plans are written when each campaign starts; Linear issues `DEV-150`–
 | 018 | M8 | [Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`DEV-152`) | merged | 017, 019 |
 | 019 | M8 | [Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`DEV-153`) | merged | 016 |
 | 020 | M8 | [Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`DEV-154`) | merged | 017, 018, 019 |
-| 021 | M8 | Multi-Provider Assistant Adapter & BYOK (`DEV-155`) | draft | 016 |
+| 021 | M8 | [Multi-Provider Assistant Adapter & BYOK](active/021-multi-provider-byok/021-plan.md) (`DEV-155`) | ready | 016 |
 | 022 | M8 | Perplexity Web-Research Tool & Admin Research Console (`DEV-156`) | draft | 021 |

@@ -22,10 +22,10 @@ None.
 
 ## Ready to start
 
+- [021 — Multi-Provider Assistant Adapter & BYOK](active/021-multi-provider-byok/021-plan.md) (`M8`, `DEV-155`, depends on `016`)
 
 ## Draft campaigns
 
-- 021 — Multi-Provider Assistant Adapter & BYOK (`M8`, `DEV-155`)
 - 022 — Perplexity Web-Research Tool & Admin Research Console (`M8`, `DEV-156`)
 
 ## Done

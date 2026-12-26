@@ -221,5 +221,5 @@ campaign plans are written when each campaign starts.
   - [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`merged`, `DEV-152`)
   - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`merged`, `DEV-153`)
   - [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`merged`, `DEV-154`)
-  - 021 — Multi-Provider Assistant Adapter & BYOK (`draft`, `DEV-155`)
+  - [021 — Multi-Provider Assistant Adapter & BYOK](active/021-multi-provider-byok/021-plan.md) (`ready`, `DEV-155`)
   - 022 — Perplexity Web-Research Tool & Admin Research Console (`draft`, `DEV-156`)
