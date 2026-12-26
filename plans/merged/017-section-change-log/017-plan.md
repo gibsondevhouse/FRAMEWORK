@@ -6,7 +6,7 @@
 - Linear issue: `DEV-151` (`[HOST-2]`)
 - Domain: backend
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `8f31573` (`dev`, after Campaign `016` merged at `f0d1f45` and archived under `plans/merged/016-automated-hosted-ingest/`)
 - Target: `reader/app/changes_store.py` *(new)*, `reader/app/changes.py` *(new)*, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/app/backup.py`, `reader/app/build.py`, `reader/app/usc_build.py`, `reader/app/constitution.py`, `reader/app/fr_build.py`, `reader/app/plaw.py`, `reader/app/agenda.py`, `reader/app/ingest_schedule.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_changes.py` *(new)*, plus merge-order docs (`CLAUDE.md`, `README.md`, `reader/README.md`)

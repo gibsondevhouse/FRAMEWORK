@@ -6,7 +6,7 @@
 - Linear issue: `DEV-153` (`[HOST-4]`)
 - Domain: full-stack
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `8f31573` (`dev`, after Campaign `016` merged at `f0d1f45` and archived under `plans/merged/016-automated-hosted-ingest/`)
 - Target: `reader/app/chats_store.py` *(new)*, `reader/app/routers/threads.py` *(new)*, `reader/app/routers/chat.py`, `reader/app/routers/deps.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_threads.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/views/chat_home.ts` *(new)*, `reader/frontend/src/styles/14_chat_home.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/core/chat_stream.ts` *(new)*, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/static/dist/`, plus merge-order docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)

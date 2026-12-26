@@ -16,19 +16,17 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 
 | Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
 | --- | --- | --- | --- | --- | --- | --- |
-| changes | 017 — Section-Level Change Log & Upstream Routing (`M8`, `DEV-151`) | push-ready | — | `feat/c017-section-change-log` (local commits, no PR yet) | `reader/app/changes_store.py`, `reader/app/changes.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/app/{build,usc_build,constitution,fr_build,plaw,agenda}.py`, `reader/app/ingest_schedule.py`, `reader/tests/test_changes.py`, `reader/tests/test_migrate.py`, `reader/DATA_DICTIONARY.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `plans/active/017-section-change-log/` | PR review and merge; then 018 (`DEV-152`) |
-| chat-shell | 019 — Chat-First Shell, Persistent Threads & Role-Aware Landing (`M8`, `DEV-153`) | push-ready | — | `feat/c019-chat-first-shell` (local commits, no PR yet) | `reader/app/chats_store.py`, `reader/app/routers/{threads,chat}.py`, `reader/app/{schemas,main,hosted,accounts,backup,migrate,schema_doc}.py`, `reader/frontend/src/{core/chat_stream.ts,views/chat_home.ts,styles/14_chat_home.css,components/chat.ts,router.ts,nav.ts,state.ts,main.js}`, `reader/static/dist/`, `reader/tests/{test_threads,test_hosted_browser,test_migrate}.py`, `reader/tests/snapshots/route_inventory.json`, `reader/DATA_DICTIONARY.md`, `CLAUDE.md`, `README.md`, `reader/API.md`, `reader/README.md`, `plans/active/019-chat-first-shell/` | PR review and merge; then 018 (`DEV-152`) |
+| follows | 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`) | active | — | `feat/c018-whole-title-follows` | `reader/app/follows_store.py`, `reader/app/follows.py`, `reader/app/routers/follows.py`, `reader/app/{schemas,main,hosted,accounts,backup,migrate,schema_doc}.py`, `reader/frontend/src/{core/follows.ts,views/feed.ts,views/chat_home.ts,views/core.ts,views/library*.ts,styles/15_feed.css,router.ts,nav.ts,state.ts,main.js}`, `reader/static/dist/`, `reader/tests/{test_follows,test_hosted_browser,test_browser_parity,test_migrate}.py`, `reader/tests/snapshots/route_inventory.json`, `reader/DATA_DICTIONARY.md`, `plans/active/018-whole-title-follows/` | implement stages 001–002; then 020 (`DEV-154`) |
 
 ## Active campaigns
 
-None.
+- **018 — Whole-Title Follows, Subscriber Feed & Daily Digest** (`M8`, `DEV-152`) — `feat/c018-whole-title-follows`: `follows.sqlite3`, whole-title follows, `/api/feed` + `/api/feed/digest`, follow buttons + `#/feed`, chat-home digest slot.
 
 ## Ready to start
 
 
 ## Draft campaigns
 
-- 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`)
 - 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`M8`, `DEV-154`)
 - 021 — Multi-Provider Assistant Adapter & BYOK (`M8`, `DEV-155`)
 - 022 — Perplexity Web-Research Tool & Admin Research Console (`M8`, `DEV-156`)
@@ -51,3 +49,5 @@ None.
 - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](merged/014-hero-dispatch-board-telemetry/014-plan.md) (`M7`, `merged`)
 - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](merged/015-hero-microinteractions-hardening/015-plan.md) (`M7`, `merged`)
 - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`M8`, `DEV-150`, `merged` in `f0d1f45`)
+- [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`M8`, `DEV-151`, `merged` in `378b7ce`)
+- [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, `merged` in `490b5b6`)
