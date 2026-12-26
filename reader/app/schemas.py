@@ -249,3 +249,21 @@ class FeedSeenRequest(BaseModel):
     all: bool = False
     corpus: str | None = Field(default=None, max_length=20)
     unit: str | None = Field(default=None, max_length=32)
+
+
+
+class ResearchWebRequest(BaseModel):
+    """`POST /api/research/web`: an opt-in external-web search query."""
+    query: str = Field(min_length=1, max_length=2000)
+
+
+class ResearchSummarizeRequest(BaseModel):
+    """`POST /api/research/summarize`: a public URL and an optional focus question."""
+    url: str = Field(min_length=1, max_length=2048)
+    question: str | None = Field(default=None, max_length=500)
+
+
+class AdminResearchRequest(BaseModel):
+    """`POST /api/admin/research`: operator-only research task (`lookup` | `blurb` | `verify`)."""
+    query: str = Field(min_length=1, max_length=2000)
+    task: str = Field(default="lookup", max_length=32)

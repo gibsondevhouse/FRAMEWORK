@@ -83,6 +83,8 @@ def is_admin_path(method: str, path: str) -> bool:
             return False
         if path == "/api/account" or path.startswith("/api/account/"):
             return False
+        if path == "/api/research" or path.startswith("/api/research/"):
+            return False
         return not (_USER_CHAT.match(path) or _FR_BODY.match(path))
     return False
 
