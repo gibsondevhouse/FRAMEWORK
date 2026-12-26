@@ -14,13 +14,11 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 
 ## In progress now
 
-| Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
-| --- | --- | --- | --- | --- | --- | --- |
-| mini-app | 020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards (`M8`, `DEV-154`) | active | — | `feat/c020-corpus-mini-app-contract` | `reader/app/corpus_packs.py`, `reader/app/{chat.py,routers/chat.py}`, `reader/frontend/src/{state.ts,core/chat_stream.ts,components/result_cards.ts,components/chat.ts,views/chat_home.ts,styles/16_cards.css}`, `reader/tests/{test_corpus_packs,test_hosted,test_threads,test_hosted_browser}.py`, `reader/tests/snapshots/sse_chat_*.json`, `reader/static/dist/`, `plans/active/020-corpus-mini-app-contract/` | implement stages 001–002; then 021 (`DEV-155`) |
+None.
 
 ## Active campaigns
 
-- **020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards** (`M8`, `DEV-154`) — `feat/c020-corpus-mini-app-contract`: `corpus_packs.py` contract, `diff_title`/`follow_title` tools, result cards on SSE + thread meta, card UI in both chat surfaces.
+None.
 
 ## Ready to start
 
@@ -51,3 +49,4 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 - [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`M8`, `DEV-151`, `merged` in `378b7ce`)
 - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, `merged` in `490b5b6`)
 - [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`M8`, `DEV-152`, `merged` in `6750740`)
+- [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`M8`, `DEV-154`, `merged` in `a833075`)

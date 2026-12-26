@@ -6,7 +6,7 @@
 - Linear issue: `DEV-154` (`[HOST-5]`)
 - Domain: full-stack
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `4a48131` (`dev`, with 016–019 merged and 018 archived; `019`'s chat-first home and `017`'s change log are in place)
 - Target: `reader/app/corpus_packs.py` *(new)*, `reader/app/chat.py`, `reader/app/routers/chat.py`, `reader/tests/test_corpus_packs.py` *(new)*, `reader/tests/test_hosted.py`, `reader/tests/test_threads.py`, `reader/tests/snapshots/sse_chat_*.json`, `reader/frontend/src/state.ts`, `reader/frontend/src/core/chat_stream.ts`, `reader/frontend/src/components/result_cards.ts` *(new)*, `reader/frontend/src/styles/16_cards.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/tests/unit.test.ts`, `reader/tests/test_hosted_browser.py`, `reader/static/dist/`, plus docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`)
