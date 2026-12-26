@@ -2,7 +2,7 @@
 
 - Campaign: [022](../022-plan.md)
 - Linear issue: `DEV-156` (`[HOST-7]`)
-- Status: ready
+- Status: push-ready
 - Depends on: [Stage 001](../phase-022-0001/phase-001.md)
 - Line budget: 750 changed lines (320 + 300 + 130)
 

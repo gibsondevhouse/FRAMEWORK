@@ -2,7 +2,7 @@
 
 - Campaign: [022](../022-plan.md)
 - Linear issue: `DEV-156` (`[HOST-7]`)
-- Status: ready
+- Status: push-ready
 - Depends on: Campaign `021` (`merged` on `dev` at `bca6f57`)
 - Line budget: 800 changed lines (280 + 280 + 240)
 

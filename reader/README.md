@@ -71,6 +71,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ### Optional assistant (Anthropic, Ollama Cloud or OpenRouter)
 - **Bring your own provider.** Add `ANTHROPIC_API_KEY`, `OLLAMA_API_KEY` or `OPENROUTER_API_KEY` to `reader/.env` (any combination). The model picker tags each tool-capable model `BYOK` or `Platform` and hides models that cannot call tools; hosted subscribers can save their own provider keys on `#/account`.
+- **Optional external web research (off by default).** With `PERPLEXITY_ENABLED=1` and `PERPLEXITY_API_KEY`, the chat-first home shows an opt-in **External web research** panel (Search the web / Summarize URL, per-day quota); public-URL summaries are SSRF-validated. Results are visually and structurally separate from corpus cards and always labeled *External web — outside FRAMEWORK corpus*. The normal assistant never calls it. Hosted administrators also get a **Research Console** on `#/admin`.
 - **Grounded in your local text.** When enabled, the assistant uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
 - **Select to ask.** Highlight any text in a regulation to pop up a one-click **"Ask about this"** prompt.
 - **Completely optional.** Everything else in FRAMEWORK works offline without an API key.
@@ -239,6 +240,8 @@ FRAMEWORK/
     │   ├── chats_store.py     # chats.sqlite3: per-account assistant threads, messages, export & account cascade
     │   ├── follows_store.py   # follows.sqlite3: per-account whole-title follows + unread watermarks
     │   ├── follows.py         # Served-title validation, feed day/part grouping, digest, mark-seen
+    │   ├── research_store.py  # research.sqlite3: ephemeral web-research cache (TTL) + per-account daily quota
+    │   ├── web_research.py    # Opt-in Perplexity client: fixed endpoint, SSRF guard, cache/quota, external_web provenance
     │   ├── corpus_packs.py    # Corpus mini-app contract: tool packs, follow modes, deep links & result cards
     │   ├── changes_store.py   # changes.sqlite3: global append-only section change log & upstream routing
     │   ├── changes.py         # Normalized section hashing, one-line summaries, idempotent diffs, FR/PLAW/Agenda routing

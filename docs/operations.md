@@ -100,8 +100,9 @@ the committed frontend bundle) and `docker-compose.yml` with Caddy for automatic
 1. On a Linux host with Docker Compose, copy `hosted.env.example` to `hosted.env` (gitignored)
    and fill it in. At minimum set `PUBLIC_BASE_URL`, `FRAMEWORK_DOMAIN` (same host), and
    `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` and/or `ANTHROPIC_API_KEY` if subscribers should have the
-   assistant, and `BYOK_ENCRYPTION_KEY` if they may store their own keys; `HOSTED_INVITE_ONLY=1` keeps
-   signups invitation-only.
+   assistant, and `BYOK_ENCRYPTION_KEY` if they may store their own keys; set `PERPLEXITY_ENABLED=1` +
+   `PERPLEXITY_API_KEY` only if subscribers may opt into external web research (off by default);
+   `HOSTED_INVITE_ONLY=1` keeps signups invitation-only.
 2. Start it:
 
    ```bash
@@ -222,6 +223,10 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `SERVER_REQUIRE_TOKEN` | unset | `1` requires the access token on every request, local ones included. |
 | `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | unset / `claude-sonnet-5-5` | Platform assistant provider keys (any combination; only tool-capable models are listed) and optional preferred Anthropic model. |
 | `BYOK_ENCRYPTION_KEY` | unset | Fernet key encrypting subscribers' per-account BYOK API keys in `accounts.sqlite3`. Required for `#/account` key storage; generate once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep it with the deployment secrets. |
+| `PERPLEXITY_ENABLED` | `0` | Opt-in switch for external web research (search + URL summary + admin Research Console). Disabled means zero outbound Perplexity calls and `503` from `/api/research/*` and `/api/admin/research`. |
+| `PERPLEXITY_API_KEY` | unset | Perplexity API key for the fixed Agent/Orchestrator endpoint `https://api.perplexity.ai/v1/responses`. Required together with `PERPLEXITY_ENABLED=1`. |
+| `PERPLEXITY_DAILY_QUOTA` | `20` | Per-account daily external-web quota (UTC day; `0` = unlimited). Cache hits never consume quota; admin research does not use subscriber quota. |
+| `PERPLEXITY_CACHE_TTL_SEC` | `86400` | Cache lifetime for research responses in `research.sqlite3` (`0` disables caching). |
 | `DOL_API_KEY` | unset | Optional DOL Open Data key for OSHA enforcement data. |
 | `GOVINFO_API_KEY` | unset | Optional api.data.gov key for the GovInfo Federal Register cross-check. |
 | `NEWS_AGENCIES`, `NEWS_SYNC`, `NEWS_RETENTION_DAYS` | OSHA slug, `1`, `365` | Newsroom scope, background sync switch and retention. |
@@ -238,7 +243,7 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` | unset | Hosted billing with Stripe (omit all three for invite/comp mode). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_SSL`, `MAIL_FROM` | unset / `587` / `1` / unset | Hosted account email delivery (verification and password reset links). Without `SMTP_HOST`, no email is sent. |
 
-Secrets (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BYOK_ENCRYPTION_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
+Secrets (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BYOK_ENCRYPTION_KEY`, `PERPLEXITY_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
 (mode `0600` where the OS supports it) and the access token in `<data dir>/access-token`
 (owner-only). Logs redact all configured key values.
 
@@ -247,7 +252,8 @@ Secrets (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BYOK_ENCR
 `<data dir>` holds one SQLite database per installed corpus (`title-{N}.sqlite3`,
 `usc-{N}.sqlite3`, `fr.sqlite3`, `osha_news.sqlite3`, `constitution.sqlite3`, `plaw.sqlite3`,
 `agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3`, `chats.sqlite3`, `follows.sqlite3`,
-`changes.sqlite3` and, in hosted mode, `accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
+`changes.sqlite3`, `research.sqlite3` (ephemeral web-research cache + daily quota; excluded from
+critical backups and safe to delete) and, in hosted mode, `accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
 and `access-token` (local mode). The ingest sidecar keeps its runtime files there too:
 `ingest-status.json`, `ingest-reload.stamp`, `ingest.lock` and the temporary `.ingest-rollback/`
 folder. Reading history lives in the browser's `localStorage`; hosted

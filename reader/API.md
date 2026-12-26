@@ -141,12 +141,50 @@ Administrator only. Body fields any of `role` (`subscriber`|`admin`), `status` (
 disabling also signs the account out), `email_verified` (bool), `comp_access` (bool). Cannot demote or
 disable yourself (`400`). Returns `{user}`.
 
+### `POST /api/admin/research`
+Administrator only (hosted mode; `404` locally, `403` for subscribers). `{query, task}` with `task` in
+`lookup` (default), `blurb` or `verify` → an **external web** research result from the fixed Perplexity
+Agent/Orchestrator endpoint (`https://api.perplexity.ai/v1/responses`). Cached; does not consume the
+subscriber daily quota. `503` when `PERPLEXITY_ENABLED=0` or the key is unset; `502` on a scrubbed upstream
+failure; `Cache-Control: no-store`. Never blended with corpus evidence — the result carries
+`provenance: "external_web"`.
+
 ### `GET /api/admin/invites` · `POST /api/admin/invites` · `DELETE /api/admin/invites/{id}`
 Administrator only. List invitations (codes are stored hashed; only metadata is returned); create one
 with `{email?, note?, days?}` → `201 {invite, code}` (the raw code is shown once); revoke one by its id
 (hash).
 
 ---
+
+## External web research (opt-in)
+
+External web research is strictly **outside** the assistant chat hot loop (`chat.stream_chat` never calls
+it), disabled by default (`PERPLEXITY_ENABLED=0`), and served only by the fixed Perplexity
+Agent/Orchestrator API at `https://api.perplexity.ai/v1/responses` (no caller-supplied base URL; legacy
+Sonar chat completions are not used). Every result carries `provenance: "external_web"`,
+`provenance_label: "External web — outside FRAMEWORK corpus"`, an escaped plain-text `answer`, and
+`citations: [{title, url}]` filtered to `http`/`https` URLs. Responses are cached in `research.sqlite3`
+by normalized query/URL/task (a cache hit returns `cached: true` and does not burn quota); subscriber
+calls consume an atomic per-account UTC-day quota (`PERPLEXITY_DAILY_QUOTA`, default 20, `0` unlimited).
+When disabled or the key is missing every POST answers `503` and zero outbound requests are made.
+
+### `GET /api/research/status`
+`{enabled, configured, available, daily_limit, used, remaining, day, cache_ttl_sec, provenance,
+provenance_label}` for the caller (`Cache-Control: no-store`; never includes the key). The chat-first home
+shows the opt-in panel only when `enabled && configured`.
+
+### `POST /api/research/web`
+`{query}` → `{provenance: "external_web", provenance_label, kind: "web", query, answer, citations, cached,
+model}`. `503` disabled/unconfigured; `422` empty/too-long query; `429` daily quota exhausted (cache hits
+still succeed). Hosted subscriber calls require the session `X-CSRF-Token`.
+
+### `POST /api/research/summarize`
+`{url, question?}` → same shape with `kind: "url"` and `url` (plus `question` incorporated into the cache
+key). The URL is validated first: only public `http`/`https` URLs whose literal or resolved IPs are
+globally routable are accepted — `localhost`, loopback, private/RFC1918, link-local (including
+`169.254.169.254`), multicast, reserved, unspecified, CGNAT/shared addresses, credentials in the URL,
+single-label/malformed numeric hosts, and `file:`/`javascript:`/`data:` schemes answer `422` before any
+call. Same `503`/`429` behavior and CSRF requirement as `/api/research/web`.
 
 ## Titles and metadata
 

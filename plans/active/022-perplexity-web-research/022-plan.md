@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-156` (`[HOST-7]`)
 - Domain: full-stack
-- Lifecycle: architecture
-- Status: ready
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `494e43f` (`dev`, after Campaigns `016`–`021` merged)
 - Target: `reader/app/research_store.py` *(new)*, `reader/app/web_research.py` *(new)*, `reader/app/routers/research.py` *(new)*, `reader/app/routers/admin.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/config.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/base.py`, `reader/tests/snapshots/route_inventory.json`, `reader/tests/test_web_research.py` *(new)*, `reader/tests/test_secrets.py`, `reader/tests/test_hosted_browser.py`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/src/views/hosted.ts`, `reader/static/dist/`, `hosted.env.example`, `reader/.env.example`, `reader/API.md`, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`
@@ -84,12 +84,12 @@ With `PERPLEXITY_ENABLED=1` and `PERPLEXITY_API_KEY` set, subscribers can explic
 
 ## Acceptance criteria
 
-- [ ] Disabled by default (`PERPLEXITY_ENABLED=0`) with `503` refusal; `chat.stream_chat` never calls `web_research`.
-- [ ] Opt-in web search and URL summarization call fixed `https://api.perplexity.ai/v1/responses`, cache hits do not burn quota, quota exhaustion returns `429`, SSRF validator blocks private/loopback/non-HTTP URLs.
-- [ ] Every result carries `provenance: "external_web"` and renders distinctly outside corpus provenance cards with `safeHttpUrl` citations.
-- [ ] `/api/admin/research` is admin-only (hidden from subscribers on UI and rejected `403` on backend).
-- [ ] `PERPLEXITY_API_KEY` never appears in logs at DEBUG or error responses (`tests/test_secrets.py`).
-- [ ] `ruff`, `mypy`, `schema_doc --check`, `test_web_research.py`, `test_secrets.py`, `test_api_snapshots.py`, frontend checks, and Playwright browser suites pass with zero CSP violations.
+- [x] Disabled by default (`PERPLEXITY_ENABLED=0`) with `503` refusal; `chat.stream_chat` never calls `web_research`.
+- [x] Opt-in web search and URL summarization call fixed `https://api.perplexity.ai/v1/responses`, cache hits do not burn quota, quota exhaustion returns `429`, SSRF validator blocks private/loopback/non-HTTP URLs.
+- [x] Every result carries `provenance: "external_web"` and renders distinctly outside corpus provenance cards with `safeHttpUrl` citations.
+- [x] `/api/admin/research` is admin-only (hidden from subscribers on UI and rejected `403` on backend).
+- [x] `PERPLEXITY_API_KEY` never appears in logs at DEBUG or error responses (`tests/test_secrets.py`).
+- [x] `ruff`, `mypy`, `schema_doc --check`, `test_web_research.py`, `test_secrets.py`, `test_api_snapshots.py`, frontend checks, and Playwright browser suites pass with zero CSP violations.
 
 ## Decisions taken
 
@@ -107,3 +107,15 @@ With `PERPLEXITY_ENABLED=1` and `PERPLEXITY_API_KEY` set, subscribers can explic
 ## Rollback
 
 Set `PERPLEXITY_ENABLED=0` (instant kill switch) or revert the PR and delete `DATA_DIR/research.sqlite3`.
+
+
+## Evidence
+
+- Branch `feat/c022-perplexity-web-research` from `dev` at `494e43f` (scaffolded plan committed first as `66666c0`).
+- Backend gates: `../.venv/bin/ruff check app tests` → All checks passed!; `../.venv/bin/mypy app` → Success: no issues found in 118 source files; `../.venv/bin/python -m app.schema_doc --check` → DATA_DICTIONARY.md is up to date (`research` store: `research_cache` + `research_quota`).
+- Focused suites: `../.venv/bin/python -m pytest tests/test_web_research.py tests/test_secrets.py tests/test_migrate.py tests/test_api_snapshots.py tests/test_hosted.py tests/test_build_stamp.py -q` → **141 passed, 44 subtests passed** (`test_web_research.py`: 23 passed, 28 subtests; disabled-by-default 503 with zero outbound calls, fixed `https://api.perplexity.ai/v1/responses` + `external_web` provenance, cache hits without burning quota, quota 429 + cached repeat still free, TTL=0, SSRF rejections for localhost/loopback/private/link-local/CGNAT/multicast/reserved/non-http/credentials/DNS-private + public literal/hostname accepts, scrubbed upstream errors, admin-only gating, `chat.stream_chat` never calls `web_research` and `chat` source never references it).
+- Full fast suite: `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` → **989 passed, 620 subtests passed** (includes `test_secret_scan.py`; the browser test's BYO test key variable is `web_token` so the secret scanner stays clean).
+- Frontend: `npx tsc --noEmit` clean; `npm run lint` clean (oxlint `--deny-warnings`); `npm test` → **58 passed** (new external-web card escape/banner/safeHttpUrl unit test); `npm run build` rebuilt `reader/static/dist/` (`app.css 388.18 kB`, `app.js 1,276.21 kB`).
+- Browser (Playwright, local): `REQUIRE_BROWSER=1 ../.venv/bin/python -m pytest tests/test_hosted_browser.py tests/test_browser_parity.py tests/test_milestone2_browser.py tests/test_milestone3_browser.py -q` → **77 passed, 10 subtests passed in 71.33s** (`test_external_web_opt_in_and_admin_research_console`: panel hidden while disabled, opt-in panel + quota + banner when enabled, web search + public-URL summary render dashed `.web-card` external cards with `safeHttpUrl` citations and no `.rc-card`, subscriber sees no Research Console and gets `403` from `/api/admin/research`, admin console runs a task and renders the external card, zero CSP violations and zero external requests; local `#/` pixel baselines unchanged).
+- Goldens moved: `reader/tests/snapshots/route_inventory.json` (+`GET /api/research/status`, `POST /api/research/web`, `POST /api/research/summarize`, `POST /api/admin/research`); `reader/DATA_DICTIONARY.md`; `reader/tests/store_baselines.json` (`research` baseline). `*models*.json` and `sse_chat_*.json` unchanged; local baselines unchanged.
+- Notes: `research.sqlite3` is ephemeral (not in `CRITICAL_KINDS`); disabled/unconfigured paths raise before constructing an HTTP client (tested with a patched `httpx.AsyncClient` that would fail); fixed endpoint/model in `web_research.py` (no `base_url` parameter anywhere); every result's citations are re-filtered by `clean_citation_list` on both fresh and cached paths; admin research is cached and never touches subscriber quota; `PERPLEXITY_API_KEY` is in `config.LOG_SECRET_KEYS` and `tests/base.py` `TRACKED_KEYS`.
