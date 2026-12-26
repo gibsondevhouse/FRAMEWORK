@@ -22,11 +22,11 @@ None.
 
 ## Ready to start
 
-None.
+- [022 — Perplexity Web-Research Tool & Admin Research Console](active/022-perplexity-web-research/022-plan.md) (`M8`, `DEV-156`, depends on `021`)
 
 ## Draft campaigns
 
-- 022 — Perplexity Web-Research Tool & Admin Research Console (`M8`, `DEV-156`)
+None.
 
 ## Done
 
