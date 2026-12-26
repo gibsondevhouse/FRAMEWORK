@@ -6,6 +6,7 @@ import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { fmt } from '../usage';
 import { fmtBytes, shortDate, statPill } from '../components/ui';
 import { escapeHtml, icon } from '../dom';
+import { followButtonHtml } from '../core/follows';
 import { canManage } from '../core/hosted';
 
 // --- Library → Constitution tab (#/library/constitution) ---
@@ -96,6 +97,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
   const bytes = Number(c.meta.xml_bytes || 0);
   const actions = job ? constStatusPill(c)
     : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon('book')} Open in reader</a>`
+      + followButtonHtml('constitution', 'constitution', 'btn')
       + (canManage()
         ? `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for a new edition</button>`
           + '<button type="button" class="btn" data-act="const-remove">Remove</button>'

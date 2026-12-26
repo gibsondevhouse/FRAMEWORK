@@ -1,6 +1,7 @@
 import { state } from '../state';
 import type { TransferJob } from '../state';
 import { escapeHtml, icon } from '../dom';
+import { followButtonHtml } from '../core/follows';
 import { fmt } from '../usage';
 import { plural } from '../components/sidebar';
 import { fmtBytes, fmtSections, statPill, StatPillState } from '../components/ui';
@@ -92,6 +93,7 @@ export function uscActions(t: UscCatalogTitle): string {
   if (t.reserved || uscJobFor(t.title)) return '';
   if (!t.installed) return uscAct('usc-download', `${icon('download')}Download`, t.title, 'is-primary');
   return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>`
+    + followButtonHtml('usc', String(t.title), 'lib-act fd-follow-btn')
     + (t.installed.stale ? uscAct('usc-update', 'Update', t.title) : '')
     + uscAct('usc-remove', 'Remove', t.title, 'is-danger');
 }

@@ -4,7 +4,7 @@
 
 - Campaign: `018` — Whole-Title Follows, Subscriber Feed & Daily Digest
 - Linear issue: `DEV-152`
-- Status: active
+- Status: push-ready
 - Line budget: 1,000 changed lines
 
 ## Scope

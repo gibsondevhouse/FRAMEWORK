@@ -241,8 +241,8 @@ Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `r
 
 `<data dir>` holds one SQLite database per installed corpus (`title-{N}.sqlite3`,
 `usc-{N}.sqlite3`, `fr.sqlite3`, `osha_news.sqlite3`, `constitution.sqlite3`, `plaw.sqlite3`,
-`agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3` and, in hosted mode,
-`accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
+`agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3`, `chats.sqlite3`, `follows.sqlite3`,
+`changes.sqlite3` and, in hosted mode, `accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
 and `access-token` (local mode). The ingest sidecar keeps its runtime files there too:
 `ingest-status.json`, `ingest-reload.stamp`, `ingest.lock` and the temporary `.ingest-rollback/`
 folder. Reading history lives in the browser's `localStorage`; hosted
@@ -266,8 +266,8 @@ version, per-file SHA-256 and schema version.
 ### Off-site encrypted backups (hosted deployments)
 
 The full archive above stays on the box; the **critical** archive — `accounts.sqlite3`
-(subscribers cannot be rebuilt from anywhere else), `workspaces.sqlite3` and `sources.sqlite3` —
-leaves it, encrypted:
+(subscribers cannot be rebuilt from anywhere else), `workspaces.sqlite3`, `chats.sqlite3`,
+`follows.sqlite3` and `sources.sqlite3` — leaves it, encrypted:
 
 ```bash
 cd reader

@@ -519,6 +519,52 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertEqual(self.api_status(sub, f"/api/threads/{tid}")["status"], 404)
         self.assert_no_external_requests()
 
+    def test_follows_feed_and_digest_journey(self):
+        # An entitled subscriber follows 29 CFR from the title page (hosted-only Follow button).
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "follower@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/title/29/")
+        follow_btn = '[data-follow-corpus="cfr"][data-follow-unit="29"]'
+        sub.wait_for_selector(follow_btn, timeout=15000)
+        self.assertEqual(sub.get_attribute(follow_btn, "aria-pressed"), "false")
+        sub.click(follow_btn)
+        sub.wait_for_selector(f'{follow_btn}[aria-pressed="true"]', timeout=15000)
+        self.assertIn("Following", sub.inner_text(follow_btn))
+
+        # The feed lists the follow and its empty state until a change lands.
+        sub.goto(f"{ENV.base_url}/#/feed")
+        sub.wait_for_selector("#view .fd-shell", timeout=15000)
+        sub.wait_for_selector(".fd-follow-label", timeout=15000)
+        self.assertEqual(sub.inner_text(".fd-follow-label"), "29 CFR")
+        self.assertIn("1 title followed — 0 unread", sub.inner_text("[data-fd-sub]"))
+        sub.wait_for_selector(".fd-empty", timeout=15000)
+        self.assertIn("No changes in the last 30 days", sub.inner_text(".fd-empty"))
+
+        # The chat-first home digest slot is live and points at the feed.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-digest-meta", timeout=15000)
+        self.assertIn("1 title followed — all read", sub.inner_text(".ch-digest"))
+        self.assertIn("No changes in the last 24 hours", sub.inner_text(".ch-digest"))
+        self.assertEqual(sub.get_attribute(".ch-digest-acts a", "href"), "#/feed")
+
+        # Unfollowing from the feed returns it to the empty guidance.
+        sub.goto(f"{ENV.base_url}/#/feed")
+        sub.wait_for_selector(".fd-follow-off", timeout=15000)
+        sub.click(".fd-follow-off")
+        sub.wait_for_selector(".fd-rail-empty", timeout=15000)
+        self.assertIn("Follow a whole title", sub.inner_text(".fd-rail-empty"))
+        self.assertEqual(self.api_status(sub, "/api/follows")["json"]["count"], 0)
+        self.assert_no_external_requests()
+
     def test_password_reset_flow(self):
         page = self.open_page("/signup", "form[data-hosted-form='signup']")
         self.signup_via_ui(page, "resetter@example.com")

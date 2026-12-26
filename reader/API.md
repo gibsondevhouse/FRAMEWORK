@@ -33,7 +33,7 @@ from `GET /api/auth/session`, login, signup and reset responses. Unauthenticated
 the app yet gets `402` with a `code`: `verify_email` (email not verified), `subscription_required`
 (billing is configured and there is no active/trialing subscription, comp access or running trial), or
 `account_disabled`; only the auth, billing and account routes stay reachable. Shared data management
-(unsafe `/api/` routes other than auth/billing/account/workspaces/threads/chat and the FR document-body cache,
+(unsafe `/api/` routes other than auth/billing/account/workspaces/threads/chat/follows/feed and the FR document-body cache,
 `GET /api/settings/env`, `GET /api/integrity`, `/api/admin/*`, API docs) is administrator-only (`403`).
 
 ### `GET /api/auth/session`
@@ -974,6 +974,49 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 | `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
 | `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
+
+## Follows & feed
+
+Whole-title follows live in `data/follows.sqlite3` (`app/follows_store.py`): a follow is one whole unit the
+server serves — a CFR title, a U.S.C. title, or the Constitution. The feed reads `changes.sqlite3`
+(section-level diffs plus Federal Register / Public Law / Unified Agenda documents routed to the title)
+and marks items unread when their `changes.id` is greater than that follow's watermark in `follow_seen`.
+Follows start from now (the initial watermark is the unit's current highest change id). Every query is
+scoped to the caller's account id (`local` in local mode); hosted unsafe calls need `X-CSRF-Token`, and
+responses on this prefix carry `Cache-Control: no-store`. `follows` is included in `--only critical`
+backups and deleted with the hosted account.
+
+### `GET /api/follows`
+
+`{follows: [{corpus, unit, label, created_at, seen_change_id, unread_count, latest_at}], count}`.
+
+### `POST /api/follows`
+
+Body `{corpus: "cfr"|"usc"|"constitution", unit}` (`unit` is the title number, or `constitution`).
+Answers `201` for a new follow, `200` when already following, and `422` when the corpus is unknown or the
+title is not served on this server.
+
+### `DELETE /api/follows/{corpus}/{unit}`
+
+Unfollows (removing its watermark); returns `{"deleted": true}` or `404` when not followed.
+
+### `GET /api/feed?days=30&unread_only=false&limit=200`
+
+`days` 1–365, `limit` 1–500. Returns `{follows, days: [{date, parts: [{label, items}]}], count, unread,
+window_days, generated_at}`. Each item is a `changes` row plus `unread`, `follow_label` and `part_label`
+(`Part N` / `Chapter N` for sections, `Federal Register` / `Public Laws` / `Unified Agenda` for routed
+documents); rows are grouped by UTC day and part, newest first, each with its one-line `summary` and
+deep-link `route`. `unread` is the account's all-time unread total across its follows.
+
+### `GET /api/feed/digest`
+
+The daily follows digest for the chat-first home: `{date, generated_at, follows, follows_count, unread,
+item_count, days}` covering the last 24 hours (`days: 1`).
+
+### `POST /api/feed/seen`
+
+Body `{all: true}` (or an empty body) advances every follow's watermark to its unit's current highest
+change id; `{corpus, unit}` advances one follow (`404` when not following). Returns `{updated, unread}`.
 
 ## Assistant threads
 

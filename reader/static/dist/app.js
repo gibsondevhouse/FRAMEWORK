@@ -55,7 +55,16 @@ var state = {
 		defaultModel: null,
 		draft: "",
 		frame: 0,
-		abort: null
+		abort: null,
+		digest: null
+	},
+	follows: null,
+	feed: {
+		data: null,
+		loading: false,
+		error: null,
+		unreadOnly: false,
+		days: 30
 	},
 	routeSeq: 0,
 	jobs: {
@@ -239,163 +248,288 @@ function emit(event, ...args) {
 		console.error(`[events:${String(event)}]`, err);
 	}
 }
-// src/core/view_dispatch.ts
-var handlers = {
-	click: [],
-	input: [],
-	change: [],
-	keydown: [],
-	submit: [],
-	focusout: []
-};
-var initialized = false;
-function ensureBound() {
-	if (initialized || typeof document === "undefined" || !dom.view) return;
-	initialized = true;
-	Object.keys(handlers).forEach((type) => {
-		dom.view.addEventListener(type, (e) => {
-			for (const fn of handlers[type]) fn(e);
-		});
-	});
+// src/api/client.ts
+var MAX_PEEK_CACHE = 40;
+var MAX_GRAPH_CACHE = 80;
+var MAX_REFS_CACHE = 24;
+var MAX_TREE_CACHE = 16;
+var titleTreeCache = /* @__PURE__ */ new Map();
+function setBoundedCache(cache, key, val, max) {
+	if (cache.has(key)) cache.delete(key);
+	cache.set(key, val);
+	while (cache.size > max) {
+		const oldest = cache.keys().next().value;
+		if (oldest === void 0) break;
+		cache.delete(oldest);
+	}
+	return val;
 }
-/**
-* Register a delegated handler on `#view` backed by one shared root listener per event type.
-*/
-function onView(type, handler) {
-	ensureBound();
-	const list = handlers[type];
-	list.push(handler);
-	return () => {
-		const idx = list.indexOf(handler);
-		if (idx !== -1) list.splice(idx, 1);
-	};
+function cachePeekSection(key, data) {
+	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
 }
-// src/data/home_content.ts
-var HOME_CONTENT = {
-	29: {
-		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.",
-		cards: [
-			{
-				part: "1910",
-				kicker: "OSHA Safety",
-				title: "Part 1910 — General Industry",
-				desc: "PPE, hazard communication, walking-working surfaces, fire protection, and machinery."
-			},
-			{
-				part: "1926",
-				kicker: "OSHA Safety",
-				title: "Part 1926 — Construction",
-				desc: "Scaffolds, fall protection, cranes, excavations, and electrical safety on sites."
-			},
-			{
-				part: "541",
-				kicker: "Wage & Hour",
-				title: "Part 541 — Overtime Exemptions",
-				desc: "Executive, administrative, professional, computer, and outside sales exemptions (FLSA)."
-			},
-			{
-				part: "825",
-				kicker: "Leave & Family",
-				title: "Part 825 — Family & Medical Leave",
-				desc: "FMLA employee eligibility, employer notice obligations, leave duration, and certification."
-			},
-			{
-				part: "1904",
-				kicker: "Recordkeeping",
-				title: "Part 1904 — Injury Recording",
-				desc: "Recording and reporting occupational injuries, illnesses, and severe incidents."
-			},
-			{
-				part: "2560",
-				kicker: "Employee Benefits",
-				title: "Part 2560 — ERISA Administration",
-				desc: "Claims procedures, participant remedies, and retirement plan fiduciaries."
-			}
-		]
-	},
-	40: {
-		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.",
-		cards: [
-			{
-				part: "50",
-				kicker: "Air",
-				title: "Part 50 — Air Quality Standards",
-				desc: "National ambient air quality standards (NAAQS) for ozone, particulates, lead, and more."
-			},
-			{
-				part: "70",
-				kicker: "Air Permits",
-				title: "Part 70 — Operating Permits",
-				desc: "State operating permit programs for major stationary sources (Title V)."
-			},
-			{
-				part: "122",
-				kicker: "Water",
-				title: "Part 122 — NPDES Permits",
-				desc: "The discharge permit program for point sources under the Clean Water Act."
-			},
-			{
-				part: "136",
-				kicker: "Water",
-				title: "Part 136 — Test Procedures",
-				desc: "Approved analytical methods for pollutant monitoring and compliance."
-			},
-			{
-				part: "261",
-				kicker: "Hazardous Waste",
-				title: "Part 261 — Waste Identification",
-				desc: "What counts as a solid and hazardous waste under RCRA: listings and characteristics."
-			},
-			{
-				part: "302",
-				kicker: "Emergencies",
-				title: "Part 302 — Reportable Quantities",
-				desc: "CERCLA hazardous substance designations and release notification thresholds."
-			}
-		]
-	},
-	49: {
-		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.",
-		cards: [
-			{
-				part: "172",
-				kicker: "Hazmat",
-				title: "Part 172 — Hazmat Table & Communication",
-				desc: "The hazardous materials table, shipping papers, marking, labeling, and placarding."
-			},
-			{
-				part: "173",
-				kicker: "Hazmat",
-				title: "Part 173 — Packaging Requirements",
-				desc: "General shipment and packaging requirements by hazard class."
-			},
-			{
-				part: "390",
-				kicker: "Motor Carriers",
-				title: "Part 390 — FMCSA General",
-				desc: "Who the federal motor carrier safety regulations apply to, and general duties."
-			},
-			{
-				part: "391",
-				kicker: "Drivers",
-				title: "Part 391 — Driver Qualifications",
-				desc: "Qualification files, medical certification, and disqualifying offenses."
-			},
-			{
-				part: "383",
-				kicker: "Drivers",
-				title: "Part 383 — Commercial Driver’s License",
-				desc: "CDL standards: who needs one, testing, endorsements, and disqualifications."
-			},
-			{
-				part: "571",
-				kicker: "Vehicles",
-				title: "Part 571 — Vehicle Safety Standards",
-				desc: "Federal motor vehicle safety standards (FMVSS) for cars, trucks, and buses."
-			}
-		]
+function cacheSectionGraph(key, data) {
+	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
+}
+function cacheTitleRefs(titleNum, data) {
+	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
+}
+function cacheTitleTree(titleNum, tree) {
+	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
+}
+function invalidateTitleCaches(titles) {
+	if (!titles) {
+		state.peekCache.clear();
+		state.graphCache.clear();
+		state.refsCache.clear();
+		titleTreeCache.clear();
+		return;
+	}
+	const set = /* @__PURE__ */ new Set();
+	for (const t of titles) {
+		const n = Number(t);
+		if (Number.isFinite(n) && n > 0) set.add(n);
+	}
+	if (!set.size) return;
+	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
+	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
+	for (const t of set) {
+		state.refsCache.delete(t);
+		titleTreeCache.delete(t);
+	}
+}
+var ApiError = class extends Error {
+	status;
+	code;
+	constructor(message, status, code) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.code = code;
 	}
 };
+async function getJSON(url, opts) {
+	const res = await fetch(url, opts);
+	let body = null;
+	try {
+		body = await res.json();
+	} catch {}
+	if (!res.ok) {
+		const detail = body && typeof body.detail === "string" ? body.detail : "";
+		const code = body && typeof body.code === "string" ? body.code : void 0;
+		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
+	}
+	return body;
+}
+async function tryGetJSON(url, opts) {
+	try {
+		const res = await fetch(url, opts);
+		if (!res.ok) return null;
+		return await res.json();
+	} catch {
+		return null;
+	}
+}
+function fetchInstalledTitles(opts) {
+	return getJSON("/api/titles", opts);
+}
+/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
+*  what the caller already knows", so start-up never stalls on it. */
+async function fetchInstalledFrameworks(opts) {
+	return tryGetJSON("/api/frameworks", opts);
+}
+async function fetchInstalledUscTitles(opts) {
+	return (await getJSON("/api/usc/titles", opts)).titles || [];
+}
+function fetchUscMeta(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
+}
+function fetchUscTree(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
+}
+/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
+function fetchUscSection(titleNum, sectionId, opts, unit = null) {
+	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
+	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
+}
+/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
+function fetchUscLevelNotes(titleNum, path, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
+}
+function fetchUscCitations(titleNum, sectionId, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+}
+function fetchTitlesSnapshot(opts) {
+	return tryGetJSON("/api/titles/snapshot", opts);
+}
+function fetchTitleMeta(titleNum, opts) {
+	return getJSON(`/api/${titleNum}/meta`, opts);
+}
+async function fetchTitleTree(titleNum, opts) {
+	const res = await fetch(`/api/${titleNum}/tree`, opts);
+	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	const tree = await res.json();
+	cacheTitleTree(titleNum, tree);
+	return tree;
+}
+function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
+	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
+}
+async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
+	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
+	const hit = state.peekCache.get(key);
+	if (hit) return hit;
+	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
+	if (!res.ok) return null;
+	const data = await res.json();
+	cachePeekSection(key, data);
+	return data;
+}
+async function fetchSectionGraph(titleNum, sectionId, opts) {
+	const key = `${titleNum}|${sectionId}`;
+	const hit = state.graphCache.get(key);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+	if (data) cacheSectionGraph(key, data);
+	return data;
+}
+async function fetchTitleReferences(titleNum, opts) {
+	const hit = state.refsCache.get(titleNum);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
+	if (data) cacheTitleRefs(titleNum, data);
+	return data;
+}
+function fetchPartFront(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
+}
+function fetchPartFull(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
+}
+function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
+	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
+}
+function fetchLibraryJobs(opts) {
+	return getJSON("/api/library/jobs", opts);
+}
+function fetchTitleModels(titleNum, opts) {
+	return tryGetJSON(`/api/${titleNum}/models`, opts);
+}
+function fetchNewsPreview(limit = 3, opts) {
+	return tryGetJSON(`/api/news?limit=${limit}`, opts);
+}
+/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
+*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
+*  caller treats that as "not resolved" rather than guessing. */
+async function resolveCitation(q, defaultTitle, opts) {
+	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
+}
+async function fetchFrByCfrPart(title, part, limit = 4, opts) {
+	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
+}
+function postBody(url, payload, method = "POST") {
+	const init = { method };
+	if (payload !== void 0) {
+		init.headers = { "Content-Type": "application/json" };
+		init.body = JSON.stringify(payload);
+	}
+	return getJSON(url, init);
+}
+function fetchHostedSession(opts) {
+	return getJSON("/api/auth/session", opts);
+}
+function hostedSignup(email, password, inviteCode, acceptTerms = false) {
+	const body = {
+		email,
+		password
+	};
+	if (inviteCode) body.invite_code = inviteCode;
+	if (acceptTerms) body.accept_terms = true;
+	return postBody("/api/auth/signup", body);
+}
+function hostedLogin(email, password) {
+	return postBody("/api/auth/login", {
+		email,
+		password
+	});
+}
+function hostedLogout() {
+	return postBody("/api/auth/logout");
+}
+function hostedVerify(token) {
+	return postBody("/api/auth/verify", { token });
+}
+function hostedResendVerification() {
+	return postBody("/api/auth/resend-verification");
+}
+function hostedRequestReset(email) {
+	return postBody("/api/auth/request-reset", { email });
+}
+function hostedReset(token, newPassword) {
+	return postBody("/api/auth/reset", {
+		token,
+		new_password: newPassword
+	});
+}
+function hostedChangePassword(currentPassword, newPassword) {
+	return postBody("/api/auth/change-password", {
+		current_password: currentPassword,
+		new_password: newPassword
+	});
+}
+function hostedDeleteAccount(password) {
+	return postBody("/api/account/delete", { password });
+}
+function startCheckout() {
+	return postBody("/api/billing/checkout");
+}
+function openBillingPortal() {
+	return postBody("/api/billing/portal");
+}
+function fetchAdminUsers() {
+	return getJSON("/api/admin/users");
+}
+function patchAdminUser(id, patch) {
+	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
+}
+function fetchAdminInvites() {
+	return getJSON("/api/admin/invites");
+}
+function createAdminInvite(body) {
+	return postBody("/api/admin/invites", body);
+}
+function revokeAdminInvite(id) {
+	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
+}
+// src/core/hosted.ts
+function isHosted() {
+	return Boolean(state.hostedSession?.hosted);
+}
+function hostedUser() {
+	return state.hostedSession?.user ?? null;
+}
+function isHostedAdmin() {
+	return isHosted() && hostedUser()?.role === "admin";
+}
+/** True when the UI may show global data management (library downloads, sources, jobs). */
+function canManage() {
+	return !isHosted() || isHostedAdmin();
+}
+/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
+function syncHostedChrome() {
+	if (typeof document === "undefined") return;
+	const account = document.getElementById("ar-account");
+	const admin = document.getElementById("ar-admin");
+	const user = hostedUser();
+	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
+	if (account) {
+		account.hidden = !signedIn;
+		if (signedIn && user) {
+			account.setAttribute("data-tip", `Account — ${user.email}`);
+			account.setAttribute("aria-label", `Account: ${user.email}`);
+		}
+	}
+	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
+}
 // node_modules/marked/lib/marked.esm.js
 /**
 * marked v18.4.0 - a markdown parser
@@ -5396,258 +5530,280 @@ function smoothScrollToTarget(el, { block = "center", duration = 820 } = {}) {
 	scrollRafs.set(scroller, requestAnimationFrame(step));
 }
 var isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
-// src/api/client.ts
-var MAX_PEEK_CACHE = 40;
-var MAX_GRAPH_CACHE = 80;
-var MAX_REFS_CACHE = 24;
-var MAX_TREE_CACHE = 16;
-var titleTreeCache = /* @__PURE__ */ new Map();
-function setBoundedCache(cache, key, val, max) {
-	if (cache.has(key)) cache.delete(key);
-	cache.set(key, val);
-	while (cache.size > max) {
-		const oldest = cache.keys().next().value;
-		if (oldest === void 0) break;
-		cache.delete(oldest);
+// src/core/follows.ts
+function isFollowing(corpus, unit) {
+	return (state.follows ?? []).some((f) => f.corpus === corpus && f.unit === unit);
+}
+function followLabelFor(corpus, unit) {
+	if (corpus === "cfr") return `${unit} CFR`;
+	if (corpus === "usc") return `${unit} U.S.C.`;
+	return "U.S. Constitution";
+}
+function followInner(followed) {
+	return `${icon(followed ? "bookmarkFilled" : "bookmark")}<span>${followed ? "Following" : "Follow"}</span>`;
+}
+/** A follow toggle button; renders nothing outside hosted mode so the local UI and its
+*  pixel baselines stay untouched. */
+function followButtonHtml(corpus, unit, cls = "btn btn-sm") {
+	if (!isHosted()) return "";
+	const followed = isFollowing(corpus, unit);
+	const label = followLabelFor(corpus, unit);
+	const title = followed ? "Following — click to unfollow" : `Follow ${label}`;
+	return `<button type="button" class="${cls} fd-follow-btn${followed ? " is-following" : ""}" data-follow-corpus="${escapeHtml(corpus)}" data-follow-unit="${escapeHtml(unit)}" aria-pressed="${followed}" title="${escapeHtml(title)}">${followInner(followed)}</button>`;
+}
+/** Re-sync every rendered follow button with `state.follows` after a change. */
+function refreshFollowButtons(root = document) {
+	const list = state.follows ?? [];
+	root.querySelectorAll("[data-follow-corpus]").forEach((btn) => {
+		const corpus = btn.dataset.followCorpus || "";
+		const unit = btn.dataset.followUnit || "";
+		const followed = list.some((f) => f.corpus === corpus && f.unit === unit);
+		const label = followLabelFor(corpus, unit);
+		btn.classList.toggle("is-following", followed);
+		btn.setAttribute("aria-pressed", String(followed));
+		btn.title = followed ? "Following — click to unfollow" : `Follow ${label}`;
+		btn.innerHTML = followInner(followed);
+	});
+}
+async function ensureFollows(force = false) {
+	if (!isHosted()) return;
+	if (!force && state.follows !== null) return;
+	try {
+		state.follows = (await getJSON("/api/follows")).follows || [];
+	} catch {
+		if (state.follows === null) state.follows = [];
 	}
-	return val;
+	refreshFollowButtons();
 }
-function cachePeekSection(key, data) {
-	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
+async function toggleFollow(corpus, unit, btn) {
+	if (!isHosted()) return;
+	const followed = isFollowing(corpus, unit);
+	if (btn) btn.disabled = true;
+	try {
+		if (followed) {
+			const res = await fetch(`/api/follows/${encodeURIComponent(corpus)}/${encodeURIComponent(unit)}`, { method: "DELETE" });
+			if (res.ok || res.status === 404) state.follows = (state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit));
+		} else {
+			const res = await fetch("/api/follows", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					corpus,
+					unit
+				})
+			});
+			if (res.ok) {
+				const item = await res.json();
+				state.follows = [...(state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit)), item];
+			}
+		}
+		refreshFollowButtons();
+		emit("follows:changed");
+	} catch {}
+	if (btn) btn.disabled = false;
 }
-function cacheSectionGraph(key, data) {
-	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
-}
-function cacheTitleRefs(titleNum, data) {
-	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
-}
-function cacheTitleTree(titleNum, tree) {
-	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
-}
-function invalidateTitleCaches(titles) {
-	if (!titles) {
-		state.peekCache.clear();
-		state.graphCache.clear();
-		state.refsCache.clear();
-		titleTreeCache.clear();
-		return;
+async function removeFollow(corpus, unit) {
+	try {
+		const res = await fetch(`/api/follows/${encodeURIComponent(corpus)}/${encodeURIComponent(unit)}`, { method: "DELETE" });
+		if (!res.ok && res.status !== 404) return false;
+	} catch {
+		return false;
 	}
-	const set = /* @__PURE__ */ new Set();
-	for (const t of titles) {
-		const n = Number(t);
-		if (Number.isFinite(n) && n > 0) set.add(n);
-	}
-	if (!set.size) return;
-	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
-	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
-	for (const t of set) {
-		state.refsCache.delete(t);
-		titleTreeCache.delete(t);
-	}
+	state.follows = (state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit));
+	emit("follows:changed");
+	return true;
 }
-var ApiError = class extends Error {
-	status;
-	code;
-	constructor(message, status, code) {
-		super(message);
-		this.name = "ApiError";
-		this.status = status;
-		this.code = code;
+async function fetchFeed(opts = {}, signal) {
+	const q = new URLSearchParams();
+	if (opts.days) q.set("days", String(opts.days));
+	if (opts.unreadOnly) q.set("unread_only", "1");
+	const qs = q.toString();
+	return getJSON(`/api/feed${qs ? `?${qs}` : ""}`, { signal });
+}
+async function fetchDigest(signal) {
+	return getJSON("/api/feed/digest", { signal });
+}
+async function markFeedSeen(target = "all") {
+	const res = await fetch("/api/feed/seen", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(target === "all" ? { all: true } : target)
+	});
+	if (!res.ok) throw new Error("Could not update read state.");
+	const out = await res.json();
+	if (state.follows) {
+		const scope = target;
+		state.follows = state.follows.map((f) => scope === "all" || f.corpus === scope.corpus && f.unit === scope.unit ? {
+			...f,
+			unread_count: 0
+		} : f);
+	}
+	emit("follows:changed");
+	return out;
+}
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+	const btn = e.target?.closest("[data-follow-corpus]");
+	if (!btn) return;
+	e.preventDefault();
+	toggleFollow(btn.dataset.followCorpus || "", btn.dataset.followUnit || "", btn);
+});
+// src/core/view_dispatch.ts
+var handlers = {
+	click: [],
+	input: [],
+	change: [],
+	keydown: [],
+	submit: [],
+	focusout: []
+};
+var initialized = false;
+function ensureBound() {
+	if (initialized || typeof document === "undefined" || !dom.view) return;
+	initialized = true;
+	Object.keys(handlers).forEach((type) => {
+		dom.view.addEventListener(type, (e) => {
+			for (const fn of handlers[type]) fn(e);
+		});
+	});
+}
+/**
+* Register a delegated handler on `#view` backed by one shared root listener per event type.
+*/
+function onView(type, handler) {
+	ensureBound();
+	const list = handlers[type];
+	list.push(handler);
+	return () => {
+		const idx = list.indexOf(handler);
+		if (idx !== -1) list.splice(idx, 1);
+	};
+}
+// src/data/home_content.ts
+var HOME_CONTENT = {
+	29: {
+		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.",
+		cards: [
+			{
+				part: "1910",
+				kicker: "OSHA Safety",
+				title: "Part 1910 — General Industry",
+				desc: "PPE, hazard communication, walking-working surfaces, fire protection, and machinery."
+			},
+			{
+				part: "1926",
+				kicker: "OSHA Safety",
+				title: "Part 1926 — Construction",
+				desc: "Scaffolds, fall protection, cranes, excavations, and electrical safety on sites."
+			},
+			{
+				part: "541",
+				kicker: "Wage & Hour",
+				title: "Part 541 — Overtime Exemptions",
+				desc: "Executive, administrative, professional, computer, and outside sales exemptions (FLSA)."
+			},
+			{
+				part: "825",
+				kicker: "Leave & Family",
+				title: "Part 825 — Family & Medical Leave",
+				desc: "FMLA employee eligibility, employer notice obligations, leave duration, and certification."
+			},
+			{
+				part: "1904",
+				kicker: "Recordkeeping",
+				title: "Part 1904 — Injury Recording",
+				desc: "Recording and reporting occupational injuries, illnesses, and severe incidents."
+			},
+			{
+				part: "2560",
+				kicker: "Employee Benefits",
+				title: "Part 2560 — ERISA Administration",
+				desc: "Claims procedures, participant remedies, and retirement plan fiduciaries."
+			}
+		]
+	},
+	40: {
+		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.",
+		cards: [
+			{
+				part: "50",
+				kicker: "Air",
+				title: "Part 50 — Air Quality Standards",
+				desc: "National ambient air quality standards (NAAQS) for ozone, particulates, lead, and more."
+			},
+			{
+				part: "70",
+				kicker: "Air Permits",
+				title: "Part 70 — Operating Permits",
+				desc: "State operating permit programs for major stationary sources (Title V)."
+			},
+			{
+				part: "122",
+				kicker: "Water",
+				title: "Part 122 — NPDES Permits",
+				desc: "The discharge permit program for point sources under the Clean Water Act."
+			},
+			{
+				part: "136",
+				kicker: "Water",
+				title: "Part 136 — Test Procedures",
+				desc: "Approved analytical methods for pollutant monitoring and compliance."
+			},
+			{
+				part: "261",
+				kicker: "Hazardous Waste",
+				title: "Part 261 — Waste Identification",
+				desc: "What counts as a solid and hazardous waste under RCRA: listings and characteristics."
+			},
+			{
+				part: "302",
+				kicker: "Emergencies",
+				title: "Part 302 — Reportable Quantities",
+				desc: "CERCLA hazardous substance designations and release notification thresholds."
+			}
+		]
+	},
+	49: {
+		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.",
+		cards: [
+			{
+				part: "172",
+				kicker: "Hazmat",
+				title: "Part 172 — Hazmat Table & Communication",
+				desc: "The hazardous materials table, shipping papers, marking, labeling, and placarding."
+			},
+			{
+				part: "173",
+				kicker: "Hazmat",
+				title: "Part 173 — Packaging Requirements",
+				desc: "General shipment and packaging requirements by hazard class."
+			},
+			{
+				part: "390",
+				kicker: "Motor Carriers",
+				title: "Part 390 — FMCSA General",
+				desc: "Who the federal motor carrier safety regulations apply to, and general duties."
+			},
+			{
+				part: "391",
+				kicker: "Drivers",
+				title: "Part 391 — Driver Qualifications",
+				desc: "Qualification files, medical certification, and disqualifying offenses."
+			},
+			{
+				part: "383",
+				kicker: "Drivers",
+				title: "Part 383 — Commercial Driver’s License",
+				desc: "CDL standards: who needs one, testing, endorsements, and disqualifications."
+			},
+			{
+				part: "571",
+				kicker: "Vehicles",
+				title: "Part 571 — Vehicle Safety Standards",
+				desc: "Federal motor vehicle safety standards (FMVSS) for cars, trucks, and buses."
+			}
+		]
 	}
 };
-async function getJSON(url, opts) {
-	const res = await fetch(url, opts);
-	let body = null;
-	try {
-		body = await res.json();
-	} catch {}
-	if (!res.ok) {
-		const detail = body && typeof body.detail === "string" ? body.detail : "";
-		const code = body && typeof body.code === "string" ? body.code : void 0;
-		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
-	}
-	return body;
-}
-async function tryGetJSON(url, opts) {
-	try {
-		const res = await fetch(url, opts);
-		if (!res.ok) return null;
-		return await res.json();
-	} catch {
-		return null;
-	}
-}
-function fetchInstalledTitles(opts) {
-	return getJSON("/api/titles", opts);
-}
-/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
-*  what the caller already knows", so start-up never stalls on it. */
-async function fetchInstalledFrameworks(opts) {
-	return tryGetJSON("/api/frameworks", opts);
-}
-async function fetchInstalledUscTitles(opts) {
-	return (await getJSON("/api/usc/titles", opts)).titles || [];
-}
-function fetchUscMeta(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
-}
-function fetchUscTree(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
-}
-/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
-function fetchUscSection(titleNum, sectionId, opts, unit = null) {
-	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
-	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
-}
-/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
-function fetchUscLevelNotes(titleNum, path, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
-}
-function fetchUscCitations(titleNum, sectionId, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-}
-function fetchTitlesSnapshot(opts) {
-	return tryGetJSON("/api/titles/snapshot", opts);
-}
-function fetchTitleMeta(titleNum, opts) {
-	return getJSON(`/api/${titleNum}/meta`, opts);
-}
-async function fetchTitleTree(titleNum, opts) {
-	const res = await fetch(`/api/${titleNum}/tree`, opts);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	const tree = await res.json();
-	cacheTitleTree(titleNum, tree);
-	return tree;
-}
-function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
-	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
-}
-async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
-	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
-	const hit = state.peekCache.get(key);
-	if (hit) return hit;
-	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
-	if (!res.ok) return null;
-	const data = await res.json();
-	cachePeekSection(key, data);
-	return data;
-}
-async function fetchSectionGraph(titleNum, sectionId, opts) {
-	const key = `${titleNum}|${sectionId}`;
-	const hit = state.graphCache.get(key);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-	if (data) cacheSectionGraph(key, data);
-	return data;
-}
-async function fetchTitleReferences(titleNum, opts) {
-	const hit = state.refsCache.get(titleNum);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
-	if (data) cacheTitleRefs(titleNum, data);
-	return data;
-}
-function fetchPartFront(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
-}
-function fetchPartFull(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
-}
-function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
-	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
-}
-function fetchLibraryJobs(opts) {
-	return getJSON("/api/library/jobs", opts);
-}
-function fetchTitleModels(titleNum, opts) {
-	return tryGetJSON(`/api/${titleNum}/models`, opts);
-}
-function fetchNewsPreview(limit = 3, opts) {
-	return tryGetJSON(`/api/news?limit=${limit}`, opts);
-}
-/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
-*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
-*  caller treats that as "not resolved" rather than guessing. */
-async function resolveCitation(q, defaultTitle, opts) {
-	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
-}
-async function fetchFrByCfrPart(title, part, limit = 4, opts) {
-	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
-}
-function postBody(url, payload, method = "POST") {
-	const init = { method };
-	if (payload !== void 0) {
-		init.headers = { "Content-Type": "application/json" };
-		init.body = JSON.stringify(payload);
-	}
-	return getJSON(url, init);
-}
-function fetchHostedSession(opts) {
-	return getJSON("/api/auth/session", opts);
-}
-function hostedSignup(email, password, inviteCode, acceptTerms = false) {
-	const body = {
-		email,
-		password
-	};
-	if (inviteCode) body.invite_code = inviteCode;
-	if (acceptTerms) body.accept_terms = true;
-	return postBody("/api/auth/signup", body);
-}
-function hostedLogin(email, password) {
-	return postBody("/api/auth/login", {
-		email,
-		password
-	});
-}
-function hostedLogout() {
-	return postBody("/api/auth/logout");
-}
-function hostedVerify(token) {
-	return postBody("/api/auth/verify", { token });
-}
-function hostedResendVerification() {
-	return postBody("/api/auth/resend-verification");
-}
-function hostedRequestReset(email) {
-	return postBody("/api/auth/request-reset", { email });
-}
-function hostedReset(token, newPassword) {
-	return postBody("/api/auth/reset", {
-		token,
-		new_password: newPassword
-	});
-}
-function hostedChangePassword(currentPassword, newPassword) {
-	return postBody("/api/auth/change-password", {
-		current_password: currentPassword,
-		new_password: newPassword
-	});
-}
-function hostedDeleteAccount(password) {
-	return postBody("/api/account/delete", { password });
-}
-function startCheckout() {
-	return postBody("/api/billing/checkout");
-}
-function openBillingPortal() {
-	return postBody("/api/billing/portal");
-}
-function fetchAdminUsers() {
-	return getJSON("/api/admin/users");
-}
-function patchAdminUser(id, patch) {
-	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
-}
-function fetchAdminInvites() {
-	return getJSON("/api/admin/invites");
-}
-function createAdminInvite(body) {
-	return postBody("/api/admin/invites", body);
-}
-function revokeAdminInvite(id) {
-	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
-}
 // src/api/hosted_fetch.ts
 var nativeFetch = typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : null;
 function requestUrl(input) {
@@ -7712,6 +7868,7 @@ function routeTarget(path = state.activeRoute) {
 	const p = (path || "/").split("?")[0] || "/";
 	if (p === "/") return "overview";
 	if (p === "/chat" || p.startsWith("/chat/")) return "chat";
+	if (p === "/feed" || p.startsWith("/feed/")) return "feed";
 	if (p.startsWith("/calendar")) return "calendar";
 	if (p.startsWith("/corpus/")) return "corpus";
 	if (/^\/usc\/\d+/.test(p)) return "corpus";
@@ -7892,6 +8049,7 @@ function goTarget(t) {
 	if (t === "overview") window.location.hash = "#/";
 	else if (t === "projects") window.location.hash = "#/projects";
 	else if (t === "chat") window.location.hash = "#/chat";
+	else if (t === "feed") window.location.hash = "#/feed";
 	else if (t === "calendar") window.location.hash = "#/calendar";
 	else if (t === "library") window.location.hash = "#/library";
 	else if (t === "settings") window.location.hash = "#/settings";
@@ -8559,7 +8717,7 @@ function hl(str) {
 	}
 	return out + escapeHtml(text.slice(last));
 }
-function itemHtml(node) {
+function itemHtml$1(node) {
 	const leaf = Boolean(node.t && LEAF_TYPES.has(node.t));
 	const [num, text] = rowParts(node);
 	const href = `#/${leaf ? "section" : "part"}/${encodeURIComponent(String(node.id || ""))}`;
@@ -8600,7 +8758,7 @@ function groupedHtml(keys) {
 			if (agency != null) html += agencyLabelHtml(treeIdx.nodes[agency]);
 			lastAgency = agency;
 		}
-		html += itemHtml(node);
+		html += itemHtml$1(node);
 	}
 	return `<div class="side-list">${html}</div>`;
 }
@@ -8619,14 +8777,14 @@ function agencyViewHtml(agency) {
 	let body = "";
 	for (const c of agency.c || []) {
 		if (c.r) continue;
-		if (c.t === "part") body += itemHtml(c);
+		if (c.t === "part") body += itemHtml$1(c);
 		else if (c.t === "subchapter") {
 			const parts = (c.c || []).filter((ch) => ch.t === "part" && !ch.r);
 			if (!parts.length) continue;
 			const l = (c.l || "").trim();
 			const d = (c.d || "").trim();
 			body += `<div class="side-label">${escapeHtml(d ? `${l} — ${d}` : l)}</div>`;
-			body += parts.map(itemHtml).join("");
+			body += parts.map(itemHtml$1).join("");
 		}
 	}
 	const meta = agencyMetaHtml(info.range, agency.partCount || 0);
@@ -8665,7 +8823,7 @@ function partViewHtml(part) {
 		let out = "";
 		for (const c of node.c || []) {
 			if (c.r) continue;
-			if (c.t && LEAF_TYPES.has(c.t)) out += itemHtml(c);
+			if (c.t && LEAF_TYPES.has(c.t)) out += itemHtml$1(c);
 			else if (c.n) {
 				const l = (c.l || "").trim();
 				const d = (c.d || "").trim();
@@ -10812,36 +10970,6 @@ if (typeof document !== "undefined") {
 on$1("models:updated", () => {
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
-// src/core/hosted.ts
-function isHosted() {
-	return Boolean(state.hostedSession?.hosted);
-}
-function hostedUser() {
-	return state.hostedSession?.user ?? null;
-}
-function isHostedAdmin() {
-	return isHosted() && hostedUser()?.role === "admin";
-}
-/** True when the UI may show global data management (library downloads, sources, jobs). */
-function canManage() {
-	return !isHosted() || isHostedAdmin();
-}
-/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
-function syncHostedChrome() {
-	if (typeof document === "undefined") return;
-	const account = document.getElementById("ar-account");
-	const admin = document.getElementById("ar-admin");
-	const user = hostedUser();
-	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
-	if (account) {
-		account.hidden = !signedIn;
-		if (signedIn && user) {
-			account.setAttribute("data-tip", `Account — ${user.email}`);
-			account.setAttribute("aria-label", `Account: ${user.email}`);
-		}
-	}
-	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
-}
 // src/components/env_modal.ts
 var envModalEl = typeof document !== "undefined" ? document.getElementById("env-modal") : null;
 var envModalDialog = envModalEl ? envModalEl.querySelector(".modal-dialog") : null;
@@ -15874,6 +16002,7 @@ async function renderHome() {
             <p>${escapeHtml(tagline)}</p>
           </div>
           <div class="home-hero-acts">
+            ${followButtonHtml("cfr", String(titleNum), "btn btn-sm fd-follow-btn")}
             <button type="button" class="btn btn-sm" id="home-open-contents">${icon("book")} Browse contents</button>
             <a class="btn btn-sm" href="#/library/${titleNum}">Manage in Library</a>
           </div>
@@ -15905,6 +16034,7 @@ async function renderHome() {
       </section>
     </div>`;
 	enterView();
+	ensureFollows();
 	const signal = state.routeAbort?.signal;
 	hydrateTitleWire(titleNum, seq, signal);
 	if (!state.treeData) try {
@@ -18796,7 +18926,7 @@ function constTabHtml(c, filter) {
 	const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : "";
 	const checked = c.meta.checked_at ? shortDate(c.meta.checked_at.slice(0, 10)) : "";
 	const bytes = Number(c.meta.xml_bytes || 0);
-	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
+	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + followButtonHtml("constitution", "constitution", "btn") + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
 	return `
     ${tabLeadHtml({
 		refTier: "const",
@@ -22664,6 +22794,9 @@ function bind(root) {
 				paintThreads(root);
 				paintHeader(root);
 			});
+		} else if (act === "mark-seen") {
+			if (btn instanceof HTMLButtonElement) btn.disabled = true;
+			markFeedSeen("all").then(() => refreshDigest(root)).catch(() => paintDigest(root));
 		} else if (act === "delete") {
 			const thread = activeThread();
 			if (!thread) return;
@@ -22725,6 +22858,35 @@ function bind(root) {
 		});
 	});
 }
+function digestRoute(route) {
+	return route.startsWith("#/") ? route : "#";
+}
+function digestHtml(d) {
+	const head = "<strong>Daily Follows Digest</strong>";
+	if (!d) return `${head}<div class="ch-digest-note">Loading digest…</div>`;
+	if (!d.follows_count) return `${head}<div class="ch-digest-note">Follow whole titles — 29 CFR, a U.S.C. title or the Constitution — from their pages or Library cards to see their changes here. <a href="#/library">Open Library</a></div>`;
+	const items = d.days.flatMap((day) => day.parts.flatMap((part) => part.items)).slice(0, 4);
+	const meta = `${d.follows_count} ${d.follows_count === 1 ? "title" : "titles"} followed — ${d.unread ? `${d.unread} unread` : "all read"}`;
+	const list = items.length ? `<ul class="ch-digest-list">${items.map((it) => `<li><a href="${escapeHtml(digestRoute(it.route))}">${escapeHtml(it.summary)}</a></li>`).join("")}</ul>` : "<div class=\"ch-digest-note\">No changes in the last 24 hours.</div>";
+	const acts = `<div class="ch-digest-acts"><a href="#/feed">Open feed</a>${d.unread ? "<button type=\"button\" class=\"ch-digest-btn\" data-ch=\"mark-seen\">Mark all read</button>" : ""}</div>`;
+	return `${head}<div class="ch-digest-meta">${escapeHtml(meta)}</div>${list}${acts}`;
+}
+function paintDigest(root) {
+	const box = root.querySelector("[data-ch-digest]");
+	if (box) box.innerHTML = digestHtml(state.chatShell.digest);
+}
+async function refreshDigest(root) {
+	const seq = state.routeSeq;
+	try {
+		const digest = await fetchDigest(state.routeAbort?.signal);
+		if (seq !== state.routeSeq) return;
+		state.chatShell.digest = digest;
+	} catch {
+		if (seq !== state.routeSeq) return;
+		state.chatShell.digest = null;
+	}
+	paintDigest(root);
+}
 async function renderChatHome() {
 	const seq = state.routeSeq;
 	hideMainTabs();
@@ -22744,7 +22906,7 @@ async function renderChatHome() {
         <button type="button" class="btn btn-sm" data-ch="new">${icon("plus")} New</button>
       </div>
       <div class="ch-threads" role="list" aria-label="Threads"><div class="loading">Loading threads…</div></div>
-      <div class="ch-digest"><strong>Digest</strong><br>Your followed frameworks will land here as a daily brief once the feed goes live. Follows are not configured yet.</div>
+      <div class="ch-digest"><div data-ch-digest><strong>Daily Follows Digest</strong><div class="ch-digest-note">Loading digest…</div></div></div>
     </aside>
     <section class="ch-main" aria-label="Assistant conversation">
       <header class="ch-head">
@@ -22770,6 +22932,8 @@ async function renderChatHome() {
 	const root = dom.view.querySelector(".ch-shell");
 	if (!root) return;
 	bind(root);
+	paintDigest(root);
+	refreshDigest(root);
 	try {
 		const [list, cfg] = await Promise.all([getJSON("/api/threads", { signal: state.routeAbort?.signal }), fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null)]);
 		if (seq !== state.routeSeq) return;
@@ -22810,6 +22974,191 @@ async function renderChatHome() {
 		const box = root.querySelector(".ch-messages");
 		if (box) box.innerHTML = "";
 	}
+}
+// src/views/feed.ts
+/** `#/feed`: the cited subscriber feed for followed whole titles, grouped by day and part.
+*  Reached from the chat-first home digest slot, the Library and direct links in either mode. */
+function safeRoute(route) {
+	return route.startsWith("#/") ? route : "#";
+}
+function titleHrefFor(corpus, unit) {
+	if (corpus === "cfr") return `#/title/${encodeURIComponent(unit)}/`;
+	if (corpus === "usc") return `#/usc/${encodeURIComponent(unit)}/`;
+	return "#/constitution";
+}
+function fmtDay(date) {
+	const d = /* @__PURE__ */ new Date(`${date}T12:00:00Z`);
+	if (Number.isNaN(d.getTime())) return date;
+	return d.toLocaleDateString(void 0, {
+		weekday: "short",
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	});
+}
+function shellHtml() {
+	return `<div class="fd-shell pg">
+    <header class="fd-head">
+      <div>
+        <p class="fd-kicker">Your feed</p>
+        <h1 class="fd-title">Changes in the titles you follow</h1>
+        <p class="fd-sub" data-fd-sub>Loading…</p>
+      </div>
+      <div class="fd-head-acts">
+        <div class="fd-filter" role="group" aria-label="Filter changes">
+          <button type="button" class="fd-seg" data-fd="filter" data-unread="0">All</button>
+          <button type="button" class="fd-seg" data-fd="filter" data-unread="1">Unread</button>
+        </div>
+        <button type="button" class="btn btn-sm" data-fd="seen">${icon("bookmark")} Mark all read</button>
+      </div>
+    </header>
+    <div class="fd-error" role="alert" hidden></div>
+    <div class="fd-body">
+      <aside class="fd-rail" aria-label="Followed titles">
+        <h2 class="fd-rail-title">Following</h2>
+        <div class="fd-follows" data-fd-follows></div>
+      </aside>
+      <section class="fd-days" data-fd-days aria-live="polite"><div class="loading">Loading your feed…</div></section>
+    </div>
+  </div>`;
+}
+function itemHtml(item) {
+	const parts = [escapeHtml(item.follow_label || "")];
+	if (item.kind === "routed") parts.push("Routed document");
+	else if (item.edition_from && item.edition_to && item.edition_from !== item.edition_to) parts.push(`Edition ${escapeHtml(item.edition_from)} → ${escapeHtml(item.edition_to)}`);
+	const meta = parts.filter(Boolean).join(" — ");
+	const unread = item.unread ? " — <span class=\"fd-unread\">Unread</span>" : "";
+	return `<article class="fd-item${item.unread ? " is-unread" : ""}">
+    <a class="fd-item-link" href="${escapeHtml(safeRoute(item.route))}">${escapeHtml(item.summary)}</a>
+    <p class="fd-item-meta">${meta}${unread}</p>
+  </article>`;
+}
+function dayHtml(day) {
+	return `<section class="fd-day">
+    <h2 class="fd-day-date">${escapeHtml(fmtDay(day.date))}</h2>
+    ${day.parts.map((part) => `<div class="fd-part">
+      <h3 class="fd-part-label">${escapeHtml(part.label)}</h3>
+      <div class="fd-items">${part.items.map(itemHtml).join("")}</div>
+    </div>`).join("")}
+  </section>`;
+}
+function paintFeed(root) {
+	const feedState = state.feed;
+	const data = feedState.data;
+	const sub = root.querySelector("[data-fd-sub]");
+	const followsBox = root.querySelector("[data-fd-follows]");
+	const daysBox = root.querySelector("[data-fd-days]");
+	const errBox = root.querySelector(".fd-error");
+	if (errBox) {
+		errBox.hidden = !feedState.error;
+		errBox.textContent = feedState.error || "";
+	}
+	root.querySelectorAll("[data-fd=\"filter\"]").forEach((btn) => {
+		const active = btn.dataset.unread === "1" === feedState.unreadOnly;
+		btn.classList.toggle("is-active", active);
+		btn.setAttribute("aria-pressed", String(active));
+	});
+	if (!data) {
+		if (sub) sub.textContent = feedState.loading ? "Loading…" : "";
+		if (!feedState.loading && daysBox) daysBox.innerHTML = "";
+		return;
+	}
+	const follows = data.follows || [];
+	const unread = Number(data.unread || 0);
+	if (sub) sub.textContent = follows.length ? `${follows.length} ${follows.length === 1 ? "title" : "titles"} followed — ${unread} unread — last ${data.window_days} days` : `Nothing followed yet — last ${data.window_days} days`;
+	if (followsBox) followsBox.innerHTML = follows.length ? follows.map((f) => {
+		const count = Number(f.unread_count || 0);
+		return `<div class="fd-follow${count ? " has-unread" : ""}">
+          <a class="fd-follow-main" href="${titleHrefFor(f.corpus, f.unit)}">
+            <span class="fd-follow-label">${escapeHtml(f.label)}</span>
+            <span class="fd-follow-meta">${count ? `${count} unread` : "Up to date"}</span>
+          </a>
+          <button type="button" class="fd-follow-off" data-fd="unfollow" data-corpus="${escapeHtml(f.corpus)}"
+            data-unit="${escapeHtml(f.unit)}" aria-label="Unfollow ${escapeHtml(f.label)}" title="Unfollow">${icon("close")}</button>
+        </div>`;
+	}).join("") : "<p class=\"fd-rail-empty\">Follow a whole title from its page or a Library card.</p>";
+	if (!daysBox) return;
+	if (!follows.length) {
+		daysBox.innerHTML = `<div class="fd-empty">
+      <h2>Follow the titles you care about</h2>
+      <p>Open a CFR title page or a Library card and choose <strong>Follow</strong>. Every change to that
+      title — section amendments, new sections, plus the Federal Register rules, Public Laws and Unified
+      Agenda entries routed to it — lands here with a one-line summary and a link into the text.</p>
+      <a class="btn btn-sm" href="#/library">Open Library</a>
+    </div>`;
+		return;
+	}
+	if (!data.days.length) {
+		daysBox.innerHTML = `<div class="fd-empty">
+      <h2>No ${feedState.unreadOnly ? "unread " : ""}changes in the last ${data.window_days} days</h2>
+      <p>When the next edition changes one of your followed titles, it appears here automatically.</p>
+    </div>`;
+		return;
+	}
+	daysBox.innerHTML = data.days.map(dayHtml).join("");
+}
+async function loadFeed(root) {
+	const feedState = state.feed;
+	const seq = state.routeSeq;
+	feedState.loading = true;
+	feedState.error = null;
+	paintFeed(root);
+	try {
+		const res = await fetchFeed({
+			days: feedState.days,
+			unreadOnly: feedState.unreadOnly
+		}, state.routeAbort?.signal);
+		if (seq !== state.routeSeq) return;
+		feedState.data = res;
+		state.follows = res.follows || [];
+		feedState.loading = false;
+		paintFeed(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		feedState.loading = false;
+		feedState.error = err instanceof Error ? err.message : "Could not load your feed.";
+		paintFeed(root);
+	}
+}
+function bindFeed(root) {
+	root.addEventListener("click", (e) => {
+		const btn = e.target?.closest("[data-fd]");
+		if (!btn || !root.contains(btn)) return;
+		const act = btn.dataset.fd;
+		const feedState = state.feed;
+		if (act === "filter") {
+			const next = btn.dataset.unread === "1";
+			if (feedState.unreadOnly === next) return;
+			feedState.unreadOnly = next;
+			loadFeed(root);
+		} else if (act === "seen") markFeedSeen("all").then(() => loadFeed(root)).catch((err) => {
+			feedState.error = err instanceof Error ? err.message : "Could not update read state.";
+			paintFeed(root);
+		});
+		else if (act === "unfollow") removeFollow(btn.dataset.corpus || "", btn.dataset.unit || "").then((ok) => {
+			if (ok) loadFeed(root);
+		});
+	});
+}
+async function renderFeed() {
+	const seq = state.routeSeq;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	document.title = "Your feed — FRAMEWORK";
+	const feedState = state.feed;
+	feedState.error = null;
+	feedState.data = null;
+	dom.view.innerHTML = shellHtml();
+	const root = dom.view.querySelector(".fd-shell");
+	if (!root) return;
+	bindFeed(root);
+	paintFeed(root);
+	if (seq !== state.routeSeq) return;
+	await loadFeed(root);
 }
 // src/views/help.ts
 var HELP_LOGOS = {
@@ -23046,7 +23395,7 @@ function uscAct(act, label, title, cls = "") {
 function uscActions(t) {
 	if (t.reserved || uscJobFor(t.title)) return "";
 	if (!t.installed) return uscAct("usc-download", `${icon("download")}Download`, t.title, "is-primary");
-	return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>` + (t.installed.stale ? uscAct("usc-update", "Update", t.title) : "") + uscAct("usc-remove", "Remove", t.title, "is-danger");
+	return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>` + followButtonHtml("usc", String(t.title), "lib-act fd-follow-btn") + (t.installed.stale ? uscAct("usc-update", "Update", t.title) : "") + uscAct("usc-remove", "Remove", t.title, "is-danger");
 }
 /** CFR chips: installed titles open their start page, others their Library page. */
 function cfrChipsHtml(titles, installedCfr) {
@@ -23533,7 +23882,7 @@ function titleActions(t) {
 	if (t.reserved || jobFor(t.title, "title")) return "";
 	const inst = t.installed;
 	if (!inst) return canManage() ? actBtn("download", `${icon("download")}Download`, `data-title="${t.title}"`, "is-primary") : "";
-	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$2(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
+	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + followButtonHtml("cfr", String(t.title), "lib-act fd-follow-btn") + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$2(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
 }
 function libStory(t) {
 	const inst = t.installed;
@@ -23999,6 +24348,7 @@ function renderFront(fresh) {
 		lib.focusTab = false;
 		document.getElementById(`lib-tab-${tab}`)?.focus();
 	}
+	ensureFollows();
 }
 function renderUscDetail(fresh) {
 	const title = lib.view?.title || 0;
@@ -24149,6 +24499,7 @@ function renderLibrary(fresh) {
 	applyLibraryFilter();
 	if (fresh) enterView();
 	else dom.main.scrollTop = scrollTop;
+	ensureFollows();
 }
 function applyLibraryFilter() {
 	const words = lib.filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -28444,6 +28795,12 @@ async function handleRoute() {
 			applyNav();
 			return;
 		}
+		if (path === "/feed" || path === "/feed/") {
+			hideMainTabs();
+			await renderFeed();
+			applyNav();
+			return;
+		}
 		if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
 			history.replaceState(null, "", "#/settings");
 			state.activeRoute = "/settings";
@@ -28453,7 +28810,7 @@ async function handleRoute() {
 			return;
 		}
 	}
-	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
+	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat|feed)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
 	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
 		await renderWelcome();
@@ -28645,6 +29002,9 @@ async function handleRoute() {
 	} else if (!titleMatch && (checkPath === "/chat" || checkPath === "/chat/")) {
 		hideMainTabs();
 		await renderChatHome();
+	} else if (!titleMatch && (checkPath === "/feed" || checkPath === "/feed/")) {
+		hideMainTabs();
+		await renderFeed();
 	} else if (!titleMatch && (checkPath === "/projects" || checkPath.startsWith("/projects/"))) {
 		hideMainTabs();
 		const id = checkPath.slice(10);

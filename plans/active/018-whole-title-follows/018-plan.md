@@ -5,8 +5,8 @@
 - Milestone: M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 - Linear issue: `DEV-152` (`[HOST-2]`)
 - Domain: full-stack
-- Lifecycle: architecture
-- Status: active
+- Lifecycle: validation
+- Status: pr-ready
 - Owner: TBD
 - Source revision: `378b7ce` (`dev`, with Campaign `016` merged at `f0d1f45` and `017` merged at `378b7ce`; `019` merged at `490b5b6` on the implementation branch base)
 - Target: `reader/app/follows_store.py` *(new)*, `reader/app/follows.py` *(new)*, `reader/app/routers/follows.py` *(new)*, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_follows.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/core/follows.ts` *(new)*, `reader/frontend/src/views/feed.ts` *(new)*, `reader/frontend/src/styles/15_feed.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/src/views/core.ts`, `reader/frontend/src/views/library.ts`, `reader/frontend/src/views/library_usc.ts`, `reader/frontend/src/views/library_constitution.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/main.js`, `reader/static/dist/`, plus docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `docs/operations.md`)
@@ -55,12 +55,18 @@ mode only, so local `#/` and every local pixel baseline stay untouched; `#/feed`
 
 ## Acceptance criteria
 
-- [ ] Following `cfr` `29` after a change already exists starts unread at 0; a later change row makes it unread; `GET /api/feed` groups by day/part with one-line summaries and deep links and includes routed FR rows for the unit; `POST /api/feed/seen` clears the watermark.
-- [ ] Only served corpora can be followed (`422` otherwise); foreign accounts never see each other's follows or feed (`404` on foreign DELETE); hosted unsafe calls require CSRF; account deletion cascades to `follows.sqlite3`.
-- [ ] `follows.sqlite3` is registered in `migrate.py`, `schema_doc.py` (`STORES` + `TABLES`), `store_baselines.json`, `test_migrate.py`, `DATA_DICTIONARY.md`, `backup.CRITICAL_KINDS`.
-- [ ] Follow buttons appear on hosted title page and Library cards, never in local mode; local `#/` pixel baselines unchanged; `#/feed` renders grouped feed in both modes; chat-home digest slot renders live digest or guidance.
-- [ ] Hermetic tests + ruff + mypy + schema_doc + fast suite + frontend tsc/lint/test/build + Playwright hosted/parity/milestone suites pass; route inventory and CSP screens updated; docs updated.
+- [x] Following `cfr` `29` after a change already exists starts unread at 0; a later change row makes it unread; `GET /api/feed` groups by day/part with one-line summaries and deep links and includes routed FR rows for the unit; `POST /api/feed/seen` clears the watermark.
+- [x] Only served corpora can be followed (`422` otherwise); foreign accounts never see each other's follows or feed (`404` on foreign DELETE); hosted unsafe calls require CSRF; account deletion cascades to `follows.sqlite3`.
+- [x] `follows.sqlite3` is registered in `migrate.py`, `schema_doc.py` (`STORES` + `TABLES`), `store_baselines.json`, `test_migrate.py`, `DATA_DICTIONARY.md`, `backup.CRITICAL_KINDS`.
+- [x] Follow buttons appear on hosted title page and Library cards, never in local mode; local `#/` pixel baselines unchanged; `#/feed` renders grouped feed in both modes; chat-home digest slot renders live digest or guidance.
+- [x] Hermetic tests + ruff + mypy + schema_doc + fast suite + frontend tsc/lint/test/build + Playwright hosted/parity/milestone suites pass; route inventory and CSP screens updated; docs updated.
 
 ## Evidence
 
-- (filled at close-out)
+- Branch `feat/c018-whole-title-follows` from `dev` at `d130765` (017 + 019 merged; 018 plan scaffolded).
+- `../.venv/bin/python -m pytest tests/test_follows.py -q` -> 8 passed, 4 subtests passed.
+- `../.venv/bin/ruff check app tests` -> All checks passed!; `../.venv/bin/mypy app` -> Success: no issues found in 109 source files (backend) ; `../.venv/bin/python -m app.schema_doc --check` -> DATA_DICTIONARY.md is up to date.
+- `../.venv/bin/python -m pytest tests -q --ignore=tests/test_browser_parity.py --ignore=tests/test_milestone2_browser.py --ignore=tests/test_milestone3_browser.py --ignore=tests/test_hosted_browser.py` -> 929 passed, 583 subtests passed (route_inventory.json refreshed).
+- Frontend: `npx tsc --noEmit` clean; `npm run lint` clean; `npm test` 55 passed; `npm run build` rebuilt `static/dist/` (`test_build_stamp.py` green after final rebuild).
+- Browser (Playwright, local): `REQUIRE_BROWSER=1 ../.venv/bin/python -m pytest tests/test_hosted_browser.py -q` -> 8 passed (incl. `test_follows_feed_and_digest_journey`: hosted-only Follow button on `#/title/29/`, follow listed at `#/feed`, empty-window state, live `.ch-digest` with `#/feed` link, unfollow returns guidance, zero external requests); `tests/test_browser_parity.py tests/test_milestone2_browser.py tests/test_milestone3_browser.py` -> 66 passed, 10 subtests passed (local `#/`, Library and section pixel baselines unchanged; CSP screens clean with `/chat` and `/feed`).
+- Implementation notes: `follows.sqlite3` (`follows` + `follow_seen`) is a separate store in `CRITICAL_KINDS` and cascade-deleted with the account; `feed()` returns `days -> parts -> items` with routed rows labelled by source; follow buttons render only when `isHosted()` so local screens stay byte-identical; digest slot keeps the `Daily Follows Digest` heading and renders guidance / unread / four deep-linked items / `Open feed` / `Mark all read`.

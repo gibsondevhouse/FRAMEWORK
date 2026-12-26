@@ -1675,6 +1675,7 @@ class ContentSecurityPolicyTests(BrowserCase):
         ("/search?q=hazard&scope=all", ".search-view-toggle button"),
         ("/settings", "[data-open-env]"),
         ("/chat", ".ch-shell"),                                   # chat-first home (local opt-in route)
+        ("/feed", ".fd-shell"),                                   # follows feed (local opt-in route, empty without follows)
     )
 
     def setUp(self):

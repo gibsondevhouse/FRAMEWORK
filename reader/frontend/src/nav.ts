@@ -11,7 +11,7 @@ import { escapeHtml, icon, lsGet, lsSet, plural } from './dom';
 import { dom } from './state_init';
 
 export type NavPanelKey = 'reader' | 'corpus' | 'projects' | 'library' | 'settings' | 'history';
-export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'calendar' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin' | 'chat';
+export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'calendar' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin' | 'chat' | 'feed';
 export type NavMode = 'pinned' | 'flyout';
 
 export const NAV_PANELS: Record<NavPanelKey, string> = {
@@ -115,6 +115,7 @@ export function routeTarget(path = state.activeRoute): NavTarget {
   const p = (path || '/').split('?')[0] || '/';
   if (p === '/') return 'overview';
   if (p === '/chat' || p.startsWith('/chat/')) return 'chat';
+  if (p === '/feed' || p.startsWith('/feed/')) return 'feed';
   if (p.startsWith('/calendar')) return 'calendar';
   if (p.startsWith('/corpus/')) return 'corpus';
   if (/^\/usc\/\d+/.test(p)) return 'corpus';
@@ -324,6 +325,7 @@ export function goTarget(t: NavTarget): void {
   if (t === 'overview') window.location.hash = '#/';
   else if (t === 'projects') window.location.hash = '#/projects';
   else if (t === 'chat') window.location.hash = '#/chat';
+  else if (t === 'feed') window.location.hash = '#/feed';
   else if (t === 'calendar') window.location.hash = '#/calendar';
   else if (t === 'library') window.location.hash = '#/library';
   else if (t === 'settings') window.location.hash = '#/settings';

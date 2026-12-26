@@ -235,6 +235,8 @@ FRAMEWORK/
     │   ├── plaw.py            # Public Laws ingest & store (GovInfo PLAW USLM)
     │   ├── agenda.py          # Unified Agenda ingest & store (reginfo.gov XML)
     │   ├── chats_store.py     # chats.sqlite3: per-account assistant threads, messages, export & account cascade
+    │   ├── follows_store.py   # follows.sqlite3: per-account whole-title follows + unread watermarks
+    │   ├── follows.py         # Served-title validation, feed day/part grouping, digest, mark-seen
     │   ├── changes_store.py   # changes.sqlite3: global append-only section change log & upstream routing
     │   ├── changes.py         # Normalized section hashing, one-line summaries, idempotent diffs, FR/PLAW/Agenda routing
     │   ├── sources/           # Federal source registry, selection, presets, plans, schedules & status
@@ -245,7 +247,7 @@ FRAMEWORK/
     │   ├── news_store.py      # osha_news.sqlite3: articles, citations, FTS5, sync status, enforcement_cases
     │   ├── news_schedule.py   # Publication windows, staleness, backoff (pure functions)
     │   ├── news_worker.py     # Schedule-gated background sync thread
-    │   ├── routers/           # Domain routers: settings, library, news, fr, usc, integrity, sources, corpora, threads, reader, chat (+deps)
+    │   ├── routers/           # Domain routers: settings, library, news, fr, usc, integrity, sources, corpora, threads, follows, reader, chat (+deps)
     │   ├── chat.py            # Claude streaming tool-use loop
     │   ├── main.py            # App init + router mounting (order is a contract)
     │   ├── title_blurbs.json  # Editorial summaries, desks, agencies, and size estimates for CFR titles
@@ -253,7 +255,7 @@ FRAMEWORK/
     ├── data/                  # SQLite DBs + tree JSON per corpus/title (gitignored)
     ├── frontend/              # Frontend sources (Node 20+ only for contributors)
     │   ├── index.html         # App shell, activity rail, drawer, and transfer dock
-    │   └── src/               # ES modules + TypeScript: state.ts, views/ (incl. chat_home.ts), components/, core/ (incl. chat_stream.ts), panels/, styles/ (incl. 14_chat_home.css)
+    │   └── src/               # ES modules + TypeScript: state.ts, views/ (incl. chat_home.ts, feed.ts), components/, core/ (incl. chat_stream.ts, follows.ts), panels/, styles/ (incl. 14_chat_home.css, 15_feed.css)
     ├── static/
     │   ├── dist/              # Committed Vite build: index.html, app.js, app.css, build-stamp.json
     │   └── fonts/             # Self-hosted variable Geist + Inter (.woff2, OFL licenses)

@@ -1,5 +1,6 @@
 import './state_init';
 import './core/events';
+import './core/follows';
 import './core/view_dispatch';
 import './data/home_content';
 import './dom';
@@ -49,6 +50,7 @@ import './panels/recent_panel';
 import './panels/drawer_width';
 import './components/chat';
 import './views/chat_home';
+import './views/feed';
 import './components/selection_tool';
 import './components/popover';
 import './components/reader_tabs';

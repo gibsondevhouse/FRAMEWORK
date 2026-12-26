@@ -5,6 +5,7 @@ import { isStale } from '../core/library_meta';
 import { fmtMoney, inspectionActivityNr, newsKicker, newsPartHref, newsSectionHref } from '../core/news_format';
 import { loadProjects, projDot } from '../core/projects_store';
 import { onView } from '../core/view_dispatch';
+import { ensureFollows, followButtonHtml } from '../core/follows';
 import { HOME_CONTENT, HomeStarterCard } from '../data/home_content';
 import { updateChatContext } from '../components/chat';
 import { jurisdictionStackForTitle, tierMetaFor } from '../components/corpora';
@@ -628,6 +629,7 @@ export async function renderHome(): Promise<void> {
             <p>${escapeHtml(tagline)}</p>
           </div>
           <div class="home-hero-acts">
+            ${followButtonHtml('cfr', String(titleNum), 'btn btn-sm fd-follow-btn')}
             <button type="button" class="btn btn-sm" id="home-open-contents">${icon('book')} Browse contents</button>
             <a class="btn btn-sm" href="#/library/${titleNum}">Manage in Library</a>
           </div>
@@ -660,6 +662,7 @@ export async function renderHome(): Promise<void> {
     </div>`;
 
   enterView();
+  void ensureFollows();
 
   const signal = state.routeAbort?.signal;
   hydrateTitleWire(titleNum, seq, signal);

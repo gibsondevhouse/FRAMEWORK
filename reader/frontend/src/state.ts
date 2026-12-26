@@ -227,6 +227,73 @@ export interface ChatShellState {
   draft: string;
   frame: number;
   abort: AbortController | null;
+  digest: DigestResponse | null;
+}
+
+export interface FollowItem {
+  corpus: string;
+  unit: string;
+  label: string;
+  created_at: string;
+  seen_change_id: number;
+  unread_count?: number;
+  latest_at?: string | null;
+}
+
+export interface FeedItem {
+  id: number;
+  corpus: string;
+  unit: string;
+  section_id: string;
+  part_id: string;
+  kind: string;
+  edition_from: string;
+  edition_to: string;
+  source_corpus: string;
+  source_id: string;
+  route: string;
+  summary: string;
+  detected_at: string;
+  unread: boolean;
+  follow_label: string;
+  part_label: string;
+}
+
+export interface FeedPart {
+  label: string;
+  items: FeedItem[];
+}
+
+export interface FeedDay {
+  date: string;
+  parts: FeedPart[];
+}
+
+export interface FeedResponse {
+  follows: FollowItem[];
+  days: FeedDay[];
+  count: number;
+  unread: number;
+  window_days: number;
+  generated_at: string;
+}
+
+export interface DigestResponse {
+  date: string;
+  generated_at: string;
+  follows: FollowItem[];
+  follows_count: number;
+  unread: number;
+  item_count: number;
+  days: FeedDay[];
+}
+
+export interface FeedViewState {
+  data: FeedResponse | null;
+  loading: boolean;
+  error: string | null;
+  unreadOnly: boolean;
+  days: number;
 }
 
 export interface SearchResultItem {
@@ -764,6 +831,8 @@ export interface AppState {
   chatHistory: ChatMessage[];
   isGenerating: boolean;
   chatShell: ChatShellState;
+  follows: FollowItem[] | null;
+  feed: FeedViewState;
   routeSeq: number;
   jobs: JobsSnapshot;
   jobsTimer: ReturnType<typeof setTimeout> | null | undefined;
@@ -860,8 +929,10 @@ export const state: AppState = {
   isGenerating: false,
   chatShell: {
     loaded: false, threads: [], activeId: null, messages: [], streaming: false,
-    error: null, notice: null, configured: false, defaultModel: null, draft: '', frame: 0, abort: null,
+    error: null, notice: null, configured: false, defaultModel: null, draft: '', frame: 0, abort: null, digest: null,
   },
+  follows: null,
+  feed: { data: null, loading: false, error: null, unreadOnly: false, days: 30 },
   routeSeq: 0,
   jobs: { current: null, queued: [], recent: [] },
   jobsTimer: undefined,

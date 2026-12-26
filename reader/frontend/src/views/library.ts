@@ -18,6 +18,7 @@ import { announce } from '../nav';
 import { dom } from '../state_init';
 import { fmt } from '../usage';
 import { canManage } from '../core/hosted';
+import { ensureFollows, followButtonHtml } from '../core/follows';
 import {
   fmtBytes, fmtDate, fmtMB, fmtSections,
   emptyStateHtml, shortDate, statPill,
@@ -304,6 +305,7 @@ export function titleActions(t: LibraryTitleRow): string {
   const inst = t.installed;
   if (!inst) return canManage() ? actBtn('download', `${icon('download')}Download`, `data-title="${t.title}"`, 'is-primary') : '';
   return `<a class="lib-act" href="#/title/${t.title}/">Open</a>`
+    + followButtonHtml('cfr', String(t.title), 'lib-act fd-follow-btn')
     + (canManage() ? (inst.whole ? '' : actBtn('download', 'Download all', `data-title="${t.title}"`))
       + (isStale(t) ? actBtn('update', 'Update', `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate(t.latest))})"`) : '')
       + actBtn('remove', 'Remove', `data-title="${t.title}"`, 'is-danger') : '');
@@ -773,6 +775,7 @@ function renderFront(fresh: boolean): void {
     lib.focusTab = false;
     document.getElementById(`lib-tab-${tab}`)?.focus();
   }
+  void ensureFollows();
 }
 
 function renderUscDetail(fresh: boolean): void {
@@ -919,6 +922,7 @@ export function renderLibrary(fresh: boolean): void {
   applyLibraryFilter();
   if (fresh) enterView();
   else dom.main.scrollTop = scrollTop;
+  void ensureFollows();
 }
 
 export function applyLibraryFilter(): void {

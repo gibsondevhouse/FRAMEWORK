@@ -1,8 +1,9 @@
-import type { ChatThreadMessage, ChatThreadSummary } from '../state';
+import type { ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
 import { state } from '../state';
 import { fetchTitleModels, getJSON } from '../api/client';
 import { streamChatTurn } from '../core/chat_stream';
 import { TOOL_LABELS } from '../core/chat_stream';
+import { fetchDigest, markFeedSeen } from '../core/follows';
 import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
 import { escapeHtml, icon, renderMarkdown } from '../dom';
@@ -412,6 +413,9 @@ function bind(root: HTMLElement): void {
         paintThreads(root);
         paintHeader(root);
       });
+    } else if (act === 'mark-seen') {
+      if (btn instanceof HTMLButtonElement) btn.disabled = true;
+      void markFeedSeen('all').then(() => refreshDigest(root)).catch(() => paintDigest(root));
     } else if (act === 'delete') {
       const thread = activeThread();
       if (!thread) return;
@@ -481,6 +485,43 @@ function bind(root: HTMLElement): void {
   });
 }
 
+function digestRoute(route: string): string {
+  return route.startsWith('#/') ? route : '#';
+}
+
+function digestHtml(d: DigestResponse | null): string {
+  const head = '<strong>Daily Follows Digest</strong>';
+  if (!d) return `${head}<div class="ch-digest-note">Loading digest…</div>`;
+  if (!d.follows_count) {
+    return `${head}<div class="ch-digest-note">Follow whole titles — 29 CFR, a U.S.C. title or the Constitution — from their pages or Library cards to see their changes here. <a href="#/library">Open Library</a></div>`;
+  }
+  const items = d.days.flatMap(day => day.parts.flatMap(part => part.items)).slice(0, 4);
+  const meta = `${d.follows_count} ${d.follows_count === 1 ? 'title' : 'titles'} followed — ${d.unread ? `${d.unread} unread` : 'all read'}`;
+  const list = items.length
+    ? `<ul class="ch-digest-list">${items.map(it => `<li><a href="${escapeHtml(digestRoute(it.route))}">${escapeHtml(it.summary)}</a></li>`).join('')}</ul>`
+    : '<div class="ch-digest-note">No changes in the last 24 hours.</div>';
+  const acts = `<div class="ch-digest-acts"><a href="#/feed">Open feed</a>${d.unread ? '<button type="button" class="ch-digest-btn" data-ch="mark-seen">Mark all read</button>' : ''}</div>`;
+  return `${head}<div class="ch-digest-meta">${escapeHtml(meta)}</div>${list}${acts}`;
+}
+
+function paintDigest(root: HTMLElement): void {
+  const box = root.querySelector<HTMLElement>('[data-ch-digest]');
+  if (box) box.innerHTML = digestHtml(state.chatShell.digest);
+}
+
+async function refreshDigest(root: HTMLElement): Promise<void> {
+  const seq = state.routeSeq;
+  try {
+    const digest = await fetchDigest(state.routeAbort?.signal);
+    if (seq !== state.routeSeq) return;
+    state.chatShell.digest = digest;
+  } catch {
+    if (seq !== state.routeSeq) return;
+    state.chatShell.digest = null;
+  }
+  paintDigest(root);
+}
+
 export async function renderChatHome(): Promise<void> {
   const seq = state.routeSeq;
   hideMainTabs();
@@ -501,7 +542,7 @@ export async function renderChatHome(): Promise<void> {
         <button type="button" class="btn btn-sm" data-ch="new">${icon('plus')} New</button>
       </div>
       <div class="ch-threads" role="list" aria-label="Threads"><div class="loading">Loading threads…</div></div>
-      <div class="ch-digest"><strong>Digest</strong><br>Your followed frameworks will land here as a daily brief once the feed goes live. Follows are not configured yet.</div>
+      <div class="ch-digest"><div data-ch-digest><strong>Daily Follows Digest</strong><div class="ch-digest-note">Loading digest…</div></div></div>
     </aside>
     <section class="ch-main" aria-label="Assistant conversation">
       <header class="ch-head">
@@ -528,6 +569,8 @@ export async function renderChatHome(): Promise<void> {
   const root = dom.view.querySelector<HTMLElement>('.ch-shell');
   if (!root) return;
   bind(root);
+  paintDigest(root);
+  void refreshDigest(root);
 
   try {
     const [list, cfg] = await Promise.all([

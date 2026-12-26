@@ -1,5 +1,5 @@
 {
-  "sha256": "d30c674fb761986dbf9356c69f98383bdd4de706e812b6b3b8e64d959cabe4d8",
+  "sha256": "b6d292d7104f1ba50e69de8b7124132e11a0198f6900000af40d65c3059fe59b",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -38,6 +38,7 @@
     "src/core/constitution.ts",
     "src/core/constitution_text.ts",
     "src/core/events.ts",
+    "src/core/follows.ts",
     "src/core/hosted.ts",
     "src/core/integrity.ts",
     "src/core/library_meta.ts",
@@ -79,6 +80,7 @@
     "src/styles/12_hosted.css",
     "src/styles/13_calendar.css",
     "src/styles/14_chat_home.css",
+    "src/styles/15_feed.css",
     "src/styles/styles.css",
     "src/usage.ts",
     "src/views/calendar.ts",
@@ -86,6 +88,7 @@
     "src/views/core.ts",
     "src/views/data_sources.ts",
     "src/views/doc_utils.ts",
+    "src/views/feed.ts",
     "src/views/help.ts",
     "src/views/home/cfr_tab.ts",
     "src/views/home/fr_tab.ts",
