@@ -5,8 +5,8 @@ import { pollJobs, pollJobsIfActive, queueBatch, setJobs } from '../api/jobs';
 import { on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import {
-  amendedWeek, isStale, jobFor, jobStatus, LibraryCatalogData, LibrarySuite,
-  LibraryTitleRow, suiteState, titleStatus,
+  amendedWeek, installedCorpusSummary, isStale, jobFor, jobStatus, LibraryCatalogData, LibrarySuite,
+  LibraryTitleRow, rowName, suiteState, titleStatus,
 } from '../core/library_meta';
 import { HOME_CONTENT } from '../data/home_content';
 import { updateChatContext } from '../components/chat';
@@ -18,15 +18,20 @@ import { announce } from '../nav';
 import { dom } from '../state_init';
 import { fmt } from '../usage';
 import { canManage } from '../core/hosted';
+import { ensureFollows, followButtonHtml } from '../core/follows';
 import {
-  SEP, fmtBytes, fmtDate, fmtMB, fmtSections, joinSep,
+  fmtBytes, fmtDate, fmtMB, fmtSections,
   emptyStateHtml, shortDate, statPill,
 } from '../components/ui';
 export {
-  SEP, amendedWeek, fmtBytes, fmtDate, fmtMB, fmtSections, getJSON, isStale,
-  jobFor, jobStatus, joinSep, pollJobs, pollJobsIfActive, queueBatch, setJobs,
+  amendedWeek, fmtBytes, fmtDate, fmtMB, fmtSections, getJSON, isStale,
+  jobFor, jobStatus, pollJobs, pollJobsIfActive, queueBatch, setJobs,
   shortDate, statPill, suiteState, titleStatus,
 };
+
+// Gate 63: Library metadata joins use an editorial dash, never `·` chains.
+const LIB_SEP = '<span class="sep" aria-hidden="true"> — </span>';
+const libJoinSep = (xs: Array<string | false | null | undefined>): string => xs.filter(Boolean).join(LIB_SEP);
 import { flagHtml, kpiStripHtml, KpiCell, pageMastheadHtml, switchboardHtml, tabLeadHtml, bindSwitchboardKeys } from '../components/page_shell';
 import {
   authorizedBy, cfrChipsHtml, releaseLine, UscCatalog, UscCatalogTitle, UscTreeNode,
@@ -292,7 +297,7 @@ export function relTime(ms: number): string {
 // compliance suite (65%) beside the Regulatory Wire, eCFR's latest amendments (35%) → the
 // other suites → every title as a brief under its topic desk (or ordered by number or by
 // last amendment). Briefs: kicker (title number, agencies), status pill, headline, one-line
-// summary, dateline (amended · sections · size); actions slide in on hover or focus.
+// summary, dateline (amended — sections — size); actions slide in on hover or focus.
 export const LIB_SORTS: Array<[LibSort, string]> = [['desk', 'By desk'], ['number', 'By number'], ['updated', 'Recently amended']];
 
 export function titleActions(t: LibraryTitleRow): string {
@@ -300,6 +305,7 @@ export function titleActions(t: LibraryTitleRow): string {
   const inst = t.installed;
   if (!inst) return canManage() ? actBtn('download', `${icon('download')}Download`, `data-title="${t.title}"`, 'is-primary') : '';
   return `<a class="lib-act" href="#/title/${t.title}/">Open</a>`
+    + followButtonHtml('cfr', String(t.title), 'lib-act fd-follow-btn')
     + (canManage() ? (inst.whole ? '' : actBtn('download', 'Download all', `data-title="${t.title}"`))
       + (isStale(t) ? actBtn('update', 'Update', `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate(t.latest))})"`) : '')
       + actBtn('remove', 'Remove', `data-title="${t.title}"`, 'is-danger') : '');
@@ -308,11 +314,11 @@ export function titleActions(t: LibraryTitleRow): string {
 export function libStory(t: LibraryTitleRow): string {
   const inst = t.installed;
   const agencies = (t.agencies || []).slice(0, 3);
-  const kicker = `Title ${t.title}${agencies.length ? `${SEP}<span class="story-ag">${agencies.map(escapeHtml).join(' ')}</span>` : ''}`;
+  const kicker = `Title ${t.title}${agencies.length ? `${LIB_SEP}<span class="story-ag">${agencies.map(escapeHtml).join(' ')}</span>` : ''}`;
   const name = escapeHtml(t.name || '');
   const headline = t.reserved ? name : `<a href="${libHref(t.title)}">${name}</a>`;
   const sections = inst ? inst.section_count : t.sections;
-  const dateline = joinSep([
+  const dateline = libJoinSep([
     t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : '',
     t.reserved ? '' : fmtSections(sections),
     t.reserved || !t.size_mb ? '' : `<span title="Size of the title's text on eCFR">${fmtMB(t.size_mb)}</span>`,
@@ -321,7 +327,7 @@ export function libStory(t: LibraryTitleRow): string {
   const auth = t.reserved ? [] : authorizedBy(t.title, lib.usc);
   const hay = `${t.title} title cfr ${t.name || ''} ${t.summary || ''} ${t.desk || ''} ${(t.agencies || []).join(' ')} ${auth.map(u => `${u.title} usc`).join(' ')}`.toLowerCase();
   return `<article class="lib-story has-tier-bar${t.reserved ? ' is-dim' : ''}" data-ref-tier="cfr" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${renderStatusPill(t, { bare: !inst })}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved ? renderStatusPill(t, { bare: !inst }) : ''}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.summary ? `<p class="story-dek">${escapeHtml(t.summary)}</p>` : ''}
     ${auth.length ? `<div class="story-links"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(auth)}</div>` : ''}
@@ -346,12 +352,12 @@ export function libMetrics(d: LibraryCatalogData): string {
     {
       labelHtml: 'Installed',
       valueHtml: `${inst.length} <span class="pg-kpi-of">of ${live.length}</span>`,
-      subHtml: joinSep([fmtSections(sections) || 'No sections yet', bytes ? `${fmtBytes(bytes)} on disk` : '']),
+      subHtml: libJoinSep([fmtSections(sections) || 'No sections yet', bytes ? `${fmtBytes(bytes)} on disk` : '']),
     },
     {
       labelHtml: 'Amended this week',
       valueHtml: String(recent),
-      subHtml: cut ? `Since ${escapeHtml(shortDate(cut))}${recent ? `${SEP}<button type="button" class="metric-link" data-sort="updated">Show</button>` : ''}` : 'No edition date',
+      subHtml: cut ? `Since ${escapeHtml(shortDate(cut))}${recent ? `${LIB_SEP}<button type="button" class="metric-link" data-sort="updated">Show</button>` : ''}` : 'No edition date',
     },
     stale.length
       ? {
@@ -384,27 +390,27 @@ export function suiteHero(s: LibrarySuite, d: LibraryCatalogData): string {
           const [num, ...rest] = c.title.replace(/^Part\s+/, '').split(' — ');
           return `<a href="${partHref(c.part)}"><span class="suite-part-num">${escapeHtml(num)}</span>${escapeHtml(rest.join(' — '))}</a>`;
         }).join('')}</div>` : ''}
-        <div class="suite-meta">${joinSep([
+        <div class="suite-meta">${libJoinSep([
           t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : '',
           fmtSections(t.installed ? t.installed.section_count : t.sections),
           t.size_mb ? fmtMB(t.size_mb) : '',
           t.installed && t.installed.bytes ? `${fmtBytes(t.installed.bytes)} on disk` : '',
         ].map(x => x && `<span>${x}</span>`).filter(Boolean))}</div>
       </div>
-      ${renderStatusPill(t, { bare: true })}
+      ${t.installed || t.reserved ? renderStatusPill(t, { bare: true }) : ''}
     </li>`;
   }).join('');
   const action = st.label
     ? (canManage() ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon('download')}${escapeHtml(st.label)}</button>` : '')
     : st.busy.length ? '' : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ''}/">Open in reader</a>`;
   return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
     <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
     <p class="suite-dek">${escapeHtml(s.summary)}</p>
     <ul class="suite-rows">${rows}</ul>
     ${(s.usc_titles || []).length ? `<div class="story-links suite-usc"><span class="story-links-lbl">Also installs the statutes</span>${uscChipsHtml((s.usc_titles || []).map(n => lib.usc?.titles.find(u => u.title === n)).filter((u): u is UscCatalogTitle => Boolean(u)))}</div>` : ''}
     <div class="suite-foot">
-      <span class="suite-telemetry">${joinSep([plural(st.total, 'title'), fmtSections(s.sections), s.size_mb ? `${fmtMB(s.size_mb)} of text` : ''])}</span>
+      <span class="suite-telemetry">${libJoinSep([plural(st.total, 'title'), fmtSections(s.sections), s.size_mb ? `${fmtMB(s.size_mb)} of text` : ''])}</span>
       ${action}
     </div>
   </article>`;
@@ -418,11 +424,11 @@ export function suiteCard(s: LibrarySuite, d: LibraryCatalogData): string {
   const action = st.label
     ? actBtn('download-suite', `${icon('download')}${escapeHtml(st.label)}`, `data-suite="${escapeHtml(s.id)}"`, 'is-primary') : '';
   return `<article class="suite-card has-tier-bar" data-ref-tier="cfr">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">CFR pack</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">CFR pack</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ''}</span>${st.pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="suite-parts suite-card-titles">${titles}</div>
-    <div class="story-foot"><span class="story-date">${joinSep([fmtSections(s.sections), fmtMB(s.size_mb)])}</span>${action}</div>
+    <div class="story-foot"><span class="story-date">${libJoinSep([fmtSections(s.sections), fmtMB(s.size_mb)])}</span>${action}</div>
   </article>`;
 }
 
@@ -450,7 +456,7 @@ export function libWire(d: LibraryCatalogData): string {
         // Loading: a placeholder line. Loaded: what changed, if eCFR said. Failed: nothing.
         const summary = !lib.wire ? wireSummary(null) : failed || !c || c.amended !== t.amended ? '' : wireSummary(c);
         return `<li class="wire-entry"><a href="${libHref(t.title)}">
-          <span class="wire-entry-head"><span class="wire-entry-title">Title ${t.title}${(t.agencies || [])[0] ? `${SEP}${escapeHtml(t.agencies![0])}` : ''}</span>
+          <span class="wire-entry-head"><span class="wire-entry-title">Title ${t.title}${(t.agencies || [])[0] ? `${LIB_SEP}${escapeHtml(t.agencies![0])}` : ''}</span>
             <time class="wire-entry-date" datetime="${escapeHtml(t.amended || '')}">${escapeHtml(shortDate(t.amended))}</time></span>
           <span class="wire-entry-name">${escapeHtml(t.name || '')}</span>
           ${summary ? `<span class="wire-entry-summary">${summary}</span>` : ''}
@@ -533,7 +539,7 @@ function libTabsHtml(d: LibraryCatalogData, cat: UscCatalog | null, tab: LibTab)
       {
         id: 'overview', label: 'Overview', abbr: 'Desk', href: LIB_TAB_HREF.overview,
         countLabel: `${total} installed`,
-        sub: [bytes ? `${fmtBytes(bytes)} on disk` : 'Nothing installed yet', due ? `${due} ${due === 1 ? 'update' : 'updates'} due` : ''].filter(Boolean).join(' · '),
+        sub: [bytes ? `${fmtBytes(bytes)} on disk` : 'Nothing installed yet', due ? `${due} ${due === 1 ? 'update' : 'updates'} due` : ''].filter(Boolean).join(' — '),
         alert: due > 0,
       },
       {
@@ -602,14 +608,14 @@ function bundleCard(s: LibrarySuite, d: LibraryCatalogData, cat: UscCatalog | nu
     ? actBtn('download-suite', `${icon('download')}${onlyUpdates ? 'Update bundle' : 'Download bundle'}`, `data-suite="${escapeHtml(s.id)}"`, 'is-primary') : '';
   const cfrInst = installedCfrSet();
   return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ''}</span>${pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ''}</span>${pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="lib-bundle-chain">
       ${us.length ? `<div class="story-links"><span class="story-links-lbl">Statutes</span>${uscChipsHtml(us)}</div>` : ''}
       <div class="story-links"><span class="story-links-lbl">Regulations</span>${cfrChipsHtml(s.titles, cfrInst)}</div>
     </div>
-    <div class="story-foot"><span class="story-date">${joinSep([us.length ? plural(us.length, 'statute title') : '', plural(s.titles.length, 'CFR title'), s.size_mb ? `${fmtMB(s.size_mb)} of CFR text` : ''])}</span>${action}</div>
+    <div class="story-foot"><span class="story-date">${libJoinSep([us.length ? plural(us.length, 'statute title') : '', plural(s.titles.length, 'CFR title'), s.size_mb ? `${fmtMB(s.size_mb)} of CFR text` : ''])}</span>${action}</div>
   </article>`;
 }
 
@@ -617,25 +623,30 @@ function overviewHtml(d: LibraryCatalogData, cat: UscCatalog | null): string {
   const live = cfrLive(d);
   const inst = live.filter(t => t.installed);
   const u = uscStats(cat);
-  const constOn = Boolean(lib.constitution?.installed);
-  const plawOn = Boolean(lib.plaw?.installed);
-  const plawLaws = lib.plaw?.law_count || 0;
-  const cfrSections = inst.reduce((a, t) => a + (t.installed?.section_count || 0), 0);
-  const cfrBytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
+  const summary = installedCorpusSummary({
+    catalog: d,
+    usc: state.installedUscTitles,
+    constitution: lib.constitution,
+    plaw: lib.plaw,
+  });
+  const constOn = summary.constitution.installed;
+  const plawOn = summary.plaw.installed;
+  const plawLaws = summary.plaw.laws;
+  const cfrSections = summary.cfr.sections;
   const due = live.filter(isStale).length + u.stale.length;
   const updating = anyUpdating();
   const cells: KpiCell[] = [
     {
       labelHtml: 'Installed',
-      valueHtml: `${inst.length + u.inst.length} titles`,
-      subHtml: joinSep([`${u.inst.length} U.S.C.`, `${inst.length} CFR`, constOn ? 'Constitution' : '', plawOn ? `${fmt(plawLaws)} public laws` : '']),
+      valueHtml: `${summary.totals.titles} ${summary.totals.titles === 1 ? 'corpus' : 'corpora'}`,
+      subHtml: [`${u.inst.length} U.S.C.`, `${inst.length} CFR`, constOn ? 'Constitution' : '', plawOn ? `${fmt(plawLaws)} laws` : ''].filter(Boolean).join(', '),
     },
     {
       labelHtml: 'Sections',
-      valueHtml: escapeHtml(fmt(cfrSections + u.sections)),
-      subHtml: joinSep([`${fmt(u.sections)} statutory`, `${fmt(cfrSections)} regulatory`, plawOn ? `${fmt(plawLaws)} laws` : '']),
+      valueHtml: escapeHtml(fmt(cfrSections + u.sections + summary.constitution.units)),
+      subHtml: libJoinSep([`${fmt(u.sections)} statutory`, `${fmt(cfrSections)} regulatory`, `${fmt(summary.constitution.units)} constitutional`, plawOn ? `${fmt(plawLaws)} laws` : '']),
     },
-    { labelHtml: 'On disk', valueHtml: escapeHtml(fmtBytes(cfrBytes + u.bytes) || '0 B'), subHtml: 'Local SQLite, readable offline' },
+    { labelHtml: 'On disk', valueHtml: escapeHtml(fmtBytes(summary.totals.bytes) || '0 B'), subHtml: 'Local SQLite, readable offline' },
     due
       ? {
         labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Updates', valueHtml: `${due} due`, alert: true,
@@ -689,20 +700,25 @@ function cfrTabHtml(d: LibraryCatalogData): string {
 
 export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib.usc, tab: LibTab = lib.view?.tab || 'overview'): string {
   const live = cfrLive(d);
-  const inst = live.filter(t => t.installed);
   const u = uscStats(cat);
   const due = live.filter(isStale).length + u.stale.length;
   const { newest } = amendedWeek(d);
+  const summary = installedCorpusSummary({
+    catalog: d,
+    usc: state.installedUscTitles,
+    constitution: lib.constitution,
+    plaw: lib.plaw,
+  });
   const masthead = pageMastheadHtml({
-    folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Library</span>`,
-    folioRightHtml: joinSep([
+    folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<span>Library</span>`,
+    folioRightHtml: libJoinSep([
       cat?.release ? `OLRC release ${escapeHtml(cat.release.release_point)}` : 'OLRC release not checked',
       newest ? `eCFR edition ${escapeHtml(shortDate(newest))}` : '',
     ]),
     title: 'Library',
-    subHtml: joinSep([
+    subHtml: libJoinSep([
       'Federal statutes and regulations on this computer',
-      plural(inst.length + u.inst.length, 'title') + ' installed',
+      `${plural(summary.totals.titles, 'corpus')} installed`,
       due ? `${plural(due, 'update')} due` : '',
     ]),
     actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon('download')} Update CFR &amp; U.S.C.</button>` : '')
@@ -724,8 +740,8 @@ export function libFrontHtml(d: LibraryCatalogData, cat: UscCatalog | null = lib
 function renderFront(fresh: boolean): void {
   const d = lib.data as LibraryCatalogData;
   const tab = lib.view?.tab || 'overview';
-  const tabTitle = { overview: '', constitution: 'Constitution · ', usc: 'U.S. Code · ', plaw: 'Public Laws · ', cfr: 'CFR · ' }[tab];
-  document.title = `${tabTitle}Library · FRAMEWORK`;
+  const tabTitle = { overview: '', constitution: 'Constitution — ', usc: 'U.S. Code — ', plaw: 'Public Laws — ', cfr: 'CFR — ' }[tab];
+  document.title = `${tabTitle}Library — FRAMEWORK`;
   const scrollTop = dom.main.scrollTop;
   // A re-render replaces the tabs, so keep keyboard focus on the tablist when it was there.
   const keepTabFocus = lib.focusTab || Boolean(document.activeElement?.closest('#lib-tabs'));
@@ -759,6 +775,7 @@ function renderFront(fresh: boolean): void {
     lib.focusTab = false;
     document.getElementById(`lib-tab-${tab}`)?.focus();
   }
+  void ensureFollows();
 }
 
 function renderUscDetail(fresh: boolean): void {
@@ -773,12 +790,12 @@ function renderUscDetail(fresh: boolean): void {
     });
     return;
   }
-  document.title = `${uscCite(title)} · Library · FRAMEWORK`;
+  document.title = `${uscCite(title)} — Library — FRAMEWORK`;
   const scrollTop = dom.main.scrollTop;
   const html = `<div class="lib lib-usc-title pg" data-lib-view="usc|${title}">
     ${pageMastheadHtml({
-      folioLeftHtml: `<a href="#/">Home</a>${SEP}<a href="#/library">Library</a>${SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
-      folioRightHtml: `<span>${escapeHtml(uscCite(title))}</span>${SEP}${uscStatusPill(t, true)}`,
+      folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<a href="#/library">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
+      folioRightHtml: `<span>${escapeHtml(uscCite(title))}</span>${LIB_SEP}${uscStatusPill(t, true)}`,
       title: `Title ${uscTitleLabel(title)} — ${t.name}`,
       subHtml: uscDetailSub(t),
       actionsHtml: uscDetailActions(t, tree),
@@ -820,14 +837,14 @@ export function renderLibrary(fresh: boolean): void {
 
   if (!part) {
     const d = lib.data as LibraryTitleDetailResponse;
-    document.title = `Title ${title} · Library · FRAMEWORK`;
+    document.title = `Title ${title} — Library — FRAMEWORK`;
     const inst = d.installed;
     crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a>`;
     heading = `Title ${title} — ${d.name || ''}`;
     sub = inst
-      ? (inst.whole ? `Installed · ${fmtDate(inst.edition)} · ${fmt(inst.section_count)} sections`
-        : `Partly installed · ${fmt(inst.section_count)} ${inst.section_count === 1 ? 'section' : 'sections'}`)
-      : `Not installed · eCFR edition ${fmtDate(d.latest)}`;
+      ? (inst.whole ? `Installed — ${fmtDate(inst.edition)} — ${fmt(inst.section_count)} sections`
+        : `Partly installed — ${fmt(inst.section_count)} ${inst.section_count === 1 ? 'section' : 'sections'}`)
+      : `Not installed — eCFR edition ${fmtDate(d.latest)}`;
     placeholder = 'Filter parts';
     const j = jobFor(title, 'title');
     head = d.reserved ? '' : j ? `<span class="lib-head-status">${jobStatus(j)}</span>`
@@ -837,23 +854,23 @@ export function renderLibrary(fresh: boolean): void {
       ${g.label ? `<div class="lib-label">${escapeHtml(g.label)}</div>` : ''}
       ${g.parts.map(p => {
         const pj = jobFor(title, 'part', p.id);
-        if (p.r || !p.leaves) return libRow({ num: p.l.replace(/^Parts?\s+/, ''), name: p.d || 'Reserved', status: 'Reserved', dim: true });
+        if (p.r || !p.leaves) return libRow({ num: p.l.replace(/^Parts?\s+/, ''), name: rowName(p.l.replace(/^Parts?\s+/, ''), p.d || 'Reserved'), status: 'Reserved', dim: true });
         const status = p.installed === 'all' ? statPill('synced', 'Installed', { bare: true })
           : p.installed === 'some' ? statPill('partial', `${p.installed_sections} of ${fmt(p.leaves)}`, { bare: true, title: 'Sections installed' })
           : escapeHtml(fmtSections(p.leaves));
         const acts = p.installed === 'all'
           ? `<a class="lib-act" href="#/title/${title}/part/${encodeURIComponent(p.id)}">Open</a>`
           : (canManage() ? actBtn('download', 'Download part', `data-title="${title}" data-part="${escapeHtml(p.id)}"`) : '');
-        return libRow({ href: libHref(title, p.id), num: p.id, name: p.d || p.l, status: pj ? jobStatus(pj) : status, actions: pj ? '' : acts, key: `p${p.id}` });
+        return libRow({ href: libHref(title, p.id), num: p.id, name: rowName(p.id, p.d || p.l), status: pj ? jobStatus(pj) : status, actions: pj ? '' : acts, key: `p${p.id}` });
       }).join('')}`).join('');
   } else {
     const d = lib.data as LibraryPartDetailResponse;
-    document.title = `Part ${part} · Library · FRAMEWORK`;
+    document.title = `Part ${part} — Library — FRAMEWORK`;
     crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a><span class="sep" aria-hidden="true">›</span><a href="${libHref(title)}">Title ${title}</a>`;
     heading = `${d.l} — ${d.d || ''}`;
     const count = d.groups.reduce((a, g) => a + g.sections.filter(s => !s.r).length, 0);
     const countText = fmtSections(count) || '0 sections';
-    sub = d.installed === 'all' ? `Installed · ${countText}` : d.installed === 'some' ? `Partly installed · ${countText}` : countText;
+    sub = d.installed === 'all' ? `Installed — ${countText}` : d.installed === 'some' ? `Partly installed — ${countText}` : countText;
     placeholder = 'Filter sections';
     const j = jobFor(title, 'part', part);
     head = j ? `<span class="lib-head-status">${jobStatus(j)}</span>`
@@ -864,7 +881,7 @@ export function renderLibrary(fresh: boolean): void {
       ${g.sections.map(s => {
         const num = s.t === 'appendix' ? s.l : s.l.replace(/^§\s*/, '');
         const name = s.t === 'appendix' ? (s.d && s.d !== s.l ? s.d.replace(s.l, '').replace(/^\s*[—–-]\s*/, '') : '') : (s.d || '');
-        if (s.r) return libRow({ num, name: name || 'Reserved', status: 'Reserved', dim: true });
+        if (s.r) return libRow({ num, name: rowName(num, name || 'Reserved'), status: 'Reserved', dim: true });
         const sj = jobFor(title, 'section', s.id);
         const acts = s.installed
           ? `<a class="lib-act" href="#/title/${title}/section/${encodeURIComponent(s.id)}">Open</a>`
@@ -905,6 +922,7 @@ export function renderLibrary(fresh: boolean): void {
   applyLibraryFilter();
   if (fresh) enterView();
   else dom.main.scrollTop = scrollTop;
+  void ensureFollows();
 }
 
 export function applyLibraryFilter(): void {

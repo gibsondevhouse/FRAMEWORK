@@ -30,9 +30,13 @@ def _strip_ns(root: ET.Element) -> ET.Element:
 
 
 def _sidenotes_to_blocks(root: ET.Element) -> None:
-    """Rename sidenotes so the flattener emits them as their own small block."""
+    """Rename sidenotes so the flattener emits them as their own small block.
+
+    A sidenote is often several `<p>` lines (an approved date and the bill number, say);
+    join those lines with a space so "Dec. 9, 2026[H.R. 5235]" does not run together."""
     for el in list(root.iter("sidenote")):
-        text = " ".join("".join(el.itertext()).split())
+        parts = [" ".join("".join(c.itertext()).split()) for c in el]
+        text = " ".join(p for p in parts if p) or " ".join("".join(el.itertext()).split())
         for c in list(el):
             el.remove(c)
         el.tag, el.text = "plawSidenote", text

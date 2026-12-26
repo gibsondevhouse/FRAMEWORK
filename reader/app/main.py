@@ -16,10 +16,11 @@ from fastapi import FastAPI, Request, Response
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.staticfiles import StaticFiles
 
-from . import __version__, config, hosted, library, news_store, news_worker, observability, security, store
+from . import __version__, config, hosted, ingest_schedule, library, news_store, news_worker, observability, security, store
 from .routers import admin as admin_routes
 from .routers import auth as auth_routes
 from .routers import billing as billing_routes
+from .routers import calendar as calendar_routes
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
 from .routers import fr as fr_routes
@@ -29,7 +30,10 @@ from .routers import library as library_routes
 from .routers import reader as reader_routes
 from .routers import resolve as resolve_routes
 from .routers import settings as settings_routes
+from .routers import follows as follows_routes
+from .routers import research as research_routes
 from .routers import sources as sources_routes
+from .routers import threads as threads_routes
 from .routers import usc as usc_routes
 from .routers import workspaces as workspaces_routes
 from .routers.deps import NO_STORE
@@ -54,12 +58,22 @@ async def lifespan(_: FastAPI):
     if news_enabled:
         news_store.init_db()
         news_worker.start()
+    # The hosted ingest sidecar bumps DATA_DIR/ingest-reload.stamp after a promoted edition;
+    # the watcher reloads stores so subscribers see it without a restart. Off in tests and
+    # when INGEST_ENABLED=0 (config.ingest_reload_watch_enabled).
+    reload_watcher: ingest_schedule.ReloadWatcher | None = None
+    reload_watch = config.ingest_reload_watch_enabled()
+    if reload_watch:
+        reload_watcher = ingest_schedule.ReloadWatcher()
+        reload_watcher.start()
     build = observability.build_info() or {}
-    logger.info("FRAMEWORK %s started: data_dir=%s build=%s titles=%s news_sync=%s",
+    logger.info("FRAMEWORK %s started: data_dir=%s build=%s titles=%s news_sync=%s ingest_watch=%s",
                 __version__, config.DATA_DIR, build.get("sha256") or "unknown",
-                config.installed_titles(), news_enabled)
+                config.installed_titles(), news_enabled, reload_watch)
     yield
     news_worker.stop()
+    if reload_watcher is not None:
+        reload_watcher.stop()
     store.reset_connections()
     logger.info("FRAMEWORK stopped")
 
@@ -129,10 +143,19 @@ app.include_router(usc_routes.usc_page_router)
 app.include_router(integrity_routes.integrity_router)
 app.include_router(sources_routes.sources_router)
 app.include_router(corpora_routes.corpora_router)
+# /api/calendar is a fixed prefix: before /api/{title}, or "calendar" would be captured
+# as a title number and answer 422.
+app.include_router(calendar_routes.router)
 # /api/resolve is a fixed prefix: before /api/{title}, or its path would be captured as a title.
 app.include_router(resolve_routes.router)
 # Same reason: /api/workspaces before /api/{title}.
 app.include_router(workspaces_routes.router)
+# /api/threads is a fixed prefix: before /api/{title}, or its path would be captured as a title.
+app.include_router(threads_routes.router)
+# /api/follows + /api/feed are fixed prefixes: before /api/{title}, or 'follows'/'feed' becomes a title.
+app.include_router(follows_routes.router)
+# /api/research + /api/admin/research are fixed prefixes too: before /api/{title}.
+app.include_router(research_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)

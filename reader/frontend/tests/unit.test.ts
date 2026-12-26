@@ -27,11 +27,14 @@ import { dockModel, fmtEta } from '../src/components/transfer_dock';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
+import { findModel, modelOptionLabel, modelSourceLabel, selectedModel, toolCapableModels } from '../src/core/models';
+import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../src/components/external_web';
 import {
   allSystemFrameworks, authorityForCorpus, corpusHashFor,
   FOUNDATIONAL_ADMIN_STATUTES, parseCorpusPath, refTierForCorpus,
 } from '../src/components/corpora';
 import { isFrameworkRoute } from '../src/nav';
+import { cardHtml, cardsFromMeta, resultCardsHtml } from '../src/components/result_cards';
 import { formatCfrCitation, parseCfrHref } from '../src/views/doc_utils';
 import {
   articleNewsTitle,
@@ -132,7 +135,7 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     buildReaderHref({ kind: 'part', title: 40, partId: '261', full: true }),
     '#/title/40/part/261/full',
   );
-  assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 · Full');
+  assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 — Full');
   assert.equal(
     tabIdentityMatch({ kind: 'part', title: 40, partId: '261', full: false }, { kind: 'part', title: 40, partId: '261', full: true }),
     false,
@@ -293,7 +296,10 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
   assert.equal(paragraphPathFrom(paras, 9), '');
 });
 
-import { constCitation, constGroups, splitClauses, toRoman } from '../src/core/constitution_text';
+import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
+import { installedCorpusSummary, rowName } from '../src/core/library_meta';
+import { createFlapQueue, diffFlapCells, normalizeFlapText, planFlapSteps, registerScheduleState } from '../src/core/split_flap_model';
+import { binActivityByDay } from '../src/components/home_hero';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
   assert.equal(constCitation('Art. I, § 8'), 'U.S. Const. art. I, § 8');
@@ -316,6 +322,196 @@ test('splitClauses splits numbered clauses and leaves plain text whole', () => {
   // Art. I § 2 regression: bracketed clause heads must still split (Clauses 3–5 were merging into 2).
   const art1s2 = splitClauses('1 The House shall be chosen every second Year. 2 No Person shall be a Representative under 25. 3 [Representatives] shall be apportioned. 4 When vacancies happen. 5 The House shall choose.');
   assert.deepEqual(art1s2.map(c => c.n), [1, 2, 3, 4, 5]);
+  // The real GPO text: clause 3 carries the bracketed superseded form and GPO asterisks.
+  const real = splitClauses('1 The House of Representatives shall be composed of Members chosen every second Year, * * * * * * and the Electors in each State shall have the Qualifications requisite. 2 No Person shall be a Representative who shall not have attained to the Age of twenty five Years. 3 [Representatives and direct Taxes shall be apportioned among the several States, three fifths of all other Persons.] * * * * * * The actual Enumeration shall be made within three Years. 4 When vacancies happen in the Representation from any State, the Executive Authority thereof shall issue Writs of Election. 5 The House of Representatives shall chuse their Speaker and other Officers.');
+  assert.deepEqual(real.map(c => c.n), [1, 2, 3, 4, 5]);
+  assert.ok(real[2].text.startsWith('[Representatives'));
+});
+
+test('GPO asterisk ellipses render as one quiet omission ellipsis', () => {
+  assert.equal(
+    markAsteriskElisions('chosen every second Year, * * * * * * and the Electors'),
+    'chosen every second Year, <span class="reg-elide" role="img" aria-label="Text omitted">…</span> and the Electors',
+  );
+  assert.equal(markAsteriskElisions('plain text without markers'), 'plain text without markers');
+  assert.equal(markAsteriskElisions('two ** markers'), 'two <span class="reg-elide" role="img" aria-label="Text omitted">…</span> markers');
+});
+
+test('rowName drops names that repeat their own label', () => {
+  assert.equal(rowName('[Reserved]', 'Reserved'), '');
+  assert.equal(rowName('[Reserved]', 'General'), 'General');
+  assert.equal(rowName('General', 'General'), '');
+  assert.equal(rowName('1910.1200', 'Hazard communication'), 'Hazard communication');
+});
+
+test('installedCorpusSummary counts every corpus from one place', () => {
+  const s = installedCorpusSummary({
+    catalog: {
+      titles: [
+        { title: 29, installed: { whole: true, section_count: 2000, bytes: 5_000_000 } },
+        { title: 40, installed: { whole: false, section_count: 500, bytes: 1_000_000 } },
+        { title: 34, reserved: true },
+      ],
+    },
+    usc: [{ title: 29, section_count: 900, bytes: 2_000_000 }, { title: 42, section_count: 400, bytes: 1_000_000 }],
+    constitution: { installed: true, unit_count: 50, note_count: 12, bytes: 932_000, meta: {}, outline: [] },
+    plaw: { installed: true, law_count: 2204, usc_link_count: 3, bytes: 318_000_000, meta: {}, congresses: [], first_congress: 1, current_congress: 119 },
+  });
+  assert.equal(s.cfr.titles, 2);
+  assert.equal(s.cfr.sections, 2500);
+  assert.equal(s.usc.titles, 2);
+  assert.equal(s.totals.titles, 6);
+  assert.equal(s.totals.sections, 2500 + 1300 + 50);
+  assert.equal(s.totals.bytes, 6_000_000 + 3_000_000 + 932_000 + 318_000_000);
+});
+
+/* ---------------- Split-flap engine (M7 / 013) ---------------- */
+
+test('normalizeFlapText pads, truncates and folds to flap-safe uppercase', () => {
+  assert.equal(normalizeFlapText('ab', 4), 'AB  ');
+  assert.equal(normalizeFlapText('ab', 4, 'right'), '  AB');
+  assert.equal(normalizeFlapText('abcdef', 3), 'ABC');
+  assert.equal(normalizeFlapText('  a\t b ', 4), 'A B ');
+  assert.equal(normalizeFlapText('héllo—world', 8), 'H LLO—WO');
+});
+
+test('diffFlapCells flags only changed indices', () => {
+  assert.deepEqual(diffFlapCells('001', '002', 3), [{ index: 2, from: '1', to: '2' }]);
+  assert.deepEqual(diffFlapCells('001', '005', 3), [{ index: 2, from: '1', to: '5' }]);
+  assert.deepEqual(diffFlapCells('CAT', 'DOG', 3), [
+    { index: 0, from: 'C', to: 'D' },
+    { index: 1, from: 'A', to: 'O' },
+    { index: 2, from: 'T', to: 'G' },
+  ]);
+  assert.deepEqual(diffFlapCells('ABC', 'ABC', 3), []);
+  // width mismatch normalizes both sides before diffing
+  assert.deepEqual(diffFlapCells('A', 'AB', 3), [{ index: 1, from: ' ', to: 'B' }]);
+});
+
+test('planFlapSteps counts up, counts down, caps large deltas, and handles non-numeric text', () => {
+  // Small count up
+  assert.deepEqual(planFlapSteps('3', '7', { maxSteps: 6 }), {
+    steps: ['4', '5', '6', '7'],
+    direction: 'up',
+  });
+  // Small count down
+  assert.deepEqual(planFlapSteps('7', '3', { maxSteps: 6 }), {
+    steps: ['6', '5', '4', '3'],
+    direction: 'down',
+  });
+  // Large count up: strictly increasing, capped at maxSteps, ends at exact target
+  const up = planFlapSteps('0', '263', { maxSteps: 6 });
+  assert.equal(up.direction, 'up');
+  assert.ok(up.steps.length <= 6 && up.steps.length >= 2);
+  assert.equal(up.steps[up.steps.length - 1], '263');
+  for (let i = 1; i < up.steps.length; i += 1) {
+    assert.ok(Number(up.steps[i]) > Number(up.steps[i - 1]));
+  }
+  // Large count down: strictly decreasing, ends at exact target
+  const down = planFlapSteps('263', '3', { maxSteps: 6 });
+  assert.equal(down.direction, 'down');
+  assert.ok(down.steps.length <= 6 && down.steps.length >= 2);
+  assert.equal(down.steps[down.steps.length - 1], '3');
+  for (let i = 1; i < down.steps.length; i += 1) {
+    assert.ok(Number(down.steps[i]) < Number(down.steps[i - 1]));
+  }
+  // Comma-formatted values keep commas for >= 1000
+  const commas = planFlapSteps('1,000', '1,003', { maxSteps: 6 });
+  assert.deepEqual(commas, { steps: ['1,001', '1,002', '1,003'], direction: 'up' });
+  // Equal values produce no steps
+  assert.deepEqual(planFlapSteps('42', '42'), { steps: [], direction: 'none' });
+  // Non-numeric text falls back to a direct swap
+  assert.deepEqual(planFlapSteps('CURRENT', 'STALE'), { steps: ['STALE'], direction: 'none' });
+  assert.deepEqual(planFlapSteps('—', '12'), { steps: ['12'], direction: 'none' });
+});
+
+test('createFlapQueue coalesces rapid targets and settles on the latest', () => {
+  const timers: Array<() => void> = [];
+  const q = createFlapQueue({
+    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
+    clearTimer: (h) => { timers[h as number] = () => {}; },
+  });
+  assert.equal(q.settled(), '');
+  const e1 = q.push('001', 3);
+  assert.deepEqual(e1.cells, [
+    { index: 0, from: ' ', to: '0' },
+    { index: 1, from: ' ', to: '0' },
+    { index: 2, from: ' ', to: '1' },
+  ]);
+  const e2 = q.push('002', 3);
+  assert.deepEqual(e2.cells, [{ index: 2, from: '1', to: '2' }]);
+  const e3 = q.push('005', 3);
+  assert.deepEqual(e3.cells, [{ index: 2, from: '2', to: '5' }]);
+  assert.equal(q.pending(), '005');
+  assert.equal(q.settled(), '');
+  // flush the surviving timer: the first two were cleared, only the last fires
+  for (const t of timers) t();
+  assert.equal(q.settled(), '005');
+  assert.equal(q.pending(), null);
+  // a push that changes nothing flips nothing
+  const e4 = q.push('005', 3);
+  assert.deepEqual(e4.cells, []);
+  q.destroy();
+});
+
+test('createFlapQueue.prime adopts the painted board so the next push diffs against it', () => {
+  const timers: Array<() => void> = [];
+  const q = createFlapQueue({
+    align: 'right',
+    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
+    clearTimer: (h) => { timers[h as number] = () => {}; },
+  });
+  q.prime('40', 4); // board painted right-aligned "  40"
+  assert.equal(q.settled(), '  40');
+  const e = q.push('41', 4);
+  assert.deepEqual(e.cells, [{ index: 3, from: '0', to: '1' }]);
+  // left-aligned queue normalizes differently; prime keeps alignment in step
+  const ql = createFlapQueue({ align: 'left' });
+  ql.prime('ab', 4);
+  assert.equal(ql.settled(), 'AB  ');
+});
+
+test('registerScheduleState handles the 8:45 AM ET desk window', () => {
+  // 2026-01-07 is a Wednesday; January is EST (UTC-5).
+  const et = (m: number, d: number, h: number, min: number) => new Date(Date.UTC(2026, m, d, h + 5, min));
+  const pre = registerScheduleState(et(0, 7, 8, 44));
+  assert.equal(pre.isOpen, false);
+  assert.equal(pre.clockEt, '8:44 AM');
+  assert.equal(pre.countdownLabel, 'opens in 1m');
+  const at = registerScheduleState(et(0, 7, 8, 45));
+  assert.equal(at.isOpen, true);
+  assert.equal(at.countdownLabel, 'open until 5:00 PM ET');
+  const noon = registerScheduleState(et(0, 7, 12, 0));
+  assert.equal(noon.isOpen, true);
+  const after = registerScheduleState(et(0, 7, 17, 1));
+  assert.equal(after.isOpen, false);
+  assert.equal(after.countdownLabel, 'opens tomorrow at 8:45 AM ET');
+  // Saturday 2026-01-10 → Monday open: 1d 22h 45m
+  const sat = registerScheduleState(et(0, 10, 10, 0));
+  assert.equal(sat.isOpen, false);
+  assert.equal(sat.countdownLabel, 'opens in 1d 22h 45m');
+  // Monday early morning 2026-01-05 → 8h 15m
+  const mon = registerScheduleState(et(0, 5, 0, 30));
+  assert.equal(mon.isOpen, false);
+  assert.equal(mon.countdownLabel, 'opens in 8h 15m');
+});
+
+test('binActivityByDay buckets local dates into the trailing window', () => {
+  // 2026-01-07 is a Wednesday.
+  const now = new Date(Date.UTC(2026, 0, 7, 18, 0));
+  const bins = binActivityByDay(
+    ['2026-01-07T09:00:00Z', '2026-01-07T10:00:00Z', '2026-01-05T12:00:00Z', '2025-12-25T12:00:00Z', null, 'garbage', '2026-02-01T00:00:00Z'],
+    14,
+    now,
+  );
+  assert.equal(bins.length, 14);
+  assert.equal(bins[13], 2); // today
+  assert.equal(bins[11], 1); // two days ago
+  assert.equal(bins[0], 1); // Christmas (13 days back)
+  assert.equal(bins.reduce((a, b) => a + b, 0), 4); // future + invalid excluded
+  // empty input → honest zero bars
+  const empty = binActivityByDay([], 14, now);
+  assert.equal(empty.every(n => n === 0), true);
 });
 
 test('constGroups orders the Preamble, articles and amendments', () => {
@@ -425,7 +621,7 @@ test('cross-framework search blocks become one row shape, installed frameworks o
   assert.deepEqual([fr.rows[0].href, fr.rows[0].num, fr.rows[0].snippet], ['#/news/fr/2026-00001', '91 FR 100', 'An abstract.']);
   assert.equal(agenda.total, 3);                             // the API's distinct-rule count, unchanged
   assert.equal(agenda.rows[0].href, '#/news/agenda/1218-AD39?edition=202510');
-  assert.equal(agenda.rows[0].meta, 'DOL · Final rule · Fall 2025');
+  assert.equal(agenda.rows[0].meta, 'DOL — Final rule — Fall 2025');
   assert.equal(parseFrameworkFilter('usc'), 'usc');
   assert.equal(parseFrameworkFilter('state'), 'all');
   assert.equal(parseFrameworkFilter(null), 'all');
@@ -456,7 +652,7 @@ test('openItemFromHash names the non-CFR unit on screen for Claude (TL-09)', () 
   assert.equal(openItemFromHash('#/usc/42/'), null);
   assert.equal(openItemFromHash('#/usc/42/node/ch21'), null);
   assert.deepEqual(openItemFromHash('#/constitution/amdt14-s1'),
-    { corpus: 'constitution', key: 'amdt14-s1', label: 'U.S. Constitution \u00b7 amdt14-s1' });
+    { corpus: 'constitution', key: 'amdt14-s1', label: 'U.S. Constitution \u2014 amdt14-s1' });
   assert.equal(openItemFromHash('#/constitution/'), null);
   assert.equal(openItemFromHash('#/law/117-58/s1')?.key, '117-58');
   assert.equal(openItemFromHash('#/law/118-pvt-3')?.label, 'Private Law 118-3');
@@ -472,8 +668,8 @@ test('openItemFromHash names the non-CFR unit on screen for Claude (TL-09)', () 
 
 test('Accident injury lines name the degree and the fall, skipping blanks (FT-28)', () => {
   assert.equal(accidentInjuryLine({ degree: 'Fatality', degree_code: '1', fall_distance_ft: 20, fall_height_ft: 25, fatality_cause_code: '4' }),
-    'Fatality · fell 20 ft from a height of 25 ft · DOL cause code 4');
-  assert.equal(accidentInjuryLine({ degree: 'Hospitalized injury', fall_height_ft: 12 }), 'Hospitalized injury · fall from a height of 12 ft');
+    'Fatality — fell 20 ft from a height of 25 ft — DOL cause code 4');
+  assert.equal(accidentInjuryLine({ degree: 'Hospitalized injury', fall_height_ft: 12 }), 'Hospitalized injury — fall from a height of 12 ft');
   assert.equal(accidentInjuryLine({ degree: null, degree_code: '9' }), 'Injury degree code 9');
   assert.equal(accidentInjuryLine({}), 'Injury');
 });
@@ -553,4 +749,546 @@ test('import merge is field-by-field and never >=-clobbers', () => {
   assert.equal(new Set(s134.clips!.map(c => c.id)).size, 2);
   const s135 = merged.sections.find(s => s.id === '1910.135')!;
   assert.equal(s135.note, 'only here');
+});
+
+// --- Calendar model: pure month grid, countdowns and day grouping ---
+
+import {
+  addDays,
+  agencyLabel,
+  calendarHash,
+  calendarQueryRecord,
+  countdownLabel,
+  daysBetween,
+  deadlineRows,
+  decodeCalendarQuery,
+  defaultFilters,
+  defaultKindsForSources,
+  defaultQueryState,
+  enactedEvents,
+  eventDayKey,
+  eventsByDay,
+  exportHref,
+  facetCounts,
+  filterEvents,
+  filtersActive,
+  gridKeyMove,
+  installedEditionMap,
+  isIsoDay,
+  lifecycleSteps,
+  monthMatrix,
+  monthWindow,
+  parseDateParam,
+  parseSources,
+  pinMatchesEvent,
+  pinPart,
+  PROJECTED_MAX_GROUPS,
+  PROJECTED_PREVIEW_ROWS,
+  projectedEvents,
+  projectedPlan,
+  radarBuckets,
+  scopeEvents,
+  shiftMonth,
+  staleEditionNotes,
+  visibleProjectedGroups,
+  visibleProjectedRows,
+  writeCalendarHash,
+} from '../src/core/calendar_model';
+import type { CalendarEvent } from '../src/core/calendar_model';
+
+const calEvent = (over: Partial<CalendarEvent>): CalendarEvent => ({
+  id: 'fr:2026-0001:effective_date:2026-12-24',
+  source: 'fr',
+  kind: 'effective_date',
+  date: '2026-12-24',
+  precision: 'day',
+  title: 'Test rule',
+  agency: 'osha',
+  agencies: ['osha'],
+  doc_type: 'Rule',
+  document_number: '2026-0001',
+  citation: '91 FR 1',
+  cfr_refs: [],
+  docket_ids: [],
+  rins: [],
+  lifecycle: { publication_date: '2026-11-01', comments_close_on: null, effective_on: '2026-12-24', scheduled_on: null },
+  ...over,
+});
+
+test('calendar model: ISO days, month windows and the 42-key matrix', () => {
+  assert.equal(isIsoDay('2024-02-29'), true);
+  assert.equal(isIsoDay('2026-02-29'), false);
+  assert.equal(isIsoDay('2026-13-01'), false);
+  assert.equal(isIsoDay('2026-1-01'), false);
+  assert.equal(isIsoDay('nope'), false);
+
+  assert.deepEqual(monthWindow('2026-02-14'), { start: '2026-02-01', end: '2026-02-28' });
+  assert.deepEqual(monthWindow('2024-02-14'), { start: '2024-02-01', end: '2024-02-29' });
+
+  const grid = monthMatrix(2026, 12);
+  assert.equal(grid.length, 42);
+  assert.equal(monthMatrix(2026, 2)[0], '2026-02-01');   // month starting on Sunday
+  assert.equal(monthMatrix(2026, 8)[6], '2026-08-01');   // month starting on Saturday
+  assert.equal(grid[0], '2026-11-29');            // Sunday before Dec 1
+  assert.equal(grid[2], '2026-12-01');            // Tuesday
+  assert.equal(grid[41], '2027-01-09');
+  assert.equal(new Set(grid).size, 42);
+  assert.equal(grid[0], monthMatrix(2026, 12)[0]);
+});
+
+test('calendar model: day arithmetic and month clamping', () => {
+  assert.equal(addDays('2026-12-31', 1), '2027-01-01');
+  assert.equal(addDays('2024-02-28', 1), '2024-02-29');
+  assert.equal(daysBetween('2026-12-24', '2027-01-01'), 8);
+
+  assert.equal(shiftMonth('2026-03-31', -1), '2026-02-28');
+  assert.equal(shiftMonth('2024-01-31', 1), '2024-02-29');
+  assert.equal(shiftMonth('2028-02-29', 12), '2029-02-28');
+  assert.equal(shiftMonth('2026-12-24', 1), '2027-01-24');
+
+  assert.equal(parseDateParam(null, '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('2026-02-31', '2026-12-24'), '2026-02-28');
+  assert.equal(parseDateParam('2026-13-01', '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('garbage', '2026-12-24'), '2026-12-24');
+  assert.equal(parseDateParam('2027-01-05', '2026-12-24'), '2027-01-05');
+});
+
+test('calendar model: countdowns, lifecycle and agency labels', () => {
+  assert.deepEqual(countdownLabel('2026-12-24', '2026-12-24'), { state: 'today', days: 0 });
+  assert.deepEqual(countdownLabel('2026-12-25', '2026-12-24'), { state: 'future', days: 1 });
+  assert.deepEqual(countdownLabel('2026-12-27', '2026-12-24'), { state: 'future', days: 3 });
+  assert.deepEqual(countdownLabel('2027-01-11', '2026-12-24'), { state: 'future', days: 18 });
+  assert.deepEqual(countdownLabel('2026-12-21', '2026-12-24'), { state: 'past', days: 3 });
+  assert.equal(countdownLabel('not-a-day', '2026-12-24'), null);
+
+  const steps = lifecycleSteps(calEvent({
+    lifecycle: {
+      publication_date: '2026-11-03',
+      comments_close_on: '2026-12-02',
+      effective_on: '2027-01-15',
+      scheduled_on: '2026-10-30',
+    },
+  }));
+  assert.deepEqual(steps.map(s => s.key), ['scheduled_on', 'publication_date', 'comments_close_on', 'effective_on']);
+  assert.deepEqual(lifecycleSteps(calEvent({ lifecycle: { publication_date: null, comments_close_on: null, effective_on: '2026-12-24', scheduled_on: null } })).map(s => s.label), ['Effective']);
+
+  assert.equal(agencyLabel('osha'), 'OSHA');
+  assert.equal(agencyLabel('wage-and-hour-division'), 'Wage and Hour Division');
+  assert.equal(agencyLabel(null), '');
+});
+
+test('calendar model: day grouping drops month-precision events and sorts by kind', () => {
+  const late = calEvent({ id: 'b', kind: 'effective_date', document_number: '2026-0002' });
+  const early = calEvent({ id: 'a', kind: 'comment_deadline', date: '2026-12-24', document_number: '2026-0003' });
+  const projected = calEvent({ id: 'c', kind: 'publication', precision: 'month', date: '2026-12-01', document_number: '2026-0004' });
+  const map = eventsByDay([late, projected, early]);
+  assert.equal(map.size, 1);
+  assert.deepEqual(map.get('2026-12-24')!.map(e => e.kind), ['comment_deadline', 'effective_date']);
+  assert.equal(eventDayKey(projected), null);
+  assert.equal(eventDayKey(early), '2026-12-24');
+});
+
+test('calendar model: projected Agenda months and enacted laws stay off the day grid', () => {
+  const projected = calEvent({ id: 'ag', source: 'agenda', kind: 'agenda_nprm', precision: 'month', date: '2026-12-01', document_number: 'RIN-1', rin: 'RIN-1' });
+  const enacted = calEvent({ id: 'law', source: 'plaw', kind: 'plaw_enacted', date: '2026-12-20', document_number: '119-1', law_id: '119-1' });
+  const day = calEvent({ id: 'd' });
+  assert.deepEqual(projectedEvents([projected, enacted, day], '2026-12').map(e => e.id), ['ag']);
+  assert.deepEqual(projectedEvents([projected], '2027-01'), []);
+  assert.deepEqual(enactedEvents([projected, enacted, day], '2026-12').map(e => e.id), ['law']);
+  assert.equal(eventDayKey(enacted), null);
+  assert.equal(eventsByDay([enacted, projected]).size, 0);
+  // The radar's bands take the same two out: the month step is shown under Projected instead.
+  const bands = radarBuckets([projected, enacted, day], '2026-12-24');
+  assert.deepEqual([...bands.week, ...bands.days30, ...bands.days90].map(e => e.id), ['d']);
+  assert.deepEqual([projected, enacted].filter(e => e.precision === 'month').map(e => e.id), ['ag']);
+});
+
+test('calendar model: projected milestones group by agency, cap their preview and split undated', () => {
+  const step = (agency: string, n: number, over: Partial<CalendarEvent> = {}) => calEvent({
+    id: `agenda:${agency || 'none'}:${n}`,
+    source: 'agenda',
+    kind: 'agenda_nprm',
+    precision: 'month',
+    date: '2026-08-01',
+    agency,
+    agencies: agency ? [agency] : [],
+    title: `Step ${n}`,
+    document_number: `RIN-${agency || 'none'}-${n}`,
+    rin: `RIN-${agency || 'none'}-${n}`,
+    edition: '202510',
+    lifecycle: { publication_date: null, comments_close_on: null, effective_on: null, scheduled_on: null },
+    ...over,
+  });
+
+  const osha = [1, 2, 3, 4, 5].map(n => step('osha', n));
+  const epa = [1, 2].map(n => step('epa', n));
+  const msha = [step('msha', 1, { kind: 'agenda_final_rule' })];
+  const undated = [1, 2, 3].map(n => step('osha', n, { date: '2026-07-01', undated: true }));
+
+  const plan = projectedPlan([...msha, ...epa, ...osha, ...undated]);
+  assert.equal(plan.dated.length, 3);
+  assert.deepEqual(plan.dated.map(g => [g.key, g.events.length]), [['osha', 5], ['epa', 2], ['msha', 1]]);
+  assert.deepEqual(plan.dated.map(g => g.label), ['OSHA', 'EPA', 'MSHA']);
+  assert.deepEqual(plan.dated[0].events.map(e => e.title), ['Step 1', 'Step 2', 'Step 3', 'Step 4', 'Step 5']);
+  // A run-month placeholder never joins a real month group.
+  assert.ok(!plan.dated.some(g => g.events.some(e => e.undated)));
+  assert.equal(plan.undated.key, 'undated');
+  assert.equal(plan.undated.label, 'Date not yet set');
+  assert.equal(plan.undated.events.length, 3);
+  assert.equal(plan.undated.events[0].date, '2026-07-01');
+
+  // Rows: three previewed per group, the rest behind the reveal.
+  const busy = plan.dated[0];
+  assert.deepEqual(visibleProjectedRows(busy, false), { rows: busy.events.slice(0, PROJECTED_PREVIEW_ROWS), more: 2 });
+  assert.deepEqual(visibleProjectedRows(busy, true), { rows: busy.events, more: 0 });
+  const short = plan.dated[1];
+  assert.deepEqual(visibleProjectedRows(short, false), { rows: short.events, more: 0 });
+  assert.equal(visibleProjectedRows(plan.undated, false).more, 0);
+
+  // Groups: the busiest PROJECTED_MAX_GROUPS lead, the rest behind one reveal.
+  const many = Array.from({ length: PROJECTED_MAX_GROUPS + 2 }, (_, i) => step(`agency-${i}`, i));
+  const crowded = projectedPlan(many).dated;
+  assert.equal(crowded.length, PROJECTED_MAX_GROUPS + 2);
+  const capped = visibleProjectedGroups(crowded, false);
+  assert.equal(capped.groups.length, PROJECTED_MAX_GROUPS);
+  assert.equal(capped.more, 2);
+  assert.equal(visibleProjectedGroups(crowded, true).groups.length, crowded.length);
+  assert.equal(visibleProjectedGroups(crowded.slice(0, 2), false).more, 0);
+
+  // A step naming no agency still lands somewhere readable.
+  const bare = projectedPlan([step('', 1)]).dated;
+  assert.deepEqual(bare.map(g => [g.key, g.label]), [['', 'Other agencies']]);
+  assert.deepEqual(projectedPlan([]), { dated: [], undated: { key: 'undated', label: 'Date not yet set', events: [] } });
+});
+
+test('calendar model: source chips ride the query and refetch only when they narrow it', () => {
+  assert.deepEqual(parseSources(null), ['fr', 'pi']);
+  assert.deepEqual(parseSources('agenda,plaw'), ['agenda', 'plaw']);
+  assert.deepEqual(parseSources('agenda,agenda,bogus'), ['agenda']);
+  assert.deepEqual(parseSources(''), ['fr', 'pi']);
+  const q = decodeCalendarQuery(new URLSearchParams('source=agenda,plaw&agency=osha'));
+  assert.deepEqual(q.filters.sources, ['agenda', 'plaw']);
+  assert.equal(calendarQueryRecord(q).source, 'agenda,plaw');
+  assert.equal(calendarQueryRecord(defaultQueryState()).source, undefined);
+  assert.equal(calendarHash({ ...defaultQueryState(), filters: { ...defaultFilters(), sources: ['agenda', 'plaw'] } }),
+    '#/calendar?source=agenda%2Cplaw');
+  // The pair in any order is still the default the server assumes.
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['pi', 'fr'] }), false);
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['fr'] }), true);
+  assert.equal(filtersActive({ ...defaultFilters(), sources: ['fr', 'pi', 'plaw'] }), true);
+});
+
+test('calendar model: APG grid keys move focus and clamp across months', () => {
+  assert.deepEqual(gridKeyMove('ArrowRight', false, '2026-12-31'), { date: '2027-01-01', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowLeft', false, '2027-01-01'), { date: '2026-12-31', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowUp', false, '2026-12-24'), { date: '2026-12-17', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('ArrowDown', false, '2026-12-24'), { date: '2026-12-31', monthDelta: 0 });
+  assert.deepEqual(gridKeyMove('Home', false, '2026-12-24'), { date: '2026-12-20', monthDelta: 0 });  // Thursday → Sunday
+  assert.deepEqual(gridKeyMove('End', false, '2026-12-24'), { date: '2026-12-26', monthDelta: 0 });   // → Saturday
+  assert.deepEqual(gridKeyMove('PageUp', false, '2026-01-31'), { date: '2025-12-31', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2026-01-31'), { date: '2026-02-28', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2024-01-31'), { date: '2024-02-29', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageUp', false, '2026-03-31'), { date: '2026-02-28', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', false, '2026-03-31'), { date: '2026-04-30', monthDelta: 1 });
+  assert.deepEqual(gridKeyMove('PageUp', false, '2024-03-31'), { date: '2024-02-29', monthDelta: -1 });
+  assert.deepEqual(gridKeyMove('PageDown', true, '2028-02-29'), { date: '2029-02-28', monthDelta: 12 });
+  assert.deepEqual(gridKeyMove('PageUp', true, '2028-02-29'), { date: '2027-02-28', monthDelta: -12 });
+  assert.deepEqual(gridKeyMove('Enter', false, '2026-12-24'), { select: true });
+  assert.deepEqual(gridKeyMove(' ', false, '2026-12-24'), { select: true });
+  assert.equal(gridKeyMove('Escape', false, '2026-12-24'), null);
+  assert.equal(gridKeyMove('PageDown', false, 'bad'), null);
+});
+
+test('calendar model: radar bands stop at 0, 7, 8, 30, 31, 90 and skip month days', () => {
+  const at = (days: number, over: Partial<CalendarEvent> = {}) =>
+    calEvent({ id: `e${days}`, date: addDays('2026-12-24', days), document_number: `2026-${String(days).padStart(4, '0')}`, ...over });
+  const buckets = radarBuckets([
+    at(-1), at(0), at(7), at(8), at(30), at(31), at(90), at(91),
+    at(3, { precision: 'month' }),
+  ], '2026-12-24');
+  assert.deepEqual(buckets.week.map(e => e.date), ['2026-12-24', '2026-12-31']);
+  assert.deepEqual(buckets.days30.map(e => e.date), ['2027-01-01', '2027-01-23']);
+  assert.deepEqual(buckets.days90.map(e => e.date), ['2027-01-24', '2027-03-24']);
+  assert.deepEqual(radarBuckets([at(2)], 'bad'), { week: [], days30: [], days90: [] });
+});
+
+test('calendar model: filters narrow by type, agency, title, part and doc type', () => {
+  const rule = calEvent({
+    id: 'r', kind: 'effective_date', agency: 'osha', agencies: ['osha', 'labor'],
+    doc_type: 'Rule', cfr_refs: [{ title: 29, part: '1910', section: '1910.1200' }],
+  });
+  const notice = calEvent({ id: 'n', kind: 'comment_deadline', agency: 'epa', agencies: ['epa'], doc_type: 'Proposed Rule', date: '2026-12-30' });
+  const ids = (over: Partial<ReturnType<typeof defaultFilters>>) =>
+    filterEvents([rule, notice], { ...defaultFilters(), ...over }).map(e => e.id);
+  assert.deepEqual(ids({}), ['r', 'n']);
+  assert.deepEqual(ids({ types: ['comment_deadline'] }), ['n']);
+  assert.deepEqual(ids({ types: [] }), []);
+  assert.deepEqual(ids({ agency: 'labor' }), ['r']);
+  assert.deepEqual(ids({ title: '29' }), ['r']);
+  assert.deepEqual(ids({ part: '1910' }), ['r']);
+  assert.deepEqual(ids({ doctype: 'proposed' }), ['n']);
+  assert.equal(filtersActive(defaultFilters()), false);
+  assert.equal(filtersActive({ ...defaultFilters(), agency: 'osha' }), true);
+  assert.equal(filtersActive({ ...defaultFilters(), types: ['publication'] }), true);
+  // The source chips narrow client-side too, so a stale payload can't flash a hidden source.
+  assert.deepEqual(ids({ sources: ['pi'] }), []);
+  assert.deepEqual(ids({ sources: ['fr', 'pi', 'agenda'] }), ['r', 'n']);
+  assert.deepEqual(ids({ types: ['plaw_enacted'] }), []);
+});
+
+test('calendar model: facet counts rank options on the unfiltered window', () => {
+  const facets = facetCounts([
+    calEvent({ id: 'a', kind: 'effective_date', agency: 'osha', doc_type: 'Rule' }),
+    calEvent({ id: 'b', kind: 'comment_deadline', agency: 'osha', doc_type: 'Rule' }),
+    calEvent({ id: 'c', kind: 'scheduled_pi', agency: 'epa', doc_type: 'Notice', agencies: ['epa'] }),
+  ]);
+  assert.equal(facets.types.effective_date, 1);
+  assert.equal(facets.types.publication, 0);
+  assert.deepEqual(facets.agencies.map(a => [a.value, a.label, a.count]), [['osha', 'OSHA', 2], ['epa', 'EPA', 1]]);
+  assert.deepEqual(facets.doctypes.map(d => [d.value, d.count]), [['Rule', 2], ['Notice', 1]]);
+  assert.deepEqual(facetCounts([]).agencies, []);
+});
+
+test('calendar model: query decode, record and hash round-trip', () => {
+  const defaults = decodeCalendarQuery(new URLSearchParams(''));
+  assert.deepEqual(defaults, defaultQueryState());
+  assert.deepEqual(defaults.filters.types, ['comment_deadline', 'effective_date', 'scheduled_pi']);
+  assert.deepEqual(defaults.filters.sources, ['fr', 'pi']);
+  // A source-only link expands to that source's kinds, as the server's default_kinds does.
+  assert.deepEqual(defaultKindsForSources(['fr', 'pi']), ['comment_deadline', 'effective_date', 'scheduled_pi']);
+  assert.deepEqual(defaultKindsForSources(['agenda']), ['agenda_nprm', 'agenda_final_rule', 'agenda_comment_end']);
+  assert.deepEqual(defaultKindsForSources(['plaw', 'fr']), ['comment_deadline', 'effective_date', 'plaw_enacted']);
+  assert.deepEqual(defaultKindsForSources([]), []);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('source=agenda')).filters.types,
+    ['agenda_nprm', 'agenda_final_rule', 'agenda_comment_end']);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('source=agenda&types=plaw_enacted')).filters.types,
+    ['plaw_enacted']);
+
+  const parsed = decodeCalendarQuery(new URLSearchParams(
+    'view=radar&date=2026-12-24&types=effective_date,publication&agency=osha&title=29&part=1910&doctype=Rule&preset=installed'));
+  assert.equal(parsed.view, 'radar');
+  assert.equal(parsed.date, '2026-12-24');
+  assert.deepEqual(parsed.filters.types, ['effective_date', 'publication']);
+  assert.equal(parsed.filters.agency, 'osha');
+  assert.equal(parsed.preset, 'installed');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('view=nope&date=2026-02-31&preset=other')).view, 'month');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('date=2026-02-31')).date, '');
+  assert.equal(decodeCalendarQuery(new URLSearchParams('preset=other')).preset, null);
+  assert.deepEqual(decodeCalendarQuery(new URLSearchParams('types=')).filters.types, []);
+
+  const record = calendarQueryRecord(parsed);
+  assert.equal(record.view, 'radar');
+  assert.equal(record.types, 'effective_date,publication');
+  assert.equal(calendarQueryRecord(defaultQueryState()).view, undefined);
+  assert.equal(calendarQueryRecord(defaultQueryState()).types, undefined);
+  assert.equal(calendarHash(parsed),
+    '#/calendar?view=radar&date=2026-12-24&types=effective_date%2Cpublication&agency=osha&title=29&part=1910&doctype=Rule&preset=installed');
+  assert.equal(calendarHash(defaultQueryState()), '#/calendar');
+  assert.equal(calendarHash({ ...defaultQueryState(), view: 'radar', preset: 'workspaces' }), '#/calendar?view=radar&preset=workspaces');
+  // Node has no `history`, so writing the hash is a no-op rather than a crash.
+  assert.equal(writeCalendarHash(parsed), undefined);
+});
+
+test('calendar model: installed-title and workspace-pin scope predicates', () => {
+  const section = calEvent({ id: 's', cfr_refs: [{ title: 29, part: '1910', section: '1910.1200' }] });
+  const partOnly = calEvent({ id: 'p', date: '2026-12-30', cfr_refs: [{ title: 29, part: '1910', section: '' }] });
+  const other = calEvent({ id: 'o', date: '2027-01-02', cfr_refs: [{ title: 40, part: '261', section: '261.2' }] });
+  const plain = calEvent({ id: 'x', date: '2027-01-03', cfr_refs: [] });
+  const events = [section, partOnly, other, plain];
+
+  assert.deepEqual(scopeEvents(events, { kind: 'installed', titles: [29] }).map(e => e.id), ['s', 'p']);
+  assert.deepEqual(scopeEvents(events, { kind: 'installed', titles: [] }), []);
+
+  const pins = [{ title: 29, id: '1910.135' }];
+  assert.equal(pinMatchesEvent(section, { title: 29, id: '1910.1200' }), true);
+  assert.equal(pinMatchesEvent(partOnly, { title: 29, id: '1910.1200' }), true);   // part-level reference
+  assert.equal(pinMatchesEvent(other, { title: 29, id: '1910.1200' }), false);     // other title
+  assert.equal(pinMatchesEvent(plain, { title: 29, id: '1910.1200' }), false);     // no CFR refs
+  assert.deepEqual(scopeEvents(events, { kind: 'workspaces', pins }).map(e => e.id), ['s', 'p']);
+  assert.deepEqual(scopeEvents(events, { kind: 'workspaces', pins: [] }), []);
+  assert.equal(pinPart('1910.1200'), '1910');
+  assert.equal(pinPart('1910'), '1910');
+});
+
+test('calendar model: installed editions and effective-date freshness notes', () => {
+  const editions = installedEditionMap([
+    { title: 29, installed: { edition: '2026-09-14' } },
+    { title: 40, installed: { edition: '2026-12-30' } },
+    { title: 49, installed: null },
+    { title: 12, installed: { edition: null } },
+  ] as Array<{ title: number; installed?: { edition?: string | null } | null }>);
+  assert.deepEqual([...editions.keys()], [29, 40]);
+  assert.equal(installedEditionMap(null).size, 0);
+
+  const future = (title: number, over: Partial<CalendarEvent> = {}) => calEvent({
+    cfr_refs: [{ title, part: '1910', section: '1910.1200' }],
+    ...over,
+  });
+  // Newer than the local edition: the reader's text predates the change.
+  assert.deepEqual(staleEditionNotes(future(29), editions), ['29 CFR local edition is 2026-09-14 — this effective date is newer']);
+  // Equal, older, not installed, and a non-effective kind all stay silent.
+  assert.deepEqual(staleEditionNotes(future(40, { date: '2026-12-30' }), editions), []);
+  assert.deepEqual(staleEditionNotes(future(40, { date: '2026-12-01' }), editions), []);
+  assert.deepEqual(staleEditionNotes(future(49), editions), []);
+  assert.deepEqual(staleEditionNotes(future(12), editions), []);
+  assert.deepEqual(staleEditionNotes(future(29, { kind: 'comment_deadline' }), editions), []);
+  assert.deepEqual(staleEditionNotes(calEvent({ cfr_refs: [] }), editions), []);
+  // One note per title, even when several sections of it are cited.
+  const multi = calEvent({
+    cfr_refs: [
+      { title: 29, part: '1910', section: '1910.1200' },
+      { title: 29, part: '1926', section: '1926.55' },
+      { title: 40, part: '261', section: '261.2' },
+    ],
+  });
+  assert.deepEqual(staleEditionNotes(multi, editions), ['29 CFR local edition is 2026-09-14 — this effective date is newer']);
+});
+
+test('calendar model: Home deadline rows carry a month-day stamp and a day link', () => {
+  const item = {
+    id: 'fr:2026-0001:comment_deadline:2026-12-15',
+    date: '2026-12-15',
+    title: 'Hazard Communication: Proposed Amendments',
+    agency: 'osha',
+    document_number: '2026-0001',
+    citation: '91 FR 60123',
+  };
+  assert.deepEqual(deadlineRows([item]), [{
+    id: item.id,
+    date: '2026-12-15',
+    label: 'Dec 15',
+    href: '#/calendar?date=2026-12-15',
+    title: item.title,
+    agency: 'OSHA',
+    citation: '91 FR 60123',
+  }]);
+  // Leading zeros drop from the day, an unknown agency leaves its label blank, and a
+  // hyphenated slug is title-cased.
+  const second = deadlineRows([{ ...item, id: 'x', date: '2027-01-05', agency: 'labor-stats', citation: null }])[0]!;
+  assert.equal(second.label, 'Jan 5');
+  assert.equal(second.agency, 'Labor Stats');
+  assert.equal(second.citation, '');
+  // At most three rows, malformed dates skipped, and an empty list stays empty.
+  const many = [item, { ...item, date: '2026-12-16' }, { ...item, date: '2026-12-17' }, { ...item, date: '2026-12-18' }];
+  assert.deepEqual(deadlineRows(many).map(row => row.date), ['2026-12-15', '2026-12-16', '2026-12-17']);
+  assert.deepEqual(deadlineRows([{ ...item, date: 'next week' }]), []);
+  assert.deepEqual(deadlineRows([]), []);
+});
+
+test('calendar model: .ics export links a single deadline or the filtered window', () => {
+  // One deadline: the id keeps its colons encoded, so the server sees one query value.
+  assert.equal(
+    exportHref({ id: 'fr:2026-17726:comment_deadline:2027-01-12' }),
+    '/api/calendar/export.ics?id=fr%3A2026-17726%3Acomment_deadline%3A2027-01-12',
+  );
+  // The default filter bar adds nothing, so the export matches the plain window.
+  assert.equal(
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: defaultFilters() }),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31',
+  );
+  // A narrowed bar carries each field the server understands, in a stable order.
+  assert.equal(
+    exportHref({
+      start: '2026-12-15',
+      end: '2027-03-15',
+      filters: { ...defaultFilters(), types: ['comment_deadline'], agency: ' osha ', title: '29', part: '1910', doctype: 'Rule' },
+    }),
+    '/api/calendar/export.ics?start=2026-12-15&end=2027-03-15&types=comment_deadline&agency=osha&title=29&part=1910&doc_type=Rule',
+  );
+  // An empty kind set is a real choice (no kinds), so it still travels.
+  assert.equal(
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: { ...defaultFilters(), types: [] } }),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&types=',
+  );
+  // The default source pair adds nothing; a narrowed set travels after the kinds.
+  const sources = (list: Array<'fr' | 'pi' | 'agenda' | 'plaw'>) =>
+    exportHref({ start: '2026-12-01', end: '2026-12-31', filters: { ...defaultFilters(), sources: list } });
+  assert.equal(sources(['pi', 'fr']), '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31');
+  assert.equal(
+    sources(['fr']),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=fr',
+  );
+  assert.equal(
+    sources(['agenda', 'plaw']),
+    '/api/calendar/export.ics?start=2026-12-01&end=2026-12-31&source=agenda%2Cplaw',
+  );
+});
+
+const CARD_BASE = { v: 1, corpus: 'cfr', kind: 'section', title: '', subtitle: '', citation: '', route: '', excerpt: '' };
+test('result cards escape text, keep only in-app routes and filter meta', () => {
+  const unsafe = cardHtml({
+    ...CARD_BASE, title: '<b>§ 1910.134</b>', subtitle: 'Title 29 · Part 1910', citation: '29 CFR 1910.134',
+    route: 'javascript:alert(1)', excerpt: 'a & b',
+  });
+  assert.ok(!unsafe.includes('<b>'));
+  assert.ok(unsafe.includes('&lt;b&gt;§ 1910.134&lt;/b&gt;'));
+  assert.ok(!unsafe.includes('javascript:'));
+  assert.ok(unsafe.includes('class="rc-card is-static"'));
+  assert.ok(unsafe.includes('rc-kicker">CFR'));
+  assert.ok(unsafe.includes('a &amp; b'));
+
+  const linked = cardHtml({ ...CARD_BASE, corpus: 'usc', title: '§ 2000e-2', route: '#/usc/42/section/2000e-2' });
+  assert.ok(linked.includes('href="#/usc/42/section/2000e-2"'));
+  assert.ok(linked.includes('rc-kicker">U.S.C.'));
+
+  assert.equal(resultCardsHtml([]), '');
+  assert.equal(resultCardsHtml(null), '');
+  const fromMeta = cardsFromMeta({
+    cards: [
+      { corpus: 'cfr', title: '§ 1', route: '#/title/29/section/1' },
+      { title: '' },
+      { corpus: 'cfr', title: 'Bad route', route: 'http://evil.example' },
+      null,
+      'nope',
+    ],
+  });
+  assert.equal(fromMeta.length, 2);
+  assert.equal(fromMeta[1].route, '');
+  assert.ok(resultCardsHtml(fromMeta).includes('rc-card is-static'));
+});
+
+test('model picker filters non-tool models and labels provider + BYOK/Platform badge', () => {
+  const models = [
+    { id: 'gpt-oss:120b', name: 'gpt-oss:120b', provider: 'ollama', provider_label: 'Ollama Cloud', tools: true, key_source: 'platform' },
+    { id: 'nomic-embed-text', name: 'nomic-embed-text', provider: 'ollama', provider_label: 'Ollama Cloud', tools: false, key_source: 'platform' },
+    { id: 'claude-sonnet-5-5', name: 'Claude Sonnet', provider: 'anthropic', provider_label: 'Anthropic', tools: true, key_source: 'byok' },
+  ];
+  const usable = toolCapableModels(models);
+  assert.deepEqual(usable.map(m => m.id), ['gpt-oss:120b', 'claude-sonnet-5-5']);
+  assert.equal(modelOptionLabel(usable[0]), 'Ollama Cloud · Platform — gpt-oss:120b');
+  assert.equal(modelOptionLabel(usable[1]), 'Anthropic · BYOK — Claude Sonnet');
+  assert.equal(modelSourceLabel(usable[0]), 'Platform');
+  assert.equal(modelSourceLabel(usable[1]), 'BYOK');
+  assert.equal(findModel(usable, 'nope'), null);
+  assert.equal(selectedModel(usable, 'missing')?.id, 'gpt-oss:120b');
+  assert.equal(selectedModel([], 'missing'), null);
+});
+
+test('external web results carry the non-corpus banner and only safe http citations', () => {
+  const html = externalWebResultHtml({
+    provenance: 'external_web',
+    provenance_label: EXTERNAL_WEB_LABEL,
+    kind: 'web',
+    query: 'state law <respirator>',
+    answer: '<script>alert(1)</script> external answer',
+    citations: [
+      { title: 'OSHA', url: 'https://www.osha.gov/laws-regs' },
+      { title: 'Bad', url: 'javascript:alert(1)' },
+      { title: 'Data', url: 'data:text/html,<h1>x</h1>' },
+    ],
+    cached: true,
+  });
+  assert.ok(html.includes('data-provenance="external_web"'));
+  assert.ok(html.includes('External web — outside FRAMEWORK corpus'));
+  assert.ok(html.includes('class="web-card"'));
+  assert.ok(!html.includes('rc-card'));
+  assert.ok(html.includes('href="https://www.osha.gov/laws-regs"'));
+  assert.ok(html.includes('target="_blank"'));
+  assert.ok(!html.includes('javascript:'));
+  assert.ok(!html.includes('data:text/html'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Cached'));
+  assert.ok(html.includes('state law &lt;respirator&gt;'));
+  assert.equal(externalWebResultHtml(null), '');
 });

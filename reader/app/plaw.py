@@ -35,7 +35,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, ids, migrate
+from . import config, gov_http, ids, migrate, safe_xml
 
 BULK_JSON = "https://www.govinfo.gov/bulkdata/json/PLAW"
 FIRST_CONGRESS = 113
@@ -82,7 +82,7 @@ def tmp_path() -> Path:
 
 
 def exists() -> bool:
-    return db_path().exists()
+    return migrate.readable_store(db_path())
 
 
 def now_iso() -> str:
@@ -103,7 +103,7 @@ def _usc_title(num: str, appendix: str) -> int:
 
 def parse_law(raw: bytes) -> dict:
     """One law's metadata, text and U.S. Code links from its USLM XML."""
-    root = ET.fromstring(raw)
+    root = safe_xml.fromstring(raw)
     meta = next((e for e in root if _local(e.tag) == "meta"), None)
     info: dict = {"citations": []}
     if meta is not None:
@@ -244,23 +244,11 @@ def _ingest_chunk(con: sqlite3.Connection, c, congress: int, law_type: str, work
             for name in sorted(zf.namelist()):
                 if not name.lower().endswith(".xml"):
                     continue
-                # Stream the member and cap the decompressed bytes; the ZIP header's
-                # `file_size` is untrusted (a forged one would bypass a header-only check).
-                buf = bytearray()
-                oversized = False
-                with zf.open(name) as src:
-                    while True:
-                        chunk = src.read(1024 * 1024)
-                        if not chunk:
-                            break
-                        buf += chunk
-                        if len(buf) > MAX_XML_BYTES:
-                            oversized = True
-                            break
-                if oversized:
+                try:
+                    raw = safe_xml.read_zip_member(zf, name, max_bytes=MAX_XML_BYTES)
+                except safe_xml.ArchiveLimitError:
                     log(f"skipping oversized {name}")
                     continue
-                raw = bytes(buf)
                 try:
                     law = parse_law(raw)
                 except ET.ParseError as exc:
@@ -324,7 +312,17 @@ def pending_build() -> dict | None:
         return None
 
 
-def build(congresses=None, types: list[str] | None = None, force: bool = False, progress=None) -> dict:
+def _record_changes() -> None:
+    """Best-effort: route newly ingested Public Laws into the change log."""
+    from . import changes
+    try:
+        changes.record_target("plaw")
+    except Exception as exc:
+        log(f"[changes] could not route Public Laws: {exc}")
+
+
+def build(congresses=None, types: list[str] | None = None, force: bool = False, progress=None,
+          record_changes: bool = True) -> dict:
     """Full (resumable, atomic) build of the chosen congresses and law types."""
     report = progress or (lambda *a, **k: None)
     started = time.perf_counter()
@@ -361,10 +359,12 @@ def build(congresses=None, types: list[str] | None = None, force: bool = False, 
     st = status()
     log(f"built: {st['law_count']} laws, {st['usc_link_count']} U.S. Code links in "
         f"{round(time.perf_counter() - started, 1)}s")
+    if record_changes:
+        _record_changes()
     return {**st, "elapsed_sec": round(time.perf_counter() - started, 2), "resumed": resume}
 
 
-def update(progress=None) -> dict:
+def update(progress=None, record_changes: bool = True) -> dict:
     """Re-read the newest congress in the stored scope (and any newer one) in place."""
     report = progress or (lambda *a, **k: None)
     if not exists():
@@ -397,6 +397,8 @@ def update(progress=None) -> dict:
                 con.commit()
             _set_meta(con, {"last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
             con.commit()
+    if record_changes:
+        _record_changes()
     return {**status(), "updated_laws": n}
 
 
@@ -420,7 +422,7 @@ def record_failure(exc: BaseException) -> None:
 @contextmanager
 def read_con() -> Iterator[sqlite3.Connection | None]:
     p = db_path()
-    if not p.exists():
+    if not migrate.readable_store(p):
         yield None
         return
     con = None
@@ -449,7 +451,8 @@ def status() -> dict:
             "SELECT congress, law_type, count(*) AS laws FROM laws GROUP BY congress, law_type ORDER BY congress")]
     return {"installed": True, "law_count": int(meta.get("law_count") or 0),
             "usc_link_count": int(meta.get("usc_link_count") or 0), "meta": meta, "congresses": cong,
-            "first_congress": FIRST_CONGRESS, "current_congress": current_congress()}
+            "first_congress": FIRST_CONGRESS, "current_congress": current_congress(),
+            "bytes": db_path().stat().st_size}
 
 
 _LIST = "id, congress, law_type, number, citation, statute, title, approved_date, bill"

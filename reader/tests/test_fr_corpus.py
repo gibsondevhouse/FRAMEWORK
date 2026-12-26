@@ -247,7 +247,7 @@ class BuildTests(FrTestCase):
         self.assertEqual(res["inserted"], 3)
         self.assertTrue(fr_store.db_path().exists())
         self.assertFalse(fr_store.tmp_path().exists())
-        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["fr.sqlite3"])
+        self.assertEqual(sorted(p.name for p in self.tmp.iterdir()), ["changes.sqlite3", "fr.sqlite3"])
         con = self.con()
         self.assertEqual(con.execute("PRAGMA user_version").fetchone()[0], fr_store.SCHEMA_VERSION)
         meta = {r["key"]: r["value"] for r in con.execute("SELECT * FROM meta")}

@@ -99,7 +99,7 @@ def plaw_law_text(law_id: str, unit: str | None = Query(None, max_length=40)) ->
     try:
         d = plaw.law_text(law_id, unit)
     except KeyError:
-        raise HTTPException(404, "No such section in this law.")
+        raise HTTPException(404, "No such section in this law.") from None
     if d is None:
         raise HTTPException(404, "No such law in the local copy.")
     return d

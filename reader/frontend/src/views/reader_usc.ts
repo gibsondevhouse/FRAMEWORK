@@ -126,7 +126,7 @@ async function ensureUscTitleData(titleNum: number, signal?: AbortSignal): Promi
 
 function renderUscTitleStart(titleNum: number, meta: UscTitleSummary | null, tree: UscTreeNodeData | null): void {
   setViewHead('');
-  document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} · FRAMEWORK`;
+  document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} — FRAMEWORK`;
   const top = tree?.c || [];
   const firstActive = tree ? nodeStats(tree).first : null;
   const installedCfr = new Set(state.installedTitles.map(t => t.title));
@@ -161,12 +161,12 @@ function renderUscTitleStart(titleNum: number, meta: UscTitleSummary | null, tre
   dom.view.innerHTML = `<div class="ts-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="usc">U.S.C. · TITLE ${escapeHtml(uscTitleLabel(titleNum).toUpperCase())}${isUscAppendix(titleNum) ? ' APPENDIX' : ''}</span>
+        <span class="ref-badge" data-ref-tier="usc">U.S.C. — ${escapeHtml(uscTitleLabel(titleNum))}${isUscAppendix(titleNum) ? ' appendix' : ''}</span>
         ${meta?.positive_law ? '<span class="ts-kicker-tag">Positive law</span>' : ''}
         ${statPill('synced', 'Installed')}
       </div>
       <h1 class="ts-title">${escapeHtml(meta?.title_name || `Title ${titleNum}`)}</h1>
-      <p class="ts-sub">${escapeHtml(subParts.join(' · ') || 'United States Code')}</p>
+      <p class="ts-sub">${escapeHtml(subParts.join(' — ') || 'United States Code')}</p>
       <div class="ts-actions">
         ${firstActive ? `<a class="btn btn-accent" href="${uscSectionHref(titleNum, firstActive)}">${icon('book')}<span>Start reading</span></a>` : ''}
         <a class="btn" href="${uscLibHref(titleNum)}">${icon('grid')}<span>Title in Library</span></a>
@@ -199,7 +199,7 @@ function renderUscNode(
     return;
   }
   const { node, ancestors, siblings, index } = hit;
-  document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? ' ' + node.d : ''} · FRAMEWORK`;
+  document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? ' ' + node.d : ''} — FRAMEWORK`;
   const prevSib = index > 0 ? siblings[index - 1] : null;
   const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
 
@@ -233,7 +233,7 @@ function renderUscNode(
     </a>`;
   }).join('');
 
-  const sep = '<span class="sep" aria-hidden="true">·</span>';
+  const sep = '<span class="sep" aria-hidden="true">—</span>';
   const counts = nodeStats(node);
   dom.view.innerHTML = `<div class="usc-node-page">
     <div class="doc-kicker" data-ref-tier="usc">
@@ -291,12 +291,12 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
     ? (chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterLabel)}</a>` : escapeHtml(chapterLabel))
     : '';
   const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, '');
-  document.title = `${uscCite(titleNum)} ${label}${current ? ' ' + unitShort(current) : ''} · FRAMEWORK`;
+  document.title = `${uscCite(titleNum)} ${label}${current ? ' ' + unitShort(current) : ''} — FRAMEWORK`;
   const toggle = d.mode !== 'units' ? ''
     : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}">${icon('stack')} Read in parts</a>`
     : `<a class="btn" href="${uscUnitHref(titleNum, d.id, 'full')}">${icon('expand')} See full section</a>`;
   const unitBanner = current
-    ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : (current.title || ''))}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`
+    ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : (current.title || ''))}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`
     : '';
 
   const notes = d.notes || [];
@@ -305,7 +305,7 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
   dom.view.innerHTML = `
     <div class="doc-kicker" data-ref-tier="usc">
       <a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}</a> ${chapterLink}
-      ${meta?.release_point ? `<span class="sep" aria-hidden="true">·</span><span>Release ${escapeHtml(meta.release_point)}</span>` : ''}
+      ${meta?.release_point ? `<span class="sep" aria-hidden="true"> — </span><span>Release ${escapeHtml(meta.release_point)}</span>` : ''}
     </div>
     <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(d.heading)}</h1>
 
@@ -413,7 +413,7 @@ function openUscLaws(btn: Element, rows: PlawLawRow[]): void {
   const action = lawAction(rows);
   const html = rows.slice(0, 60).map((l) => {
     const how = (l.kinds || '').split(',').map(k => LAW_KIND[k]).filter(Boolean).join(', ');
-    return citedRow(lawHref(l.id), lawShort(l), [l.title || '', l.approved_date ? shortDate(l.approved_date) : '', how].filter(Boolean).join(' · '));
+    return citedRow(lawHref(l.id), lawShort(l), [l.title || '', l.approved_date ? shortDate(l.approved_date) : '', how].filter(Boolean).join(' — '));
   }).join('');
   citePop.open(btn, `
     <div class="pop-head-row">
@@ -439,7 +439,7 @@ function openUscCitedBy(btn: Element, d: UscCitedBy): void {
       citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, 'Authority line cites this section'))),
     group('cross', 'CFR sections citing it', d.cfr.map(c =>
       citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`,
-        c.heading + (c.paragraphs.length ? ` · cites ${c.paragraphs.join(', ')}` : '')))),
+        c.heading + (c.paragraphs.length ? ` — cites ${c.paragraphs.join(', ')}` : '')))),
     group('usc', 'U.S. Code sections citing it', d.usc.map(u =>
       citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading))),
   ].join('')}</div>`;
@@ -465,7 +465,7 @@ export function renderUscDrawerHtml(titleNum: number): string {
     const href = n.t === 'section' ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
     const active = curNode === n.id || (curSection && n.t === 'section' && curSection === n.id);
     const label = nodeDisplayLabel(n);
-    const title = n.d ? ` · ${n.d}` : '';
+    const title = n.d ? ` — ${n.d}` : '';
     return `<a class="dr-row${active ? ' is-current' : ''}" href="${href}"${active ? ' aria-current="page"' : ''} title="${escapeHtml(label + title)}">
       <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${n.d ? ` — ${escapeHtml(n.d)}` : ''}</span>

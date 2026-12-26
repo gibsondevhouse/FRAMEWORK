@@ -120,5 +120,41 @@
    "CREATE TABLE IF NOT EXISTS usage (\n    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n    month TEXT NOT NULL,\n    input_tokens INTEGER NOT NULL DEFAULT 0,\n    output_tokens INTEGER NOT NULL DEFAULT 0,\n    requests INTEGER NOT NULL DEFAULT 0,\n    updated_at TEXT NOT NULL DEFAULT '',\n    PRIMARY KEY (user_id, month)\n);",
    "CREATE TABLE IF NOT EXISTS billing_events (\n    id TEXT PRIMARY KEY,\n    type TEXT NOT NULL DEFAULT '',\n    received_at TEXT NOT NULL\n);"
   ]
+ },
+ "changes": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS corpus_baselines (\n    corpus TEXT NOT NULL,               -- cfr | usc | constitution\n    unit TEXT NOT NULL,                 -- title number, or 'constitution'\n    edition TEXT NOT NULL DEFAULT '',   -- the edition the baselines were recorded from\n    section_count INTEGER NOT NULL DEFAULT 0,\n    baselined_at TEXT NOT NULL,\n    PRIMARY KEY (corpus, unit)\n)",
+   "CREATE TABLE IF NOT EXISTS section_baselines (\n    corpus TEXT NOT NULL,\n    unit TEXT NOT NULL,\n    section_id TEXT NOT NULL,\n    content_hash TEXT NOT NULL,         -- SHA-256 of the normalized section text\n    heading TEXT NOT NULL DEFAULT '',   -- display label at baseline time\n    part_id TEXT NOT NULL DEFAULT '',   -- part / chapter, for display\n    edition TEXT NOT NULL DEFAULT '',\n    markers TEXT NOT NULL DEFAULT '',   -- \", \"-joined paragraph markers seen in the text\n    PRIMARY KEY (corpus, unit, section_id)\n)",
+   "CREATE TABLE IF NOT EXISTS changes (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    corpus TEXT NOT NULL,               -- the followed corpus: cfr | usc | constitution\n    unit TEXT NOT NULL,                 -- title number, or 'constitution'\n    section_id TEXT NOT NULL DEFAULT '',-- '' for routed upstream documents\n    part_id TEXT NOT NULL DEFAULT '',\n    kind TEXT NOT NULL,                 -- added | amended | removed | routed\n    edition_from TEXT NOT NULL DEFAULT '',\n    edition_to TEXT NOT NULL DEFAULT '',\n    source_corpus TEXT NOT NULL DEFAULT '', -- 'corpus' for section rows; fr | plaw | agenda for routed\n    source_id TEXT NOT NULL DEFAULT '',     -- section id, or the upstream document/law/RIN id\n    route TEXT NOT NULL DEFAULT '',     -- app deep link (#/title/... or #/news/fr/...)\n    summary TEXT NOT NULL,              -- deterministic one-line summary (no LLM)\n    detected_at TEXT NOT NULL,\n    UNIQUE (corpus, unit, section_id, kind, edition_to, source_corpus, source_id)\n)",
+   "CREATE INDEX IF NOT EXISTS idx_changes_unit_time ON changes(corpus, unit, detected_at DESC)",
+   "CREATE INDEX IF NOT EXISTS idx_changes_section ON changes(corpus, unit, section_id)",
+   "CREATE TABLE IF NOT EXISTS upstream_seen (\n    source_corpus TEXT NOT NULL,        -- fr | plaw | agenda\n    source_id TEXT NOT NULL,            -- document number | law id | rin:edition; '*' = baseline recorded\n    first_seen_at TEXT NOT NULL,\n    PRIMARY KEY (source_corpus, source_id)\n)"
+  ]
+ },
+ "chats": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS chat_threads (\n    id TEXT PRIMARY KEY,\n    user_id TEXT NOT NULL DEFAULT 'local',\n    title TEXT NOT NULL,\n    kind TEXT NOT NULL DEFAULT 'chat',\n    pinned INTEGER NOT NULL DEFAULT 0,\n    context_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL,\n    updated_at TEXT NOT NULL\n)",
+   "CREATE INDEX IF NOT EXISTS idx_chat_threads_user ON chat_threads(user_id, pinned DESC, updated_at DESC)",
+   "CREATE TABLE IF NOT EXISTS chat_messages (\n    id INTEGER PRIMARY KEY AUTOINCREMENT,\n    thread_id TEXT NOT NULL REFERENCES chat_threads(id) ON DELETE CASCADE,\n    role TEXT NOT NULL,\n    content TEXT NOT NULL,\n    meta_json TEXT NOT NULL DEFAULT '{}',\n    created_at TEXT NOT NULL\n)",
+   "CREATE INDEX IF NOT EXISTS idx_chat_messages_thread ON chat_messages(thread_id, id ASC)"
+  ]
+ },
+ "follows": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS follows (\n    user_id TEXT NOT NULL DEFAULT 'local',\n    corpus TEXT NOT NULL,               -- cfr | usc | constitution\n    unit TEXT NOT NULL,                 -- title number (string) or 'constitution'\n    label TEXT NOT NULL DEFAULT '',     -- display label, e.g. '29 CFR'\n    created_at TEXT NOT NULL,\n    PRIMARY KEY (user_id, corpus, unit)\n)",
+   "CREATE INDEX IF NOT EXISTS idx_follows_user ON follows(user_id, created_at)",
+   "CREATE TABLE IF NOT EXISTS follow_seen (\n    user_id TEXT NOT NULL DEFAULT 'local',\n    corpus TEXT NOT NULL,\n    unit TEXT NOT NULL,\n    seen_change_id INTEGER NOT NULL DEFAULT 0,  -- highest changes.id marked read\n    updated_at TEXT NOT NULL,\n    PRIMARY KEY (user_id, corpus, unit)\n)"
+  ]
+ },
+ "research": {
+  "version": 0,
+  "sql": [
+   "CREATE TABLE IF NOT EXISTS research_cache (\n    cache_key TEXT PRIMARY KEY,\n    kind TEXT NOT NULL,                 -- web | summarize | admin\n    query_norm TEXT NOT NULL,\n    response_json TEXT NOT NULL,\n    created_at TEXT NOT NULL,\n    expires_at TEXT NOT NULL\n);",
+   "CREATE INDEX IF NOT EXISTS idx_research_cache_expires ON research_cache(expires_at);",
+   "CREATE TABLE IF NOT EXISTS research_quota (\n    user_id TEXT NOT NULL,\n    day TEXT NOT NULL,                  -- UTC date YYYY-MM-DD\n    count INTEGER NOT NULL DEFAULT 0,\n    PRIMARY KEY (user_id, day)\n);"
+  ]
  }
 }

@@ -150,11 +150,10 @@ def rebuild_cfr_graph(title: int, report: Report) -> str:
     from .citations import graph
     path = config.db_path(title)
     migrate.ensure("cfr", path)                     # this is a writer: the schema comes forward first
-    with staged_copy("cfr", path) as work:
-        with closing(sqlite3.connect(work)) as con:
-            graph.persist_title_index(con, title)
-            con.commit()
-            sections = con.execute("SELECT count(*) FROM sections").fetchone()[0]
+    with staged_copy("cfr", path) as work, closing(sqlite3.connect(work)) as con:
+        graph.persist_title_index(con, title)
+        con.commit()
+        sections = con.execute("SELECT count(*) FROM sections").fetchone()[0]
     return f"{sections} sections read"
 
 

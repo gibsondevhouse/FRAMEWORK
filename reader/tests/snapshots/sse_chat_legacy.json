@@ -22,6 +22,18 @@
     "type": "tool"
   },
   {
+    "cards": [
+      {
+        "citation": "29 CFR 1910.135",
+        "corpus": "cfr",
+        "excerpt": "§ 1910.135 Head protection. (a) General requirements. The employer shall ensure that each affected employee wears a protective helmet. (b) Criteria. Helmets shall comply with ANSI Z89.1.",
+        "kind": "section",
+        "route": "#/title/29/section/1910.135",
+        "subtitle": "Title 29 · Part 1910",
+        "title": "§ 1910.135",
+        "v": 1
+      }
+    ],
     "name": "read_section",
     "summary": "Read Title 29 § 1910.135",
     "type": "tool_result"

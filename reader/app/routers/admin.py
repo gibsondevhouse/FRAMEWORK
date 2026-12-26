@@ -8,7 +8,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import accounts, config, hosted
+from .. import accounts, config, hosted, schemas, web_research
 
 admin_router = APIRouter(prefix="/api/admin")
 NO_STORE = {"Cache-Control": "no-store"}
@@ -46,6 +46,16 @@ def _admin_user(user: dict, usage_map: dict[int, dict]) -> dict:
     payload["stripe_customer_id"] = str(user.get("stripe_customer_id") or "") or None
     payload["usage"] = usage_map.get(int(user["id"])) or accounts.usage_for(int(user["id"]))
     return payload
+
+
+@admin_router.post("/research")
+async def admin_research(body: schemas.AdminResearchRequest, request: Request, response: Response) -> dict:
+    _require_admin(request)
+    response.headers.update(NO_STORE)
+    try:
+        return await web_research.admin_research(body.query, body.task)
+    except web_research.ResearchError as exc:
+        raise HTTPException(exc.status, exc.message) from None
 
 
 @admin_router.get("/users")

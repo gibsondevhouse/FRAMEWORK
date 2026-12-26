@@ -1,6 +1,8 @@
 // Shared mutable app state + strict TypeScript DTO boundaries.
 // Zero `any` fields: every API response and UI state container carries a typed shape.
 
+import type { CalendarFilters, CalendarPreset, CalendarView, CalendarViewState } from './core/calendar_model';
+
 export type AuthorityTier =
   | 'federal-constitution'
   | 'federal-statute'
@@ -179,6 +181,66 @@ export interface SectionDocData {
 export interface ChatModelOption {
   id: string;
   name: string;
+  provider?: string;
+  provider_label?: string;
+  tools?: boolean;
+  streaming?: boolean;
+  context_window?: number | null;
+  key_source?: 'byok' | 'platform' | string;
+}
+
+export interface ChatProviderStatus {
+  provider: string;
+  label: string;
+  configured: boolean;
+  source: string;
+}
+
+export interface AccountKeyStatus {
+  provider: string;
+  label: string;
+  has_key: boolean;
+  key_hint: string;
+  source: 'byok' | 'platform' | 'none' | string;
+  platform_configured: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface AccountKeysResponse {
+  keys: AccountKeyStatus[];
+  encryption_configured: boolean;
+}
+
+export interface ResearchCitation {
+  title: string;
+  url: string;
+}
+
+export interface ResearchStatus {
+  enabled: boolean;
+  configured: boolean;
+  available: boolean;
+  daily_limit: number;
+  used: number;
+  remaining: number | null;
+  day: string;
+  cache_ttl_sec: number;
+  provenance: string;
+  provenance_label: string;
+}
+
+export interface ResearchResult {
+  provenance: string;
+  provenance_label: string;
+  kind: string;
+  query: string;
+  answer: string;
+  citations: ResearchCitation[];
+  cached: boolean;
+  model?: string;
+  url?: string;
+  task?: string;
 }
 
 export interface ChatConfig {
@@ -187,11 +249,136 @@ export interface ChatConfig {
   default: string | null;
   selected?: string | null;
   error?: string;
+  providers?: ChatProviderStatus[];
 }
 
 export interface ChatMessage {
   role: 'user' | 'assistant' | 'system';
   content: string;
+}
+
+export interface ChatThreadSummary {
+  id: string;
+  title: string;
+  kind: string;
+  pinned: boolean;
+  context: Record<string, unknown>;
+  created_at: string;
+  updated_at: string;
+  message_count: number;
+}
+
+export interface ChatCard {
+  v: number;
+  corpus: string;
+  kind: string;
+  title: string;
+  subtitle?: string;
+  citation?: string;
+  route: string;
+  excerpt?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ChatThreadMessage {
+  id?: number;
+  role: 'user' | 'assistant';
+  content: string;
+  created_at?: string;
+  meta?: Record<string, unknown>;
+}
+
+export interface ChatShellState {
+  loaded: boolean;
+  threads: ChatThreadSummary[];
+  activeId: string | null;
+  messages: ChatThreadMessage[];
+  streaming: boolean;
+  error: string | null;
+  notice: string | null;
+  configured: boolean;
+  defaultModel: string | null;
+  models: ChatModelOption[];
+  model: string | null;
+  provider: string | null;
+  research: ResearchStatus | null;
+  researchMode: 'web' | 'url';
+  researchQuery: string;
+  researchUrl: string;
+  researchQuestion: string;
+  researchBusy: boolean;
+  researchResult: ResearchResult | null;
+  researchError: string | null;
+  draft: string;
+  frame: number;
+  abort: AbortController | null;
+  digest: DigestResponse | null;
+}
+
+export interface FollowItem {
+  corpus: string;
+  unit: string;
+  label: string;
+  created_at: string;
+  seen_change_id: number;
+  unread_count?: number;
+  latest_at?: string | null;
+}
+
+export interface FeedItem {
+  id: number;
+  corpus: string;
+  unit: string;
+  section_id: string;
+  part_id: string;
+  kind: string;
+  edition_from: string;
+  edition_to: string;
+  source_corpus: string;
+  source_id: string;
+  route: string;
+  summary: string;
+  detected_at: string;
+  unread: boolean;
+  follow_label: string;
+  part_label: string;
+}
+
+export interface FeedPart {
+  label: string;
+  items: FeedItem[];
+}
+
+export interface FeedDay {
+  date: string;
+  parts: FeedPart[];
+}
+
+export interface FeedResponse {
+  follows: FollowItem[];
+  days: FeedDay[];
+  count: number;
+  unread: number;
+  window_days: number;
+  generated_at: string;
+}
+
+export interface DigestResponse {
+  date: string;
+  generated_at: string;
+  follows: FollowItem[];
+  follows_count: number;
+  unread: number;
+  item_count: number;
+  days: FeedDay[];
+}
+
+export interface FeedViewState {
+  data: FeedResponse | null;
+  loading: boolean;
+  error: string | null;
+  unreadOnly: boolean;
+  days: number;
 }
 
 export interface SearchResultItem {
@@ -475,6 +662,23 @@ export interface NewsStatusSnapshot {
   last_ok_at?: string | null;
 }
 
+/** `GET /api/calendar/summary`: the nav pill and Home card's one payload. */
+export interface CalendarSummaryItem {
+  id: string;
+  date: string;
+  title: string;
+  agency: string | null;
+  document_number: string;
+  citation: string | null;
+}
+
+export interface CalendarSummary {
+  reference_date: string;
+  closing_7d: number;
+  closing_30d: number;
+  upcoming: CalendarSummaryItem[];
+}
+
 export interface EnvKeyEntry {
   configured?: boolean;
   masked?: string;
@@ -574,6 +778,7 @@ export interface ConstitutionStatus {
   installed: boolean;
   unit_count: number;
   note_count: number;
+  bytes?: number;
   meta: Record<string, string>;
   outline: ConstitutionOutlineItem[];
 }
@@ -619,6 +824,10 @@ export interface HostedUsage {
   requests: number;
   cap: number;
   remaining: number | null;
+  byok_input_tokens?: number;
+  byok_output_tokens?: number;
+  byok_total_tokens?: number;
+  all_total_tokens?: number;
 }
 
 export interface HostedBilling {
@@ -683,8 +892,6 @@ export interface AppState {
   homeTab: HomeTab;
   homeTickerTab: TickerTabId;
   homeTickerSlide: number;
-  homeTickerTimer: number | null;
-  homeTickerPaused: boolean;
   homeFrCat: HomeFrCat;
   homeTierFilter: 'all' | AuthorityTier;
   homeHistoryExpanded: boolean;
@@ -712,6 +919,9 @@ export interface AppState {
   chatConfig: ChatConfig;
   chatHistory: ChatMessage[];
   isGenerating: boolean;
+  chatShell: ChatShellState;
+  follows: FollowItem[] | null;
+  feed: FeedViewState;
   routeSeq: number;
   jobs: JobsSnapshot;
   jobsTimer: ReturnType<typeof setTimeout> | null | undefined;
@@ -759,6 +969,13 @@ export interface AppState {
   pendingDownloads: Map<number, PendingDownloadEntry>;
   peekCache: Map<string, SectionDocData>;
   graphCache: Map<string, SectionGraphData>;
+  /** Month grid, selected/focused day and the load in flight (`#/calendar`). */
+  calendar: CalendarViewState;
+  /** Month grid or upcoming radar, and the filters/preset narrowing what it shows. */
+  calendarView: CalendarView;
+  calendarFilters: CalendarFilters;
+  calendarPreset: CalendarPreset | null;
+  calendarSummary: CalendarSummary | null;
   refsCache: Map<number, ReferencesResponse>;
   /** Hosted mode (FRAMEWORK_HOSTED=1) session snapshot; null until fetched, hosted=false locally. */
   hostedSession: HostedSession | null;
@@ -774,8 +991,6 @@ export const state: AppState = {
   homeTab: 'overview',
   homeTickerTab: 'overview',
   homeTickerSlide: 0,
-  homeTickerTimer: null,
-  homeTickerPaused: false,
   homeFrCat: 'all',
   homeTierFilter: 'all',
   homeHistoryExpanded: false,
@@ -801,6 +1016,15 @@ export const state: AppState = {
   chatConfig: { configured: false, models: [], default: null },
   chatHistory: [],
   isGenerating: false,
+  chatShell: {
+    loaded: false, threads: [], activeId: null, messages: [], streaming: false,
+    error: null, notice: null, configured: false, defaultModel: null,
+    models: [], model: null, provider: null, research: null, researchMode: 'web', researchQuery: '',
+    researchUrl: '', researchQuestion: '', researchBusy: false, researchResult: null, researchError: null,
+    draft: '', frame: 0, abort: null, digest: null,
+  },
+  follows: null,
+  feed: { data: null, loading: false, error: null, unreadOnly: false, days: 30 },
   routeSeq: 0,
   jobs: { current: null, queued: [], recent: [] },
   jobsTimer: undefined,
@@ -848,6 +1072,18 @@ export const state: AppState = {
   pendingDownloads: new Map(),
   peekCache: new Map(),
   graphCache: new Map(),
+  calendar: { data: null, month: '', selected: '', focused: '', loading: false, error: '', token: 0, pins: [] },
+  calendarView: 'month',
+  calendarFilters: {
+    types: ['comment_deadline', 'effective_date', 'scheduled_pi'],
+    sources: ['fr', 'pi'],
+    agency: '',
+    title: '',
+    part: '',
+    doctype: '',
+  },
+  calendarPreset: null,
+  calendarSummary: null,
   refsCache: new Map(),
   hostedSession: null,
   hostedInviteCode: null,

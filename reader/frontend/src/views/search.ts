@@ -25,7 +25,7 @@ export function renderResultRow(r: SearchResultItem, showTitleInPart: boolean): 
       <a class="result-title" href="${cfrSectionHref(rTitle, r.id)}">
         <span class="result-num">${escapeHtml(r.label)}</span>
         <span class="result-name">${escapeHtml(r.title_label || r.title)}</span>
-        <span class="result-part">${showTitleInPart ? `Title ${rTitle} · ` : ''}Part ${escapeHtml(r.part || '')}</span>
+        <span class="result-part">${showTitleInPart ? `Title ${rTitle} — ` : ''}Part ${escapeHtml(r.part || '')}</span>
       </a>
       ${snippet ? `<div class="result-snippet">…${snippet}…</div>` : ''}
     </div>
@@ -162,7 +162,7 @@ export function searchCoverageHtml(
     }
   }
   const scope = parts.length
-    ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(' · '))}</span>`
+    ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(', '))}</span>`
     : '<span class="search-coverage-scope">Nothing installed to search.</span>';
   const notes = (cov.notes || []).length
     ? `<span class="search-coverage-notes">${cov.notes.map(n => escapeHtml(n)).join(' ')}</span>`
@@ -174,7 +174,7 @@ export function searchCoverageHtml(
     })
     .filter(Boolean);
   const srcHtml = sources.length
-    ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(' · ')}</span>`
+    ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(', ')}</span>`
     : '';
   return `${scope}${notes}${srcHtml}`;
 }
@@ -301,7 +301,7 @@ function patchSearchDynamicSlots(): void {
 
   if (!rawResults.length) {
     if (filtersBox) filtersBox.hidden = true;
-    if (countSlot) countSlot.textContent = `0 results · ${data.ms} ms`;
+    if (countSlot) countSlot.textContent = '0 results';
     bodySlot.innerHTML = emptyStateHtml({
       title: 'No results',
       body: `Nothing in ${allTitles ? 'the installed titles' : 'Title ' + state.currentTitle} matches “${escapeHtml(query)}”. Try fewer or different words.`,
@@ -313,7 +313,7 @@ function patchSearchDynamicSlots(): void {
   const countText = (view === 'grouped' && hasActiveFilter)
     ? `${filtered.length.toLocaleString()} of ${rawResults.length.toLocaleString()} shown (${total.toLocaleString()} total)`
     : `${total.toLocaleString()} ${total === 1 ? 'result' : 'results'}`;
-  if (countSlot) countSlot.textContent = `${countText} · ${data.ms} ms`;
+  if (countSlot) countSlot.textContent = countText;
 
   if (filtersBox) filtersBox.hidden = view !== 'grouped';
   if (view === 'grouped') {
@@ -477,7 +477,7 @@ export async function loadSearchPage(query: string, scope?: string | null, frame
   state.currentPart = null;
   clearTreeSelection();
   updateChatContext();
-  document.title = 'Search · FRAMEWORK';
+  document.title = 'Search — FRAMEWORK';
   setViewHead('');
 
   if (!query.trim()) {

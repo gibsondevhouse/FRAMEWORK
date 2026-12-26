@@ -36,7 +36,7 @@ except ImportError:
 import uvicorn
 from fastapi.testclient import TestClient
 
-from app import billing, mail, news_store, news_worker, workspaces_store
+from app import billing, chats_store, mail, news_store, news_worker, workspaces_store
 from app.main import app
 from app.routers import news as news_api
 from fake_titles import FakeTitles
@@ -119,8 +119,8 @@ class _Env:
             self.playwright.stop()
             if REQUIRE_BROWSER:
                 raise RuntimeError("REQUIRE_BROWSER=1 but Chromium failed to launch. "
-                                   "Run: python -m playwright install chromium")
-            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)")
+                                   "Run: python -m playwright install chromium") from None
+            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)") from None
 
     def _fake_stripe_post(self, path: str, data: dict) -> dict:
         if path == "/checkout/sessions":
@@ -256,7 +256,16 @@ class HostedBrowserCase(unittest.TestCase):
         page.wait_for_selector("form[data-hosted-form='login']", timeout=15000)
         self.fill_and_submit(page, "login", {"email": email, "password": password})
         if expect_home:
-            page.wait_for_selector("#view .hm", timeout=15000)
+            # Hosted role-aware landing: admins go to the subscriber console (#/admin), subscribers
+            # to the chat-first home (#/chat). Wait for the sign-in form to be gone and the landing
+            # view to be mounted, so a following fetch does not race the route change.
+            page.wait_for_function(
+                """() => {
+                  if (document.querySelector("form[data-hosted-form='login']")) return false;
+                  return !!document.querySelector("#view .hm, #view .ch-shell, #view .hosted-gate.is-account");
+                }""",
+                timeout=15000,
+            )
         else:
             page.wait_for_url("**/#/account**", timeout=15000)
 
@@ -368,7 +377,7 @@ class HostedBrowserCase(unittest.TestCase):
         page.reload()
         page.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         page.goto(f"{ENV.base_url}/#/")
-        page.wait_for_selector("#view .hm", timeout=15000)
+        page.wait_for_selector("#view .hm, #view .ch-shell, #view .hosted-gate", timeout=15000)
         # Nothing of A's made it into B's server-side store: neither the account-scoped key
         # nor the legacy origin-wide one is read under B's session.
         self.assertEqual(self.api_status(page, "/api/workspaces")["json"]["count"], 0)
@@ -403,7 +412,7 @@ class HostedBrowserCase(unittest.TestCase):
         fresh.reload()
         fresh.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         fresh.goto(f"{ENV.base_url}/#/")
-        fresh.wait_for_selector("#view .hm", timeout=15000)
+        fresh.wait_for_selector("#view .ch-shell, #view .hm", timeout=15000)
         self.assertEqual(self.api_status(fresh, "/api/titles")["status"], 200)
         # The billing portal button opens Stripe's portal for this customer.
         fresh.goto(f"{ENV.base_url}/#/account")
@@ -415,10 +424,11 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertIn(PORTAL_URL, ENV.external_requests)
 
     def test_admin_console_and_subscriber_visibility(self):
-        # The administrator sees the console and the rail button.
+        # The administrator sees the console and the rail button (role-aware landing: #/ -> #/admin).
         admin = self.open_page("/login", "form[data-hosted-form='login']")
         self.login_via_ui(admin, ADMIN_EMAIL)
         admin.wait_for_selector("#ar-admin", state="visible", timeout=15000)
+        self.assertEqual(admin.evaluate("location.hash"), "#/admin")
         admin.goto(f"{ENV.base_url}/#/admin")
         admin.wait_for_selector("tr[data-user-row]", timeout=15000)
         self.assertGreaterEqual(admin.locator("[data-hosted-act='admin-user']").count(), 1)
@@ -435,7 +445,8 @@ class HostedBrowserCase(unittest.TestCase):
         sub.reload()
         sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
         sub.goto(f"{ENV.base_url}/#/")
-        sub.wait_for_selector("#view .hm", timeout=15000)
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        self.assertEqual(sub.evaluate("location.hash"), "#/chat")
         self.assertFalse(sub.locator("#ar-admin").is_visible())
         # #/admin renders nothing for a subscriber (renderHostedAdmin is admin-only) and the
         # API refuses: no user rows, no management controls anywhere.
@@ -444,6 +455,373 @@ class HostedBrowserCase(unittest.TestCase):
         self.assertEqual(sub.locator("tr[data-user-row]").count(), 0)
         self.assertEqual(sub.locator("[data-hosted-act='admin-user']").count(), 0)
         self.assertEqual(self.api_status(sub, "/api/admin/users")["status"], 403)
+        self.assert_no_external_requests()
+
+    def test_chat_first_home_threads_persist_and_manage(self):
+        # An entitled subscriber lands on the chat-first home (#/chat) with the digest slot.
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "chatter@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        self.assertEqual(sub.evaluate("location.hash"), "#/chat")
+        self.assertIn("Digest", sub.inner_text(".ch-digest"))
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+
+        # Create a thread through the app's own fetch wrapper (CSRF token attached automatically).
+        created = sub.evaluate(
+            """async () => {
+              const res = await fetch('/api/threads', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title: 'Respirator question'}),
+              });
+              return {status: res.status, json: await res.json()};
+            }"""
+        )
+        self.assertEqual(created["status"], 201, created)
+        tid = created["json"]["id"]
+
+        # The thread survives a reload and opens from the rail.
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-thread-title", timeout=15000)
+        self.assertEqual(sub.inner_text(".ch-thread-title"), "Respirator question")
+        sub.click(".ch-thread")
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-title-input')?.value === 'Respirator question'",
+            timeout=15000,
+        )
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+
+        # Rename, pin and export controls.
+        sub.fill(".ch-title-input", "Renamed respirator thread")
+        sub.press(".ch-title-input", "Enter")
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-thread-title')?.textContent === 'Renamed respirator thread'",
+            timeout=15000,
+        )
+        sub.click(".ch-thread-pin")
+        sub.wait_for_selector(".ch-thread-pin.is-pinned", timeout=15000)
+        export_href = sub.get_attribute(".ch-export", "href") or ""
+        self.assertEqual(export_href, f"/api/threads/{tid}/export?format=md")
+
+        # Two-click-free delete clears the active thread back to the empty state.
+        sub.click("[data-ch='delete']")
+        sub.wait_for_selector(".ch-rail-empty", timeout=15000)
+        self.assertEqual(self.api_status(sub, f"/api/threads/{tid}")["status"], 404)
+        self.assert_no_external_requests()
+
+    def test_follows_feed_and_digest_journey(self):
+        # An entitled subscriber follows 29 CFR from the title page (hosted-only Follow button).
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "follower@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/title/29/")
+        follow_btn = '[data-follow-corpus="cfr"][data-follow-unit="29"]'
+        sub.wait_for_selector(follow_btn, timeout=15000)
+        self.assertEqual(sub.get_attribute(follow_btn, "aria-pressed"), "false")
+        sub.click(follow_btn)
+        sub.wait_for_selector(f'{follow_btn}[aria-pressed="true"]', timeout=15000)
+        self.assertIn("Following", sub.inner_text(follow_btn))
+
+        # The feed lists the follow and its empty state until a change lands.
+        sub.goto(f"{ENV.base_url}/#/feed")
+        sub.wait_for_selector("#view .fd-shell", timeout=15000)
+        sub.wait_for_selector(".fd-follow-label", timeout=15000)
+        self.assertEqual(sub.inner_text(".fd-follow-label"), "29 CFR")
+        self.assertIn("1 title followed — 0 unread", sub.inner_text("[data-fd-sub]"))
+        sub.wait_for_selector(".fd-empty", timeout=15000)
+        self.assertIn("No changes in the last 30 days", sub.inner_text(".fd-empty"))
+
+        # The chat-first home digest slot is live and points at the feed.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-digest-meta", timeout=15000)
+        self.assertIn("1 title followed — all read", sub.inner_text(".ch-digest"))
+        self.assertIn("No changes in the last 24 hours", sub.inner_text(".ch-digest"))
+        self.assertEqual(sub.get_attribute(".ch-digest-acts a", "href"), "#/feed")
+
+        # Unfollowing from the feed returns it to the empty guidance.
+        sub.goto(f"{ENV.base_url}/#/feed")
+        sub.wait_for_selector(".fd-follow-off", timeout=15000)
+        sub.click(".fd-follow-off")
+        sub.wait_for_selector(".fd-rail-empty", timeout=15000)
+        self.assertIn("Follow a whole title", sub.inner_text(".fd-rail-empty"))
+        self.assertEqual(self.api_status(sub, "/api/follows")["json"]["count"], 0)
+        self.assert_no_external_requests()
+
+    def test_result_cards_link_into_the_reader(self):
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "cardreader@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        created = sub.evaluate(
+            """async () => {
+              const res = await fetch('/api/threads', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({title: 'Card thread'}),
+              });
+              return {status: res.status, json: await res.json()};
+            }"""
+        )
+        self.assertEqual(created["status"], 201, created)
+        tid = created["json"]["id"]
+        card = {
+            "v": 1, "corpus": "cfr", "kind": "section", "title": "§ 1910.134",
+            "subtitle": "Title 29 · Part 1910", "citation": "29 CFR 1910.134",
+            "route": "#/title/29/section/1910.134", "excerpt": "Respiratory protection.",
+        }
+        self.assertIsNotNone(chats_store.append_message(
+            str(uid), tid, "assistant", "See the section.", meta={"cards": [card]}))
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-thread-title", timeout=15000)
+        sub.click(".ch-thread")
+        sub.wait_for_selector(".rc-card", timeout=15000)
+        self.assertEqual(sub.inner_text(".rc-title"), "§ 1910.134")
+        self.assertEqual(sub.inner_text(".rc-cite"), "29 CFR 1910.134")
+        self.assertEqual(sub.get_attribute(".rc-card", "href"), "#/title/29/section/1910.134")
+        sub.click(".rc-card")
+        sub.wait_for_url("**/#/title/29/section/1910.134**", timeout=15000)
+        self.assert_no_external_requests()
+
+    def test_byok_account_flow_and_model_picker_badge(self):
+        # A subscriber saves, rotates and removes their own OpenRouter key on #/account; the
+        # key is masked on screen, never echoed, and the chat-first model picker shows the
+        # provider + BYOK badge (tool-capable models only).
+        from cryptography.fernet import Fernet
+        from app.llm import models as llm_models
+        fern = Fernet.generate_key().decode()
+        env = mock.patch.dict("os.environ", {"BYOK_ENCRYPTION_KEY": fern})
+        env.start()
+        self.addCleanup(env.stop)
+        os.environ.pop("ANTHROPIC_API_KEY", None)
+        os.environ.pop("OLLAMA_API_KEY", None)
+        os.environ.pop("OPENROUTER_API_KEY", None)
+
+        async def fake_fetch(provider, api_key, *, key_source="platform", transport=None, client_factory=None):
+            if provider == "openrouter":
+                return [{"id": "anthropic/claude-sonnet", "name": "Claude Sonnet", "provider": "openrouter",
+                         "provider_label": "OpenRouter", "tools": True, "streaming": True,
+                         "context_window": 200000, "key_source": key_source}]
+            if provider == "ollama":
+                return [{"id": "gpt-oss:120b", "name": "gpt-oss:120b", "provider": "ollama",
+                         "provider_label": "Ollama Cloud", "tools": True, "streaming": True,
+                         "context_window": None, "key_source": key_source}]
+            return []
+
+        fetch_patch = mock.patch.object(llm_models, "fetch_provider_models", fake_fetch)
+        fetch_patch.start()
+        self.addCleanup(fetch_patch.stop)
+
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "byok@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector("[data-byok-card]", timeout=15000)
+        self.assertIn("API keys (BYOK)", sub.inner_text("[data-byok-card]"))
+
+        form = "form[data-hosted-form='byok-key'][data-provider='openrouter']"
+        status = f"{form} .hg-key-status"
+        self.assertEqual(sub.inner_text(status), "No key saved")
+        raw = "sk-or-v1-browser-key-4321"
+        sub.fill(f"{form} input[name='key']", raw)
+        sub.click(f"{form} button[type='submit']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent.includes('4321'); }",
+            arg=status, timeout=15000,
+        )
+        self.assertEqual(sub.inner_text(status), "BYOK · ••••4321")
+        self.assertNotIn(raw, sub.content())
+        self.assertEqual(sub.input_value(f"{form} input[name='key']"), "")
+
+        # Rotate: the hint changes, the old hint is gone, the input is cleared again.
+        rotated = "sk-or-v1-browser-rotated-8765"
+        sub.fill(f"{form} input[name='key']", rotated)
+        sub.click(f"{form} button[type='submit']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent.includes('8765'); }",
+            arg=status, timeout=15000,
+        )
+        self.assertEqual(sub.inner_text(status), "BYOK · ••••8765")
+        self.assertNotIn(rotated, sub.content())
+        self.assertNotIn("4321", sub.inner_text(".hosted-gate.is-account"))
+        self.assertEqual(sub.input_value(f"{form} input[name='key']"), "")
+
+        # The chat-first model picker lists the provider + BYOK badge for the subscriber's key.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-model:not([hidden])", timeout=15000)
+        option_text = sub.inner_text(".ch-model option")
+        self.assertIn("OpenRouter", option_text)
+        self.assertIn("BYOK", option_text)
+        self.assertIn("Claude Sonnet", option_text)
+        badge = sub.inner_text(".ch-model-badge")
+        self.assertEqual(badge, "OpenRouter · BYOK")
+        self.assertTrue(sub.is_visible(".ch-model-badge.is-byok"))
+
+        # Remove is two-click: the first click arms, the second removes.
+        sub.goto(f"{ENV.base_url}/#/account")
+        sub.wait_for_selector("[data-byok-card]", timeout=15000)
+        sub.click("[data-hosted-act='byok-delete']")
+        self.assertEqual(sub.inner_text("[data-hosted-act='byok-delete']"), "Click again to remove")
+        self.assertTrue(sub.inner_text(status).startswith("BYOK"))
+        sub.click("[data-hosted-act='byok-delete']")
+        sub.wait_for_function(
+            "(sel) => { const el = document.querySelector(sel); return el && el.textContent === 'No key saved'; }",
+            arg=status, timeout=15000,
+        )
+        res = self.api_status(sub, "/api/account/keys")
+        self.assertEqual(res["status"], 200)
+        self.assertFalse(any(k["has_key"] for k in res["json"]["keys"]))
+        self.assertNotIn(rotated, json.dumps(res["json"]))
+        self.assertFalse(any(r == "https://openrouter.ai" for r in ENV.external_requests))
+        self.assert_no_external_requests()
+
+    def test_external_web_opt_in_and_admin_research_console(self):
+        # External web research is opt-in: the chat-first panel stays hidden while the
+        # server is disabled (default), appears only when enabled + configured, renders
+        # explicitly outside-corpus cards with safe web citations, and the operator-only
+        # Research Console is visible only to the administrator.
+        from app import web_research
+
+        web_token = "pplx-browser-secret-key-4321"
+        calls: list[str] = []
+
+        async def fake_call(prompt: str, *, transport=None):
+            calls.append(prompt)
+            n = len(calls)
+            return (f"External web answer {n}.",
+                    [{"title": "OSHA", "url": "https://www.osha.gov/laws-regs"},
+                     {"title": "Bad scheme", "url": "javascript:alert(1)"}])
+
+        fetch_patch = mock.patch.object(web_research, "_call_perplexity", fake_call)
+        fetch_patch.start()
+        self.addCleanup(fetch_patch.stop)
+
+        ctx = self.new_context()
+        sub = ctx.new_page()
+        sub.clock.set_fixed_time(FROZEN)
+        self.signup_via_ui(sub, "webresearcher@example.com")
+        self.verify_via_link(sub)
+        sub.wait_for_url("**/#/account**", timeout=15000)
+        uid = int(self.api_status(sub, "/api/auth/session")["json"]["user"]["id"])
+        self.entitle_via_webhook(sub, uid)
+        sub.reload()
+        sub.wait_for_selector(".hosted-gate.is-account", timeout=15000)
+
+        # Default (PERPLEXITY_ENABLED unset/0): status says disabled and the panel is hidden.
+        sub.goto(f"{ENV.base_url}/#/chat")
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector(".ch-empty", timeout=15000)
+        self.assertFalse(sub.locator("[data-ch-web]").is_visible())
+        status = self.api_status(sub, "/api/research/status")["json"]
+        self.assertFalse(status["enabled"])
+        self.assertFalse(status["configured"])
+        self.assertEqual(self.api_status(sub, "/api/research/web", "POST",
+                                         json.dumps({"query": "state law"}))["status"], 503)
+
+        env = mock.patch.dict("os.environ", {
+            "PERPLEXITY_ENABLED": "1", "PERPLEXITY_API_KEY": web_token,
+            "PERPLEXITY_DAILY_QUOTA": "3", "PERPLEXITY_CACHE_TTL_SEC": "3600",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+
+        # Enabled + configured: opt-in panel with remaining quota and the non-corpus banner.
+        sub.reload()
+        sub.wait_for_selector("#view .ch-shell", timeout=15000)
+        sub.wait_for_selector("[data-ch-web]:not([hidden])", timeout=15000)
+        panel_text = sub.inner_text("[data-ch-web]")
+        self.assertIn("External web research", panel_text)
+        self.assertIn("3 of 3 searches left today", panel_text)
+        self.assertIn("External web — outside FRAMEWORK corpus", panel_text)
+
+        # Opt-in web search renders a distinctly styled external-web card (not a corpus card).
+        sub.fill("[data-ch-web] input[name='query']", "state respirator rules")
+        sub.click("[data-ch-web] button[type='submit']")
+        sub.wait_for_selector(".ch-web-result .web-card", timeout=15000)
+        self.assertEqual(sub.inner_text(".ch-web-result .web-banner"), "External web — outside FRAMEWORK corpus")
+        self.assertIn("External web answer 1.", sub.inner_text(".ch-web-result .web-answer"))
+        self.assertEqual(sub.locator(".ch-web-result .rc-card").count(), 0)
+        self.assertEqual(sub.get_attribute(".ch-web-result .web-cite-link", "href"),
+                         "https://www.osha.gov/laws-regs")
+        self.assertNotIn("javascript:", sub.inner_html(".ch-web-result"))
+        self.assertNotIn(web_token, sub.content())
+        sub.wait_for_function(
+            "() => document.querySelector('.ch-web-quota')?.textContent?.includes('2 of 3')",
+            timeout=15000,
+        )
+
+        # Summarize URL mode calls the same non-corpus card path.
+        sub.click("[data-ch-web] [data-ch='web-mode'][data-mode='url']")
+        sub.wait_for_selector("[data-ch-web] form[data-ch-form='url']", timeout=15000)
+        sub.fill("[data-ch-web] input[name='url']", "https://93.184.216.34/page")
+        sub.fill("[data-ch-web] input[name='question']", "what changed?")
+        sub.click("[data-ch-web] button[type='submit']")
+        sub.wait_for_function(
+            "() => (document.querySelector('.ch-web-result .web-answer')?.textContent || '').includes('External web answer 2.')",
+            timeout=15000,
+        )
+        self.assertIn("https://93.184.216.34/page", sub.inner_text(".ch-web-result .web-query"))
+        self.assertEqual(len(calls), 2)
+
+        # Subscribers never see the Research Console and the admin endpoint refuses them.
+        sub.goto(f"{ENV.base_url}/#/admin")
+        sub.wait_for_timeout(500)
+        self.assertEqual(sub.locator("[data-research-console]").count(), 0)
+        admin_post = self.api_status(sub, "/api/admin/research", "POST",
+                                     json.dumps({"query": "29 CFR 1910", "task": "verify"}))
+        self.assertEqual(admin_post["status"], 403)
+
+        # Administrator console: Research Console visible, runs a task, renders the external card.
+        admin_ctx = self.new_context()
+        admin = admin_ctx.new_page()
+        admin.clock.set_fixed_time(FROZEN)
+        self.login_via_ui(admin, ADMIN_EMAIL)
+        admin.wait_for_selector("[data-research-console]", timeout=15000)
+        self.assertIn("Research Console", admin.inner_text("[data-research-console]"))
+        admin.select_option("form[data-hosted-form='admin-research'] select[name='task']", "verify")
+        admin.fill("form[data-hosted-form='admin-research'] input[name='query']", "29 CFR 1910")
+        admin.click("form[data-hosted-form='admin-research'] button[type='submit']")
+        admin.wait_for_selector("[data-admin-research-result]:not([hidden]) .web-card", timeout=15000)
+        result_text = admin.inner_text("[data-admin-research-result]")
+        self.assertIn("External web — outside FRAMEWORK corpus", result_text)
+        self.assertIn("External web answer 3.", result_text)
+        self.assertEqual(admin.locator("[data-admin-research-result] .rc-card").count(), 0)
+        self.assertEqual(admin.get_attribute("[data-admin-research-result] .web-cite-link", "href"),
+                         "https://www.osha.gov/laws-regs")
+        self.assertIn("Verify the official federal source", calls[-1])
+        self.assertNotIn(web_token, admin.content())
         self.assert_no_external_requests()
 
     def test_password_reset_flow(self):

@@ -115,7 +115,7 @@ class Milestone3BrowserTests(HermeticTestCase):
             cls.fake.remove()
             if REQUIRE_BROWSER:
                 raise
-            raise unittest.SkipTest("Chromium not installed")
+            raise unittest.SkipTest("Chromium not installed") from None
 
     @classmethod
     def tearDownClass(cls):

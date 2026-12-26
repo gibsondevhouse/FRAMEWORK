@@ -27,7 +27,7 @@ from contextlib import closing
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
-from . import config, migrate, usc_client, usc_store
+from . import config, migrate, safe_xml, usc_client, usc_store
 from .ingest import uslm
 
 
@@ -71,27 +71,13 @@ def tmp_files(title: int) -> list[Path]:
 
 def _extract_xml(zip_path: Path, dest: Path) -> tuple[str, str]:
     """Extract the title's XML member, returning (member name, SHA-256 of the XML)."""
-    import hashlib
     with zipfile.ZipFile(zip_path) as zf:
         members = [i for i in zf.infolist() if i.filename.lower().endswith(".xml") and "/" not in i.filename.strip("/")]
         if len(members) != 1:
             raise ValueError(f"Expected one XML file in {zip_path.name}, found {[m.filename for m in members]}")
         info = members[0]
-        if info.file_size > usc_client.MAX_XML_BYTES:
-            raise ValueError(f"{info.filename} is larger than expected ({info.file_size} bytes)")
-        h = hashlib.sha256()
-        written = 0
-        with zf.open(info) as src, open(dest, "wb") as out:
-            while True:
-                chunk = src.read(1024 * 1024)
-                if not chunk:
-                    break
-                written += len(chunk)
-                if written > usc_client.MAX_XML_BYTES:
-                    raise ValueError(f"{info.filename} exceeded the size limit while extracting")
-                h.update(chunk)
-                out.write(chunk)
-    return info.filename, h.hexdigest()
+        sha = safe_xml.extract_zip_member(zf, info, dest, max_bytes=usc_client.MAX_XML_BYTES)
+    return info.filename, sha
 
 
 def build(
@@ -101,6 +87,7 @@ def build(
     release: dict | None = None,
     keep_xml: bool = False,
     keep_source: bool = False,
+    record_changes: bool = True,
 ) -> dict:
     """Build (or rebuild) one title at the current release point.
 
@@ -192,9 +179,8 @@ def build(
                 "xml_sha256": xml_sha,
                 "xml_member": member,
                 "title": str(title),
-                # An appendix's own <heading> names its first act (an OLRC quirk): use the catalog's name.
-                "title_name": ((static_catalog()["titles"].get(str(title)) or {}).get("name")
-                               if title in usc_client.APPENDIX else None)
+                # USLM's <docTitle> is often ALL CAPS; the catalog gives the display name.
+                "title_name": ((static_catalog()["titles"].get(str(title)) or {}).get("name"))
                               or info.get("name") or usc_client.title_name_prefix(title),
                 "positive_law": "1" if info.get("positive_law") else "0",
                 "publication": info.get("publication") or "",
@@ -227,6 +213,12 @@ def build(
         xml_tmp.unlink(missing_ok=True)
         xml_cache.unlink(missing_ok=True)
     after_install(title)
+    if record_changes:
+        from . import changes
+        try:
+            changes.record_target("usc", title, meta["release_point"])
+        except Exception as exc:
+            log(f"[changes] could not record U.S. Code Title {title}: {exc}")
     result = {"title": title, "name": meta["title_name"], "release_point": meta["release_point"],
               "section_count": counters["sections"], "note_count": counters["notes"],
               "duplicate_ids": counters["dupes"], "zip_sha256": zip_sha, "xml_sha256": xml_sha,

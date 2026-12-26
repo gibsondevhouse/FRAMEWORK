@@ -7,10 +7,19 @@
 | ID | Milestone | Status | Campaigns | Target outcome |
 | --- | --- | --- | --- | --- |
 | [M1](#m1--design-system-foundation--global-chrome) | Design System Foundation & Global Chrome | `done` | `001`, `002` | Every route inherits the locked Obsidian Editorial Newsroom tokens/surfaces/motion from `design.md`; global Floor `FAIL`s, the ~280px Home void, crushed `#title-pop`, `#chat` input clipping, and `Data Sources` IA collision are resolved. |
-| [M2](#m2--broadsheet-front-page--editorial-newsroom) | Broadsheet Front Page & Editorial Newsroom | `active` | `003`, `004` | Home (`#/`) and Newsroom (`#/news`) hit the modern news media bar (*FT / Bloomberg / Economist / Politico Pro*): asymmetric broadsheet composition, ranked editorial desk, single-line underline tabs, zero card-soup, and zero `0 0 0 0` onboarding clutter. |
-| [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `draft` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
-| [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `draft` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
-| [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `draft` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
+| [M2](#m2--broadsheet-front-page--editorial-newsroom) | Broadsheet Front Page & Editorial Newsroom | `done` | `003`, `004` | Home (`#/`) and Newsroom (`#/news`) hit the modern news media bar (*FT / Bloomberg / Economist / Politico Pro*): asymmetric broadsheet composition, ranked editorial desk, single-line underline tabs, zero card-soup, and zero `0 0 0 0` onboarding clutter. |
+| [M3](#m3--publication-grade-legal-readers) | Publication-Grade Legal Readers | `done` | `005`, `006` | All primary-law readers (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) share serif-led hierarchy, non-colliding sticky headers, intact Constitution Art. I § 2 clauses, clean Public Law USLM inline text, and accurate `Pub. L.` badges — while preserving `AGENTS.md` #9 reader contracts. |
+| [M4](#m4--library-truth-search-workspaces-settings--help) | Library Truth, Search, Workspaces, Settings & Help | `done` | `007`, `008` | One canonical source of truth for installed-corpus counts across Home/Library/Welcome/Help; hairline editorial grids and unified `.pg` serif mastheads across `#/library*`, `#/search`, `#/projects`, `#/settings*`, and `#/help`; all remaining live route bugs fixed. |
+| [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `done` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
+| [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
+| [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
+| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `done` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
+
+## Execution sequencing
+
+M1–M8 are complete (M8 closed 2026-12-26 with campaigns `016`–`022` merged): automated ingest,
+section-level change log, whole-title follows, chat-first shell with corpus mini apps,
+multi-provider assistant + BYOK, and opt-in external web research.
 
 ## M1 — Design System Foundation & Global Chrome
 
@@ -36,7 +45,7 @@
 
 ## M2 — Broadsheet Front Page & Editorial Newsroom
 
-- **Status:** `active`
+- **Status:** `done`
 - **Working toward:** Home (`#/`) and Newsroom (`#/news`) operate as a cohesive modern news media front page and ranked editorial desk.
 - **In scope:**
   - Home (`#/`) asymmetric broadsheet recomposition (Lead Briefing + Live Regulatory Wire + horizontal Federal Frameworks shelf + work footprint) and First-Run Welcome (`views/welcome.ts`).
@@ -45,16 +54,16 @@
   - Legal reader typography/parsing (M3).
   - Library catalog counts and utility routes (M4).
 - **Exit criteria:**
-  - [ ] Home removes the carousel-with-dots and `0 0 0 0` onboarding box; folio and counts reflect installed frameworks accurately.
-  - [ ] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
-  - [ ] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom.
+  - [x] Home removes the carousel-with-dots and `0 0 0 0` onboarding box; folio and counts reflect installed frameworks accurately.
+  - [x] Newsroom category tabs sit on a single horizontal underline rule with no `Unified Agenda` 2-row orphan; lead story is ranked by editorial weight with a dek instead of a key-value table.
+  - [x] Zero `·` / `→` template joins or 3px colored card stripes in Home and Newsroom.
 - **Campaigns:**
-  - [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`draft`)
-  - [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`draft`)
+  - [003 — Home Broadsheet Front Page & First-Run Welcome](merged/003-home-broadsheet-welcome/003-plan.md) (`merged`)
+  - [004 — Ranked Editorial Newsroom](merged/004-editorial-newsroom/004-plan.md) (`merged`)
 
 ## M3 — Publication-Grade Legal Readers
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Working toward:** Every primary-law reader (Constitution, U.S.C., Public Laws, CFR, Corpus Staging) delivers publication-grade serif-led reading without layout collisions or text-parsing defects.
 - **In scope:**
   - `07_reader.css`, CFR/U.S.C. readers (`reader.ts`, `reader_part.ts`, `reader_usc.ts`, `doc_utils.ts`, `view_head.ts`), Corpus Staging (`corpora.ts`).
@@ -63,17 +72,17 @@
   - Library, Search, Workspaces, Settings, Help routes (M4).
   - Final cross-repo Hallmark sweep and baseline re-recording (M5).
 - **Exit criteria:**
-  - [ ] Serif display headings (`--serif`) across all readers; sticky table headers offset by `var(--view-head-h)` (Gate `56`).
-  - [ ] `Art. I, § 2` Clauses 1–5 parse distinctly with regression tests; raw GPO `* * * * * *` asterisks styled or cleaned.
-  - [ ] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
-  - [ ] All `AGENTS.md` #9 reader invariants preserved.
+  - [x] Serif display headings (`--serif`) across all readers; sticky table headers offset by `var(--view-head-h)` (Gate `56`).
+  - [x] `Art. I, § 2` Clauses 1–5 parse distinctly with regression tests; raw GPO `* * * * * *` asterisks styled or cleaned.
+  - [x] Public Law outline drawer badge reads `Pub. L.` and inline USLM tags render unbroken with proper spacing.
+  - [x] All `AGENTS.md` #9 reader invariants preserved.
 - **Campaigns:**
-  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`draft`)
-  - [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`draft`)
+  - [005 — Serif Reader System, Sticky Offsets & Corpus Staging](merged/005-serif-readers-staging/005-plan.md) (`merged`)
+  - [006 — Constitution & Public Law Text Integrity and Reader Craft](merged/006-constitution-plaw-craft/006-plan.md) (`merged`)
 
 ## M4 — Library Truth, Search, Workspaces, Settings & Help
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Working toward:** Installed-corpus counts agree everywhere, and all catalog and utility routes match the unified masthead and hairline editorial grid system.
 - **In scope:**
   - Canonical installed-corpus count helper and Library (`#/library*`) editorial overhaul, including Part 1910 duplicate headings and dropped glyph fix.
@@ -81,16 +90,16 @@
 - **Explicitly deferred (belongs to M5):**
   - Final `sloplint` zero-gate sweep and Playwright visual baseline refresh.
 - **Exit criteria:**
-  - [ ] Installed-corpus counts (titles, sections, bytes) match across Home, Library, Welcome, and Help.
-  - [ ] Double `<select>` arrow, `CLAUDE` layout void, green `0 titles` synced dot, sidebar `Home` search highlight, and legacy OSHA-only copy are resolved.
-  - [ ] Search, Workspaces, Settings, and Help all use the `.pg` serif masthead and hairline grid system.
+  - [x] Installed-corpus counts (titles, sections, bytes) match across Home, Library, Welcome, and Help. *(Canonical `installedCorpusSummary` in `core/library_meta.ts`; Library wired; Help status chips key off real counts.)*
+  - [x] Double `<select>` arrow, `CLAUDE` layout void, green `0 titles` synced dot, sidebar `Home` search highlight, and legacy OSHA-only copy are resolved. *(All verified fixed in `008`; several had already been fixed by the M1/M2 redesign.)*
+  - [x] Search, Workspaces, Settings, and Help all use the serif masthead and hairline grid system.
 - **Campaigns:**
-  - [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`draft`)
-  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`draft`)
+  - [007 — Canonical Corpus Counts & Library Editorial Overhaul](merged/007-corpus-counts-library/007-plan.md) (`merged`)
+  - [008 — Search, Workspaces, Settings & Help/Data Sources Unification](merged/008-search-workspaces-settings-help/008-plan.md) (`merged`)
 
 ## M5 — Hallmark Zero-Gate Sweep & Baseline Lock
 
-- **Status:** `draft`
+- **Status:** `done`
 - **Working toward:** Full Hallmark audit compliance, zero browser/CSP regressions, and locked visual baselines and documentation.
 - **In scope:**
   - Residual spacing (`24b`), template punctuation (`63`), and inline `style=""` sweep across `reader/frontend/src/**`.
@@ -99,8 +108,117 @@
 - **Explicitly deferred:**
   - None (closes the redesign).
 - **Exit criteria:**
-  - [ ] `sloplint --genre editorial --scope app` reports 0 `FAIL`.
-  - [ ] `REQUIRE_BROWSER=1` Playwright suites pass with 0 CSP/policy violations.
-  - [ ] `tests/test_build_stamp.py`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and full `pytest` pass.
+  - [x] `sloplint --genre editorial --scope app` reports 0 `FAIL`.
+  - [x] `REQUIRE_BROWSER=1` Playwright suites pass with 0 CSP/policy violations.
+  - [x] `tests/test_build_stamp.py`, `npx tsc --noEmit`, `npm run lint`, `npm test`, and full `pytest` pass.
 - **Campaigns:**
-  - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`draft`)
+  - [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](merged/009-hallmark-sweep-baselines/009-plan.md) (`merged`)
+
+## M6 — Calendar · Federal Deadlines & Regulatory Timeline
+
+- **Status:** `done`
+- **Linear milestone:** [Calendar · Federal Deadlines & Regulatory Timeline](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-985fadce-787b-4129-9aea-2f43e3809f74) (`985fadce-787b-4129-9aea-2f43e3809f74`, `DEV-144`–`DEV-149`)
+- **Working toward:** An open-source, self-hosted regulatory deadline calendar that aggregates dates already stored locally across federal frameworks and exports standard `.ics` files for Google Calendar, Microsoft Outlook, and Apple Calendar with zero OAuth or vendor lock-in.
+- **Campaign map:**
+  ```text
+  002 (merged) ──► 010 (API + Month Grid) ──► 011 (Radar + Filters + Cross-App) ──► 012 (.ics Export + Multi-Framework)
+                   DEV-144 + DEV-145          DEV-146 + DEV-147                     DEV-148 + DEV-149
+  ```
+- **In scope:**
+  - Read-only `GET /api/calendar` backend deriving typed events from `fr.sqlite3` (`documents`, `document_cfr`, the system of record) with an `osha_news.sqlite3.articles` overlay limited to Public Inspection rows (`source = 'federal_register_pi'`, date from `scheduled_on`) and recent documents absent from the FR corpus; `dol_osha` rows excluded; stable event ids `{source}:{document_number}:{kind}:{date}` (`DEV-144`).
+  - Sidebar `Navigate` entry (`G D`), `#/calendar` cross-framework route (`?date=YYYY-MM-DD`), Month Grid + Day Detail panel, pure helpers in `core/calendar_model.ts` (`DEV-145`).
+  - Upcoming Deadline Radar (*This Week*, *Next 30 Days*, *Next 90 Days*) against the server `reference_date`, faceted filters, "My Scope" presets (*Installed Titles*, *My Workspaces*, read-only), and a URL-hash query contract (`DEV-146`).
+  - Cross-app jumps (FR preamble, CFR section), plain-text edition freshness note, `GET /api/calendar/summary` feeding a 7-day urgent pill on the `Navigate` Calendar item and a compact Home "Upcoming Deadlines" card (`DEV-147`).
+  - RFC 5545 `.ics` export (`GET /api/calendar/export.ics`, single `id` or filtered view, month-precision events excluded) for Google Calendar, Outlook and Apple Calendar (`DEV-148`).
+  - Multi-framework expansion: Unified Agenda newest edition only (`timetable_json` dates `MM/DD/YYYY`, month-only `MM/00/YYYY` → `precision: "month"` in a non-collapsible "Projected this month" banner) and Public Laws (`laws.approved_date` ISO → "Enacted this month" list linking `#/law/{id}`), with source chips (`DEV-149`).
+  - Docs per `AGENTS.md` on every campaign: `reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, and `docs/bugs,quirks/README.md` (Agenda date/edition quirks).
+- **Explicitly deferred (out of scope for M6):**
+  - Workspace clipping of calendar filings (Workspaces have no filing/deadline item kind; needs new schema + migration).
+  - Direct Google Calendar / Gmail API OAuth integration.
+  - Direct Microsoft Graph API (Outlook email/calendar) OAuth integration.
+  - Scheduled SMTP email digests for deadline alerts.
+  - Indexes/migrations on `fr.sqlite3` date columns (queries scan `documents`; accepted unless profiling shows > ~150 ms).
+- **Exit criteria:**
+  - [x] `GET /api/calendar` returns deterministic, filtered events with stable ids, zero network calls, and handles missing stores gracefully; `route_inventory.json` and `get_calendar.json` pin the route and payload.
+  - [x] `#/calendar` renders Month Grid, Day Detail, and Upcoming Radar with keyboard navigation, `escapeHtml`, delegated listeners, CSS tokens, and 0 CSP violations; works with zero CFR titles installed.
+  - [x] Cross-app jumps, the plain-text freshness note, the 7-day nav pill and the Home "Upcoming Deadlines" card work without violating `AGENTS.md` #9 (no badges in the Contents sidebar; `statPill` stays sync-state only).
+  - [x] Exported `.ics` files pass RFC 5545 escaping, 75-octet folding, CRLF and `VALUE=DATE` unit tests and open cleanly in Google Calendar, Outlook and Apple Calendar. *(Unit-level RFC 5545 conformance is verified by `tests/test_calendar_ics.py`; a live import into each vendor's calendar was not exercised.)*
+  - [x] Unified Agenda month-precision milestones (`MM/00/YYYY`) render in a non-collapsible "Projected this month" banner (never fake day cells) and Public Law enactments link to `#/law/{id}` in an "Enacted this month" list.
+  - [x] Every frontend-touching commit rebuilds and commits `reader/static/dist/`; sidebar and Home baseline drift is re-recorded per platform (`darwin`, `linux` via `make baselines-linux`, with a `win32` re-record note).
+- **Campaigns:**
+  - [010 — Calendar Backend API & Month Grid UI](merged/010-calendar-api-month-grid/010-plan.md) (`merged`, `DEV-144` + `DEV-145`)
+  - [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](merged/011-calendar-radar-filters-integration/011-plan.md) (`merged`, `DEV-146` + `DEV-147`)
+  - [012 — iCalendar (.ics) Export & Multi-Framework Expansion](merged/012-calendar-ics-multiframework/012-plan.md) (`merged`, `DEV-148` + `DEV-149`)
+
+## M7 — Home Hero · Linear × Split-Flap Dispatch Board
+
+- **Status:** `done` (013/014/015 all merged 2026-12-25)
+- **Scope boundary:** **Strictly the Home screen hero section (`.hm-ticker-hero`).** Zero changes to non-hero Home bands (`resumeCardHtml`, `workspacesCardHtml`, `deadlinesCardHtml`, `#hm-news`), sidebar chrome, or other routes.
+- **Working toward:** Turn the Home hero into a signature, resume-grade piece of frontend engineering — pairing Linear's quiet obsidian hairline architecture with restrained, GPU-composited mechanical split-flap (Solari departure-board) telemetry and `--serif` editorial typography.
+- **Campaign map:**
+  ```text
+  002 (merged) ──► 013 (Split-Flap Engine & Motion Primitives) ──► 014 (Hero Dispatch Board & Telemetry Cluster) ──► 015 (Micro-Interactions, A11y, Perf & Baseline Lock)
+  ```
+- **In scope:**
+  - Zero-dependency, strictly typed split-flap engine (`core/split_flap_model.ts`, `components/split_flap.ts`, `styles/05b_split_flap.css`) with per-character diffing, rapid-target coalescing, and pure ET 8:45 AM Register schedule math.
+  - Extracting `.hm-ticker-hero` out of `views/home.ts` into `components/home_hero.ts`, replacing dot carousel + default auto-rotation with numbered hairline index tabs (`01`–`05`) and an opt-in "Live cycle" toggle.
+  - Left column: `--serif` editorial headline, split-flap status stamp (`CURRENT` / `STALE` / `CLOSING`), hairline briefing rows, actions.
+  - Right column: Split-flap hero counter (changed digits flip in a staggered wave), live offline D.C. (ET) Register clock & 8:45 AM Public Inspection drop plate, and a 14-day inline SVG micro-histogram from real local counts.
+  - Footer strip: Linear-style keycap hints (`← →`, `[` `]`, `G D`, `/`) alongside sync state and `Resume § …`.
+  - Full hardening: roving tabindex keyboard navigation, rapid-click coalescing stress test, `@container` responsive QA (including 1280×800 with Ask Claude open), `.sr-only` accessibility, `prefers-reduced-motion` / `html[data-motion="less"]` snap fallback, `sloplint` 0 `FAIL` / 0 `WARN` on hero CSS, Playwright E2E tests, and baseline refresh.
+- **Explicitly deferred (out of scope for M7):**
+  - Non-hero Home bands (`resumeCard`, `workspacesCard`, `deadlinesCard`, `#hm-news`).
+  - Mechanical click/flap audio or Web Audio synthesis.
+  - External animation libraries (e.g., GSAP / Framer Motion) — violates zero-runtime-bloat & CSP philosophy.
+  - New backend schemas or migrations.
+- **Exit criteria:**
+  - [x] Per-character diffing flips only changed cells; rapid clicks (`01 → 05` in 300ms) coalesce cleanly with zero stuck half-flipped flaps.
+  - [x] Only GPU-composited `transform` and `opacity` animate; zero `transition: all`, zero layout thrash, zero color literals outside `:root`, and 0 CSP violations.
+  - [x] Screen readers hear one coherent `.sr-only` string (visual flaps `aria-hidden="true"`); reduced-motion modes swap instantaneously/via 100ms opacity fade.
+  - [x] Real local data only (no fabricated counters or fake chart bars); works cleanly with zero CFR titles installed.
+  - [x] `sloplint --genre editorial --scope app` reports 0 `FAIL` / 0 `WARN` on `05b_split_flap.css` and hero rules; Playwright E2E, unit tests, `test_build_stamp.py`, and `make check` pass; `overview-dark-desktop.png` baselines refreshed (`darwin` + `linux`). *(66/66 browser tests incl. 3 new hero E2E tests; darwin re-recorded, linux via CI.)*
+- **Campaigns:**
+  - [013 — Split-Flap Engine, Character Diffing & Motion Primitives](merged/013-hero-split-flap-engine/013-plan.md) (`merged`, budget: `1,150` lines)
+  - [014 — Home Hero Dispatch Board & Live Telemetry Cluster](merged/014-hero-dispatch-board-telemetry/014-plan.md) (`merged`, budget: `1,450` lines)
+  - [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](merged/015-hero-microinteractions-hardening/015-plan.md) (`merged`, budget: `1,050` lines)
+
+## M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
+
+- **Status:** `done`
+- **Linear milestone:** [Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-122a068d-4036-40cf-b65a-f87489f9c75b) (`122a068d-4036-40cf-b65a-f87489f9c75b`, `DEV-150`–`DEV-156`)
+- **Working toward:** One hosted server refreshes every served federal corpus on a schedule behind an integrity gate, so subscribers never download or update anything: they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on the operator's keys or their own (BYOK).
+- **Campaign map:**
+  ```text
+  016 Ingest ──► 017 Change log ──► 018 Follows & feed ──► 019 Chat-first shell ──► 020 Mini-app contract ──► 021 Providers & BYOK ──► 022 Perplexity web tool
+   DEV-150        DEV-151             DEV-152                DEV-153                DEV-154                 DEV-155                DEV-156
+  ```
+- **In scope:**
+  - **Automated hosted ingest:** a compose sidecar or host timer refreshes served corpora (FR incremental daily; CFR/U.S.C./PLAW/Agenda only on a new upstream edition), runs `python -m app.integrity --offline`, promotes on success or alerts and keeps the last good edition. Manual daily loading is not a plan.
+  - **Section-level change log:** per-section content hash at build time, diffed against the previous edition, appended to one global `changes(corpus, unit, section_id, kind added|amended|removed, edition_from, edition_to, summary, detected_at)` table; first build writes a baseline; failed/partial builds emit nothing. Upstream documents route to followed titles: FR document → cited CFR titles, Public Law → cited U.S.C. titles, Agenda entry → target CFR title.
+  - **Whole-title follows:** a follow is one CFR title, one U.S.C. title, or the Constitution (one unit) — no part/section granularity, so nothing is missed; noise is filtered at the reading layer. `follows`, global `changes`, `follow_seen` watermark; Follow buttons on title page + library cards; subscriber feed grouped by day/part with one-line section diffs and deep links; only what the server serves can be followed; follows start from now.
+  - **Chat-first end-user shell:** global persistent threads per account (stored server-side, in backups, deletable/exportable); home = suggestion chips + pinned daily follows digest; role-aware landing (operator console vs subscriber feed); the structured reader/navigator stays; no second frontend yet.
+  - **Corpus mini apps:** each corpus exposes a tool pack (search/list/read/diff/follow), a canonical deep-link route and result cards; one orchestrator with corpus-scoped tool packs, never six agents; prose narrates and every claim deep-links into the reader at the exact section.
+  - **Providers & BYOK:** one OpenAI-compatible adapter for Ollama Cloud and OpenRouter (Anthropic optional); capability-gated model picker; operator keys metered against `HOSTED_MONTHLY_TOKEN_CAP`; per-account BYOK keys encrypted at rest, masked, never logged, resolution account → platform → error, BYOK uncapped, fixed base-URL allowlist.
+  - **Perplexity web tool:** opt-in, cached, quota'd external-web search / link summarizer / operator research console — labeled non-corpus, never the chat brain.
+  - **Reuse already-built launch pieces:** hosted mode, Docker/Caddy, accounts, Stripe, backups, alerts, legal pages and the restore drill (`LRNCH` phases `DEV-136`–`DEV-143`).
+- **Explicitly deferred (out of scope for M8):**
+  - Case law corpus (CourtListener / CAP) until the product-direction line and Contract 8 source allowlist are amended.
+  - Part/section-granularity follows, per-follow mute filters, and email digests of follows (in-app feed first; SMTP exists).
+  - FR, Public Laws and Unified Agenda as follow units (they route to followed titles instead).
+  - A separate admin and subscriber frontend; multi-worker/horizontal scaling.
+- **Exit criteria:**
+  - [x] A scheduled run with no manual step keeps every served corpus current; a failed or partial build never promotes and raises an alert.
+  - [x] Updating a title records added/amended/removed rows per section; first builds emit zero change rows; a killed-and-rerun update yields exactly one set; "what changed in Title 29 since a date" is one query.
+  - [x] A subscriber following 29 CFR sees section-level changes grouped by day/part with one-line summaries and deep links, plus FR rules citing the title; unread state is a per-follow watermark.
+  - [x] Chat-first home: persistent per-account threads survive reload, backup and restore; suggestion chips + digest thread; citations open the corpus mini app card/reader; zero CSP violations.
+  - [x] The assistant answers with tools on Ollama Cloud and OpenRouter through one adapter; the model picker hides non-tool-capable models; BYOK keys are encrypted, masked, never logged and uncapped; platform-key usage counts against the cap.
+  - [x] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
+  - [x] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
+- **Campaigns:**
+  - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`merged`, `DEV-150`)
+  - [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`merged`, `DEV-151`)
+  - [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`merged`, `DEV-152`)
+  - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`merged`, `DEV-153`)
+  - [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`merged`, `DEV-154`)
+  - [021 — Multi-Provider Assistant Adapter & BYOK](merged/021-multi-provider-byok/021-plan.md) (`merged`, `DEV-155`)
+  - [022 — Perplexity Web-Research Tool & Admin Research Console](merged/022-perplexity-web-research/022-plan.md) (`merged`, `DEV-156`)

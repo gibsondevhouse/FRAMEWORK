@@ -169,7 +169,7 @@ def is_local_peer(client: tuple | list | None) -> bool:
 
 def is_forwarded(headers: Headers) -> bool:
     """True when a header says a proxy relayed this request for someone else."""
-    return any(name in FORWARDING_HEADERS or name.startswith(FORWARDING_PREFIX) for name in headers.keys())
+    return any(name in FORWARDING_HEADERS or name.startswith(FORWARDING_PREFIX) for name in headers)
 
 
 def token_always_required() -> bool:

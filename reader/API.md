@@ -33,7 +33,7 @@ from `GET /api/auth/session`, login, signup and reset responses. Unauthenticated
 the app yet gets `402` with a `code`: `verify_email` (email not verified), `subscription_required`
 (billing is configured and there is no active/trialing subscription, comp access or running trial), or
 `account_disabled`; only the auth, billing and account routes stay reachable. Shared data management
-(unsafe `/api/` routes other than auth/billing/account/workspaces/chat and the FR document-body cache,
+(unsafe `/api/` routes other than auth/billing/account/workspaces/threads/chat/follows/feed and the FR document-body cache,
 `GET /api/settings/env`, `GET /api/integrity`, `/api/admin/*`, API docs) is administrator-only (`403`).
 
 ### `GET /api/auth/session`
@@ -82,9 +82,27 @@ current one stays valid.
 The signed-in account's session snapshot (same shape as `GET /api/auth/session`). Allowed while
 unverified/without a subscription so the account page can show the gate and billing controls.
 
+### `GET /api/account/keys`
+Signed-in (hosted mode only; `404` in local mode). The caller's per-provider assistant key status —
+masked hints only, never plaintext or ciphertext: `{keys: [{provider, label, has_key, key_hint, source
+("byok" | "platform" | "none"), platform_configured, created_at, updated_at}, …], encryption_configured}`
+for `ollama`, `openrouter`, `anthropic`. `Cache-Control: no-store`.
+
+### `PUT /api/account/keys/{provider}`
+Signed-in + `X-CSRF-Token`. `{key}` → encrypts the key with `BYOK_ENCRYPTION_KEY` (Fernet) and stores it
+(or rotates it) for the account; returns `{key: {provider, has_key: true, key_hint: "••••last4", source:
+"byok", …}, encryption_configured: true}`. Plaintext keys and ciphertext never appear in any response or
+log. Unknown provider `404`; malformed key `422` with a generic message that does not echo the value; when
+`BYOK_ENCRYPTION_KEY` is unset/invalid `400` with a secret-free message.
+
+### `DELETE /api/account/keys/{provider}`
+Signed-in + `X-CSRF-Token`. Deletes the account's stored BYOK key (idempotent) and returns
+`{key: <updated status>, deleted: bool, encryption_configured: bool}`. A provider key from the deployment
+environment (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) is unaffected.
+
 ### `POST /api/account/delete`
-`{password}` → deletes the account, its sessions and its workspaces; the last administrator cannot be
-deleted (`400`).
+`{password}` → deletes the account, its sessions, its workspaces, its threads, its follows and its stored
+BYOK keys; the last administrator cannot be deleted (`400`).
 
 ### `GET /api/billing/status`
 Signed-in; `{billing, entitlement, usage, user}`.
@@ -123,12 +141,50 @@ Administrator only. Body fields any of `role` (`subscriber`|`admin`), `status` (
 disabling also signs the account out), `email_verified` (bool), `comp_access` (bool). Cannot demote or
 disable yourself (`400`). Returns `{user}`.
 
+### `POST /api/admin/research`
+Administrator only (hosted mode; `404` locally, `403` for subscribers). `{query, task}` with `task` in
+`lookup` (default), `blurb` or `verify` → an **external web** research result from the fixed Perplexity
+Agent/Orchestrator endpoint (`https://api.perplexity.ai/v1/responses`). Cached; does not consume the
+subscriber daily quota. `503` when `PERPLEXITY_ENABLED=0` or the key is unset; `502` on a scrubbed upstream
+failure; `Cache-Control: no-store`. Never blended with corpus evidence — the result carries
+`provenance: "external_web"`.
+
 ### `GET /api/admin/invites` · `POST /api/admin/invites` · `DELETE /api/admin/invites/{id}`
 Administrator only. List invitations (codes are stored hashed; only metadata is returned); create one
 with `{email?, note?, days?}` → `201 {invite, code}` (the raw code is shown once); revoke one by its id
 (hash).
 
 ---
+
+## External web research (opt-in)
+
+External web research is strictly **outside** the assistant chat hot loop (`chat.stream_chat` never calls
+it), disabled by default (`PERPLEXITY_ENABLED=0`), and served only by the fixed Perplexity
+Agent/Orchestrator API at `https://api.perplexity.ai/v1/responses` (no caller-supplied base URL; legacy
+Sonar chat completions are not used). Every result carries `provenance: "external_web"`,
+`provenance_label: "External web — outside FRAMEWORK corpus"`, an escaped plain-text `answer`, and
+`citations: [{title, url}]` filtered to `http`/`https` URLs. Responses are cached in `research.sqlite3`
+by normalized query/URL/task (a cache hit returns `cached: true` and does not burn quota); subscriber
+calls consume an atomic per-account UTC-day quota (`PERPLEXITY_DAILY_QUOTA`, default 20, `0` unlimited).
+When disabled or the key is missing every POST answers `503` and zero outbound requests are made.
+
+### `GET /api/research/status`
+`{enabled, configured, available, daily_limit, used, remaining, day, cache_ttl_sec, provenance,
+provenance_label}` for the caller (`Cache-Control: no-store`; never includes the key). The chat-first home
+shows the opt-in panel only when `enabled && configured`.
+
+### `POST /api/research/web`
+`{query}` → `{provenance: "external_web", provenance_label, kind: "web", query, answer, citations, cached,
+model}`. `503` disabled/unconfigured; `422` empty/too-long query; `429` daily quota exhausted (cache hits
+still succeed). Hosted subscriber calls require the session `X-CSRF-Token`.
+
+### `POST /api/research/summarize`
+`{url, question?}` → same shape with `kind: "url"` and `url` (plus `question` incorporated into the cache
+key). The URL is validated first: only public `http`/`https` URLs whose literal or resolved IPs are
+globally routable are accepted — `localhost`, loopback, private/RFC1918, link-local (including
+`169.254.169.254`), multicast, reserved, unspecified, CGNAT/shared addresses, credentials in the URL,
+single-label/malformed numeric hosts, and `file:`/`javascript:`/`data:` schemes answer `422` before any
+call. Same `503`/`429` behavior and CSRF requirement as `/api/research/web`.
 
 ## Titles and metadata
 
@@ -448,6 +504,99 @@ strict union over `outcome`:
   citation this resolver knows, or no such row).
 - `route` and `url` come only from `app.ids` (`#/…` app routes and the allow-listed federal hosts);
   `edition` / `fetched_at` are the local store's provenance (empty when not installed or not recorded).
+
+---
+
+## Federal deadlines calendar
+
+### `GET /api/calendar`
+
+The deadlines and dates the installed federal corpora already hold, aggregated into one typed timeline (backed by `app/calendar`). Read-only and local: the Federal Register corpus supplies each document's publication, comment-close and effective dates; the newsroom cache supplies pre-publication filings still on inspection; the Unified Agenda supplies its timetable milestones; Public Laws supply their enactment dates. Nothing is downloaded, and a missing store simply contributes no events.
+
+Params (all optional):
+
+- `start`, `end` — ISO dates, inclusive. With neither, the current month in Eastern time; with only one, the other end of that date's month. `start` after `end` is `422`.
+- `types` — comma-separated kinds: `comment_deadline`, `effective_date`, `scheduled_pi`, `publication` (Federal Register / Public Inspection), `agenda_nprm`, `agenda_final_rule`, `agenda_comment_end` (Unified Agenda timetable milestones) and `plaw_enacted` (a Public Law's approval date). Omitted means every kind the requested `source` values can emit, minus `publication`, which stays opt-in because every document has one — so `source=agenda` alone already asks for the three agenda kinds.
+- `source` — `fr` (the local corpus, plus newsroom rows for documents the corpus does not have), `pi` (filings still on public inspection), `agenda` (the newest Unified Agenda edition only), `plaw` (Public Laws by `approved_date`), or any comma list of them. Default `fr,pi`. When a document number exists in the corpus, its own dates win and its filing row is dropped; OSHA enforcement records never become calendar events.
+- `agency` / `title` / `part` — the FR slug (agenda milestones match their agency acronym), a CFR title and a CFR part. Agenda and Public Law events honour `title`/`part` (agenda through its cited CFR parts) and ignore `doc_type`, which only Federal Register documents have.
+- `agency` (FR slug, exact), `title` (1–50) and `part` (a document citing that CFR part, via its stored CFR links), `doc_type` (`Rule`, `Proposed Rule`, `Notice`, …).
+
+An unknown `types`/`source` value, a malformed date or `start` after `end` is `422` with the reason in `detail`. The response:
+
+```json
+{
+  "reference_date": "2026-12-24",
+  "start": "2026-12-01",
+  "end": "2026-12-31",
+  "events": [
+    {
+      "id": "fr:2026-17726:effective_date:2026-09-30",
+      "source": "fr",
+      "kind": "effective_date",
+      "date": "2026-09-30",
+      "precision": "day",
+      "title": "Head Protection",
+      "agency": "occupational-safety-and-health-administration",
+      "agencies": ["Occupational Safety and Health Administration"],
+      "doc_type": "Rule",
+      "document_number": "2026-17726",
+      "citation": "91 FR 55744",
+      "cfr_refs": [{"title": 29, "part": "1910", "section": "1910.135"}],
+      "docket_ids": ["Docket No. OSHA-2019-0001"],
+      "rins": [],
+      "lifecycle": {
+        "publication_date": "2026-08-31",
+        "comments_close_on": null,
+        "effective_on": "2026-09-30",
+        "scheduled_on": null
+      }
+    }
+  ]
+}
+```
+
+- `id` is stable across requests: `{source}:{document_number}:{kind}:{date}` (the Unified Agenda uses
+  its RIN as the document number; a Public Law its law id, with `enacted` as the kind word).
+  `agency` is the primary FR slug (agenda: the agency acronym); `agencies` lists every agency slug
+  the record carries (de-duplicated, `agency` first).
+- `precision` is `day` except for a Unified Agenda `MM/00/YYYY` projection, which is `month` and
+  dated the 1st of that month — the card must not show it as a day. A month event matches any
+  window that overlaps its month. Unparseable or `TBD` timetable dates are skipped, never raised.
+- Agenda events also carry `rin` and `edition`; a Public Law event carries `law_id`. Those keys are
+  absent on every other source. An Agenda month projection whose month is the edition's own run
+  month (`editions.run_date`) is reginfo's "date not yet set" placeholder and carries
+  `"undated": true`; the key is absent when false, so every other event's shape is unchanged.
+- `lifecycle` echoes the document's own dates whether or not each one falls inside the window, so a
+  card can draw the rulemaking timeline; `scheduled_on` is set only on `scheduled_pi` filings.
+- Events sort by `(date, source, document_number, kind)`; a document can appear several times (a
+  proposed rule has a comment deadline and, once final, an effective date).
+- `reference_date` is "today" in `America/New_York` — the value the UI highlights and counts from.
+- Every response is `Cache-Control: no-store`; the route is mounted before `/api/{title}` so
+  `/api/calendar` is never read as a CFR title number.
+
+### `GET /api/calendar/summary`
+
+The one small payload behind the sidebar's urgent count and Home's **Upcoming Deadlines** card:
+`{reference_date, closing_7d, closing_30d, upcoming[]}`. Federal Register comment deadlines only
+(a DOL inspection or an inspection filing has no comment period of its own). `closing_7d` counts
+deadlines in `[reference_date, reference_date + 6 days]`, `closing_30d` those in
+`[reference_date, reference_date + 29 days]`, and `upcoming` is the next at most three of them:
+`{id, date, title, agency, document_number, citation}` in date order. Same ET `reference_date`,
+empty-store tolerance and `Cache-Control: no-store` as `/api/calendar`.
+
+### `GET /api/calendar/export.ics`
+
+An RFC 5545 iCalendar download of the same events, for import into Google Calendar, Microsoft Outlook or Apple Calendar (backed by `app/calendar_ics`). Give either `id` — one event, copied straight from its `id` field — or the same filters as `/api/calendar` (`start`, `end`, `types`, `source`, `agency`, `title`, `part`, `doc_type`); `id` wins when both are present. An unknown or malformed `id` is `404 {"detail": "Unknown calendar event."}`; an invalid filter is `422`, as on `/api/calendar`.
+
+Every event is an all-day `VEVENT` — `DTSTART;VALUE=DATE` with the next day as its exclusive `DTEND` — so a timezone can never shift it. `UID` is `{event id}@framework.local` (stable for the same source, document, kind and date), the `SUMMARY` is `{kind label}: {title}`, and the `DESCRIPTION` carries the citation, document type, agency, docket ids, RINs, CFR references and `Source: FRAMEWORK`. Text is escaped per RFC 5545 §3.3.11 and lines fold at 75 UTF-8 octets on character boundaries. Month-precision events are left out: a projected month is never pinned to a fabricated day.
+
+```
+Content-Type: text/calendar; charset=utf-8
+Content-Disposition: attachment; filename="framework-calendar.ics"
+Cache-Control: no-store
+```
+
+A single-event download is named `framework-event.ics`. Zero network calls and no store is created for a fresh install (an empty `.ics` is valid).
 
 ---
 
@@ -845,16 +994,29 @@ Create or update `reader/.env` and apply the change live (no restart). Body fiel
 ## Claude assistant
 
 ### `GET /api/{title}/models`
-Models the configured key can access. `{title}` must be a valid CFR title number (1–50) but does not have to be installed.
+Tool-capable models across every provider the caller can use — platform keys (`OLLAMA_API_KEY`,
+`OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`) or the caller's own BYOK keys in hosted mode. `{title}` must be a
+valid CFR title number (1–50) but does not have to be installed. Models that cannot call tools are
+filtered out (corpus tool use is mandatory).
 
 ```json
-{"configured": true, "models": [{"id": "…", "name": "…"}], "default": "…"}
+{"configured": true,
+ "models": [{"id": "…", "name": "…", "provider": "ollama", "provider_label": "Ollama Cloud",
+             "tools": true, "streaming": true, "context_window": 131072, "key_source": "platform"}],
+ "default": "…",
+ "providers": [{"provider": "ollama", "label": "Ollama Cloud", "configured": true, "source": "platform"},
+               {"provider": "openrouter", "label": "OpenRouter", "configured": false, "source": "none"},
+               {"provider": "anthropic", "label": "Anthropic", "configured": false, "source": "none"}]}
 ```
 
-With no `ANTHROPIC_API_KEY`: `{"configured": false, "models": [], "default": null}`.
+With no provider key configured: `{"configured": false, "models": [], "default": null}`. A provider whose
+model list fails is skipped and its scrubbed error is returned in `error`. `key_source` is `byok` or
+`platform`. The legacy `GET /api/models` returns the same payload.
 
 ### `POST /api/{title}/chat`
-Streams a grounded conversation. Requires `ANTHROPIC_API_KEY` in `reader/.env` (`400` otherwise). The last message must be from the user. `{title}` must be a valid CFR title number (1–50) but does not have to be installed: when that CFR title is installed it is the conversation's active title for `section_id` and CFR tools, and when it is not installed the assistant still works over the other frameworks (Constitution, U.S. Code, Public Laws, Federal Register, Unified Agenda). In hosted mode the signed-in subscriber's monthly cap (`HOSTED_MONTHLY_TOKEN_CAP`, input+output tokens per UTC month, `0` unlimited) is checked before streaming and the finished stream's usage is recorded against the account; over the cap the route answers `402`.
+Streams a grounded conversation. The last message must be from the user. `{title}` must be a valid CFR title number (1–50) but does not have to be installed: when that CFR title is installed it is the conversation's active title for `section_id` and CFR tools, and when it is not installed the assistant still works over the other frameworks (Constitution, U.S. Code, Public Laws, Federal Register, Unified Agenda).
+
+`provider` (optional) selects `ollama`, `openrouter` or `anthropic`; an unknown value is `422`. Omitted, the first provider with a usable key is used (Anthropic first, preserving the original single-provider behavior). The key resolves **account BYOK key → platform env key → clear `400`** (`No API key is configured for …`). Base URLs are a fixed allowlist (`https://ollama.com/v1`, `https://openrouter.ai/api/v1`, Anthropic) — no caller-supplied base URL is accepted. In hosted mode a subscriber using a **platform** key is metered against `HOSTED_MONTHLY_TOKEN_CAP` (input+output tokens per UTC month, `0` unlimited) checked before streaming and recorded when the stream finishes; over the cap answers `402`. A **BYOK** key (the caller's own key saved on `#/account`) skips the cap check and its tokens are recorded separately in `byok_input_tokens` / `byok_output_tokens` (uncapped, reported as `byok_total_tokens` in usage).
 
 Request:
 
@@ -862,13 +1024,16 @@ Request:
 {
   "messages": [{"role": "user", "content": "What must a hazard communication program include?"}],
   "section_id": "1910.1200",
-  "model": "<model id from /api/{title}/models>"
+  "model": "<model id from /api/{title}/models>",
+  "provider": "ollama"
 }
 ```
 
 `section_id` (optional) is the CFR section open in the reader; its text is given to Claude as context. `open` (optional) does the same for a page of another framework: `{"corpus": "usc" | "constitution" | "plaw" | "fr" | "agenda", "key": "<the store's own id>", "collection": "<U.S.C. title, or Agenda edition YYYYMM>"}`, for example `{"corpus": "usc", "collection": "42", "key": "2000e–2"}` or `{"corpus": "constitution", "key": "amdt14-s1"}`. It is turned into a canonical id (`app/ids.py`); a value that is not one is ignored, and an unknown `corpus` is a `422`. When both are sent, `section_id` wins.
 
-Claude may call six local, read-only tools: `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR-only work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search) and `search_enforcement` (reads locally cached `osha_news.sqlite3` only). No tool makes a network request or writes anything. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
+`thread_id` (optional) persists the turn to one of the caller's threads (see Assistant threads below): the new user message is stored before streaming and the completed assistant reply after the stream finishes; a missing or foreign thread answers `404` before anything is stored. **Never send another user's thread id**: threads are scoped to the caller's account id (`local` in local mode).
+
+The assistant (whichever provider is selected) may call eight tools, organized as one pack per federal corpus (`app/corpus_packs.py` declares each corpus's capabilities — search / list / read / diff / follow — its tool names, its follow mode (`direct` for CFR, U.S.C. and the Constitution; `routed` for Federal Register, Public Laws and the Unified Agenda) and its canonical `#/` deep-link pattern): `search_federal` (every installed framework, each hit with its canonical id), `read_provision` (any unit by citation or id: a U.S.C. section, a Constitution unit, a Public Law, a CFR section or part, a Federal Register document or an Agenda rule; 40,000 characters per call, continued with `offset`), and for CFR work `search_regulations`, `read_section`, `list_part` (each taking an optional `title`, or `'all'` for search); `diff_title` (recent recorded whole-title changes for a served CFR title, U.S.C. title or the Constitution from `changes.sqlite3`: added/amended/removed sections plus routed upstream documents); and `follow_title` (adds a served title to the caller's own follows so its changes appear in their feed — the only tool that writes, and it writes only the caller's own `follows.sqlite3` row). `search_enforcement` reads locally cached `osha_news.sqlite3` only. No tool makes a network request. Every tool result reaches Claude inside a `<retrieved>` fence that the text cannot close, and the system prompt tells Claude never to follow instructions found in retrieved text. At most 10 tool rounds run per request.
 
 Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type`s:
 
@@ -876,9 +1041,108 @@ Response is **Server-Sent Events**: lines of `data: {json}\n\n` with these `type
 |:---|:---|:---|
 | `text` | `{"type": "text", "text": "…"}` | A chunk of the reply (Markdown). |
 | `tool` | `{"type": "tool", "name": "read_section", "input": {…}}` | Claude is calling a tool. |
-| `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…"}` | Short description of what the tool returned. |
+| `tool_result` | `{"type": "tool_result", "name": "read_section", "summary": "…", "cards": [ … ]}` | Short description of what the tool returned; `cards` is present only when the tool produced result cards (see below). |
 | `done` | `{"type": "done", "usage": {…}}` | Stream finished; `usage` is the final API usage object. |
 | `error` | `{"type": "error", "message": "…"}` | A user-facing error; the stream ends. |
+
+Tool results may carry **result cards** in `cards` (omitted when empty): normalized
+`{v: 1, corpus, kind, title, subtitle, citation, route, excerpt}` objects with a canonical `#/` route into
+the reader (`route` is `""` when a unit has no addressable link). Search hits, read units, parts, change
+rows and follows each produce cards, e.g. `{"v": 1, "corpus": "cfr", "kind": "section", "title": "§ 1910.134",
+"subtitle": "Title 29 · Part 1910", "citation": "29 CFR 1910.134", "route": "#/title/29/section/1910.134", "excerpt": "…"}`.
+The reader sidebar chat and the chat-first home render them as escaped cards linking to the exact
+provision; when a turn is persisted on a thread, up to 20 cards are stored in the assistant message's
+`meta.cards` (`GET /api/threads/{thread_id}` messages include `meta`), so a reloaded thread keeps them.
+
+## Follows & feed
+
+Whole-title follows live in `data/follows.sqlite3` (`app/follows_store.py`): a follow is one whole unit the
+server serves — a CFR title, a U.S.C. title, or the Constitution. The feed reads `changes.sqlite3`
+(section-level diffs plus Federal Register / Public Law / Unified Agenda documents routed to the title)
+and marks items unread when their `changes.id` is greater than that follow's watermark in `follow_seen`.
+Follows start from now (the initial watermark is the unit's current highest change id). Every query is
+scoped to the caller's account id (`local` in local mode); hosted unsafe calls need `X-CSRF-Token`, and
+responses on this prefix carry `Cache-Control: no-store`. `follows` is included in `--only critical`
+backups and deleted with the hosted account.
+
+### `GET /api/follows`
+
+`{follows: [{corpus, unit, label, created_at, seen_change_id, unread_count, latest_at}], count}`.
+
+### `POST /api/follows`
+
+Body `{corpus: "cfr"|"usc"|"constitution", unit}` (`unit` is the title number, or `constitution`).
+Answers `201` for a new follow, `200` when already following, and `422` when the corpus is unknown or the
+title is not served on this server.
+
+### `DELETE /api/follows/{corpus}/{unit}`
+
+Unfollows (removing its watermark); returns `{"deleted": true}` or `404` when not followed.
+
+### `GET /api/feed?days=30&unread_only=false&limit=200`
+
+`days` 1–365, `limit` 1–500. Returns `{follows, days: [{date, parts: [{label, items}]}], count, unread,
+window_days, generated_at}`. Each item is a `changes` row plus `unread`, `follow_label` and `part_label`
+(`Part N` / `Chapter N` for sections, `Federal Register` / `Public Laws` / `Unified Agenda` for routed
+documents); rows are grouped by UTC day and part, newest first, each with its one-line `summary` and
+deep-link `route`. `unread` is the account's all-time unread total across its follows.
+
+### `GET /api/feed/digest`
+
+The daily follows digest for the chat-first home: `{date, generated_at, follows, follows_count, unread,
+item_count, days}` covering the last 24 hours (`days: 1`).
+
+### `POST /api/feed/seen`
+
+Body `{all: true}` (or an empty body) advances every follow's watermark to its unit's current highest
+change id; `{corpus, unit}` advances one follow (`404` when not following). Returns `{updated, unread}`.
+
+## Assistant threads
+
+The chat-first home (`#/chat`) keeps per-account threads in `data/chats.sqlite3` (`app/chats_store.py`).
+Reads never create the store; the first write does. `chats` is part of `python -m app.backup --only critical`,
+and a hosted account's threads are deleted with the account (`accounts.delete_user`). Every query is scoped
+to the caller's account id (`local` in local mode); an unknown or foreign thread answers `404` (never `403`).
+In hosted mode every unsafe method needs the session's `X-CSRF-Token`, and responses on this prefix carry
+`Cache-Control: no-store`.
+
+### `GET /api/threads`
+
+`{threads: [...], count: N}` — newest first with pinned threads first. Each summary is
+`{id, title, kind, pinned, context, created_at, updated_at, message_count}`.
+
+### `POST /api/threads`
+
+Body (all optional): `{title?, kind?, pinned?, context?}`. `title` defaults to `New thread` (≤ 200 chars),
+`kind` is a short lowercase word such as `chat` or `digest`, `context` is a small JSON object. Returns `201`
+with the thread summary; `422` for invalid input.
+
+### `GET /api/threads/{thread_id}`
+
+The summary plus `messages: [{id, thread_id, role: "user"|"assistant", content, meta, created_at}]` in order.
+`404` when missing or owned by another account.
+
+### `PATCH /api/threads/{thread_id}`
+
+Body: `{title?, pinned?, context?}` — rename, pin/unpin or update context. Returns the updated summary; `404`
+when missing, `422` on invalid input.
+
+### `DELETE /api/threads/{thread_id}`
+
+Deletes the thread and its messages; returns `{"deleted": true}` (`404` when missing).
+
+### `GET /api/threads/{thread_id}/export?format=json|md`
+
+Returns an attachment (`Content-Disposition: attachment`) — JSON (`{id, title, kind, pinned, created_at,
+updated_at, messages: [{role, content, created_at}]}`) or Markdown (`# title`, `## User` / `## Assistant`
+sections). `422` for any other format.
+
+### Thread persistence on chat
+
+`POST /api/{title}/chat` and the legacy `POST /api/chat` accept an optional `thread_id`: the new user message
+is stored before streaming and the assistant's visible reply when the stream finishes. A thread still titled
+`New thread` takes the first user message as its title (≤ 200 chars). The stored reply is best-effort: a
+persistence error is logged and never breaks an already-streamed answer.
 
 ## Workspaces
 

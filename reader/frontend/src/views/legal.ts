@@ -20,7 +20,7 @@ export async function renderLegalPage(kind: 'terms' | 'privacy'): Promise<void> 
   setViewHead('');
   state.currentSection = null;
   state.currentPart = null;
-  document.title = `${TITLES[kind]} · FRAMEWORK`;
+  document.title = `${TITLES[kind]} — FRAMEWORK`;
   dom.view.innerHTML = '<div class="legal pg"><div class="loading">Loading…</div></div>';
   try {
     const res = await getJSON<{ markdown: string }>(`/api/legal/${kind}`);

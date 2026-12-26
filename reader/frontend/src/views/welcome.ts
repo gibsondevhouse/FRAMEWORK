@@ -42,7 +42,7 @@ export function profileSummary(p: ProfileWithDownloads, names: Record<string, st
     const name = names[g.title] ? ` ${escapeHtml(names[g.title])}` : '';
     const parts = partsText(g.parts);
     return `<span class="welcome-item"><span class="welcome-item-num">${g.title}</span>${name}${parts ? `, ${parts}` : ''}</span>`;
-  }).join('<span class="sep" aria-hidden="true">·</span>');
+  }).join('<span class="sep" aria-hidden="true">, </span>');
 }
 
 export function welcomeProgressHtml(): string {
@@ -80,7 +80,7 @@ export async function renderWelcome(): Promise<void> {
   state.currentPart = null;
   clearTreeSelection();
   updateChatContext();
-  document.title = 'Welcome · FRAMEWORK';
+  document.title = 'Welcome — FRAMEWORK';
   setViewHead('');
   if (!canManage()) {
     dom.view.innerHTML = emptyStateHtml({

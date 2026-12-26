@@ -136,7 +136,7 @@ function citationStatusText(v: InspectionViolation): string {
   if (v.final_order_date) bits.push(`Final ${fmtDate(v.final_order_date)}`);
   if (v.abate_complete === 'X' || v.abate_complete === '3' || v.abate_complete === 'Y') bits.push('Abated');
   else if (v.abate_date) bits.push(`Abate due ${fmtDate(v.abate_date)}`);
-  return bits.join(' · ') || 'Issued';
+  return bits.join(' — ') || 'Issued';
 }
 
 function violationStandardHtml(v: InspectionViolation): string {
@@ -218,7 +218,7 @@ function inspectionViolationsHtml(data: InspectionCaseData): string {
             const expBits = [
               v.nr_instances ? plural(v.nr_instances, 'inst') : '',
               v.nr_exposed ? `${v.nr_exposed} exp` : '',
-            ].filter(Boolean).join(' · ');
+            ].filter(Boolean).join(' — ');
             return `
               <tr>
                 <td class="ins-cit-id">${escapeHtml(v.citation_id || '—')}</td>
@@ -276,7 +276,7 @@ function inspectionRelatedHtml(data: InspectionCaseData): string {
               <div class="ins-related-row is-static">
                 <div class="ins-related-main">
                   <span class="ins-related-nr">${escapeHtml(label)} #${r.rel_act_nr}</span>
-                  <span class="ins-related-meta">${escapeHtml(['Source of this inspection', ...scopes, 'no separate case file'].join(' · '))}</span>
+                  <span class="ins-related-meta">${escapeHtml(['Source of this inspection', ...scopes, 'no separate case file'].join(' — '))}</span>
                 </div>
               </div>`;
           }
@@ -291,7 +291,7 @@ function inspectionRelatedHtml(data: InspectionCaseData): string {
             <a class="ins-related-row" href="#/news/inspection/${r.rel_act_nr}">
               <div class="ins-related-main">
                 <span class="ins-related-nr">Inspection #${r.rel_act_nr}</span>
-                <span class="ins-related-meta">${escapeHtml(metaBits.join(' · '))}</span>
+                <span class="ins-related-meta">${escapeHtml(metaBits.join(' — '))}</span>
               </div>
               <span class="ins-related-arrow">${icon('chevronRight')}</span>
             </a>`;
@@ -314,7 +314,7 @@ export function renderInspectionCase(
   const naicsCode = d.naics_code || art.naics;
   const subLine = joinSep([
     escapeHtml(docType),
-    addrParts.length ? escapeHtml(addrParts.join(' · ')) : '',
+    addrParts.length ? escapeHtml(addrParts.join(' — ')) : '',
     naicsCode ? `<a class="citation-link" href="#/news?cat=enforcement&naics=${encodeURIComponent(naicsCode)}">NAICS ${escapeHtml(naicsCode)}</a>` : '',
   ]);
   const curPen = d.current_penalty_usd ?? art.penalty_usd ?? 0;
@@ -322,7 +322,7 @@ export function renderInspectionCase(
   const deltaUsd = curPen - initPen;
   const deltaPct = initPen > 0 && curPen !== initPen ? Math.round(deltaUsd / initPen * 100) : 0;
   const penSub = deltaPct
-    ? `Initial ${fmtMoney(initPen)} · ${deltaUsd < 0 ? '-' : '+'}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? '+' : ''}${deltaPct}%)`
+    ? `Initial ${fmtMoney(initPen)} — ${deltaUsd < 0 ? '-' : '+'}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? '+' : ''}${deltaPct}%)`
     : initPen ? `Initial ${fmtMoney(initPen)}` : 'No penalty assessed';
   const violCount = (data.violations || []).length || d.citation_count || 0;
   const vCounts = (data.violations || []).reduce<Record<string, number>>((m, v) => {
@@ -346,7 +346,7 @@ export function renderInspectionCase(
     ['Union status', d.union_status_label],
     ['Advance notice', d.adv_notice === 'Y' ? 'Yes' : d.adv_notice === 'N' ? 'No' : null],
     ['Employees at site', d.nr_in_estab != null ? fmt(d.nr_in_estab) : null],
-    ['SIC / NAICS', [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(' · ') || null],
+    ['SIC / NAICS', [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(' — ') || null],
     ['Reporting ID', d.reporting_id],
   ];
   const presentFacts = metaFacts.filter((entry): entry is [string, string] => Boolean(entry[1]));
@@ -364,7 +364,7 @@ export function renderInspectionCase(
         ? statPill('synced', `DOL synced ${timeAgo(Date.parse(data.enriched_at))}`)
         : '';
 
-  document.title = `${company} · Inspection #${actNr} · FRAMEWORK`;
+  document.title = `${company} — Inspection #${actNr} — FRAMEWORK`;
   dom.view.innerHTML = `
     <div class="news-front ins-front">
       <div class="ins-top-nav">
@@ -389,7 +389,7 @@ export function renderInspectionCase(
         ${metricCardHtml({
           label: 'Current penalty',
           value: curPen ? escapeHtml(fmtMoney(curPen)) : '$0',
-          sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ''].filter(Boolean).join(' · ')),
+          sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ''].filter(Boolean).join(' — ')),
         })}
         ${metricCardHtml({
           label: 'Citations',
@@ -399,12 +399,12 @@ export function renderInspectionCase(
         ${metricCardHtml({
           label: 'Case dates',
           value: art.published_at ? escapeHtml(fmtDate(art.published_at)) : '—',
-          sub: escapeHtml([openDt && `Opened ${fmtDate(openDt)}`, closeDt ? `Closed ${fmtDate(closeDt)}` : modDt ? `Modified ${fmtDate(modDt)}` : 'Open'].filter(Boolean).join(' · ')),
+          sub: escapeHtml([openDt && `Opened ${fmtDate(openDt)}`, closeDt ? `Closed ${fmtDate(closeDt)}` : modDt ? `Modified ${fmtDate(modDt)}` : 'Open'].filter(Boolean).join(' — ')),
         })}
         ${metricCardHtml({
           label: 'Exposure',
           value: d.max_exposed ? escapeHtml(`${fmt(d.max_exposed)} exposed`) : (d.nr_in_estab ? escapeHtml(`${fmt(d.nr_in_estab)} at site`) : '—'),
-          sub: escapeHtml([d.total_instances ? plural(d.total_instances, 'instance') : '', d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ''].filter(Boolean).join(' · ') || 'Site exposure data'),
+          sub: escapeHtml([d.total_instances ? plural(d.total_instances, 'instance') : '', d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ''].filter(Boolean).join(' — ') || 'Site exposure data'),
         })}
       </section>
 
@@ -446,7 +446,7 @@ export function renderInspectionCase(
           </div>
           ${accidents.map(ac => `
             <div class="ins-narrative">
-              <div class="ins-narrative-kicker">${escapeHtml([ac.event_date && fmtDate(ac.event_date), ac.fatality ? 'Fatality' : '', ac.event_desc].filter(Boolean).join(' · '))}</div>
+              <div class="ins-narrative-kicker">${escapeHtml([ac.event_date && fmtDate(ac.event_date), ac.fatality ? 'Fatality' : '', ac.event_desc].filter(Boolean).join(' — '))}</div>
               ${ac.abstract ? `<p>${escapeHtml(ac.abstract)}</p>` : ''}
               ${ac.injuries?.length ? `<ul class="ins-injuries" aria-label="People injured">${ac.injuries.map(inj => `<li>${escapeHtml(accidentInjuryLine(inj))}</li>`).join('')}</ul>` : ''}
               ${ac.keywords ? `<div class="ins-keywords">${escapeHtml(ac.keywords)}</div>` : ''}
@@ -470,8 +470,8 @@ export function renderInspectionCase(
                   <li>
                     <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate(ev.date) : '—')}</span>
                     <span class="ins-ev-body">
-                      <strong>${escapeHtml(ev.event_label)}</strong> · Cit. ${escapeHtml(ev.citation_id)}
-                      ${ev.penalty != null ? ` · ${escapeHtml(fmtMoney(ev.penalty))}` : ''}
+                      <strong>${escapeHtml(ev.event_label)}</strong> — Cit. ${escapeHtml(ev.citation_id)}
+                      ${ev.penalty != null ? ` — ${escapeHtml(fmtMoney(ev.penalty))}` : ''}
                     </span>
                   </li>`).join('')}
               </ol>
@@ -503,7 +503,7 @@ export async function loadInspection(activityNr: number): Promise<void> {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = `Inspection #${activityNr} · FRAMEWORK`;
+  document.title = `Inspection #${activityNr} — FRAMEWORK`;
   dom.view.innerHTML = skeletonHtml('cards', `Loading inspection #${activityNr}…`);
   enterView();
 

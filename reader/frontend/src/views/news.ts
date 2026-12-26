@@ -304,7 +304,7 @@ export async function loadNews(params?: URLSearchParams | null): Promise<void> {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'News · FRAMEWORK';
+  document.title = 'News — FRAMEWORK';
   const view = newsViewFromParams(params);
   const firstPaint = !dom.view.querySelector('.news-front');
   const cacheable = isDefaultNewsView(view);
@@ -402,7 +402,7 @@ export async function loadNews(params?: URLSearchParams | null): Promise<void> {
 
 export function markNewsOffline(cachedAt: number): void {
   const slot = document.getElementById('news-head-status');
-  if (slot) slot.innerHTML = statPill('stale', `Offline · showing saved news from ${fmtDate(new Date(cachedAt).toISOString().slice(0, 10))}`);
+  if (slot) slot.innerHTML = statPill('stale', `Offline — showing saved news from ${fmtDate(new Date(cachedAt).toISOString().slice(0, 10))}`);
 }
 
 export function watchNewsSync(seq: number, view: NewsViewQuery): void {
@@ -564,7 +564,7 @@ export function newsCardHtml(a: NewsArticle, { hero = false }: { hero?: boolean 
 
 export function newsTabsHtml(view: NewsViewQuery, status: NewsStatusResponse | null | undefined): string {
   const counts = status?.counts || {};
-  return `<div class="seg lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map(c => {
+  return `<div class="news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map(c => {
     const on = view.cat === c.key;
     const n = counts[c.key];
     return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ''}</button>`;
@@ -682,10 +682,10 @@ export function enforcementSummaryHtml(view: NewsViewQuery): string {
         label: 'Tracked penalties',
         value: escapeHtml(fmtMoney(s.total_penalty_usd || 0)),
         sub: escapeHtml([
-          `${plural(s.total_cases, 'case')} · avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
+          `${plural(s.total_cases, 'case')} — avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
           s.contested_cases ? `${s.contested_cases} contested` : '',
           s.fta_cases ? `${s.fta_cases} FTA` : '',
-        ].filter(Boolean).join(' · ')),
+        ].filter(Boolean).join(' — ')),
       })}
       ${metricCardHtml({
         label: 'High gravity',
@@ -707,7 +707,7 @@ export function enforcementSummaryHtml(view: NewsViewQuery): string {
         ? metricCardHtml({
           label: 'Top state',
           value: escapeHtml(stateName(topState.code)),
-          sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} · ${plural(topState.count, 'case')} ${icon('chevronRight')}</button>`,
+          sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} — ${plural(topState.count, 'case')} ${icon('chevronRight')}</button>`,
         })
         : metricCardHtml({ label: 'Top state', value: '—', sub: 'No state data' })}
     </section>`;
@@ -721,13 +721,13 @@ export function naicsBenchmarkHtml(view: NewsViewQuery): string {
   return `
     <section class="ins-panel ins-naics-bench" aria-label="NAICS industry benchmark">
       <div class="ins-panel-head">
-        <h2 class="ins-panel-title">Industry Benchmark · NAICS ${escapeHtml(n.naics)}</h2>
+        <h2 class="ins-panel-title">Industry Benchmark — NAICS ${escapeHtml(n.naics)}</h2>
         <span class="ins-panel-meta">${escapeHtml([
           plural(n.case_count, 'case'),
           fmtMoney(n.total_penalty_usd),
           n.gdc_count ? `${n.gdc_count} GDC` : '',
           n.fatality_count ? `${n.fatality_count} fatality` : '',
-        ].filter(Boolean).join(' · '))}</span>
+        ].filter(Boolean).join(' — '))}</span>
       </div>
       ${secs.length ? `<div class="news-chips">${secs.map(s => `<a class="citation-chip" href="${newsSectionHref(scope.title, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join('')}</div>` : '<p class="ins-muted">No Federal 29 CFR sections mapped yet for this NAICS.</p>'}
     </section>`;
@@ -749,7 +749,7 @@ export function dolArchiveHtml(view: NewsViewQuery, status: NewsStatusResponse |
       bodyHtml = `<p class="ins-muted">No live DOL inspections matched “${escapeHtml(d.data.query)}”.</p>`;
     } else {
       bodyHtml = `
-        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? 'result' : 'results'}`)}${d.data.cached ? ' · cached' : ''}</div>
+        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? 'result' : 'results'}`)}${d.data.cached ? ' — cached' : ''}</div>
         <div class="dol-archive-list">
           ${rows.map(r => {
             const loc = [r.site_city, r.site_state].filter(Boolean).join(', ');
@@ -761,7 +761,7 @@ export function dolArchiveHtml(view: NewsViewQuery, status: NewsStatusResponse |
               r.matched_standard || '',
               r.current_penalty ? fmtMoney(r.current_penalty) : '',
               (r.hazsubs || []).length ? r.hazsubs!.join(', ') : '',
-            ].filter(Boolean).join(' · ');
+            ].filter(Boolean).join(' — ');
             return `
               <a class="ins-related-row" href="#/news/inspection/${r.activity_nr}">
                 <div class="ins-related-main">
@@ -779,7 +779,7 @@ export function dolArchiveHtml(view: NewsViewQuery, status: NewsStatusResponse |
     <section class="ins-panel dol-archive-panel" aria-label="Search full DOL archive">
       <div class="ins-panel-head">
         <h2 class="ins-panel-title">Search Full DOL Archive</h2>
-        <span class="ins-panel-meta">Explicit submit only · cached 10m</span>
+        <span class="ins-panel-meta">Explicit submit only — cached 10m</span>
       </div>
       <form class="dol-archive-form" data-dol-search>
         <select name="mode" aria-label="DOL search mode">
@@ -880,16 +880,18 @@ export function renderNews(
     <div class="news-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom — ${escapeHtml(scope.agency)}</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
-        <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        <div class="news-head-tools">
+          <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+            placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
+          <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        </div>
       </div>
       ${newsBreakingHtml(articles)}
       <div class="news-bar">
         ${newsTabsHtml(view, status)}
-        <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
       </div>
       ${newsFilterChipsHtml(view)}
       ${newsFacetsHtml(view, status)}

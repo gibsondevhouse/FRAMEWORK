@@ -56,18 +56,18 @@ export function newsTimelineHtml(ctx: NewsActivityCtx): string {
     let meta = fmtDate(a.published_at);
     let second = '';
     if (a.category === 'rules') {
-      meta += ` · Final rule${a.citation ? ' · ' + a.citation : ''}`;
-      if (a.effective_status === 'Delayed') meta += ' · Effective date delayed';
-      else if (a.effective_status === 'Scheduled') meta += ` · Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ''}`;
+      meta += ` — Final rule${a.citation ? ' — ' + a.citation : ''}`;
+      if (a.effective_status === 'Delayed') meta += ' — Effective date delayed';
+      else if (a.effective_status === 'Scheduled') meta += ` — Scheduled ${a.effective_on ? fmtDate(a.effective_on) : ''}`;
     } else if (a.category === 'rulemaking') {
-      meta += ' · Proposed rule' + (a.comments_close_on ? ` · comments close ${fmtDate(a.comments_close_on)}` : '');
+      meta += ' — Proposed rule' + (a.comments_close_on ? ` — comments close ${fmtDate(a.comments_close_on)}` : '');
     } else if (a.category === 'public_inspection') {
-      meta += ' · Public inspection' + (a.scheduled_on ? ` · publishes ${fmtDate(a.scheduled_on)}` : '');
+      meta += ' — Public inspection' + (a.scheduled_on ? ` — publishes ${fmtDate(a.scheduled_on)}` : '');
     } else if (a.category === 'enforcement') {
-      meta += ' · Citation' + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : '');
-      second = [a.company, [a.city, a.state].filter(Boolean).join(', ')].filter(Boolean).join(' · ');
+      meta += ' — Citation' + (a.penalty_usd ? ` — ${fmtMoney(a.penalty_usd)}` : '');
+      second = [a.company, [a.city, a.state].filter(Boolean).join(', ')].filter(Boolean).join(' — ');
     } else {
-      meta += ' · Notice';
+      meta += ' — Notice';
     }
     const title = a.category === 'enforcement' && second ? second : (a.title || '');
     const hay = `${meta} ${title} ${a.citation || ''}`.toLowerCase();
@@ -111,9 +111,9 @@ export function newsTimelineHtml(ctx: NewsActivityCtx): string {
           return `<span class="citation-chip">${escapeHtml(text)}</span>`;
         }).join('')}</div>`
       : '';
-    statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(' · '))}</div>${paraHtml}</div>`;
+    statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(' — '))}</div>${paraHtml}</div>`;
   }
-  const headText = titleNum === 29 ? `Federal Register & OSHA activity · ${label}` : `Federal Register activity · ${titleNum} CFR ${label}`;
+  const headText = titleNum === 29 ? `Federal Register & OSHA activity — ${label}` : `Federal Register activity — ${titleNum} CFR ${label}`;
   return `<div class="news-pop-head-row">
       <div class="news-pop-head">${escapeHtml(headText)}</div>
       <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close activity">${icon('close')}</button>

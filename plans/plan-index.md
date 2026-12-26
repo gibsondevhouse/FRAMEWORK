@@ -2,34 +2,52 @@
 
 > Live dashboard of active, ready, and completed campaigns.
 
+## Sequencing
+
+Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8**; M1–M8 are complete
+(M8 closed 2026-12-26 with campaigns `016`–`022` merged).
+
 ## Current milestone
 
-- **M2 — Broadsheet Front Page & Editorial Newsroom:** Home (`#/`) and Newsroom (`#/news`) operate as a cohesive modern news media front page and ranked editorial desk.
+None — M8 closed 2026-12-26 (campaigns `016`–`022` merged).
 
 ## In progress now
 
-| Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
-| --- | --- | --- | --- | --- | --- | --- |
+None.
 
 ## Active campaigns
 
-None yet.
+None.
 
 ## Ready to start
 
-None yet.
+None.
 
 ## Draft campaigns
 
-- [003 — Home Broadsheet Front Page & First-Run Welcome](active/003-home-broadsheet-welcome/003-plan.md) (`M2`, depends on: `002`)
-- [004 — Ranked Editorial Newsroom](active/004-editorial-newsroom/004-plan.md) (`M2`, depends on: `002`)
-- [005 — Serif Reader System, Sticky Offsets & Corpus Staging](active/005-serif-readers-staging/005-plan.md) (`M3`, depends on: `002`)
-- [006 — Constitution & Public Law Text Integrity and Reader Craft](active/006-constitution-plaw-craft/006-plan.md) (`M3`, depends on: `005`)
-- [007 — Canonical Corpus Counts & Library Editorial Overhaul](active/007-corpus-counts-library/007-plan.md) (`M4`, depends on: `003`)
-- [008 — Search, Workspaces, Settings & Help/Data Sources Unification](active/008-search-workspaces-settings-help/008-plan.md) (`M4`, depends on: `002`)
-- [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](active/009-hallmark-sweep-baselines/009-plan.md) (`M5`, depends on: `004, 006, 007, 008`)
+None.
 
 ## Done
 
-- [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `merged` in `298682c`, stages: `2`, budget: `1,100` lines)
-- [002 — Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `merged` in `69789ee`, stages: `2`, budget: `1,050` lines)
+- [001 — Design Tokens, Base Primitives & Floor Gate Zero](merged/001-tokens-primitives-floor-gates/001-plan.md) (`M1`, `merged` in `298682c`)
+- [002 — Unified Masthead, Underline Switchboard & Global Chrome](merged/002-masthead-switchboard-chrome/002-plan.md) (`M1`, `merged` in `69789ee`)
+- [003 — Home Broadsheet Front Page & First-Run Welcome](merged/003-home-broadsheet-welcome/003-plan.md) (`M2`, `merged`)
+- [004 — Ranked Editorial Newsroom](merged/004-editorial-newsroom/004-plan.md) (`M2`, `merged`)
+- [005 — Serif Reader System, Sticky Offsets & Corpus Staging](merged/005-serif-readers-staging/005-plan.md) (`M3`, `merged`)
+- [006 — Constitution & Public Law Text Integrity and Reader Craft](merged/006-constitution-plaw-craft/006-plan.md) (`M3`, `merged`)
+- [007 — Canonical Corpus Counts & Library Editorial Overhaul](merged/007-corpus-counts-library/007-plan.md) (`M4`, `merged`)
+- [008 — Search, Workspaces, Settings & Help/Data Sources Unification](merged/008-search-workspaces-settings-help/008-plan.md) (`M4`, `merged`)
+- [009 — Hallmark Zero-Gate Sweep, Responsive QA & Playwright Baseline Lock](merged/009-hallmark-sweep-baselines/009-plan.md) (`M5`, `merged`)
+- [010 — Calendar Backend API & Month Grid UI](merged/010-calendar-api-month-grid/010-plan.md) (`M6`, `merged`)
+- [011 — Upcoming Deadline Radar, Faceted Filters & Cross-App Integration](merged/011-calendar-radar-filters-integration/011-plan.md) (`M6`, `merged`)
+- [012 — iCalendar (.ics) Export & Multi-Framework Expansion](merged/012-calendar-ics-multiframework/012-plan.md) (`M6`, `merged`)
+- [013 — Split-Flap Engine, Character Diffing & Motion Primitives](merged/013-hero-split-flap-engine/013-plan.md) (`M7`, `merged`)
+- [014 — Home Hero Dispatch Board & Live Telemetry Cluster](merged/014-hero-dispatch-board-telemetry/014-plan.md) (`M7`, `merged`)
+- [015 — Hero Micro-Interactions, A11y, Perf & Baseline Lock](merged/015-hero-microinteractions-hardening/015-plan.md) (`M7`, `merged`)
+- [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`M8`, `DEV-150`, `merged` in `f0d1f45`)
+- [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`M8`, `DEV-151`, `merged` in `378b7ce`)
+- [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, `merged` in `490b5b6`)
+- [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`M8`, `DEV-152`, `merged` in `6750740`)
+- [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`M8`, `DEV-154`, `merged` in `a833075`)
+- [021 — Multi-Provider Assistant Adapter & BYOK](merged/021-multi-provider-byok/021-plan.md) (`M8`, `DEV-155`, `merged` in `bca6f57`)
+- [022 — Perplexity Web-Research Tool & Admin Research Console](merged/022-perplexity-web-research/022-plan.md) (`M8`, `DEV-156`, `merged` in `6b3fe9a`)

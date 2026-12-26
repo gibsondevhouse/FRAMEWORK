@@ -12,11 +12,15 @@ import { drawerShown, mqMobile, navState, registerDrawerPanel, setNavMode } from
 import { drLabel, setPanel } from '../panels/shared';
 import { dom } from '../state_init';
 import { timeAgo } from '../usage';
-import { SEP, fmtBytes, segmentedHtml } from '../components/ui';
+import { fmtBytes, segmentedHtml } from '../components/ui';
+
+// Gate 63: Settings folio separators are editorial dashes, never `·` chains.
+const SET_SEP = '<span class="sep" aria-hidden="true"> — </span>';
 import { bindSwitchboardKeys, pageMastheadHtml, switchboardHtml } from '../components/page_shell';
 import { dataSourcesHtml, loadDataSources } from '../views/data_sources';
 import { integrityHtml, loadIntegrity } from '../views/integrity';
 import { canManage, isHosted, isHostedAdmin } from '../core/hosted';
+import { modelOptionLabel, toolCapableModels } from '../core/models';
 
 // --- Settings panel ---
 state.navStorage = null;
@@ -51,8 +55,8 @@ export function newsSettingsHtml(): string {
   const nextDue = enabled.map(([, s]) => s.next_due_at).filter(Boolean).sort()[0];
   const backing = enabled.filter(([, s]) => s.retry_after);
   const when = backing.length
-    ? backing.map(([, s]) => `${escapeHtml(s.last_error || 'Update failed')} · retrying ${escapeHtml(timeUntil(s.retry_after))}`).join(' · ')
-    : `Last update ${lastOk ? escapeHtml(timeAgo(Date.parse(lastOk))) : 'never'} · next check ${nextDue ? escapeHtml(timeUntil(nextDue)) || 'due now' : '—'}`;
+    ? backing.map(([, s]) => `${escapeHtml(s.last_error || 'Update failed')} — retrying ${escapeHtml(timeUntil(s.retry_after))}`).join(' — ')
+    : `Last update ${lastOk ? escapeHtml(timeAgo(Date.parse(lastOk))) : 'never'} — next check ${nextDue ? escapeHtml(timeUntil(nextDue)) || 'due now' : '—'}`;
   return `
     <div class="dr-row is-static"><span class="dr-name">Federal Register</span><span class="dr-time">on</span></div>
     <div class="dr-row is-static"><span class="dr-name">DOL enforcement</span><span class="dr-time">${ns.dol_configured ? 'on' : 'off'}</span></div>
@@ -76,14 +80,15 @@ export const settingSeg = (name: string, value: string, opts: Array<[string, str
 });
 
 export function settingsClaudeHtml(): string {
-  if (state.chatConfig.configured && state.chatConfig.models.length) {
-    return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map(m =>
-        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(m.name)}</option>`).join('')}</select>`;
+  const models = toolCapableModels(state.chatConfig.models);
+  if (state.chatConfig.configured && models.length) {
+    return `<select class="set-select" data-set-model aria-label="Assistant model">${models.map(m =>
+        `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? ' selected' : ''}>${escapeHtml(modelOptionLabel(m))}</option>`).join('')}</select>`;
   }
   if (isHosted()) {
-    return '<p class="dr-note">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>';
+    return '<p class="dr-note">The assistant is not configured for this account. Ask the administrator to set a provider key (<code>OLLAMA_API_KEY</code>, <code>OPENROUTER_API_KEY</code> or <code>ANTHROPIC_API_KEY</code>) or save your own key on the <a class="dr-inline-link" href="#/account">Account</a> page.</p>';
   }
-  return '<p class="dr-note">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
+  return '<p class="dr-note">The assistant requires a provider key — <code>ANTHROPIC_API_KEY</code>, <code>OLLAMA_API_KEY</code> or <code>OPENROUTER_API_KEY</code>. <a class="dr-inline-link" href="#/help">Open setup guide</a> or <button type="button" class="dr-inline-btn" data-open-env="anthropic_api_key">enter key</button>.</p>';
 }
 
 export function settingsStorageHtml(): string {
@@ -120,7 +125,7 @@ export function renderSettingsPanel() {
   const configuredKeysCount = envKeys
     ? (envKeys.DOL_API_KEY?.configured ? 1 : 0) + (envKeys.ANTHROPIC_API_KEY?.configured ? 1 : 0)
     : null;
-  const settingsMeta = configuredKeysCount == null ? 'Claude · News · Storage · Keyboard'
+  const settingsMeta = configuredKeysCount == null ? 'Claude — News — Storage — Keyboard'
     : `${configuredKeysCount} of 2 optional keys set`;
   setPanel('settings', `
     <section class="dr-sec">${drLabel('Quick settings')}
@@ -170,13 +175,13 @@ export async function renderDataSourcesPage(opts: { enter?: boolean } = {}): Pro
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Data sources · Settings · FRAMEWORK';
+  document.title = 'Data sources — Settings — FRAMEWORK';
   const paint = () => {
     dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Data sources',
-        subHtml: 'Choose, in plain checkboxes, what FRAMEWORK downloads and keeps up to date from each federal source.',
+        subHtml: 'Choose which federal sources FRAMEWORK downloads and keeps up to date.',
         tabsHtml: settingsTabsHtml(),
       })}
       <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-sources">${dataSourcesHtml()}</div>
@@ -203,12 +208,12 @@ export async function renderIntegrityPage(opts: { enter?: boolean; online?: bool
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Data integrity · Settings · FRAMEWORK';
+  document.title = 'Data integrity — Settings — FRAMEWORK';
   const paint = () => {
     if (!onIntegrityPage()) return;
     dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Data integrity',
         subHtml: 'Is every downloaded framework intact, and where did its text come from? The same report as <code>python -m app.integrity</code>.',
         tabsHtml: settingsTabsHtml(),
@@ -230,13 +235,13 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Settings · FRAMEWORK';
+  document.title = 'Settings — FRAMEWORK';
   const size = parseInt(lsGet('fontSize') || '', 10) || 16;
   const top = dom.main.scrollTop;
   dom.view.innerHTML = `
     <div class="settings-front pg">
       ${pageMastheadHtml({
-        folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+        folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Settings',
         subHtml: 'Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href="#/settings/sources">Data sources</a>.',
         actionsHtml: isHosted() ? '' : `<button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>`,
@@ -253,7 +258,7 @@ export function renderSettingsPage(opts: { enter?: boolean } = {}) {
           <div class="set-row"><span class="set-name">Drawer${mqMobile.matches ? '<span class="set-sub">Overlay on narrow screens</span>' : ''}</span>${settingSeg('mode', mqMobile.matches ? 'flyout' : navState.mode, [['pinned', 'Pinned'], ['flyout', 'Overlay']], mqMobile.matches)}</div>
           <p class="dr-note">Pinned sits beside the page. Overlay slides over it and closes once you pick something.</p>
           <div class="set-row"><span class="set-name">Motion</span>${settingSeg('motion', getMotionLevel(), [['none', 'No'], ['less', 'Less'], ['full', 'Full']])}</div>
-          <p class="dr-note">Full uses slow, soothing glides and tactile settling. Less keeps quiet fades without movement. No turns motion off.</p>
+          <p class="dr-note">Full plays transitions and the split-flap flips. Less keeps short fades without movement. No turns motion off.</p>
         </section>
         <section class="set-card">
           <h2 class="set-card-label">Claude</h2>

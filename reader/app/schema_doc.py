@@ -89,6 +89,30 @@ STORES: dict[str, dict[str, str]] = {
         "built": "Created on the first account write (signup, admin CLI, invite); sessions and usage are "
                  "added as accounts sign in and use the assistant.",
     },
+    "changes": {
+        "about": "The global append-only change log: section-level diffs of CFR, U.S.C. and Constitution "
+                 "editions (`added` / `amended` / `removed`), and Federal Register, Public Law and Unified "
+                 "Agenda documents routed to the titles they cite (`routed`). One shared computation for "
+                 "every future follower.",
+        "built": "Created by the corpus builders as they promote an edition (or by `python -m "
+                 "app.ingest_schedule`): the first build of a unit writes only its baseline.",
+    },
+    "chats": {
+        "about": "Per-account assistant threads for the chat-first shell: one row per thread and one "
+                 "row per turn. Included in critical backups and deleted with the account.",
+        "built": "Created on the first thread write; reads never create the file.",
+    },
+    "follows": {
+        "about": "Per-account whole-title follows (`cfr` / `usc` title or the Constitution) and the "
+                 "per-follow unread watermark over the global change log. Included in critical backups "
+                 "and deleted with the account.",
+        "built": "Created on the first follow write; reads never create the file.",
+    },
+    "research": {
+        "about": "Ephemeral external-web research cache (Perplexity responses with a TTL) and the "
+                 "per-account daily research quota (UTC date). Not in critical backups; safe to delete.",
+        "built": "Created on the first research write; reads never create the file.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -177,9 +201,46 @@ TABLES: dict[str, dict[str, str]] = {
                        "and expiry.",
         "invites": "Invitation codes (SHA-256 only), optionally bound to an email, with expiry, creator, "
                    "redeemer and revoked flag.",
-        "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens "
-                 "and request count.",
+        "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): platform-key input/output "
+                 "tokens (counted against `HOSTED_MONTHLY_TOKEN_CAP`) and request count, plus separately "
+                 "recorded BYOK `byok_input_tokens` / `byok_output_tokens` (uncapped).",
         "billing_events": "Stripe webhook event ids already processed, so a retried delivery is ignored.",
+        "account_keys": "Per-account BYOK provider keys: `provider` (`ollama` | `openrouter` | `anthropic`), "
+                        "Fernet `ciphertext` encrypted with `BYOK_ENCRYPTION_KEY`, masked `key_hint` "
+                        "(`••••last4`), timestamps. Ciphertext is never returned by the API; rows are "
+                        "deleted with the account.",
+    },
+    "changes": {
+        "corpus_baselines": "The last recorded edition per `(corpus, unit)`, with its section count and when "
+                            "it was baselined. The first build of a unit writes this alone (zero change rows).",
+        "section_baselines": "The content hash, label, part, edition and paragraph markers of every section "
+                             "at the recorded edition, keyed by `(corpus, unit, section_id)`.",
+        "changes": "One row per detected change, newest first by `detected_at`: `added` / `amended` / "
+                   "`removed` section rows (`source_corpus = 'corpus'`) and `routed` upstream documents "
+                   "(`source_corpus` `fr` | `plaw` | `agenda`). `UNIQUE` over the key/source columns with "
+                   "non-NULL sentinels makes `INSERT OR IGNORE` idempotent.",
+        "upstream_seen": "Upstream source rows (`fr` document number, `plaw` law id, `agenda` "
+                         "`rin:edition`) whose routing has been recorded, plus a `*` baseline row per source "
+                         "so the first run records no historical flood.",
+    },
+    "chats": {
+        "chat_threads": "One row per assistant thread: `user_id` (`local` or the account id), title, "
+                         "kind (`chat` | `digest`), pinned flag, context JSON and timestamps.",
+        "chat_messages": "One row per turn: thread id (cascade-deleted with the thread), role "
+                         "(`user` | `assistant`), content, metadata JSON and timestamp.",
+    },
+    "follows": {
+        "follows": "One row per followed whole title: `user_id` (`local` or the account id), corpus "
+                   "(`cfr` | `usc` | `constitution`), unit (title number or `constitution`), display "
+                   "label and creation time.",
+        "follow_seen": "Per-follow unread watermark: the highest `changes.id` the account has seen for "
+                       "that `(user_id, corpus, unit)`; a change is unread when its id is greater.",
+    },
+    "research": {
+        "research_cache": "Cached Perplexity response per normalized cache key: `kind` (`web` | `summarize` | "
+                          "`admin`), normalized query, response JSON and created/expires timestamps.",
+        "research_quota": "Per-account billable call count per UTC day (`YYYY-MM-DD`); cache hits never "
+                          "increment it.",
     },
 }
 

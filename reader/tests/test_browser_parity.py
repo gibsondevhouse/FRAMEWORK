@@ -41,7 +41,7 @@ except ImportError:
 
 import uvicorn
 
-from app import news_store, news_worker, workspaces_store
+from app import calendar as calendar_api, news_store, news_worker, workspaces_store
 from app.routers import news as news_api
 from app.sources import selection as sources_selection
 from app.main import app
@@ -105,6 +105,8 @@ class _Env:
             mock.patch.object(news_worker, "start", lambda: None),
             mock.patch.object(news_worker, "request_sync", lambda force=False: []),
             mock.patch.object(news_api, "datetime", _FrozenDatetime),
+            # The calendar's "today" is the server's Eastern date; freeze it with the page clock.
+            mock.patch.object(calendar_api, "datetime", _FrozenDatetime),
         ]
         for p in self.patches:
             p.start()
@@ -128,8 +130,8 @@ class _Env:
             self.playwright.stop()
             if REQUIRE_BROWSER:
                 raise RuntimeError("REQUIRE_BROWSER=1 but Chromium failed to launch. "
-                                   "Run: python -m playwright install chromium")
-            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)")
+                                   "Run: python -m playwright install chromium") from None
+            raise unittest.SkipTest("Chromium is not installed (python -m playwright install chromium)") from None
 
     def stop(self):
         if getattr(self, "browser", None):
@@ -323,6 +325,60 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.evaluate("location.hash"), "#/")
         self.assert_no_external_requests()
 
+    def test_hero_dispatch_board_and_roving_tabs(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # Numbered index rail: 01-05 tabs on the hairline rail.
+        tabs = page.locator(".hm-tk-tab")
+        self.assertEqual(tabs.count(), 5)
+        rail_text = page.inner_text(".hm-tk-rail")
+        for num in ("01", "02", "03", "04", "05"):
+            self.assertIn(num, rail_text)
+        # Persistent instrument console: flap counter, flip clock, histogram.
+        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-flap]").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-clock-flap]").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-tk-console .hm-hist-svg").count(), 1)
+        # The ET clock paints a real wall-clock reading into its flap board.
+        clock_text = page.locator(".hm-tk-console .hm-tk-clock-flap .sr-only").inner_text()
+        self.assertRegex(clock_text, r"\d{1,2}:\d{2} (AM|PM)")
+        # Roving tabindex: exactly the open tab is in the Tab order.
+        self.assertEqual(page.locator(".hm-tk-tab[aria-selected='true']").get_attribute("tabindex"), "0")
+        closed = page.locator(".hm-tk-tab[aria-selected='false']")
+        for i in range(closed.count()):
+            self.assertEqual(closed.nth(i).get_attribute("tabindex"), "-1")
+        self.assert_no_external_requests()
+
+    def test_hero_rapid_tab_switching_settles(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        # Rapid 01 → 05 inside 300ms: the board must settle on Pulse with no stuck flaps.
+        for key in ("usc", "cfr", "fr", "pulse"):
+            page.locator(f"[data-hm-tk-tab='{key}']").click()
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-slide-key"), "pulse")
+        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
+        page.wait_for_timeout(900)
+        self.assertEqual(page.locator(".sf-cell.is-flip").count(), 0)
+        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
+        self.assert_no_external_requests()
+
+    def test_hero_keyboard_navigation(self):
+        page = self.open_page("/", ".hm-ticker-hero")
+        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
+        page.locator("[data-hm-tk-tab='overview']").focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
+        page.keyboard.press("End")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
+        page.keyboard.press("Home")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
+        # `[` / `]` step the board from anywhere on Home outside inputs.
+        page.keyboard.press("]")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
+        page.keyboard.press("[")
+        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
+        self.assert_no_external_requests()
+
     def test_home_workspace_and_unit_resume(self):
         # Step into a units-mode clause, pin it to a workspace, then verify Home surfaces both.
         page = self.open_page("/section/1910.1200/b", "#btn-pin")
@@ -380,6 +436,489 @@ class BehaviorTests(BrowserCase):
         page.keyboard.press("Alt+Digit3")
         page.wait_for_selector("#news-q", timeout=15000)
         self.assertTrue(page.evaluate("location.hash").startswith("#/news"))
+        self.assert_no_external_requests()
+
+    def test_calendar_grid_aria_and_keyboard(self):
+        # The frozen server "now" is 2026-09-15 in Eastern time.
+        page = self.open_page("/calendar", ".cal-front")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.locator(".cal-grid th[role='columnheader']").count(), 7)
+        self.assertEqual(page.locator(".cal-grid td[data-day]").count(), 42)
+        self.assertIn("September 2026", page.inner_text("#cal-month"))
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        # Exactly one day cell is in the Tab sequence and it is the selected day; aria-selected
+        # appears only on that cell and aria-current only on today (never aria-selected="false").
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").count(), 1)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").count(), 1)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='false']").count(), 0)
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-09-15")
+        today = page.locator(".cal-grid td[aria-current='date']")
+        self.assertEqual(today.count(), 1)
+        self.assertEqual(today.get_attribute("data-day"), "2026-09-15")
+        # The seeded rule's effective date is a pill; clicking the day opens its detail panel.
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        page.locator("td[data-day='2026-09-30']").click()
+        page.wait_for_selector(".cal-detail .cal-ev", timeout=15000)
+        self.assertGreaterEqual(page.locator(".cal-detail .cal-ev[data-k='effective_date']").count(), 1)
+        self.assertIn("Sep 30, 2026", page.inner_text(".cal-detail"))
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-09-30")
+        # PageDown steps a month (same day), moving focus and the hash with it.
+        page.locator("td[data-day='2026-09-30']").focus()
+        page.keyboard.press("PageDown")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2026')",
+            timeout=15000,
+        )
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-10-30")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-30")
+        # Shift+PageUp/PageDown step a year without touching the day of the month.
+        page.keyboard.press("Shift+PageUp")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2025')",
+            timeout=15000,
+        )
+        page.keyboard.press("Shift+PageDown")
+        page.wait_for_function(
+            "() => document.querySelector('#cal-month').textContent.includes('October 2026')",
+            timeout=15000,
+        )
+        # Arrows move the roving focus only; the selected day stays put until Enter.
+        page.locator("td[data-day='2026-10-30']").focus()
+        page.keyboard.press("ArrowRight")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-31")
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").get_attribute("data-day"), "2026-10-30")
+        # Home goes to the week's Sunday; Enter selects the focused day.
+        page.keyboard.press("Home")
+        self.assertEqual(page.locator(".cal-grid td[tabindex='0']").get_attribute("data-day"), "2026-10-25")
+        page.keyboard.press("Enter")
+        page.wait_for_function("() => location.hash === '#/calendar?date=2026-10-25'", timeout=15000)
+        self.assertEqual(page.locator(".cal-grid td[aria-selected='true']").get_attribute("data-day"), "2026-10-25")
+        self.assert_no_external_requests()
+
+    def test_calendar_ics_export_links(self):
+        # The toolbar export carries the month on screen; the filter bar travels with it.
+        page = self.open_page("/calendar?date=2026-09-30&title=29", ".cal-detail .cal-ev")
+        export_href = page.get_attribute("a[data-cal-export]", "href")
+        self.assertIn("/api/calendar/export.ics?", export_href)
+        self.assertIn("start=2026-09-01", export_href)
+        self.assertIn("end=2026-09-30", export_href)
+        self.assertIn("title=29", export_href)
+        self.assertNotIn("types=", export_href)
+        # One deadline on the card is its own calendar file, its id kept as one encoded value.
+        single = page.locator(".cal-detail a[data-cal-ics]").first
+        href = single.get_attribute("href")
+        self.assertTrue(href.startswith("/api/calendar/export.ics?id="))
+        self.assertIn("%3A", href)
+        self.assertEqual(single.get_attribute("download"), "")
+        page.route("**/api/calendar/export.ics*", lambda route: route.fulfill(
+            status=200,
+            content_type="text/calendar; charset=utf-8",
+            body="BEGIN:VCALENDAR\r\nVERSION:2.0\r\nEND:VCALENDAR\r\n",
+        ))
+        with page.expect_download() as downloaded:
+            single.click()
+        # The server names the file; the link itself only says `download`.
+        self.assertEqual(downloaded.value.suggested_filename, "framework-event.ics")
+        self.assert_no_external_requests()
+
+    def test_calendar_agenda_and_public_law_sources(self):
+        import json as _json
+        # A window whose Agenda milestone is month-precision and whose law is an enactment:
+        # neither belongs in a day cell, and both need their source chip on to be fetched.
+        events = [
+            {"id": "fr:2026-17726:effective_date:2026-09-30", "source": "fr", "kind": "effective_date",
+             "date": "2026-09-30", "precision": "day", "title": "Powered industrial trucks rule",
+             "agency": "osha", "agencies": ["osha"], "doc_type": "Rule", "document_number": "2026-17726",
+             "citation": "91 FR 17726", "cfr_refs": [{"title": 29, "part": "1910", "section": "1910.178"}],
+             "docket_ids": [], "rins": [],
+             "lifecycle": {"publication_date": "2026-08-31", "comments_close_on": None,
+                           "effective_on": "2026-09-30", "scheduled_on": None}},
+            {"id": "agenda:RIN-1:agenda_nprm:2026-09-01", "source": "agenda", "kind": "agenda_nprm",
+             "date": "2026-09-01", "precision": "month", "title": "Powered industrial trucks standard",
+             "agency": "osha", "agencies": ["osha"], "doc_type": None, "document_number": "RIN-1",
+             "citation": None, "cfr_refs": [{"title": 29, "part": "1910", "section": ""}],
+             "docket_ids": [], "rins": ["RIN-1"],
+             "lifecycle": {"publication_date": None, "comments_close_on": None,
+                           "effective_on": None, "scheduled_on": None},
+             "rin": "RIN-1", "edition": "202610"},
+            {"id": "plaw:119-1:enacted:2026-09-30", "source": "plaw", "kind": "plaw_enacted",
+             "date": "2026-09-30", "precision": "day", "title": "An Act to test calendars",
+             "agency": None, "agencies": [], "doc_type": None, "document_number": "119-1",
+             "citation": "Public Law 119-1", "cfr_refs": [], "docket_ids": [], "rins": [],
+             "lifecycle": {"publication_date": None, "comments_close_on": None,
+                           "effective_on": None, "scheduled_on": None},
+             "law_id": "119-1"},
+        ]
+        payload = {"reference_date": "2026-09-15", "start": "2026-09-01", "end": "2026-09-30",
+                   "events": events}
+        requests = []
+
+        def handle(route):
+            url = route.request.url
+            if "/export.ics" in url:
+                return route.continue_()
+            requests.append(url)
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps(payload))
+
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/calendar", handle)
+        page.route("**/api/calendar?*", handle)
+        page.goto(f"{ENV.base_url}/#/calendar?date=2026-09-30&source=agenda,plaw")
+        page.wait_for_selector(".cal-projected", timeout=15000)
+        # The source chips lit from the hash, and a source-only link expands to its kinds.
+        self.assertEqual(page.get_attribute("[data-cal-source='agenda']", "aria-pressed"), "true")
+        self.assertEqual(page.get_attribute("[data-cal-source='plaw']", "aria-pressed"), "true")
+        self.assertEqual(page.get_attribute("[data-cal-source='fr']", "aria-pressed"), "false")
+        self.assertEqual(page.locator("[data-cal-kind='agenda_nprm']").count(), 1)
+        self.assertEqual(page.locator("[data-cal-kind='comment_deadline']").count(), 0)
+        # Projected month-only Agenda step: a grouped banner with a link to its RIN, never a day pill.
+        banner = page.locator(".cal-projected")
+        self.assertIn("Projected milestones", banner.inner_text())
+        self.assertEqual(banner.locator(".cal-projected-row").count(), 1)
+        self.assertEqual(banner.locator(".cal-proj-group-label").first.inner_text(), "OSHA")
+        self.assertEqual(banner.locator("[data-proj-undated]").count(), 0)
+        self.assertIn("Powered industrial trucks standard", banner.inner_text())
+        self.assertEqual(
+            banner.locator("a.cal-projected-title").get_attribute("href"),
+            "#/news/agenda/RIN-1?edition=202610")
+        self.assertEqual(page.locator(".cal-grid td[data-day='2026-09-01'] .cal-pill").count(), 0)
+        # The enacted law is a row in the month's list, with no cell of its own.
+        self.assertEqual(page.locator(".cal-enacted-row").count(), 1)
+        self.assertIn("An Act to test calendars", page.inner_text(".cal-enacted"))
+        self.assertEqual(
+            page.locator("a.cal-enacted-title").get_attribute("href"), "#/law/119-1")
+        self.assertEqual(page.locator(".cal-grid td[data-day='2026-09-30'] .cal-pill").count(), 0)
+        # Switching the Federal Register chip on refetches with every source and its kinds.
+        page.click("[data-cal-source='fr']")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30'] .cal-pill", timeout=15000)
+        page.wait_for_function(
+            "() => document.activeElement?.dataset?.calSource === 'fr'", timeout=15000)
+        self.assertEqual(
+            page.locator(".cal-grid td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assertTrue(any("source=agenda,plaw,fr,pi" in url for url in requests), requests)
+        self.assertTrue(any("start=2026-09-01" in url for url in requests), requests)
+        self.assertIn("source=agenda%2Cplaw%2Cfr%2Cpi", page.evaluate("location.hash"))
+        self.assertIn("types=comment_deadline", page.evaluate("location.hash"))
+        # Enacted laws never become a pill, even with the source on in the same payload.
+        self.assertEqual(page.locator(".cal-grid .cal-pill[data-k='plaw_enacted']").count(), 0)
+        self.assert_no_external_requests()
+
+    def test_calendar_dense_projection_month_stays_readable(self):
+        import json as _json
+        # A real edition's run month: the Agenda carries the whole backlog as `MM/00/YYYY`, so one
+        # July can hold over a thousand month-precision steps. The banner groups them by agency,
+        # caps each group's preview and sets the run-month placeholders aside as undated.
+        def step(n, agency, title, date="2026-07-01", undated=False):
+            event = {
+                "id": f"agenda:RIN-{n}:agenda_nprm:{date}", "source": "agenda",
+                "kind": "agenda_nprm", "date": date, "precision": "month",
+                "title": title, "agency": agency, "agencies": [agency] if agency else [],
+                "doc_type": None, "document_number": f"RIN-{n}", "citation": None,
+                "cfr_refs": [], "docket_ids": [], "rins": [f"RIN-{n}"],
+                "lifecycle": {"publication_date": None, "comments_close_on": None,
+                              "effective_on": None, "scheduled_on": None},
+                "rin": f"RIN-{n}", "edition": "202510",
+            }
+            if undated:
+                event["undated"] = True
+            return event
+
+        agencies = ["osha", "epa", "msha", "fda", "uscis", "aphis", "nrc", "fhwa"]
+        events = [step(n, "osha", f"OSHA step {n}") for n in range(1, 7)]
+        events += [step(100 + i, agency, f"{agency} step") for i, agency in enumerate(agencies[1:])]
+        events += [step(1000 + n, "osha", f"Undated step {n}", undated=True) for n in range(1, 41)]
+        payload = {"reference_date": "2026-07-15", "start": "2026-07-01", "end": "2026-07-31",
+                   "events": events}
+
+        def handle(route):
+            if "/export.ics" in route.request.url:
+                return route.continue_()
+            route.fulfill(status=200, content_type="application/json", body=_json.dumps(payload))
+
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/calendar", handle)
+        page.route("**/api/calendar?*", handle)
+        page.goto(f"{ENV.base_url}/#/calendar?date=2026-07-15&source=agenda")
+        page.wait_for_selector(".cal-projected .cal-proj-group", timeout=15000)
+
+        banner = page.locator(".cal-projected")
+        self.assertIn("Projected milestones", banner.inner_text())
+        # Six agency groups lead; the rest wait behind one reveal.
+        self.assertEqual(banner.locator(".cal-proj-group").count(), 6)
+        self.assertIn("OSHA", banner.locator(".cal-proj-group-label").first.inner_text())
+        show_all = banner.locator("[data-cal-proj-all]")
+        self.assertIn("Show 2 more agency groups", show_all.inner_text())
+        show_all.click()
+        page.wait_for_function(
+            "() => document.querySelectorAll('.cal-projected .cal-proj-group').length === 8",
+            timeout=15000)
+        self.assertIn("Show fewer agency groups", page.inner_text("[data-cal-proj-all]"))
+        self.assertTrue(page.evaluate(
+            "() => document.activeElement?.hasAttribute('data-cal-proj-all')"))
+
+        # Each group previews three rows; the busiest reveals the rest in place.
+        osha_group = banner.locator(".cal-proj-group").first
+        self.assertEqual(osha_group.locator(".cal-projected-row").count(), 3)
+        more = osha_group.locator("[data-cal-proj-more]")
+        self.assertIn("Show 3 more", more.inner_text())
+        more.click()
+        page.wait_for_function(
+            "() => document.querySelector('.cal-projected .cal-proj-group')"
+            ".querySelectorAll('.cal-projected-row').length === 6", timeout=15000)
+        self.assertTrue(page.evaluate(
+            "() => document.activeElement?.dataset?.calProjMore === 'osha'"))
+
+        # The run-month placeholders read as undated, not as a July claim.
+        undated = banner.locator("[data-proj-undated]")
+        self.assertEqual(undated.locator(".cal-proj-group-label").text_content(), "Date not yet set")
+        self.assertEqual(undated.locator(".cal-proj-group-n").inner_text(), "40")
+        self.assertIn("no date", undated.inner_text())
+        self.assertEqual(undated.locator(".cal-projected-row").count(), 3)
+        undated.locator("[data-cal-proj-more]").click()
+        page.wait_for_function(
+            "() => document.querySelectorAll('[data-proj-undated] .cal-projected-row').length === 40",
+            timeout=15000)
+        self.assertTrue(
+            undated.locator("a.cal-projected-title").first.get_attribute("href")
+            .startswith("#/news/agenda/RIN-"))
+
+        # Month steps never become a day pill, however many the month holds.
+        self.assertEqual(page.locator(".cal-grid .cal-pill").count(), 0)
+        self.assertEqual(page.locator("[data-cal-kind='agenda_nprm']").count(), 1)
+        self.assert_no_external_requests()
+
+    def test_calendar_empty_month_and_chord(self):
+        # A month with no seeded deadline shows the empty state with its two source links.
+        page = self.open_page("/calendar?date=2026-01-15", ".cal-front")
+        page.wait_for_selector(".cal-empty", timeout=15000)
+        empty = page.inner_text(".cal-empty")
+        self.assertIn("No federal deadlines this month", empty)
+        self.assertIn("Open the Newsroom", empty)
+        self.assertIn("Open the Library", empty)
+        self.assertEqual(page.locator(".cal-detail").count(), 0)
+        # G D reaches the calendar from inside a legal framework and retracts the drawer.
+        page.goto(f"{ENV.base_url}/#/section/1910.135")
+        page.wait_for_selector("#activity-rail", timeout=15000)
+        page.keyboard.press("g")
+        page.keyboard.press("d")
+        page.wait_for_selector(".cal-front", timeout=15000)
+        self.assertTrue(page.evaluate("location.hash").startswith("#/calendar"))
+        self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
+        self.assert_no_external_requests()
+
+    def test_calendar_opens_without_a_cfr_title(self):
+        # It is a cross-framework route: zero installed CFR titles still renders the grid,
+        # not the reader's welcome screen.
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/titles", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='[]'))
+        page.goto(f"{ENV.base_url}/#/calendar")
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        self.assertEqual(page.locator("#view .welcome").count(), 0)
+        self.assertEqual(page.locator(".cal-grid td[data-day]").count(), 42)
+        self.assert_no_external_requests()
+
+    def test_calendar_radar_buckets_and_links(self):
+        # The radar counts from the server's Eastern today (2026-09-15) to 90 days ahead.
+        page = self.open_page("/calendar?view=radar", ".cal-radar-sec[data-cal-bucket='days30']")
+        page.wait_for_selector("[data-cal-bucket='days30'] .cal-radar-row", timeout=15000)
+        # A browsed day is meaningless to a window that starts today, so the hash carries no date.
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?view=radar")
+        bands = page.locator(".cal-radar-sec")
+        self.assertEqual(bands.count(), 3)
+        self.assertEqual(
+            [band.get_attribute("data-cal-bucket") for band in bands.all()],
+            ["week", "days30", "days90"],
+        )
+        week = page.locator("[data-cal-bucket='week']")
+        self.assertEqual(week.locator(".cal-radar-row").count(), 0)
+        self.assertIn("Nothing due this week", week.inner_text())
+        # The seeded final rule takes effect 2026-09-30, fifteen days out.
+        days30 = page.locator("[data-cal-bucket='days30']")
+        self.assertEqual(days30.locator(".cal-radar-row").count(), 1)
+        rule = days30.locator(".cal-radar-row").first
+        self.assertEqual(rule.get_attribute("data-k"), "effective_date")
+        self.assertIn("Sep 30, 2026", rule.inner_text())
+        self.assertEqual(
+            rule.locator("a.cal-radar-title").get_attribute("href"), "#/news/fr/2026-17726")
+        # The public-inspection filing (2026-11-18) is in days 31–90; the comment deadline
+        # (2026-12-15) lands on day 91 and stays outside the window.
+        days90 = page.locator("[data-cal-bucket='days90']")
+        self.assertEqual(days90.locator(".cal-radar-row").count(), 1)
+        self.assertIn("Nov 18, 2026", days90.inner_text())
+        # Month returns the grid and the plain hash.
+        page.click("[data-cal-view='month']")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        self.assert_no_external_requests()
+
+    def test_calendar_filters_narrow_write_hash_and_reset(self):
+        page = self.open_page("/calendar", ".cal-grid td[data-day]")
+        history_before = page.evaluate("history.length")
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assertIn("1 deadline this month", page.inner_text(".cal-count"))
+        # Unticking a kind hides its deadline; the filter box keeps focus through the repaint.
+        page.locator("[data-cal-kind='effective_date']").click()
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertIn("No deadlines match these filters", page.inner_text(".cal-filtered"))
+        self.assertEqual(
+            page.evaluate("location.hash"),
+            "#/calendar?types=comment_deadline%2Cscheduled_pi",
+        )
+        self.assertEqual(
+            page.evaluate("document.activeElement.dataset.calKind"), "effective_date")
+        # Reset clears every filter and restores the grid.
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30']", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        # A title with no deadlines in the window narrows to the same filtered empty state.
+        page.fill("[data-cal-filter='title']", "40")
+        page.press("[data-cal-filter='title']", "Enter")
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?title=40")
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day='2026-09-30']", timeout=15000)
+        # Every control writes through replaceState: the history stack never grows.
+        self.assertEqual(page.evaluate("history.length"), history_before)
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_narrows_to_installed_titles(self):
+        page = self.open_page("/calendar?preset=installed", ".cal-grid td[data-day='2026-09-30']")
+        self.assertEqual(
+            page.evaluate("location.hash"), "#/calendar?preset=installed")
+        # The seeded deadlines all cite installed titles, so they survive the preset.
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        page.click("[data-cal-preset='installed']")
+        page.wait_for_function("() => location.hash === '#/calendar'", timeout=15000)
+        self.assertGreaterEqual(page.locator("td[data-day='2026-09-30'] .cal-pill").count(), 1)
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_follows_workspace_pins(self):
+        import json as _json
+        # One workspace pins 29 CFR 42.1; only the effective-date event cites that part.
+        workspace = {"id": "ws_cal", "name": "Calendar pins", "description": "", "tags": [],
+                     "sections": [{"tier": "cfr", "title": 29, "id": "42.1", "label": "§ 42.1"}]}
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        seeded = _json.dumps(_json.dumps([workspace]))
+        page.add_init_script(
+            "try{localStorage.setItem('framework_projects_v1', " + seeded + ")}catch(e){}")
+        page.goto(f"{ENV.base_url}/#/calendar?view=radar&preset=workspaces")
+        page.wait_for_selector("[data-cal-bucket='days30'] .cal-radar-row", timeout=15000)
+        self.assertEqual(
+            page.locator("[data-cal-bucket='days30'] .cal-radar-row").count(), 1)
+        self.assertIn("Sep 30, 2026", page.locator("[data-cal-bucket='days30']").inner_text())
+        # The inspection filing cites no CFR part, so the pinned scope drops it.
+        self.assertEqual(
+            page.locator("[data-cal-bucket='days90'] .cal-radar-row").count(), 0)
+        self.assertIn("Nothing due in days 31–90", page.locator("[data-cal-bucket='days90']").inner_text())
+        # Dropping the preset brings the whole window back.
+        page.click("[data-cal-preset='workspaces']")
+        page.wait_for_selector("[data-cal-bucket='days90'] .cal-radar-row", timeout=15000)
+        self.assertEqual(
+            page.evaluate("location.hash"), "#/calendar?view=radar")
+        self.assert_no_external_requests()
+
+    def test_calendar_scope_preset_with_no_installed_title(self):
+        # Scope means "deadlines that cite a title installed here": with none installed,
+        # the preset narrows to nothing and its Reset control clears it.
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        page.route("**/api/titles", lambda route: route.fulfill(
+            status=200, content_type="application/json", body='[]'))
+        page.goto(f"{ENV.base_url}/#/calendar?preset=installed")
+        page.wait_for_selector(".cal-filtered", timeout=15000)
+        self.assertIn("No deadlines match these filters", page.inner_text(".cal-filtered"))
+        page.click("[data-cal-reset]")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar")
+        self.assert_no_external_requests()
+
+    def test_calendar_nav_pill_counts_deadlines_closing_in_a_week(self):
+        import json as _json
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        body = {
+            "reference_date": "2026-09-15",
+            "closing_7d": 3,
+            "closing_30d": 5,
+            "upcoming": [{
+                "id": "fr:2026-20001:comment_deadline:2026-09-18",
+                "date": "2026-09-18",
+                "title": "Hazard Communication: Proposed Amendments",
+                "agency": "osha",
+                "document_number": "2026-20001",
+                "citation": "91 FR 60123",
+            }],
+        }
+        page.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json", body=_json.dumps(body)))
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector("#ar-calendar-pill:not([hidden])", timeout=15000)
+        self.assertEqual(page.inner_text("#ar-calendar-pill"), "3")
+        self.assertIn(
+            "3 deadlines closing in 7 days",
+            page.get_attribute('a[data-target="calendar"]', "aria-label") or "",
+        )
+        # The route change into the calendar refreshes the count; zero hides the pill.
+        body["closing_7d"] = 0
+        body["closing_30d"] = 1
+        page.evaluate("window.location.hash = '#/calendar'")
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        page.wait_for_selector("#ar-calendar-pill", state="hidden", timeout=15000)
+        self.assertEqual(page.get_attribute('a[data-target="calendar"]', "aria-label"), "Calendar")
+        self.assert_no_external_requests()
+
+    def test_home_upcoming_deadlines_card(self):
+        import json as _json
+        page = self.context.new_page()
+        page.clock.set_fixed_time(FROZEN)
+        rows = [{
+            "id": f"fr:2026-2000{n}:comment_deadline:2026-09-{18 + n}",
+            "date": f"2026-09-{18 + n}",
+            "title": f"Proposed rule {n}",
+            "agency": "osha",
+            "document_number": f"2026-2000{n}",
+            "citation": f"91 FR 6012{n}",
+        } for n in range(1, 5)]
+        page.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=_json.dumps({
+                "reference_date": "2026-09-15",
+                "closing_7d": 4,
+                "closing_30d": 4,
+                "upcoming": rows,
+            })))
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector("#hm-deadlines .hm-trail-row", timeout=15000)
+        links = page.locator("#hm-deadlines .hm-trail-row")
+        self.assertEqual(links.count(), 3)
+        self.assertIn("Proposed rule 1", links.nth(0).inner_text())
+        self.assertIn("Sep 19", links.nth(0).inner_text())
+        self.assertIn("Closes in 4 days", links.nth(0).inner_text())
+        self.assertIn("OSHA", links.nth(0).inner_text())
+        links.nth(1).click()
+        page.wait_for_selector(".cal-front .cal-grid", timeout=15000)
+        self.assertEqual(page.evaluate("location.hash"), "#/calendar?date=2026-09-20")
+        self.assert_no_external_requests()
+
+        empty = self.context.new_page()
+        empty.clock.set_fixed_time(FROZEN)
+        empty.route("**/api/calendar/summary", lambda route: route.fulfill(
+            status=200, content_type="application/json",
+            body=_json.dumps({
+                "reference_date": "2026-09-15",
+                "closing_7d": 0,
+                "closing_30d": 0,
+                "upcoming": [],
+            })))
+        with empty.expect_response("**/api/calendar/summary"):
+            empty.goto(f"{ENV.base_url}/#/")
+        empty.wait_for_selector("#hm-news", timeout=15000)
+        self.assertEqual(empty.locator("#hm-deadlines").count(), 0)
         self.assert_no_external_requests()
 
     def test_secondary_drawer_scoped_to_legal_frameworks_and_home_updates(self):
@@ -973,7 +1512,7 @@ class BehaviorTests(BrowserCase):
         page.goto(f"{ENV.base_url}/#/help")
         page.wait_for_selector('.help-card .help-logo', timeout=5000)
         help_text = page.inner_text('#view')
-        self.assertIn("Connections & API Keys", help_text)
+        self.assertIn("Connections & keys", help_text)
         self.assertIn("What is a .env file?", help_text)
         self.assertEqual(page.locator(".help-card.is-left, .help-card.is-right").count(), 0)
         page.click('[data-open-env="dol_api_key"]')
@@ -1131,9 +1670,12 @@ class ContentSecurityPolicyTests(BrowserCase):
         ("/section/1910.1200", "#view-head"),                          # a section, clause by clause
         ("/section/1910.1200/full", ".reg-figure"),                    # the same section in full, with its figure
         ("/library", "#lib-tabs"),
+        ("/calendar", ".cal-front"),
         ("/news", "#news-q"),
         ("/search?q=hazard&scope=all", ".search-view-toggle button"),
         ("/settings", "[data-open-env]"),
+        ("/chat", ".ch-shell"),                                   # chat-first home (local opt-in route)
+        ("/feed", ".fd-shell"),                                   # follows feed (local opt-in route, empty without follows)
     )
 
     def setUp(self):
@@ -1326,6 +1868,18 @@ class DarkDesktopScreens(ScreenshotCase):
         page = self.open_page("/library", "#view")
         page.wait_for_selector(".lib-front, .lib-story, .lib-metrics", timeout=15000)
         self.assert_baseline(page, "library-dark-desktop")
+        self.assert_no_external_requests()
+
+    def test_calendar(self):
+        page = self.open_page("/calendar", ".cal-front")
+        page.wait_for_selector(".cal-grid td[data-day]", timeout=15000)
+        self.assert_baseline(page, "calendar-dark-desktop")
+        self.assert_no_external_requests()
+
+    def test_calendar_radar(self):
+        page = self.open_page("/calendar?view=radar", ".cal-front")
+        page.wait_for_selector(".cal-radar-list", timeout=15000)
+        self.assert_baseline(page, "calendar-radar-dark-desktop")
         self.assert_no_external_requests()
 
 

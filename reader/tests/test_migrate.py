@@ -27,8 +27,9 @@ from unittest import mock
 
 from fastapi.testclient import TestClient
 
-from app import (accounts, agenda, build, config, constitution, fr_store, migrate, news_store, plaw, store,
-                 usc_build, usc_client, usc_store, workspaces_store)
+from app import (accounts, agenda, build, changes_store, chats_store, config, constitution, follows_store,
+                 fr_store, migrate, news_store, plaw, research_store, store, usc_build, usc_client, usc_store,
+                 workspaces_store)
 from app.main import app
 from app.sources import db as sources_db
 from fake_titles import FakeTitles
@@ -38,7 +39,8 @@ READER_DIR = Path(__file__).resolve().parent.parent
 BASELINES = json.loads((Path(__file__).resolve().parent / "store_baselines.json").read_text(encoding="utf-8"))
 ONE_FILE = {"fr": "fr.sqlite3", "news": "osha_news.sqlite3", "constitution": "constitution.sqlite3",
             "plaw": "plaw.sqlite3", "agenda": "agenda.sqlite3", "sources": "sources.sqlite3",
-            "workspaces": "workspaces.sqlite3", "accounts": "accounts.sqlite3"}
+            "workspaces": "workspaces.sqlite3", "accounts": "accounts.sqlite3", "changes": "changes.sqlite3",
+            "chats": "chats.sqlite3", "follows": "follows.sqlite3", "research": "research.sqlite3"}
 _SHADOW = ("_data", "_idx", "_content", "_docsize", "_config")
 
 
@@ -169,7 +171,9 @@ class RegistryTests(MigrateTestCase):
     def test_file_names_match_the_store_modules(self):
         for kind, mod in (("fr", fr_store), ("news", news_store), ("constitution", constitution),
                           ("plaw", plaw), ("agenda", agenda), ("sources", sources_db),
-                          ("workspaces", workspaces_store), ("accounts", accounts)):
+                          ("workspaces", workspaces_store), ("accounts", accounts),
+                          ("changes", changes_store), ("chats", chats_store), ("follows", follows_store),
+                          ("research", research_store)):
             self.assertEqual(config.DATA_DIR / migrate.KINDS[kind].file, mod.db_path(), kind)
         self.assertEqual(config.DATA_DIR / migrate.KINDS["usc"].file.replace("{N}", "4"), usc_store.db_path(4))
         self.assertEqual(config.DATA_DIR / migrate.KINDS["cfr"].file.replace("{N}", "40"), config.db_path(40))
@@ -221,10 +225,11 @@ class AdoptionTests(MigrateTestCase):
         self.install_everything()
         before = migrate.status()
         self.assertEqual({r["corpus"] for r in before}, set(migrate.KINDS))
-        self.assertEqual(len(before), 11)
+        self.assertEqual(len(before), 15)
         by_state = {r["file"]: r["state"] for r in before}
         for name in ("title-40.sqlite3", "usc-4.sqlite3", "usc-105.sqlite3", "constitution.sqlite3",
-                     "plaw.sqlite3", "agenda.sqlite3", "workspaces.sqlite3", "accounts.sqlite3"):
+                     "plaw.sqlite3", "agenda.sqlite3", "workspaces.sqlite3", "accounts.sqlite3",
+                     "changes.sqlite3", "chats.sqlite3", "follows.sqlite3", "research.sqlite3"):
             self.assertEqual(by_state[name], "behind", name)       # version 0 or a pending migration
         for name in ("fr.sqlite3", "osha_news.sqlite3", "sources.sqlite3"):
             self.assertEqual(by_state[name], "current", name)      # they already carried a number
@@ -256,7 +261,7 @@ class AdoptionTests(MigrateTestCase):
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             migrate.main(["--status", "--json"])
-        self.assertEqual(len(json.loads(out.getvalue())), 11)
+        self.assertEqual(len(json.loads(out.getvalue())), 15)
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             migrate.main(["--corpus", "plaw", "--keep-backup"])
@@ -314,6 +319,10 @@ class PipelineStampTests(MigrateTestCase):
             plaw.build(types=["public"])
             agenda.build(years=2, agencies=["1200"], today=date(2026, 11, 20))
         fr_store.connect().close()
+        changes_store.connect().close()
+        chats_store.connect().close()
+        follows_store.connect().close()
+        research_store.connect().close()
         news_store.init_db()
         sources_db.set_setting("selection", {"version": 1})
         workspaces_store.merge([])

@@ -8,9 +8,12 @@ SSE event fails here. Volatile values and long HTML are canonicalized by
 """
 from __future__ import annotations
 
+import json
+import sqlite3
 import tempfile
 import unittest
 from contextlib import closing
+from datetime import date
 from pathlib import Path
 from unittest import mock
 
@@ -18,7 +21,7 @@ import anthropic
 import httpx
 from fastapi.testclient import TestClient
 
-from app import chat, config, library, news, news_store, news_worker
+from app import agenda, calendar, chat, config, library, news, news_store, news_worker, plaw
 from app.main import app
 from fake_titles import FakeTitles
 from tests.base import HermeticTestCase
@@ -27,6 +30,45 @@ from tests.news_fixtures import (DOL_INSPECTIONS, DOL_VIOLATIONS, FR_DOC_NOTICE,
 from tests.snapshot_utils import assert_snapshot, sse_events
 
 AGENCY = "occupational-safety-and-health-administration"
+
+
+def seed_framework_dates() -> None:
+    """One Unified Agenda timetable (a day, a real month, a run-month placeholder) and a law."""
+    con = sqlite3.connect(agenda.db_path())
+    con.executescript(agenda.SCHEMA)
+    con.execute(
+        "INSERT INTO entries (rin, edition, agency_code, agency, agency_acronym, parent_code,"
+        " parent, parent_acronym, title, cfr_json, timetable_json) VALUES (?,?,?,?,?,?,?,?,?,?,?)",
+        ("1218-AC99", "202610", "0900", "Occupational Safety and Health Administration",
+         "OSHA", "0900", "Department of Labor", "DOL", "Hazard Communication update",
+         '["29 CFR 1910"]', json.dumps([
+             {"action": "NPRM", "date": "11/00/2026", "fr_citation": None},
+             {"action": "Comment Period End", "date": "09/00/2026", "fr_citation": None},
+             {"action": "Final Rule", "date": "08/30/2026", "fr_citation": None},
+         ])),
+    )
+    # The edition's run month is November 2026, so `11/00` is its undated placeholder while
+    # `09/00` is a real month projection.
+    con.execute(
+        "INSERT INTO editions (edition, title, entries, sha256, byte_len, source_url,"
+        " run_date, fetched_at) VALUES (?,?,?,?,?,?,?,?)",
+        ("202610", "Unified Agenda", 1, "0" * 64, 0, "https://example.invalid/agenda",
+         "2026-11-03", "2026-11-20T00:00:00+00:00"),
+    )
+    con.commit()
+    con.close()
+    con = sqlite3.connect(plaw.db_path())
+    con.executescript(plaw.SCHEMA)
+    con.execute(
+        "INSERT INTO laws (id, congress, law_type, number, citation, statute, title,"
+        " approved_date, bill, text, xml_z, sha256, byte_len, source_url, fetched_at)"
+        " VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
+        ("119-1", 119, "public", 1, "139 Stat. 1", "139 Stat. 1",
+         "An Act to improve workplace safety", "2026-09-30", None, "", b"", "0" * 64, 0,
+         "https://example.invalid/law", "2026-11-20T00:00:00+00:00"),
+    )
+    con.commit()
+    con.close()
 
 
 def seed_news() -> None:
@@ -129,6 +171,26 @@ class GetRouteSnapshots(SnapshotBase):
         self.snap_get("get_library_wire", "/api/library/wire")
         self.snap_get("get_library_title", "/api/library/29")
         self.snap_get("get_library_title_part", "/api/library/29/part/1910")
+
+    def test_calendar(self):
+        # The newsroom seed stands in for the FR corpus here (no fr.sqlite3), so the two
+        # events come from the fallback path: the rule's publication and its effective date.
+        self.snap_get(
+            "get_calendar",
+            "/api/calendar?start=2026-08-01&end=2026-09-30"
+            "&types=comment_deadline,effective_date,publication",
+        )
+        # The summary's counts move with the ET reference date, so pin it: the seeded
+        # proposed rule closes 2026-12-15, fourteen days after this reference date.
+        with mock.patch.object(calendar, "reference_date", lambda today=None: date(2026, 12, 1)):
+            self.snap_get("get_calendar_summary", "/api/calendar/summary")
+        # Unified Agenda and Public Laws as peers on the same timeline: a real day, a
+        # month projection (precision month, dated the 1st) and an enactment.
+        seed_framework_dates()
+        self.snap_get(
+            "get_calendar_agenda_plaw",
+            "/api/calendar?start=2026-08-01&end=2026-11-30&source=agenda,plaw",
+        )
 
     def test_news_routes(self):
         self.snap_get("get_news_feed", "/api/news")

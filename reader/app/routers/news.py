@@ -130,12 +130,12 @@ def news_status() -> dict:
         sources[s] = base
     with news_store.read_con() as con:
         if con is None:
-            counts = {"all": 0, **{c: 0 for c in news_store.CATEGORIES}}
+            counts = {"all": 0, **dict.fromkeys(news_store.CATEGORIES, 0)}
         else:
             try:
                 counts = news_store.category_counts(con)
             except sqlite3.Error:
-                counts = {"all": 0, **{c: 0 for c in news_store.CATEGORIES}}
+                counts = {"all": 0, **dict.fromkeys(news_store.CATEGORIES, 0)}
     return {
         "dol_configured": dol,
         "sync_enabled": config.news_sync_enabled(),

@@ -6,6 +6,7 @@ import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { fmt } from '../usage';
 import { fmtBytes, shortDate, statPill } from '../components/ui';
 import { escapeHtml, icon } from '../dom';
+import { followButtonHtml } from '../core/follows';
 import { canManage } from '../core/hosted';
 
 // --- Library → Constitution tab (#/library/constitution) ---
@@ -13,7 +14,7 @@ import { canManage } from '../core/hosted';
 // contents. Installed: the KPI strip and every article section and amendment as a row that
 // opens the reader (#/constitution/{id}), filtered by the shared library filter box.
 
-const SOURCE_LINE = 'GovInfo · House Rules and Manual (official GPO XML)';
+const SOURCE_LINE = 'GovInfo — House Rules and Manual (official GPO XML)';
 
 export function constEdition(c: ConstitutionStatus | null): string {
   const cong = c?.meta?.congress;
@@ -53,7 +54,7 @@ export function constContentsHtml(c: ConstitutionStatus): string {
   const g = constGroups(c.outline);
   const parts: string[] = [];
   if (g.preamble) parts.push(`<div class="lib-label">Preamble</div>${g.preamble.units.map(rowHtml).join('')}`);
-  for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} · ${a.name}`)}</div>${a.units.map(rowHtml).join('')}`);
+  for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} — ${a.name}`)}</div>${a.units.map(rowHtml).join('')}`);
   if (g.amendments.length) parts.push(`<div class="lib-label">Amendments</div>${g.amendments.flatMap(a => a.units).map(rowHtml).join('')}`);
   return parts.join('');
 }
@@ -96,6 +97,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
   const bytes = Number(c.meta.xml_bytes || 0);
   const actions = job ? constStatusPill(c)
     : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon('book')} Open in reader</a>`
+      + followButtonHtml('constitution', 'constitution', 'btn')
       + (canManage()
         ? `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for a new edition</button>`
           + '<button type="button" class="btn" data-act="const-remove">Remove</button>'
@@ -105,7 +107,7 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
       refTier: 'const',
       kickerHtml: kicker,
       title: 'The Constitution of the United States',
-      subHtml: escapeHtml([constEdition(c) || 'Installed', built ? `installed ${built}` : '', checked ? `checked for updates ${checked}` : ''].filter(Boolean).join(' · '))
+      subHtml: escapeHtml([constEdition(c) || 'Installed', built ? `installed ${built}` : '', checked ? `checked for updates ${checked}` : ''].filter(Boolean).join(' — '))
         + '.<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.',
       actionsHtml: actions,
     })}

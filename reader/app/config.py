@@ -84,6 +84,75 @@ def anthropic_key() -> str | None:
     return key or None
 
 
+def ollama_key() -> str | None:
+    key = os.getenv("OLLAMA_API_KEY", "").strip()
+    return key or None
+
+
+def openrouter_key() -> str | None:
+    key = os.getenv("OPENROUTER_API_KEY", "").strip()
+    return key or None
+
+
+def byok_encryption_key() -> str | None:
+    """Fernet key encrypting per-account BYOK API keys (`BYOK_ENCRYPTION_KEY`)."""
+    key = os.getenv("BYOK_ENCRYPTION_KEY", "").strip()
+    return key or None
+
+
+def provider_key(provider: str) -> str | None:
+    """The platform key for `provider` (`ollama` | `openrouter` | `anthropic`), or None."""
+    name = str(provider or "").strip().lower()
+    if name == "ollama":
+        return ollama_key()
+    if name == "openrouter":
+        return openrouter_key()
+    if name == "anthropic":
+        return anthropic_key()
+    return None
+
+
+def any_provider_key() -> bool:
+    return any(provider_key(p) for p in ("ollama", "openrouter", "anthropic"))
+
+
+def perplexity_api_key() -> str | None:
+    key = os.getenv("PERPLEXITY_API_KEY", "").strip()
+    return key or None
+
+
+def perplexity_enabled() -> bool:
+    """Opt-in switch (`PERPLEXITY_ENABLED`, default `0` — disabled unless explicitly enabled)."""
+    raw = os.getenv("PERPLEXITY_ENABLED", "0").strip().lower()
+    return raw in ("1", "true", "yes", "on")
+
+
+def perplexity_configured() -> bool:
+    return bool(perplexity_enabled() and perplexity_api_key())
+
+
+def perplexity_daily_quota() -> int:
+    """Per-account daily web-research quota (UTC day; default 20; `0` = unlimited)."""
+    raw = os.getenv("PERPLEXITY_DAILY_QUOTA", "").strip()
+    if not raw:
+        return 20
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 20
+
+
+def perplexity_cache_ttl_sec() -> int:
+    """Research cache TTL in seconds (default 86400); `0` disables caching."""
+    raw = os.getenv("PERPLEXITY_CACHE_TTL_SEC", "").strip()
+    if not raw:
+        return 86400
+    try:
+        return max(0, int(raw))
+    except ValueError:
+        return 86400
+
+
 def dol_api_key() -> str | None:
     key = os.getenv("DOL_API_KEY", "").strip()
     return key or None
@@ -166,6 +235,33 @@ def alert_disk_min_free_mb() -> int:
 def heartbeat_url() -> str:
     """A dead-man switch (healthchecks.io-style) pinged by the news worker each wake."""
     return os.getenv("HEARTBEAT_URL", "").strip()
+
+
+def ingest_enabled() -> bool:
+    """False stops the compose `ingest` sidecar and the reload-stamp watcher (`INGEST_ENABLED=0`)."""
+    return _env_flag("INGEST_ENABLED", True)
+
+
+def ingest_interval() -> int:
+    """Seconds between ingest cycles (`INGEST_INTERVAL`, default 86400 = daily; minimum 1)."""
+    try:
+        return max(1, int(os.getenv("INGEST_INTERVAL", "86400").strip() or 86400))
+    except ValueError:
+        return 86400
+
+
+def ingest_heartbeat_url() -> str:
+    """Optional dead-man ping sent after each completed ingest cycle (`INGEST_HEARTBEAT_URL`)."""
+    return os.getenv("INGEST_HEARTBEAT_URL", "").strip()
+
+
+def ingest_reload_watch_enabled() -> bool:
+    """True when the serving app should watch `DATA_DIR/ingest-reload.stamp` (never under test)."""
+    if not ingest_enabled():
+        return False
+    if os.getenv("PYTEST_CURRENT_TEST") or os.getenv("FRAMEWORK_TESTING"):
+        return False
+    return True
 
 
 def legal_path(kind: str) -> Path | None:
@@ -434,8 +530,9 @@ def write_env_updates(updates: dict[str, str | None]) -> dict:
 # default, but one `logging.basicConfig(level=logging.INFO)` anywhere would. So every log
 # record made in this process has its keys removed before any handler sees it.
 
-LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "GOVINFO_API_KEY", "STRIPE_SECRET_KEY", "STRIPE_WEBHOOK_SECRET",
-                   "SMTP_PASSWORD")
+LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "BYOK_ENCRYPTION_KEY",
+                   "PERPLEXITY_API_KEY", "GOVINFO_API_KEY", "STRIPE_SECRET_KEY",
+                   "STRIPE_WEBHOOK_SECRET", "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL")
 REDACTED = "[redacted]"
 MIN_SECRET_CHARS = 8          # shorter values are not keys, and replacing them would mangle text
 # The lookahead skips a value that is already the marker, so redacting twice changes nothing

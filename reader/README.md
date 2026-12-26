@@ -61,8 +61,18 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 - **Search & facets inside News.** The filter box finds items by keyword, company, `§ 1910.1030` or `91 FR 55744`; the Enforcement tab can be narrowed by state, penalty and gravity.
 - **Polite syncing.** A background worker fetches each source only after its publication window (FR by 06:15 ET, Public Inspection three times a day, DOL daily), identifies itself honestly, and never scrapes osha.gov. The page paints instantly from a local cache and quietly revalidates.
 
-### Optional Claude assistant
-- **Grounded in your local text.** When enabled, Claude uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
+### Deadlines calendar
+- **The dates are already local.** Comment deadlines and effective dates come from the Federal Register archive, pre-publication filings still on public inspection from the Newsroom's cache, planned milestones from the Unified Agenda, and enactment dates from Public Laws. The deadline calendar reads them straight out of those local stores — nothing extra is downloaded.
+- **One typed, de-duplicated timeline.** `GET /api/calendar` (documented in [`API.md`](API.md)) answers any date range with every comment deadline, effective date, inspection filing, Agenda milestone and enactment in it, each carrying its source, document type, citation, docket and RIN and its document's full lifecycle. Once a filing is published in the archive, the published document's dates replace it. Only the newest Agenda edition contributes, so a rule scheduled in two editions is one event. Filter by kind, source, agency, or a CFR title or part.
+- **Federal sources, your choice.** **Federal Register** (with the Newsroom's public-inspection cache) is on by default; **Unified Agenda** and **Public Laws** switch on from the toolbar and are fetched on the server, so only the frameworks you want reach the page. Agenda milestones the agency has committed to a month but not a day never get an invented date: they sit in a **Projected milestones** banner above the grid (or a *Projected* section in the radar), grouped by agency with a count and a *Show N more* reveal so a busy month stays a short list; the edition's undated placeholders — reginfo prints `MM/00/YYYY` for the month the edition itself was run — sit apart as **Date not yet set**. Laws signed in the month appear in an **Enacted this month** list under the grid, each linking to its law and its rulemaking.
+- **Month grid or radar.** `#/calendar` opens on the month grid; the **Radar** switch lists the 90 days from Washington's today in *This Week*, *Next 30 Days* and *Next 90 Days* bands with a countdown on each row, so what is coming does not depend on scrolling month by month.
+- **Narrow it to your work.** The filter bar keeps its counts beside each kind, and the **My Scope** presets keep only deadlines that cite an installed CFR title or a section pinned in one of your Workspaces. Every control writes the hash query (`#/calendar?view=radar&types=comment_deadline&agency=osha&title=29&part=1910&preset=installed`) through `replaceState`, so a narrowed calendar is a link you can paste, and Back never walks through each keystroke.
+- **Take it with you.** **Add to Calendar (.ics)** on any deadline, or **Export view (.ics)** in the toolbar for the filtered month or radar window, downloads a standard iCalendar file that imports into Google Calendar, Outlook and Apple Calendar with no account or key. The file carries the same filters the page shows, gives each deadline a stable identity and a full-day date, and never invents a day for a month-only projection.
+
+### Optional assistant (Anthropic, Ollama Cloud or OpenRouter)
+- **Bring your own provider.** Add `ANTHROPIC_API_KEY`, `OLLAMA_API_KEY` or `OPENROUTER_API_KEY` to `reader/.env` (any combination). The model picker tags each tool-capable model `BYOK` or `Platform` and hides models that cannot call tools; hosted subscribers can save their own provider keys on `#/account`.
+- **Optional external web research (off by default).** With `PERPLEXITY_ENABLED=1` and `PERPLEXITY_API_KEY`, the chat-first home shows an opt-in **External web research** panel (Search the web / Summarize URL, per-day quota); public-URL summaries are SSRF-validated. Results are visually and structurally separate from corpus cards and always labeled *External web — outside FRAMEWORK corpus*. The normal assistant never calls it. Hosted administrators also get a **Research Console** on `#/admin`.
+- **Grounded in your local text.** When enabled, the assistant uses local tools (`search_regulations`, `read_section`, `list_part`) to look up the actual regulations on your machine before answering—and it knows which section you currently have open.
 - **Select to ask.** Highlight any text in a regulation to pop up a one-click **"Ask about this"** prompt.
 - **Completely optional.** Everything else in FRAMEWORK works offline without an API key.
 
@@ -85,11 +95,11 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 
 ## Getting started
 
-> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console, plus encrypted off-box backups, operator alerting and Terms/Privacy pages — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`).
+> **Hosting for subscribers.** The default setup below runs privately on your own computer. To run one shared server for paying subscribers — accounts, email verification, Stripe subscriptions and an administrator console, plus encrypted off-box backups, operator alerting and Terms/Privacy pages — see **Hosting for subscribers** in [`docs/operations.md`](docs/operations.md) (`Dockerfile` + `docker-compose.yml` + `Caddyfile` + `hosted.env.example`). The compose stack includes an `ingest` sidecar that refreshes served corpora on a schedule behind the offline integrity gate (see **Automated hosted ingest** in `docs/operations.md`).
 
 ### 1. What you'll need
 - **Python 3.10 or newer** (the code uses `X | None` type annotations). No Node.js is needed to run the app: the frontend ships pre-built in `reader/static/dist/` with self-hosted fonts.
-- **Optional:** An Anthropic API key from [console.anthropic.com](https://console.anthropic.com) if you want to use the Claude assistant.
+- **Optional:** An Anthropic API key from [console.anthropic.com](https://console.anthropic.com), an Ollama Cloud key from [ollama.com](https://ollama.com), or an OpenRouter key from [openrouter.ai](https://openrouter.ai) if you want to use the assistant (any one suffices).
 
 ### 2. Install dependencies
 
@@ -161,6 +171,8 @@ cd reader
 ../.venv/bin/python -m app.fr_build                   # Build/update the Federal Register archive
 ../.venv/bin/python -m app.agenda                     # Build the Unified Agenda (reginfo.gov)
 ../.venv/bin/python -m app.integrity --offline      # Check local database integrity across all corpora
+../.venv/bin/python -m app.ingest_schedule --once   # Scheduled refresh: edition checks, offline integrity gate, reload stamp
+../.venv/bin/python -m app.ingest_schedule --dry-run  # Show what is due without building or writing anything
 ../.venv/bin/python -m app.migrate --status         # Show each local database's schema version (omit --status to migrate)
 ../.venv/bin/python -m app.reindex --offline        # Rebuild derived data (the CFR citation graph) from local data, no download
 ../.venv/bin/python -m app.schema_doc               # Regenerate DATA_DICTIONARY.md after a schema change
@@ -172,7 +184,7 @@ cd reader
 
 Backups never include `reader/.env` or the access token. Stop the server before restoring. The [operations guide](../docs/operations.md) covers the data folder, `FRAMEWORK_DATA_DIR`, upgrades, reverse-proxy setup and diagnostics; the [security model](../docs/security-model.md) lists exactly what data leaves the machine.
 
-Note that a CLI build isn't picked up by an already-running server until you restart it or call `POST /api/library/reload`. Downloads started inside the app's **Library** take effect right away.
+Note that a CLI build isn't picked up by an already-running server until you restart it or call `POST /api/library/reload`. Downloads started inside the app's **Library** take effect right away, and the hosted `ingest` sidecar writes a reload stamp that the running app picks up automatically.
 
 ### 6. Running the tests
 
@@ -224,22 +236,32 @@ FRAMEWORK/
     │   ├── constitution.py    # U.S. Constitution ingest & store (GovInfo HMAN USLM)
     │   ├── plaw.py            # Public Laws ingest & store (GovInfo PLAW USLM)
     │   ├── agenda.py          # Unified Agenda ingest & store (reginfo.gov XML)
+    │   ├── llm/               # Multi-provider assistant adapters (ollama/openrouter openai_compat, anthropic), model catalog, BYOK Fernet keys
+    │   ├── chats_store.py     # chats.sqlite3: per-account assistant threads, messages, export & account cascade
+    │   ├── follows_store.py   # follows.sqlite3: per-account whole-title follows + unread watermarks
+    │   ├── follows.py         # Served-title validation, feed day/part grouping, digest, mark-seen
+    │   ├── research_store.py  # research.sqlite3: ephemeral web-research cache (TTL) + per-account daily quota
+    │   ├── web_research.py    # Opt-in Perplexity client: fixed endpoint, SSRF guard, cache/quota, external_web provenance
+    │   ├── corpus_packs.py    # Corpus mini-app contract: tool packs, follow modes, deep links & result cards
+    │   ├── changes_store.py   # changes.sqlite3: global append-only section change log & upstream routing
+    │   ├── changes.py         # Normalized section hashing, one-line summaries, idempotent diffs, FR/PLAW/Agenda routing
     │   ├── sources/           # Federal source registry, selection, presets, plans, schedules & status
+    │   ├── ingest_schedule.py # Hosted ingest runner: lock, edition checks, snapshot/rollback, integrity gate, reload stamp
     │   ├── integrity.py       # Cross-corpus integrity checks (SQLite, SHA-256, coverage, freshness)
     │   ├── govinfo.py         # Optional GovInfo FR cross-check helper
     │   ├── news.py            # Federal Register + DOL fetchers, DOL standard decoder, inspection case files, takeaway bullets
     │   ├── news_store.py      # osha_news.sqlite3: articles, citations, FTS5, sync status, enforcement_cases
     │   ├── news_schedule.py   # Publication windows, staleness, backoff (pure functions)
     │   ├── news_worker.py     # Schedule-gated background sync thread
-    │   ├── routers/           # Domain routers: settings, library, news, fr, usc, integrity, sources, corpora, reader, chat (+deps)
-    │   ├── chat.py            # Claude streaming tool-use loop
+    │   ├── routers/           # Domain routers: settings, library, news, fr, usc, integrity, sources, corpora, threads, follows, reader, chat (+deps)
+    │   ├── chat.py            # Streaming tool-use loop over app/llm adapters, tool packs, diff/follow tools, result cards
     │   ├── main.py            # App init + router mounting (order is a contract)
     │   ├── title_blurbs.json  # Editorial summaries, desks, agencies, and size estimates for CFR titles
     │   └── usc_titles.json    # Static catalog, desks, and CFR mappings for U.S. Code titles
     ├── data/                  # SQLite DBs + tree JSON per corpus/title (gitignored)
     ├── frontend/              # Frontend sources (Node 20+ only for contributors)
     │   ├── index.html         # App shell, activity rail, drawer, and transfer dock
-    │   └── src/               # ES modules + TypeScript: state.ts, views/, components/, panels/, styles/
+    │   └── src/               # ES modules + TypeScript: state.ts, views/ (incl. chat_home.ts, feed.ts), components/ (incl. result_cards.ts), core/ (incl. chat_stream.ts, follows.ts), panels/, styles/ (incl. 14_chat_home.css, 15_feed.css, 16_cards.css)
     ├── static/
     │   ├── dist/              # Committed Vite build: index.html, app.js, app.css, build-stamp.json
     │   └── fonts/             # Self-hosted variable Geist + Inter (.woff2, OFL licenses)

@@ -338,7 +338,7 @@ class InspectionCaseTests(ApiTestCase):
         self.assertEqual(insp["rel_label"], "Inspection")
         self.assertTrue(insp["safety"])  # DOL flags with "X"
         self.assertTrue(insp["cached"])
-        self.assertEqual(insp["estab_name"], "Acme Foundry Llc")
+        self.assertEqual(insp["estab_name"], "Acme Foundry LLC")
 
         # Repeat non-forced enrich skips upstream DOL calls when case_mod_date is unchanged.
         before = len(fake.requests)

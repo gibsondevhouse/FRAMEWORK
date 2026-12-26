@@ -64,7 +64,7 @@ export function formatTabLabel(entry: TabHrefTarget): string {
   if (entry.label) return entry.label;
   const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   if (entry.kind === 'part' && entry.partId) {
-    return `${t} CFR Part ${entry.partId}${entry.full ? ' · Full' : ''}`;
+    return `${t} CFR Part ${entry.partId}${entry.full ? ' — Full' : ''}`;
   }
   return `${t} CFR § ${entry.sectionId || ''}`;
 }

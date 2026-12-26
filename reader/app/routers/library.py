@@ -31,9 +31,9 @@ def _library_call(fn, *args):
     try:
         return fn(*args)
     except LookupError as exc:
-        raise HTTPException(404, str(exc))
+        raise HTTPException(404, str(exc)) from exc
     except httpx.HTTPError:
-        raise HTTPException(502, "Couldn't reach eCFR. Check the connection and try again.")
+        raise HTTPException(502, "Couldn't reach eCFR. Check the connection and try again.") from None
 
 
 @router.get("")
@@ -77,7 +77,7 @@ def library_prune() -> dict:
     try:
         return library.prune_temp()
     except RuntimeError as exc:
-        raise HTTPException(409, str(exc))
+        raise HTTPException(409, str(exc)) from exc
 
 
 @router.get("/wire")

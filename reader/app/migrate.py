@@ -161,6 +161,26 @@ def _accounts_schema() -> str:
     return accounts.SCHEMA
 
 
+def _changes_schema() -> str:
+    from . import changes_store
+    return changes_store.SCHEMA
+
+
+def _chats_schema() -> str:
+    from . import chats_store
+    return chats_store.SCHEMA
+
+
+def _follows_schema() -> str:
+    from . import follows_store
+    return follows_store.SCHEMA
+
+
+def _research_schema() -> str:
+    from . import research_store
+    return research_store.SCHEMA
+
+
 def _migrate_workspaces_v2(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.MIGRATION_2_SQL)
@@ -177,6 +197,20 @@ def _migrate_accounts_v2(con: sqlite3.Connection) -> None:
 
 def _migrate_accounts_v3(con: sqlite3.Connection) -> None:
     script(con, "ALTER TABLE users ADD COLUMN stripe_event_at TEXT NOT NULL DEFAULT ''")
+
+
+def _migrate_accounts_v4(con: sqlite3.Connection) -> None:
+    script(con, "CREATE TABLE IF NOT EXISTS account_keys (\n"
+               "    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n"
+               "    provider TEXT NOT NULL,\n"
+               "    ciphertext TEXT NOT NULL,\n"
+               "    key_hint TEXT NOT NULL,\n"
+               "    created_at TEXT NOT NULL,\n"
+               "    updated_at TEXT NOT NULL,\n"
+               "    PRIMARY KEY (user_id, provider)\n"
+               ")")
+    script(con, "ALTER TABLE usage ADD COLUMN byok_input_tokens INTEGER NOT NULL DEFAULT 0")
+    script(con, "ALTER TABLE usage ADD COLUMN byok_output_tokens INTEGER NOT NULL DEFAULT 0")
 
 
 def _adopt_workspaces(con: sqlite3.Connection) -> None:
@@ -198,6 +232,10 @@ KINDS: dict[str, StoreKind] = {k.name: k for k in (
     StoreKind("sources", "Source selection", "sources.sqlite3", "inplace", _sources_schema),
     StoreKind("workspaces", "Workspaces & clips", "workspaces.sqlite3", "inplace", _workspaces_schema),
     StoreKind("accounts", "Accounts & sessions", "accounts.sqlite3", "inplace", _accounts_schema),
+    StoreKind("changes", "Section change log", "changes.sqlite3", "inplace", _changes_schema),
+    StoreKind("chats", "Chat threads", "chats.sqlite3", "inplace", _chats_schema),
+    StoreKind("follows", "Whole-title follows", "follows.sqlite3", "inplace", _follows_schema),
+    StoreKind("research", "Web research cache & quota", "research.sqlite3", "inplace", _research_schema),
 )}
 
 
@@ -237,7 +275,12 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "accounts": [Migration(1, "Baseline (accounts, sessions, invites, usage and billing events)",
                            _adopt_with_schema("accounts")),
                  Migration(2, "accepted_terms_at on users (legal pages)", _migrate_accounts_v2),
-                 Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3)],
+                 Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3),
+                 Migration(4, "account_keys (BYOK) and BYOK usage columns", _migrate_accounts_v4)],
+    "changes": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("changes"))],
+    "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats"))],
+    "follows": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("follows"))],
+    "research": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("research"))],
 }
 
 
@@ -275,6 +318,21 @@ def read_version(path: Path) -> int:
     """The schema version of the store at `path`, read without writing (0 = never versioned)."""
     with closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
         return user_version(con)
+
+
+def readable_store(path: Path) -> bool:
+    """True when `path` opens read-only as SQLite and carries at least one table. A zero-byte
+    leftover or half-written file is not an installed store, so the UI never reports it as one."""
+    if not path.exists():
+        return False
+    try:
+        with closing(sqlite3.connect(f"{Path(path).resolve().as_uri()}?mode=ro", uri=True, timeout=5.0)) as con:
+            con.execute("PRAGMA query_only=ON")
+            return con.execute(
+                "SELECT 1 FROM sqlite_master WHERE type='table' LIMIT 1"
+            ).fetchone() is not None
+    except (sqlite3.Error, OSError):
+        return False
 
 
 def stamp(con: sqlite3.Connection, kind: str) -> None:

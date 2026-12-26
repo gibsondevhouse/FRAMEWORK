@@ -34,11 +34,11 @@ class RailMarkupTests(HermeticTestCase):
 
     def test_rail_targets_cover_every_vertical(self):
         targets = re.findall(r'class="ar-btn[^"]*"[^>]*data-target="(\w+)"', self.html)
-        self.assertEqual(targets, ["overview", "projects", "news", "library", "home", "reader",
-                                   "account", "admin", "settings", "help"])
+        self.assertEqual(targets, ["overview", "projects", "calendar", "news", "library", "home",
+                                   "reader", "account", "admin", "settings", "help"])
 
     def test_route_targets_are_links_and_panels_are_buttons(self):
-        for t in ("overview", "projects", "news", "library", "home", "settings", "help"):
+        for t in ("overview", "projects", "calendar", "news", "library", "home", "settings", "help"):
             self.assertRegex(self.html, rf'<a class="ar-btn[^"]*" data-target="{t}" href="#/')
         self.assertRegex(self.html, r'<button type="button" class="ar-btn[^"]*" data-target="reader"[^>]*aria-controls="sidebar" aria-expanded="false"')
 

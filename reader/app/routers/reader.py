@@ -124,10 +124,10 @@ def list_frameworks(response: Response) -> dict:
     return {
         "cfr": len(config.installed_titles()),
         "usc": len(usc_store.installed_titles()),
-        "constitution": constitution.db_path().exists(),
-        "plaw": plaw.db_path().exists(),
-        "agenda": agenda.db_path().exists(),
-        "fr": fr_store.db_path().exists(),
+        "constitution": constitution.exists(),
+        "plaw": plaw.exists(),
+        "agenda": agenda.exists(),
+        "fr": fr_store.exists(),
     }
 
 
@@ -308,9 +308,9 @@ def get_title_section(
     try:
         sec = store.get_section(section_id, title=title, unit=unit)
     except FileNotFoundError:
-        raise HTTPException(404, f"CFR Title {title} is not installed on this server.")
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
     except sqlite3.Error:
-        raise HTTPException(503, f"Title {title} database is temporarily unavailable.")
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
     if not sec:
         raise HTTPException(404, f"No section {section_id!r} in Title {title}")
     return sec
@@ -321,9 +321,9 @@ def get_title_part(part: str, title: int = Depends(deps.valid_installed_title)) 
     try:
         return store.get_part_front_matter(part, title=title)
     except FileNotFoundError:
-        raise HTTPException(404, f"CFR Title {title} is not installed on this server.")
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
     except sqlite3.Error:
-        raise HTTPException(503, f"Title {title} database is temporarily unavailable.")
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
 
 
 @title_router.get("/part/{part}/full")
@@ -331,9 +331,9 @@ def get_title_part_full(part: str, title: int = Depends(deps.valid_installed_tit
     try:
         sections = store.part_full(part, title=title)
     except FileNotFoundError:
-        raise HTTPException(404, f"CFR Title {title} is not installed on this server.")
+        raise HTTPException(404, f"CFR Title {title} is not installed on this server.") from None
     except sqlite3.Error:
-        raise HTTPException(503, f"Title {title} database is temporarily unavailable.")
+        raise HTTPException(503, f"Title {title} database is temporarily unavailable.") from None
     if not sections:
         raise HTTPException(404, f"No sections in Part {part} of Title {title}")
     return {"title": title, "part": part, "sections": sections}

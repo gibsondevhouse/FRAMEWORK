@@ -98,7 +98,7 @@ export function newsStatusPillHtml(status: NewsStatusPayload | null | undefined)
   const lastOk = enabled.map(s => s.last_ok_at).filter(Boolean).sort().pop();
   const failed = enabled.find(s => s.last_error);
   if (failed && lastOk) {
-    return statPill('stale', `Last update failed · showing data from ${fmtDate(lastOk.slice(0, 10))}`, { title: failed.last_error || '' });
+    return statPill('stale', `Last update failed — showing data from ${fmtDate(lastOk.slice(0, 10))}`, { title: failed.last_error || '' });
   }
   return lastOk ? statPill('synced', `Updated ${timeAgo(Date.parse(lastOk))}`) : '';
 }
@@ -121,7 +121,7 @@ export interface AccidentInjury {
   fatality_cause_code?: string | null;
 }
 
-/** "Fatality · fell 20 ft from a height of 25 ft · DOL cause code 4", leaving out what DOL left blank. */
+/** "Fatality — fell 20 ft from a height of 25 ft — DOL cause code 4", leaving out what DOL left blank. */
 export function accidentInjuryLine(inj: AccidentInjury): string {
   const fall = [
     inj.fall_distance_ft ? `fell ${inj.fall_distance_ft} ft` : '',
@@ -131,5 +131,5 @@ export function accidentInjuryLine(inj: AccidentInjury): string {
     inj.degree || (inj.degree_code ? `Injury degree code ${inj.degree_code}` : 'Injury'),
     fall,
     inj.fatality_cause_code ? `DOL cause code ${inj.fatality_cause_code}` : '',
-  ].filter(Boolean).join(' · ');
+  ].filter(Boolean).join(' — ');
 }

@@ -8,11 +8,12 @@ import logging
 import re
 import sqlite3
 import time
-from typing import Any, AsyncIterator, Callable, cast
+from datetime import datetime, timedelta, timezone
+from typing import Any, AsyncIterator, Callable
 
 import anthropic
 
-from . import config, ids, news_store, retrieval, store
+from . import changes_store, config, corpus_packs, follows, ids, llm, news_store, retrieval, store
 
 logger = logging.getLogger("framework.chat")
 
@@ -25,7 +26,9 @@ Installed on this computer: {installed}.{active}
 
 How to answer:
 - Ground substantive claims in the stored text and cite it the way a lawyer would: 29 CFR § 1910.120, 42 U.S.C. § 2000e-2, U.S. Const. amend. XIV, § 1, Pub. L. 117-58, 91 FR 60123. The reader turns CFR, U.S.C. and Federal Register citations into links.
-- Use your tools rather than memory. `search_federal` searches every installed framework and returns each hit's id; `read_provision` reads any unit by citation or id. The CFR tools (`search_regulations`, `read_section`, `list_part`) remain for CFR-only work. If an answer depends on a provision you have not read in this conversation, read it first.
+- Use your tools rather than memory. `search_federal` searches every installed framework and returns each hit's id; `read_provision` reads any unit by citation or id. The CFR tools (`search_regulations`, `read_section`, `list_part`) remain for CFR-only work. `diff_title` lists recorded whole-title changes from the change log (CFR, U.S.C. or the Constitution); `follow_title` adds a served title to the signed-in account's own follows so its changes appear in their feed (it changes nothing but that follow list). If an answer depends on a provision you have not read in this conversation, read it first.
+- Corpus mini-app packs and result cards:
+{packs}
 - Statutes rank above regulations, and regulations implement statutes. When both matter, say which says what.
 - Write in plain English for a smart non-lawyer. Lead with the direct answer, then the support. Prefer short paragraphs, bullet lists and tables. Quote sparingly, only when the exact wording matters.
 - Be clear about scope. State and local law, agency guidance and court decisions are not in this reader; say so when they matter. A framework that is not installed can be added from the Library.
@@ -141,6 +144,39 @@ TOOLS = [
             "required": ["ref"],
         },
     },
+    {
+        "name": "diff_title",
+        "description": (
+            "List recent recorded whole-title changes (added/amended/removed sections and routed "
+            "Federal Register, Public Laws or Unified Agenda documents) for one CFR title, one U.S.C. "
+            "title or the Constitution from the change log."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "corpus": {"type": "string", "enum": ["cfr", "usc", "constitution"]},
+                "unit": {"type": "string", "description": "CFR/U.S.C. title number, or 'constitution'."},
+                "days": {"type": "integer", "description": "Lookback window in days (default 30, max 365)."},
+                "limit": {"type": "integer", "description": "Max change rows (default 10, max 25)."},
+            },
+            "required": ["corpus", "unit"],
+        },
+    },
+    {
+        "name": "follow_title",
+        "description": (
+            "Follow one whole served title for the signed-in account so its changes appear in the feed. "
+            "Directly followable: one CFR title, one U.S.C. title, or the Constitution."
+        ),
+        "input_schema": {
+            "type": "object",
+            "properties": {
+                "corpus": {"type": "string", "enum": ["cfr", "usc", "constitution"]},
+                "unit": {"type": "string", "description": "CFR/U.S.C. title number, or 'constitution'."},
+            },
+            "required": ["corpus", "unit"],
+        },
+    },
 ]
 
 
@@ -197,22 +233,7 @@ def pick_default_model(models: list[dict]) -> str | None:
 
 
 def friendly_error(exc: Exception) -> str:
-    if isinstance(exc, anthropic.AuthenticationError):
-        return "Anthropic rejected the API key. Check ANTHROPIC_API_KEY in reader/.env and restart the app."
-    if isinstance(exc, anthropic.PermissionDeniedError):
-        return "Anthropic says this API key cannot use the requested model."
-    if isinstance(exc, anthropic.RateLimitError):
-        return "Hit the Anthropic rate limit. Wait a few seconds and try again."
-    if isinstance(exc, anthropic.BadRequestError):
-        msg = _api_message(exc)
-        if "credit balance is too low" in msg.lower():
-            return "Anthropic account has no credits left. Add credits at console.anthropic.com/settings/plans."
-        return f"Anthropic request error: {msg}"
-    if isinstance(exc, anthropic.APIConnectionError):
-        return "Couldn't reach the Anthropic API. Check your internet connection."
-    if isinstance(exc, anthropic.APIStatusError):
-        return f"Anthropic API error ({exc.status_code}): {_api_message(exc)}"
-    return f"Unexpected error: {exc}"
+    return llm.friendly_error(exc)
 
 
 def _api_message(exc: anthropic.APIStatusError) -> str:
@@ -236,8 +257,15 @@ def _parse_tool_title(raw, default_title: int | None) -> int | None:
     return val if 1 <= val <= 50 else None
 
 
-def run_tool(name: str, args: dict, default_title: int | None = None) -> tuple[str, str]:
+def run_tool(name: str, args: dict, default_title: int | None = None,
+             owner: str = "local") -> tuple[str, str]:
     """Returns (result text for Claude, short human-readable summary for the UI)."""
+    if name == "diff_title":
+        output, summary, _cards = _diff_title(args)
+        return output, summary
+    if name == "follow_title":
+        output, summary, _cards = _follow_title(args, owner)
+        return output, summary
     if name == "search_regulations":
         query = str(args.get("query", "")).strip()
         limit = max(1, min(int(args.get("limit") or 10), 25))
@@ -379,6 +407,183 @@ def run_tool(name: str, args: dict, default_title: int | None = None) -> tuple[s
     return f"Unknown tool {name}", name
 
 
+
+# ---------------------------------------------------------------------------
+# Corpus mini-app cards, diff_title & follow_title (Campaign 020)
+# ---------------------------------------------------------------------------
+
+def _change_part_label(row: dict) -> str:
+    if row.get("kind") == "routed":
+        return follows.SOURCE_GROUPS.get(str(row.get("source_corpus") or ""), "Routed document")
+    pid = str(row.get("part_id") or "")
+    corpus = str(row.get("corpus") or "")
+    if corpus == "cfr":
+        return f"Part {pid}" if pid else "Title-wide"
+    if corpus == "usc":
+        return f"Chapter {pid}" if pid else "Title-wide"
+    return "Articles & Amendments"
+
+
+def _diff_title(args: dict) -> tuple[str, str, list[dict]]:
+    corpus = str(args.get("corpus") or "").strip().lower()
+    unit = str(args.get("unit") or "").strip()
+    days = max(1, min(int(args.get("days") or 30), 365))
+    limit = max(1, min(int(args.get("limit") or 10), 25))
+    served = follows.served_target(corpus, unit)
+    if served is None:
+        return ("That title is not served on this server, so there are no recorded changes for it.",
+                "Title not served", [])
+    unit_n, label = served
+    since = (datetime.now(timezone.utc) - timedelta(days=days)).replace(microsecond=0).isoformat()
+    rows = changes_store.query_changes(corpus=corpus, unit=unit_n, since=since, limit=limit)
+    if not rows:
+        return (f"No recorded changes for {label} in the last {days} days.",
+                f"No changes for {label} in {days} days", [])
+    lines = [f"{len(rows)} recorded changes for {label} in the last {days} days (newest first):"]
+    cards: list[dict] = []
+    for r in rows:
+        route = str(r.get("route") or "")
+        lines.append(f"- [{r.get('kind')}] {r.get('summary')} ({str(r.get('detected_at') or '')[:10]})"
+                     + (f" → {route}" if route else ""))
+        if len(cards) < 8:
+            enriched = {
+                **r,
+                "corpus": corpus,
+                "follow_label": label,
+                "part_label": _change_part_label(r),
+            }
+            cards.append(corpus_packs.card_from_change(enriched))
+    return "\n".join(lines), f"Found {len(rows)} changes for {label}", cards
+
+
+def _follow_title(args: dict, owner: str) -> tuple[str, str, list[dict]]:
+    corpus = str(args.get("corpus") or "").strip().lower()
+    unit = str(args.get("unit") or "").strip()
+    try:
+        follow, created = follows.add_follow(owner, corpus, unit)
+    except follows.FollowError as exc:
+        return f"Could not follow: {exc}", "Could not follow", []
+    label = str(follow.get("label") or unit)
+    verb = "Now following" if created else "Already following"
+    text = f"{verb} {label}. New changes to this title appear in the account's feed."
+    card = corpus_packs.make_card(
+        corpus, "follow", title=label,
+        subtitle=f"{verb} — changes appear in your feed",
+        citation=label, route="#/feed",
+    )
+    return text, f"{verb} {label}", [card]
+
+
+def run_tool_cards(name: str, args: dict, default_title: int | None = None,
+                   owner: str = "local") -> tuple[str, str, list[dict]]:
+    """Tool result text/summary plus structured result cards with canonical `#/` deep links."""
+    if name == "diff_title":
+        return _diff_title(args)
+    if name == "follow_title":
+        return _follow_title(args, owner)
+    output, summary = run_tool(name, args, default_title=default_title, owner=owner)
+    try:
+        cards = _cards_for(name, args, default_title)
+    except Exception as exc:          # cards are a convenience; never break a tool result
+        logger.warning("result card build failed for %s: %s", name, type(exc).__name__)
+        cards = []
+    return output, summary, cards
+
+
+def _cards_for(name: str, args: dict, default_title: int | None) -> list[dict]:
+    """Cards derived from the structured rows behind a successful read-only tool result."""
+    cards: list[dict] = []
+    if name == "search_regulations":
+        query = str(args.get("query", "")).strip()
+        if not query:
+            return []
+        limit = max(1, min(int(args.get("limit") or 10), 25))
+        t_arg = args.get("title")
+        target_title: int | str
+        if t_arg is None or t_arg == "":
+            target_title = default_title if default_title is not None else "all"
+        elif str(t_arg).lower() == "all":
+            target_title = "all"
+        else:
+            parsed = _parse_tool_title(t_arg, default_title)
+            target_title = parsed if parsed is not None else (default_title if default_title is not None else "all")
+        found = store.search(query, part=(str(args["part"]) if args.get("part") else None),
+                             limit=limit, title=target_title)
+        for r in found.get("results", [])[:5]:
+            sid = str(r.get("id") or "")
+            t_num = r.get("title") or (target_title if isinstance(target_title, int) else None)
+            if not sid or not t_num:
+                continue
+            try:
+                ref = ids.from_store_key("cfr", sid, collection=int(t_num))
+            except ids.IdError:
+                continue
+            cards.append(corpus_packs.make_card(
+                "cfr", "section", title=str(r.get("label") or sid),
+                subtitle=str(r.get("title_label") or f"Title {int(t_num)}"),
+                citation=ids.to_citation(ref), route=ids.to_route(ref), excerpt=r.get("snippet") or ""))
+        return cards
+    if name == "read_section":
+        t_num = _parse_tool_title(args.get("title"), default_title)
+        if t_num is None:
+            return []
+        sec = store.section_text(str(args.get("section_id", "")), title=t_num)
+        if not sec:
+            return []
+        key = str(sec.get("id") or args.get("section_id") or "")
+        raw_kind = sec.get("kind")
+        kind = raw_kind if raw_kind in ("section", "appendix") else None
+        try:
+            ref = ids.from_store_key("cfr", key, collection=t_num, kind=kind)
+        except ids.IdError:
+            return []
+        if kind is None:
+            kind = "appendix" if ":" in str(ref.kind) or ref.kind == "appendix" else "section"
+        cards.append(corpus_packs.make_card(
+            "cfr", "section", title=str(sec.get("label") or key),
+            subtitle=f"Title {t_num} · Part {sec.get('part', '')}",
+            citation=ids.to_citation(ref), route=ids.to_route(ref), excerpt=str(sec.get("text") or "")))
+        return cards
+    if name == "list_part":
+        t_num = _parse_tool_title(args.get("title"), default_title)
+        part = str(args.get("part", "")).strip()
+        if t_num is None or not part:
+            return []
+        rows = store.part_sections(part, title=t_num)
+        if not rows:
+            return []
+        ref = ids.from_store_key("cfr", part, collection=t_num, kind="part")
+        cards.append(corpus_packs.make_card(
+            "cfr", "part", title=f"Part {part}", subtitle=f"Title {t_num} · {len(rows)} sections",
+            citation=ids.to_citation(ref), route=ids.to_route(ref),
+            excerpt=f"{len(rows)} sections in Part {part}"))
+        return cards
+    if name == "search_federal":
+        query = str(args.get("query") or "").strip()
+        if not query:
+            return []
+        limit = max(1, min(int(args.get("limit") or 6), 15))
+        found = retrieval.search(query, args.get("frameworks"), limit=limit)
+        for fw, res in found.items():
+            if not res.get("installed"):
+                continue
+            for h in res.get("hits", []):
+                if len(cards) >= 8:
+                    return cards
+                cards.append(corpus_packs.card_from_hit(
+                    fw, citation=h.citation, heading=h.heading, route=h.route or "", excerpt=h.snippet))
+        return cards
+    if name == "read_provision":
+        raw = str(args.get("ref") or "").strip()
+        if not raw:
+            return []
+        doc = retrieval.read(raw, default_title=default_title)
+        if doc is not None:
+            cards.append(corpus_packs.card_from_document(doc))
+        return cards
+    return cards
+
+
 def _search_federal(args: dict) -> tuple[str, str]:
     query = str(args.get("query") or "").strip()
     if not query:
@@ -487,7 +692,8 @@ def build_system(section_id: str | None, title: int | None = None,
             have_cfr, ed = False, None
         if have_cfr:
             active = f" The CFR title open in the reader is Title {title} (current as of {ed or 'the installed edition'})."
-    prompt = SYSTEM_PROMPT.format(installed=retrieval.installed_summary(), active=active)
+    prompt = SYSTEM_PROMPT.format(installed=retrieval.installed_summary(), active=active,
+                                  packs=corpus_packs.describe_for_prompt())
     blocks: list[dict] = [{"type": "text", "text": prompt}]
     if section_id and have_cfr and title is not None:
         try:
@@ -577,11 +783,22 @@ async def stream_chat(
     title: int | None = None,
     open_item: dict | None = None,
     on_usage: Callable[[int, int], None] | None = None,
+    owner: str = "local",
+    provider: str | None = None,
+    api_key: str | None = None,
+    key_source: str = "platform",
 ) -> AsyncIterator[str]:
-    convo = [{"role": m["role"], "content": m["content"]} for m in messages if m.get("content")]
-    api = None
+    """Stream one assistant turn through the provider adapter layer (`app/llm/`).
+
+    The SSE contract is provider-independent and unchanged: `context_manifest`, `text`,
+    `tool`, `tool_result` (with optional `cards`), `done` (with usage) and `error`. When
+    `provider` is None the legacy Anthropic path is used (`chat.client()`)."""
+    convo: list[dict[str, Any]] = [
+        {"role": m["role"], "content": m["content"]} for m in messages if m.get("content")
+    ]
     total_in = 0
     total_out = 0
+    adapter: Any = None
     try:
         open_ref_item = open_ref(open_item)
         system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref_item)
@@ -590,40 +807,54 @@ async def stream_chat(
             "open": _open_provenance(section_id, title, open_ref_item),
             "workspace_notes_sent": False,
         })
-        api = client()
+        adapter = llm.get_adapter(provider or "anthropic", api_key=api_key)
         for _ in range(MAX_TOOL_ROUNDS):
-            async with api.messages.stream(
-                model=model, max_tokens=8000, system=cast(Any, system), messages=cast(Any, convo),
-                tools=cast(Any, TOOLS),
-            ) as stream:
-                async for event in stream:
-                    if event.type == "content_block_delta" and event.delta.type == "text_delta":
-                        yield sse({"type": "text", "text": event.delta.text})
-                final = await stream.get_final_message()
-
-            usage = final.usage
-            total_in += int(getattr(usage, "input_tokens", 0) or 0)
-            total_out += int(getattr(usage, "output_tokens", 0) or 0)
-            if final.stop_reason != "tool_use":
-                if final.stop_reason == "max_tokens":
+            final: dict[str, Any] | None = None
+            async for event in adapter.stream_turn(
+                model=model, system=system, messages=convo, tools=TOOLS, max_tokens=8000,
+            ):
+                if event.get("type") == "text":
+                    yield sse({"type": "text", "text": str(event.get("text") or "")})
+                elif event.get("type") == "final":
+                    final = event
+            if final is None:
+                raise llm.ProviderError("The assistant provider returned no response.")
+            usage_obj = final.get("usage")
+            usage: dict[str, Any] = usage_obj if isinstance(usage_obj, dict) else {}
+            total_in += int(usage.get("input_tokens", 0) or 0)
+            total_out += int(usage.get("output_tokens", 0) or 0)
+            stop_reason = str(final.get("stop_reason") or "")
+            if stop_reason != "tool_use":
+                if stop_reason == "max_tokens":
                     yield sse({"type": "text", "text": "\n\n*(Reply cut off at length limit. Ask me to continue.)*"})
-                yield sse({"type": "done", "usage": final.usage.model_dump()})
+                raw_usage_obj: Any = usage.get("raw")
+                raw_usage: dict[str, Any] = raw_usage_obj if isinstance(raw_usage_obj, dict) else {
+                    "input_tokens": total_in, "output_tokens": total_out}
+                yield sse({"type": "done", "usage": raw_usage})
                 return
 
-            convo.append({"role": "assistant", "content": final.content})
+            content = list(final.get("content") or [])
+            convo.append({"role": "assistant", "content": content})
             results = []
-            for block in final.content:
-                if block.type != "tool_use":
+            for block in content:
+                if not isinstance(block, dict) or block.get("type") != "tool_use":
                     continue
-                yield sse({"type": "tool", "name": block.name, "input": block.input})
+                name = str(block.get("name") or "")
+                raw_input = block.get("input")
+                tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
+                yield sse({"type": "tool", "name": name, "input": tool_input})
                 try:
-                    output, summary = await asyncio.to_thread(
-                        run_tool, block.name, dict(block.input), default_title=title
+                    output, summary, cards = await asyncio.to_thread(
+                        run_tool_cards, name, dict(tool_input), default_title=title, owner=owner
                     )
                 except Exception as exc:
-                    output, summary = f"Tool error: {exc}", f"{block.name} failed"
-                yield sse({"type": "tool_result", "name": block.name, "summary": summary})
-                results.append({"type": "tool_result", "tool_use_id": block.id, "content": fence(block.name, output)})
+                    output, summary, cards = f"Tool error: {exc}", f"{name} failed", []
+                result_event: dict[str, Any] = {"type": "tool_result", "name": name, "summary": summary}
+                if cards:
+                    result_event["cards"] = cards
+                yield sse(result_event)
+                results.append({"type": "tool_result", "tool_use_id": str(block.get("id") or ""),
+                                "content": fence(name, output)})
             convo.append({"role": "user", "content": results})
             yield sse({"type": "text", "text": "\n\n"})
 
@@ -631,12 +862,15 @@ async def stream_chat(
     except Exception as exc:
         yield sse({"type": "error", "message": friendly_error(exc)})
     finally:
+        if adapter is not None:
+            close = getattr(adapter, "aclose", None)
+            if callable(close):
+                try:
+                    await close()
+                except Exception as exc:
+                    logger.warning("provider client close failed: %s", type(exc).__name__)
         if on_usage is not None and (total_in or total_out):
             try:
                 on_usage(total_in, total_out)
             except Exception as exc:  # metering must never break the stream
                 logger.warning("chat usage metering failed: %s", type(exc).__name__)
-        if api is not None:
-            await _close_client(api)
-
-

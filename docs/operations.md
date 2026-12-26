@@ -99,8 +99,10 @@ the committed frontend bundle) and `docker-compose.yml` with Caddy for automatic
 
 1. On a Linux host with Docker Compose, copy `hosted.env.example` to `hosted.env` (gitignored)
    and fill it in. At minimum set `PUBLIC_BASE_URL`, `FRAMEWORK_DOMAIN` (same host), and
-   `ANTHROPIC_API_KEY` if subscribers should have the assistant; `HOSTED_INVITE_ONLY=1` keeps
-   signups invitation-only.
+   `OLLAMA_API_KEY`, `OPENROUTER_API_KEY` and/or `ANTHROPIC_API_KEY` if subscribers should have the
+   assistant, and `BYOK_ENCRYPTION_KEY` if they may store their own keys; set `PERPLEXITY_ENABLED=1` +
+   `PERPLEXITY_API_KEY` only if subscribers may opt into external web research (off by default);
+   `HOSTED_INVITE_ONLY=1` keeps signups invitation-only.
 2. Start it:
 
    ```bash
@@ -146,8 +148,66 @@ docker compose exec app sh -c 'python -m app.backup create --out /data/backups/f
 docker compose cp app:/data/backups/framework-$(date +%Y%m%d).zip .
 ```
 
-The backup includes `accounts.sqlite3` and per-account workspaces; `hosted.env` is not in the
-data folder and must be backed up separately.
+The backup includes `accounts.sqlite3` (including encrypted per-account BYOK keys), per-account
+workspaces, threads, follows and the change log; `hosted.env` is not in the data folder and must be
+backed up separately — **back up `BYOK_ENCRYPTION_KEY` with it**, because stored BYOK keys cannot be
+decrypted without it. Rotating `BYOK_ENCRYPTION_KEY` invalidates stored BYOK keys: subscribers must
+re-enter them (platform keys are unaffected).
+
+### Automated hosted ingest (the compose `ingest` sidecar)
+
+The compose stack runs a second container from the same image, `ingest`, sharing the
+`framework-data` volume. It executes `python -m app.ingest_schedule --loop` and needs no manual
+step: it refreshes every **served** corpus (installed and enabled in the source selection),
+gates each rebuild through `python -m app.integrity --offline`, and promotes only passing
+editions. The serving app notices the `ingest-reload.stamp` file and reloads stores without a
+restart. A saved source selection whose schedule is `manual` is left alone; nothing is installed
+that the operator has not already installed.
+
+- **What refreshes when:** Federal Register and Public Laws run incrementally each cycle
+  (`fr_build.update()` / `plaw.update()`, the newest Congress re-read); CFR titles, U.S. Code
+  titles, the Constitution and the Unified Agenda rebuild only when upstream publishes a newer
+  edition than the installed one (eCFR `up_to_date_as_of`, OLRC release point, GovInfo House
+  Manual `HMAN-{congress}`, reginfo.gov newest edition).
+- **Gate and rollback:** before a corpus unit changes, its SQLite store (via SQLite's online
+  backup API, WAL included) and tree JSON are snapshotted under `/data/.ingest-rollback/`. The
+  builder runs, then `app.integrity.run(corpus=…, title=…, online=False)`. Any `FAIL`/`ERROR`
+  check or builder exception restores the snapshot (removing stale `-wal`/`-shm`), deletes
+  leftover `*.tmp` staging files, and never promotes the broken edition.
+- **Alerts:** a cycle with a failure sends `ingest_failed` (one line per failed corpus,
+  secret-redacted); a cycle that promoted at least one corpus sends `ingest_ok`. Both go to
+  `ALERT_WEBHOOK_URL`; the CLI flushes the alert queue before exiting.
+- **Status and heartbeat:** each cycle atomically writes `/data/ingest-status.json` (`cycle`,
+  `counts`, per-corpus `outcome`/`edition`/`last_attempt_at`/`last_success_at`/`error`, and the
+  cycle's `results`). Set `INGEST_HEARTBEAT_URL` to ping a dead-man check after each completed
+  cycle.
+- **Knobs (`hosted.env`):** `INGEST_ENABLED=1` (set `0` to idle the sidecar), `INGEST_INTERVAL`
+  seconds (default `86400`), and compose-substituted `FRAMEWORK_INGEST_MEM_LIMIT` (default `1g`).
+  The sidecar shares the app image: rebuild it with `docker compose up -d --build`.
+- **Single writer:** `DATA_DIR/ingest.lock` is an exclusive non-blocking file lock; a second run
+  (manual CLI beside the sidecar) exits `0` with `{"locked": true}` and touches nothing.
+
+Manual runs and host timers use the same code path:
+
+```bash
+docker compose exec ingest python -m app.ingest_schedule --dry-run   # what is due; writes nothing
+docker compose exec ingest python -m app.ingest_schedule --once      # one cycle
+docker compose exec ingest python -m app.ingest_schedule --once --corpus cfr,fr
+docker compose logs --tail 50 ingest
+```
+
+On a host without the compose sidecar, a systemd timer or cron entry works:
+
+```cron
+# /etc/cron.d/framework-ingest — daily at 03:15 UTC
+15 3 * * * framework cd /srv/framework/reader && ../.venv/bin/python -m app.ingest_schedule --once >> /var/log/framework-ingest.log 2>&1
+```
+
+Troubleshooting: `ingest-status.json` names the failed corpus and the redacted error; the alert
+detail carries the same line. A failed edition was never promoted, so the last good copy is
+live; fix the upstream/network problem and run `--once` (or wait for the next cycle). A process
+killed mid-cycle leaves `.ingest-rollback/<corpus>/` and `*.tmp` files; the next real cycle
+clears stale rollback folders and a failed rebuild cleans its own temp files.
 
 ## 3. Configuration
 
@@ -161,12 +221,18 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `FRAMEWORK_LOG_FILE` | unset | Also write logs to this file, rotating at 5 MB with 3 backups. |
 | `SERVER_ALLOWED_HOSTS` | unset | Extra `Host` names the server answers to (comma-separated). |
 | `SERVER_REQUIRE_TOKEN` | unset | `1` requires the access token on every request, local ones included. |
-| `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | unset / `claude-sonnet-5-5` | Enable and configure the optional Claude assistant. |
+| `OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY` / `ANTHROPIC_MODEL` | unset / `claude-sonnet-5-5` | Platform assistant provider keys (any combination; only tool-capable models are listed) and optional preferred Anthropic model. |
+| `BYOK_ENCRYPTION_KEY` | unset | Fernet key encrypting subscribers' per-account BYOK API keys in `accounts.sqlite3`. Required for `#/account` key storage; generate once with `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"` and keep it with the deployment secrets. |
+| `PERPLEXITY_ENABLED` | `0` | Opt-in switch for external web research (search + URL summary + admin Research Console). Disabled means zero outbound Perplexity calls and `503` from `/api/research/*` and `/api/admin/research`. |
+| `PERPLEXITY_API_KEY` | unset | Perplexity API key for the fixed Agent/Orchestrator endpoint `https://api.perplexity.ai/v1/responses`. Required together with `PERPLEXITY_ENABLED=1`. |
+| `PERPLEXITY_DAILY_QUOTA` | `20` | Per-account daily external-web quota (UTC day; `0` = unlimited). Cache hits never consume quota; admin research does not use subscriber quota. |
+| `PERPLEXITY_CACHE_TTL_SEC` | `86400` | Cache lifetime for research responses in `research.sqlite3` (`0` disables caching). |
 | `DOL_API_KEY` | unset | Optional DOL Open Data key for OSHA enforcement data. |
 | `GOVINFO_API_KEY` | unset | Optional api.data.gov key for the GovInfo Federal Register cross-check. |
 | `NEWS_AGENCIES`, `NEWS_SYNC`, `NEWS_RETENTION_DAYS` | OSHA slug, `1`, `365` | Newsroom scope, background sync switch and retention. |
 | `FR_CORPUS_TITLES`, `FR_CORPUS_YEARS` | installed titles, `5` | Federal Register corpus scope. |
 | `FR_MIN_INTERVAL`, `GOV_MIN_INTERVAL` | client defaults | Minimum seconds between upstream requests; raise if you see HTTP 429. |
+| `INGEST_ENABLED`, `INGEST_INTERVAL`, `INGEST_HEARTBEAT_URL` | `1`, `86400`, unset | Hosted ingest sidecar switch, seconds between cycles, and optional dead-man ping (see `hosted.env.example`). |
 | `FRAMEWORK_HOSTED` | unset | `1` enables hosted multi-subscriber mode (accounts, sessions, optional billing). See `hosted.env.example`. |
 | `PUBLIC_BASE_URL` | `http://localhost:8000` | Hosted mode: public origin for emailed links, Stripe return URLs and the allowed Host name. |
 | `HOSTED_ADMIN_EMAIL` | unset | Hosted mode: e-mail address promoted to administrator at signup (the first account is always admin). |
@@ -177,7 +243,7 @@ Settings live in `reader/.env` (edit it in the app's Settings screen or by hand;
 | `STRIPE_SECRET_KEY`, `STRIPE_PRICE_ID`, `STRIPE_WEBHOOK_SECRET` | unset | Hosted billing with Stripe (omit all three for invite/comp mode). |
 | `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD`, `SMTP_STARTTLS`, `SMTP_SSL`, `MAIL_FROM` | unset / `587` / `1` / unset | Hosted account email delivery (verification and password reset links). Without `SMTP_HOST`, no email is sent. |
 
-Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
+Secrets (`OLLAMA_API_KEY`, `OPENROUTER_API_KEY`, `ANTHROPIC_API_KEY`, `BYOK_ENCRYPTION_KEY`, `PERPLEXITY_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `reader/.env`
 (mode `0600` where the OS supports it) and the access token in `<data dir>/access-token`
 (owner-only). Logs redact all configured key values.
 
@@ -185,9 +251,12 @@ Secrets (`ANTHROPIC_API_KEY`, `DOL_API_KEY`, `GOVINFO_API_KEY`) are stored in `r
 
 `<data dir>` holds one SQLite database per installed corpus (`title-{N}.sqlite3`,
 `usc-{N}.sqlite3`, `fr.sqlite3`, `osha_news.sqlite3`, `constitution.sqlite3`, `plaw.sqlite3`,
-`agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3` and, in hosted mode,
-`accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
-and `access-token` (local mode). Reading history lives in the browser's `localStorage`; hosted
+`agenda.sqlite3`, `sources.sqlite3`, `workspaces.sqlite3`, `chats.sqlite3`, `follows.sqlite3`,
+`changes.sqlite3`, `research.sqlite3` (ephemeral web-research cache + daily quota; excluded from
+critical backups and safe to delete) and, in hosted mode, `accounts.sqlite3`), navigation trees (`tree-{N}.json`, `usc-tree-{N}.json`)
+and `access-token` (local mode). The ingest sidecar keeps its runtime files there too:
+`ingest-status.json`, `ingest-reload.stamp`, `ingest.lock` and the temporary `.ingest-rollback/`
+folder. Reading history lives in the browser's `localStorage`; hosted
 workspaces and accounts live in their stores.
 
 ### Backups
@@ -208,8 +277,8 @@ version, per-file SHA-256 and schema version.
 ### Off-site encrypted backups (hosted deployments)
 
 The full archive above stays on the box; the **critical** archive — `accounts.sqlite3`
-(subscribers cannot be rebuilt from anywhere else), `workspaces.sqlite3` and `sources.sqlite3` —
-leaves it, encrypted:
+(subscribers cannot be rebuilt from anywhere else), `workspaces.sqlite3`, `chats.sqlite3`,
+`follows.sqlite3` and `sources.sqlite3` — leaves it, encrypted:
 
 ```bash
 cd reader
@@ -297,6 +366,8 @@ Frontend sources are committed as a prebuilt bundle, so no Node step is required
 - `python -m app --version` — version and frontend build stamp.
 - `python -m app.migrate --status --json` — schema versions for every store.
 - `python -m app.integrity --offline` — per-corpus health report.
+- `python -m app.ingest_schedule --dry-run` — what the ingest sidecar would refresh
+  (`ingest-status.json` in the data folder holds the last cycle).
 - `python -m app.backup verify ARCHIVE` — validate a backup.
 - Logs: stderr (uvicorn console) and, if `FRAMEWORK_LOG_FILE` is set, the rotating log file.
   Unhandled request errors are logged with the same `X-Request-ID` the client received.
@@ -321,7 +392,8 @@ app.accounts doctor` (in the container: `docker compose exec app python -m app.a
 summarizes the configuration checks below without printing any secret values.
 
 1. **VPS sizing.** 2 vCPU / 4 GB RAM / 40 GB disk is a comfortable start for one worker +
-   Caddy + the backup sidecar (memory caps: `FRAMEWORK_MEM_LIMIT`, `FRAMEWORK_BACKUP_MEM_LIMIT`).
+   Caddy + the backup sidecar (memory caps: `FRAMEWORK_MEM_LIMIT`, `FRAMEWORK_INGEST_MEM_LIMIT`,
+   `FRAMEWORK_BACKUP_MEM_LIMIT`).
    Disk is the binding constraint: an FR archive plus U.S. Code titles grows with the corpora.
 2. **DNS.** An A/AAAA record for `FRAMEWORK_DOMAIN` (matching `PUBLIC_BASE_URL`), then
    `docker compose up -d --build` — Caddy obtains the TLS certificate automatically.
@@ -353,7 +425,11 @@ summarizes the configuration checks below without printing any secret values.
    at a dead-man check (healthchecks.io-style). Test both: stop the app container briefly and
    watch the heartbeat pings stop, and run a backup pass to see `backup_ok` land. Point an
    external uptime monitor at `GET /healthz` — it reports `status: degraded` under
-   `ALERT_DISK_MIN_FREE_MB`, and a non-200 means the app is down.
+   `ALERT_DISK_MIN_FREE_MB`, and a non-200 means the app is down. Confirm the `ingest` sidecar
+   is running (`docker compose ps ingest`), run
+   `docker compose exec ingest python -m app.ingest_schedule --dry-run` to see what it would
+   refresh, and watch `/data/ingest-status.json` so a failing corpus is seen before subscribers
+   do.
 9. **HSTS.** Sent by the app (hosted + https only) and by Caddy. `preload` is deliberately
    not set: it is irreversible and an operator choice — add it to the Caddyfile and submit
    to hstspreload.org only once the domain is permanent.

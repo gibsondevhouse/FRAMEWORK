@@ -7,8 +7,6 @@ var state = {
 	homeTab: "overview",
 	homeTickerTab: "overview",
 	homeTickerSlide: 0,
-	homeTickerTimer: null,
-	homeTickerPaused: false,
 	homeFrCat: "all",
 	homeTierFilter: "all",
 	homeHistoryExpanded: false,
@@ -45,6 +43,40 @@ var state = {
 	},
 	chatHistory: [],
 	isGenerating: false,
+	chatShell: {
+		loaded: false,
+		threads: [],
+		activeId: null,
+		messages: [],
+		streaming: false,
+		error: null,
+		notice: null,
+		configured: false,
+		defaultModel: null,
+		models: [],
+		model: null,
+		provider: null,
+		research: null,
+		researchMode: "web",
+		researchQuery: "",
+		researchUrl: "",
+		researchQuestion: "",
+		researchBusy: false,
+		researchResult: null,
+		researchError: null,
+		draft: "",
+		frame: 0,
+		abort: null,
+		digest: null
+	},
+	follows: null,
+	feed: {
+		data: null,
+		loading: false,
+		error: null,
+		unreadOnly: false,
+		days: 30
+	},
 	routeSeq: 0,
 	jobs: {
 		current: null,
@@ -96,11 +128,37 @@ var state = {
 	pendingDownloads: /* @__PURE__ */ new Map(),
 	peekCache: /* @__PURE__ */ new Map(),
 	graphCache: /* @__PURE__ */ new Map(),
+	calendar: {
+		data: null,
+		month: "",
+		selected: "",
+		focused: "",
+		loading: false,
+		error: "",
+		token: 0,
+		pins: []
+	},
+	calendarView: "month",
+	calendarFilters: {
+		types: [
+			"comment_deadline",
+			"effective_date",
+			"scheduled_pi"
+		],
+		sources: ["fr", "pi"],
+		agency: "",
+		title: "",
+		part: "",
+		doctype: ""
+	},
+	calendarPreset: null,
+	calendarSummary: null,
 	refsCache: /* @__PURE__ */ new Map(),
 	hostedSession: null,
 	hostedInviteCode: null
 };
 // src/state_init.ts
+if (typeof document !== "undefined") document.documentElement.classList.add("js");
 state.currentTitle = 0;
 state.activeCorpusId = "";
 state.corpora = [];
@@ -201,163 +259,303 @@ function emit(event, ...args) {
 		console.error(`[events:${String(event)}]`, err);
 	}
 }
-// src/core/view_dispatch.ts
-var handlers = {
-	click: [],
-	input: [],
-	change: [],
-	keydown: [],
-	submit: [],
-	focusout: []
-};
-var initialized = false;
-function ensureBound() {
-	if (initialized || typeof document === "undefined" || !dom.view) return;
-	initialized = true;
-	Object.keys(handlers).forEach((type) => {
-		dom.view.addEventListener(type, (e) => {
-			for (const fn of handlers[type]) fn(e);
-		});
-	});
+// src/api/client.ts
+var MAX_PEEK_CACHE = 40;
+var MAX_GRAPH_CACHE = 80;
+var MAX_REFS_CACHE = 24;
+var MAX_TREE_CACHE = 16;
+var titleTreeCache = /* @__PURE__ */ new Map();
+function setBoundedCache(cache, key, val, max) {
+	if (cache.has(key)) cache.delete(key);
+	cache.set(key, val);
+	while (cache.size > max) {
+		const oldest = cache.keys().next().value;
+		if (oldest === void 0) break;
+		cache.delete(oldest);
+	}
+	return val;
 }
-/**
-* Register a delegated handler on `#view` backed by one shared root listener per event type.
-*/
-function onView(type, handler) {
-	ensureBound();
-	const list = handlers[type];
-	list.push(handler);
-	return () => {
-		const idx = list.indexOf(handler);
-		if (idx !== -1) list.splice(idx, 1);
-	};
+function cachePeekSection(key, data) {
+	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
 }
-// src/data/home_content.ts
-var HOME_CONTENT = {
-	29: {
-		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.",
-		cards: [
-			{
-				part: "1910",
-				kicker: "OSHA Safety",
-				title: "Part 1910 — General Industry",
-				desc: "PPE, hazard communication, walking-working surfaces, fire protection, and machinery."
-			},
-			{
-				part: "1926",
-				kicker: "OSHA Safety",
-				title: "Part 1926 — Construction",
-				desc: "Scaffolds, fall protection, cranes, excavations, and electrical safety on sites."
-			},
-			{
-				part: "541",
-				kicker: "Wage & Hour",
-				title: "Part 541 — Overtime Exemptions",
-				desc: "Executive, administrative, professional, computer, and outside sales exemptions (FLSA)."
-			},
-			{
-				part: "825",
-				kicker: "Leave & Family",
-				title: "Part 825 — Family & Medical Leave",
-				desc: "FMLA employee eligibility, employer notice obligations, leave duration, and certification."
-			},
-			{
-				part: "1904",
-				kicker: "Recordkeeping",
-				title: "Part 1904 — Injury Recording",
-				desc: "Recording and reporting occupational injuries, illnesses, and severe incidents."
-			},
-			{
-				part: "2560",
-				kicker: "Employee Benefits",
-				title: "Part 2560 — ERISA Administration",
-				desc: "Claims procedures, participant remedies, and retirement plan fiduciaries."
-			}
-		]
-	},
-	40: {
-		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.",
-		cards: [
-			{
-				part: "50",
-				kicker: "Air",
-				title: "Part 50 — Air Quality Standards",
-				desc: "National ambient air quality standards (NAAQS) for ozone, particulates, lead, and more."
-			},
-			{
-				part: "70",
-				kicker: "Air Permits",
-				title: "Part 70 — Operating Permits",
-				desc: "State operating permit programs for major stationary sources (Title V)."
-			},
-			{
-				part: "122",
-				kicker: "Water",
-				title: "Part 122 — NPDES Permits",
-				desc: "The discharge permit program for point sources under the Clean Water Act."
-			},
-			{
-				part: "136",
-				kicker: "Water",
-				title: "Part 136 — Test Procedures",
-				desc: "Approved analytical methods for pollutant monitoring and compliance."
-			},
-			{
-				part: "261",
-				kicker: "Hazardous Waste",
-				title: "Part 261 — Waste Identification",
-				desc: "What counts as a solid and hazardous waste under RCRA: listings and characteristics."
-			},
-			{
-				part: "302",
-				kicker: "Emergencies",
-				title: "Part 302 — Reportable Quantities",
-				desc: "CERCLA hazardous substance designations and release notification thresholds."
-			}
-		]
-	},
-	49: {
-		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.",
-		cards: [
-			{
-				part: "172",
-				kicker: "Hazmat",
-				title: "Part 172 — Hazmat Table & Communication",
-				desc: "The hazardous materials table, shipping papers, marking, labeling, and placarding."
-			},
-			{
-				part: "173",
-				kicker: "Hazmat",
-				title: "Part 173 — Packaging Requirements",
-				desc: "General shipment and packaging requirements by hazard class."
-			},
-			{
-				part: "390",
-				kicker: "Motor Carriers",
-				title: "Part 390 — FMCSA General",
-				desc: "Who the federal motor carrier safety regulations apply to, and general duties."
-			},
-			{
-				part: "391",
-				kicker: "Drivers",
-				title: "Part 391 — Driver Qualifications",
-				desc: "Qualification files, medical certification, and disqualifying offenses."
-			},
-			{
-				part: "383",
-				kicker: "Drivers",
-				title: "Part 383 — Commercial Driver’s License",
-				desc: "CDL standards: who needs one, testing, endorsements, and disqualifications."
-			},
-			{
-				part: "571",
-				kicker: "Vehicles",
-				title: "Part 571 — Vehicle Safety Standards",
-				desc: "Federal motor vehicle safety standards (FMVSS) for cars, trucks, and buses."
-			}
-		]
+function cacheSectionGraph(key, data) {
+	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
+}
+function cacheTitleRefs(titleNum, data) {
+	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
+}
+function cacheTitleTree(titleNum, tree) {
+	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
+}
+function invalidateTitleCaches(titles) {
+	if (!titles) {
+		state.peekCache.clear();
+		state.graphCache.clear();
+		state.refsCache.clear();
+		titleTreeCache.clear();
+		return;
+	}
+	const set = /* @__PURE__ */ new Set();
+	for (const t of titles) {
+		const n = Number(t);
+		if (Number.isFinite(n) && n > 0) set.add(n);
+	}
+	if (!set.size) return;
+	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
+	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
+	for (const t of set) {
+		state.refsCache.delete(t);
+		titleTreeCache.delete(t);
+	}
+}
+var ApiError = class extends Error {
+	status;
+	code;
+	constructor(message, status, code) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.code = code;
 	}
 };
+async function getJSON(url, opts) {
+	const res = await fetch(url, opts);
+	let body = null;
+	try {
+		body = await res.json();
+	} catch {}
+	if (!res.ok) {
+		const detail = body && typeof body.detail === "string" ? body.detail : "";
+		const code = body && typeof body.code === "string" ? body.code : void 0;
+		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
+	}
+	return body;
+}
+async function tryGetJSON(url, opts) {
+	try {
+		const res = await fetch(url, opts);
+		if (!res.ok) return null;
+		return await res.json();
+	} catch {
+		return null;
+	}
+}
+function fetchInstalledTitles(opts) {
+	return getJSON("/api/titles", opts);
+}
+/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
+*  what the caller already knows", so start-up never stalls on it. */
+async function fetchInstalledFrameworks(opts) {
+	return tryGetJSON("/api/frameworks", opts);
+}
+async function fetchInstalledUscTitles(opts) {
+	return (await getJSON("/api/usc/titles", opts)).titles || [];
+}
+function fetchUscMeta(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
+}
+function fetchUscTree(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
+}
+/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
+function fetchUscSection(titleNum, sectionId, opts, unit = null) {
+	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
+	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
+}
+/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
+function fetchUscLevelNotes(titleNum, path, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
+}
+function fetchUscCitations(titleNum, sectionId, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+}
+function fetchTitlesSnapshot(opts) {
+	return tryGetJSON("/api/titles/snapshot", opts);
+}
+function fetchTitleMeta(titleNum, opts) {
+	return getJSON(`/api/${titleNum}/meta`, opts);
+}
+async function fetchTitleTree(titleNum, opts) {
+	const res = await fetch(`/api/${titleNum}/tree`, opts);
+	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	const tree = await res.json();
+	cacheTitleTree(titleNum, tree);
+	return tree;
+}
+function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
+	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
+}
+async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
+	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
+	const hit = state.peekCache.get(key);
+	if (hit) return hit;
+	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
+	if (!res.ok) return null;
+	const data = await res.json();
+	cachePeekSection(key, data);
+	return data;
+}
+async function fetchSectionGraph(titleNum, sectionId, opts) {
+	const key = `${titleNum}|${sectionId}`;
+	const hit = state.graphCache.get(key);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+	if (data) cacheSectionGraph(key, data);
+	return data;
+}
+async function fetchTitleReferences(titleNum, opts) {
+	const hit = state.refsCache.get(titleNum);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
+	if (data) cacheTitleRefs(titleNum, data);
+	return data;
+}
+function fetchPartFront(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
+}
+function fetchPartFull(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
+}
+function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
+	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
+}
+function fetchLibraryJobs(opts) {
+	return getJSON("/api/library/jobs", opts);
+}
+function fetchTitleModels(titleNum, opts) {
+	return tryGetJSON(`/api/${titleNum}/models`, opts);
+}
+function fetchNewsPreview(limit = 3, opts) {
+	return tryGetJSON(`/api/news?limit=${limit}`, opts);
+}
+/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
+*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
+*  caller treats that as "not resolved" rather than guessing. */
+async function resolveCitation(q, defaultTitle, opts) {
+	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
+}
+async function fetchFrByCfrPart(title, part, limit = 4, opts) {
+	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
+}
+function postBody(url, payload, method = "POST") {
+	const init = { method };
+	if (payload !== void 0) {
+		init.headers = { "Content-Type": "application/json" };
+		init.body = JSON.stringify(payload);
+	}
+	return getJSON(url, init);
+}
+function fetchHostedSession(opts) {
+	return getJSON("/api/auth/session", opts);
+}
+function hostedSignup(email, password, inviteCode, acceptTerms = false) {
+	const body = {
+		email,
+		password
+	};
+	if (inviteCode) body.invite_code = inviteCode;
+	if (acceptTerms) body.accept_terms = true;
+	return postBody("/api/auth/signup", body);
+}
+function hostedLogin(email, password) {
+	return postBody("/api/auth/login", {
+		email,
+		password
+	});
+}
+function hostedLogout() {
+	return postBody("/api/auth/logout");
+}
+function hostedVerify(token) {
+	return postBody("/api/auth/verify", { token });
+}
+function hostedResendVerification() {
+	return postBody("/api/auth/resend-verification");
+}
+function hostedRequestReset(email) {
+	return postBody("/api/auth/request-reset", { email });
+}
+function hostedReset(token, newPassword) {
+	return postBody("/api/auth/reset", {
+		token,
+		new_password: newPassword
+	});
+}
+function hostedChangePassword(currentPassword, newPassword) {
+	return postBody("/api/auth/change-password", {
+		current_password: currentPassword,
+		new_password: newPassword
+	});
+}
+function hostedDeleteAccount(password) {
+	return postBody("/api/account/delete", { password });
+}
+function fetchAccountKeys(opts) {
+	return getJSON("/api/account/keys", opts);
+}
+function saveAccountKey(provider, key) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, { key }, "PUT");
+}
+function deleteAccountKey(provider) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, void 0, "DELETE");
+}
+function startCheckout() {
+	return postBody("/api/billing/checkout");
+}
+function openBillingPortal() {
+	return postBody("/api/billing/portal");
+}
+function fetchAdminUsers() {
+	return getJSON("/api/admin/users");
+}
+function patchAdminUser(id, patch) {
+	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
+}
+function fetchAdminInvites() {
+	return getJSON("/api/admin/invites");
+}
+function runAdminResearch(query, task) {
+	return postBody("/api/admin/research", {
+		query,
+		task
+	});
+}
+function createAdminInvite(body) {
+	return postBody("/api/admin/invites", body);
+}
+function revokeAdminInvite(id) {
+	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
+}
+// src/core/hosted.ts
+function isHosted() {
+	return Boolean(state.hostedSession?.hosted);
+}
+function hostedUser() {
+	return state.hostedSession?.user ?? null;
+}
+function isHostedAdmin() {
+	return isHosted() && hostedUser()?.role === "admin";
+}
+/** True when the UI may show global data management (library downloads, sources, jobs). */
+function canManage() {
+	return !isHosted() || isHostedAdmin();
+}
+/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
+function syncHostedChrome() {
+	if (typeof document === "undefined") return;
+	const account = document.getElementById("ar-account");
+	const admin = document.getElementById("ar-admin");
+	const user = hostedUser();
+	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
+	if (account) {
+		account.hidden = !signedIn;
+		if (signedIn && user) {
+			account.setAttribute("data-tip", `Account — ${user.email}`);
+			account.setAttribute("aria-label", `Account: ${user.email}`);
+		}
+	}
+	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
+}
 // node_modules/marked/lib/marked.esm.js
 /**
 * marked v18.4.0 - a markdown parser
@@ -5184,7 +5382,8 @@ var ICON_PATHS = {
 	home: "<path d=\"M2.5 7 8 2.75 13.5 7v5.25a1 1 0 0 1-1 1h-9a1 1 0 0 1-1-1Z\"/><path d=\"M6.5 13.25V9.5h3v3.75\"/>",
 	refresh: "<path d=\"M13 8a5 5 0 1 1-1.35-3.42\"/><path d=\"M13 2.75v2.75h-2.75\"/>",
 	layers: "<path d=\"M8 2.5 2.5 5.5 8 8.5 13.5 5.5 8 2.5Z\"/><path d=\"m2.5 8.5 5.5 3 5.5-3\"/><path d=\"m2.5 11.25 5.5 3 5.5-3\"/>",
-	grid: "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/>"
+	grid: "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/>",
+	calendar: "<rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"10\" rx=\"1.5\"/><path d=\"M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2\"/>"
 };
 function icon(name, extraClass = "") {
 	return `<svg class="icon${extraClass ? " " + extraClass : ""}" viewBox="0 0 16 16" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -5357,258 +5556,280 @@ function smoothScrollToTarget(el, { block = "center", duration = 820 } = {}) {
 	scrollRafs.set(scroller, requestAnimationFrame(step));
 }
 var isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
-// src/api/client.ts
-var MAX_PEEK_CACHE = 40;
-var MAX_GRAPH_CACHE = 80;
-var MAX_REFS_CACHE = 24;
-var MAX_TREE_CACHE = 16;
-var titleTreeCache = /* @__PURE__ */ new Map();
-function setBoundedCache(cache, key, val, max) {
-	if (cache.has(key)) cache.delete(key);
-	cache.set(key, val);
-	while (cache.size > max) {
-		const oldest = cache.keys().next().value;
-		if (oldest === void 0) break;
-		cache.delete(oldest);
+// src/core/follows.ts
+function isFollowing(corpus, unit) {
+	return (state.follows ?? []).some((f) => f.corpus === corpus && f.unit === unit);
+}
+function followLabelFor(corpus, unit) {
+	if (corpus === "cfr") return `${unit} CFR`;
+	if (corpus === "usc") return `${unit} U.S.C.`;
+	return "U.S. Constitution";
+}
+function followInner(followed) {
+	return `${icon(followed ? "bookmarkFilled" : "bookmark")}<span>${followed ? "Following" : "Follow"}</span>`;
+}
+/** A follow toggle button; renders nothing outside hosted mode so the local UI and its
+*  pixel baselines stay untouched. */
+function followButtonHtml(corpus, unit, cls = "btn btn-sm") {
+	if (!isHosted()) return "";
+	const followed = isFollowing(corpus, unit);
+	const label = followLabelFor(corpus, unit);
+	const title = followed ? "Following — click to unfollow" : `Follow ${label}`;
+	return `<button type="button" class="${cls} fd-follow-btn${followed ? " is-following" : ""}" data-follow-corpus="${escapeHtml(corpus)}" data-follow-unit="${escapeHtml(unit)}" aria-pressed="${followed}" title="${escapeHtml(title)}">${followInner(followed)}</button>`;
+}
+/** Re-sync every rendered follow button with `state.follows` after a change. */
+function refreshFollowButtons(root = document) {
+	const list = state.follows ?? [];
+	root.querySelectorAll("[data-follow-corpus]").forEach((btn) => {
+		const corpus = btn.dataset.followCorpus || "";
+		const unit = btn.dataset.followUnit || "";
+		const followed = list.some((f) => f.corpus === corpus && f.unit === unit);
+		const label = followLabelFor(corpus, unit);
+		btn.classList.toggle("is-following", followed);
+		btn.setAttribute("aria-pressed", String(followed));
+		btn.title = followed ? "Following — click to unfollow" : `Follow ${label}`;
+		btn.innerHTML = followInner(followed);
+	});
+}
+async function ensureFollows(force = false) {
+	if (!isHosted()) return;
+	if (!force && state.follows !== null) return;
+	try {
+		state.follows = (await getJSON("/api/follows")).follows || [];
+	} catch {
+		if (state.follows === null) state.follows = [];
 	}
-	return val;
+	refreshFollowButtons();
 }
-function cachePeekSection(key, data) {
-	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
+async function toggleFollow(corpus, unit, btn) {
+	if (!isHosted()) return;
+	const followed = isFollowing(corpus, unit);
+	if (btn) btn.disabled = true;
+	try {
+		if (followed) {
+			const res = await fetch(`/api/follows/${encodeURIComponent(corpus)}/${encodeURIComponent(unit)}`, { method: "DELETE" });
+			if (res.ok || res.status === 404) state.follows = (state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit));
+		} else {
+			const res = await fetch("/api/follows", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify({
+					corpus,
+					unit
+				})
+			});
+			if (res.ok) {
+				const item = await res.json();
+				state.follows = [...(state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit)), item];
+			}
+		}
+		refreshFollowButtons();
+		emit("follows:changed");
+	} catch {}
+	if (btn) btn.disabled = false;
 }
-function cacheSectionGraph(key, data) {
-	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
-}
-function cacheTitleRefs(titleNum, data) {
-	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
-}
-function cacheTitleTree(titleNum, tree) {
-	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
-}
-function invalidateTitleCaches(titles) {
-	if (!titles) {
-		state.peekCache.clear();
-		state.graphCache.clear();
-		state.refsCache.clear();
-		titleTreeCache.clear();
-		return;
+async function removeFollow(corpus, unit) {
+	try {
+		const res = await fetch(`/api/follows/${encodeURIComponent(corpus)}/${encodeURIComponent(unit)}`, { method: "DELETE" });
+		if (!res.ok && res.status !== 404) return false;
+	} catch {
+		return false;
 	}
-	const set = /* @__PURE__ */ new Set();
-	for (const t of titles) {
-		const n = Number(t);
-		if (Number.isFinite(n) && n > 0) set.add(n);
-	}
-	if (!set.size) return;
-	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
-	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
-	for (const t of set) {
-		state.refsCache.delete(t);
-		titleTreeCache.delete(t);
-	}
+	state.follows = (state.follows ?? []).filter((f) => !(f.corpus === corpus && f.unit === unit));
+	emit("follows:changed");
+	return true;
 }
-var ApiError = class extends Error {
-	status;
-	code;
-	constructor(message, status, code) {
-		super(message);
-		this.name = "ApiError";
-		this.status = status;
-		this.code = code;
+async function fetchFeed(opts = {}, signal) {
+	const q = new URLSearchParams();
+	if (opts.days) q.set("days", String(opts.days));
+	if (opts.unreadOnly) q.set("unread_only", "1");
+	const qs = q.toString();
+	return getJSON(`/api/feed${qs ? `?${qs}` : ""}`, { signal });
+}
+async function fetchDigest(signal) {
+	return getJSON("/api/feed/digest", { signal });
+}
+async function markFeedSeen(target = "all") {
+	const res = await fetch("/api/feed/seen", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(target === "all" ? { all: true } : target)
+	});
+	if (!res.ok) throw new Error("Could not update read state.");
+	const out = await res.json();
+	if (state.follows) {
+		const scope = target;
+		state.follows = state.follows.map((f) => scope === "all" || f.corpus === scope.corpus && f.unit === scope.unit ? {
+			...f,
+			unread_count: 0
+		} : f);
+	}
+	emit("follows:changed");
+	return out;
+}
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+	const btn = e.target?.closest("[data-follow-corpus]");
+	if (!btn) return;
+	e.preventDefault();
+	toggleFollow(btn.dataset.followCorpus || "", btn.dataset.followUnit || "", btn);
+});
+// src/core/view_dispatch.ts
+var handlers = {
+	click: [],
+	input: [],
+	change: [],
+	keydown: [],
+	submit: [],
+	focusout: []
+};
+var initialized = false;
+function ensureBound() {
+	if (initialized || typeof document === "undefined" || !dom.view) return;
+	initialized = true;
+	Object.keys(handlers).forEach((type) => {
+		dom.view.addEventListener(type, (e) => {
+			for (const fn of handlers[type]) fn(e);
+		});
+	});
+}
+/**
+* Register a delegated handler on `#view` backed by one shared root listener per event type.
+*/
+function onView(type, handler) {
+	ensureBound();
+	const list = handlers[type];
+	list.push(handler);
+	return () => {
+		const idx = list.indexOf(handler);
+		if (idx !== -1) list.splice(idx, 1);
+	};
+}
+// src/data/home_content.ts
+var HOME_CONTENT = {
+	29: {
+		tagline: "Federal labor regulations — workplace safety, wages and hours, leave, and employee benefits — with local search and Claude.",
+		cards: [
+			{
+				part: "1910",
+				kicker: "OSHA Safety",
+				title: "Part 1910 — General Industry",
+				desc: "PPE, hazard communication, walking-working surfaces, fire protection, and machinery."
+			},
+			{
+				part: "1926",
+				kicker: "OSHA Safety",
+				title: "Part 1926 — Construction",
+				desc: "Scaffolds, fall protection, cranes, excavations, and electrical safety on sites."
+			},
+			{
+				part: "541",
+				kicker: "Wage & Hour",
+				title: "Part 541 — Overtime Exemptions",
+				desc: "Executive, administrative, professional, computer, and outside sales exemptions (FLSA)."
+			},
+			{
+				part: "825",
+				kicker: "Leave & Family",
+				title: "Part 825 — Family & Medical Leave",
+				desc: "FMLA employee eligibility, employer notice obligations, leave duration, and certification."
+			},
+			{
+				part: "1904",
+				kicker: "Recordkeeping",
+				title: "Part 1904 — Injury Recording",
+				desc: "Recording and reporting occupational injuries, illnesses, and severe incidents."
+			},
+			{
+				part: "2560",
+				kicker: "Employee Benefits",
+				title: "Part 2560 — ERISA Administration",
+				desc: "Claims procedures, participant remedies, and retirement plan fiduciaries."
+			}
+		]
+	},
+	40: {
+		tagline: "EPA regulations — air and water quality, hazardous waste, permits, and chemical releases — with local search and Claude.",
+		cards: [
+			{
+				part: "50",
+				kicker: "Air",
+				title: "Part 50 — Air Quality Standards",
+				desc: "National ambient air quality standards (NAAQS) for ozone, particulates, lead, and more."
+			},
+			{
+				part: "70",
+				kicker: "Air Permits",
+				title: "Part 70 — Operating Permits",
+				desc: "State operating permit programs for major stationary sources (Title V)."
+			},
+			{
+				part: "122",
+				kicker: "Water",
+				title: "Part 122 — NPDES Permits",
+				desc: "The discharge permit program for point sources under the Clean Water Act."
+			},
+			{
+				part: "136",
+				kicker: "Water",
+				title: "Part 136 — Test Procedures",
+				desc: "Approved analytical methods for pollutant monitoring and compliance."
+			},
+			{
+				part: "261",
+				kicker: "Hazardous Waste",
+				title: "Part 261 — Waste Identification",
+				desc: "What counts as a solid and hazardous waste under RCRA: listings and characteristics."
+			},
+			{
+				part: "302",
+				kicker: "Emergencies",
+				title: "Part 302 — Reportable Quantities",
+				desc: "CERCLA hazardous substance designations and release notification thresholds."
+			}
+		]
+	},
+	49: {
+		tagline: "DOT regulations — hazardous materials, motor carriers, drivers, and vehicle safety — with local search and Claude.",
+		cards: [
+			{
+				part: "172",
+				kicker: "Hazmat",
+				title: "Part 172 — Hazmat Table & Communication",
+				desc: "The hazardous materials table, shipping papers, marking, labeling, and placarding."
+			},
+			{
+				part: "173",
+				kicker: "Hazmat",
+				title: "Part 173 — Packaging Requirements",
+				desc: "General shipment and packaging requirements by hazard class."
+			},
+			{
+				part: "390",
+				kicker: "Motor Carriers",
+				title: "Part 390 — FMCSA General",
+				desc: "Who the federal motor carrier safety regulations apply to, and general duties."
+			},
+			{
+				part: "391",
+				kicker: "Drivers",
+				title: "Part 391 — Driver Qualifications",
+				desc: "Qualification files, medical certification, and disqualifying offenses."
+			},
+			{
+				part: "383",
+				kicker: "Drivers",
+				title: "Part 383 — Commercial Driver’s License",
+				desc: "CDL standards: who needs one, testing, endorsements, and disqualifications."
+			},
+			{
+				part: "571",
+				kicker: "Vehicles",
+				title: "Part 571 — Vehicle Safety Standards",
+				desc: "Federal motor vehicle safety standards (FMVSS) for cars, trucks, and buses."
+			}
+		]
 	}
 };
-async function getJSON(url, opts) {
-	const res = await fetch(url, opts);
-	let body = null;
-	try {
-		body = await res.json();
-	} catch {}
-	if (!res.ok) {
-		const detail = body && typeof body.detail === "string" ? body.detail : "";
-		const code = body && typeof body.code === "string" ? body.code : void 0;
-		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
-	}
-	return body;
-}
-async function tryGetJSON(url, opts) {
-	try {
-		const res = await fetch(url, opts);
-		if (!res.ok) return null;
-		return await res.json();
-	} catch {
-		return null;
-	}
-}
-function fetchInstalledTitles(opts) {
-	return getJSON("/api/titles", opts);
-}
-/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
-*  what the caller already knows", so start-up never stalls on it. */
-async function fetchInstalledFrameworks(opts) {
-	return tryGetJSON("/api/frameworks", opts);
-}
-async function fetchInstalledUscTitles(opts) {
-	return (await getJSON("/api/usc/titles", opts)).titles || [];
-}
-function fetchUscMeta(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
-}
-function fetchUscTree(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
-}
-/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
-function fetchUscSection(titleNum, sectionId, opts, unit = null) {
-	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
-	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
-}
-/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
-function fetchUscLevelNotes(titleNum, path, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
-}
-function fetchUscCitations(titleNum, sectionId, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-}
-function fetchTitlesSnapshot(opts) {
-	return tryGetJSON("/api/titles/snapshot", opts);
-}
-function fetchTitleMeta(titleNum, opts) {
-	return getJSON(`/api/${titleNum}/meta`, opts);
-}
-async function fetchTitleTree(titleNum, opts) {
-	const res = await fetch(`/api/${titleNum}/tree`, opts);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	const tree = await res.json();
-	cacheTitleTree(titleNum, tree);
-	return tree;
-}
-function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
-	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
-}
-async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
-	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
-	const hit = state.peekCache.get(key);
-	if (hit) return hit;
-	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
-	if (!res.ok) return null;
-	const data = await res.json();
-	cachePeekSection(key, data);
-	return data;
-}
-async function fetchSectionGraph(titleNum, sectionId, opts) {
-	const key = `${titleNum}|${sectionId}`;
-	const hit = state.graphCache.get(key);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-	if (data) cacheSectionGraph(key, data);
-	return data;
-}
-async function fetchTitleReferences(titleNum, opts) {
-	const hit = state.refsCache.get(titleNum);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
-	if (data) cacheTitleRefs(titleNum, data);
-	return data;
-}
-function fetchPartFront(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
-}
-function fetchPartFull(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
-}
-function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
-	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
-}
-function fetchLibraryJobs(opts) {
-	return getJSON("/api/library/jobs", opts);
-}
-function fetchTitleModels(titleNum, opts) {
-	return tryGetJSON(`/api/${titleNum}/models`, opts);
-}
-function fetchNewsPreview(limit = 3, opts) {
-	return tryGetJSON(`/api/news?limit=${limit}`, opts);
-}
-/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
-*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
-*  caller treats that as "not resolved" rather than guessing. */
-async function resolveCitation(q, defaultTitle, opts) {
-	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
-}
-async function fetchFrByCfrPart(title, part, limit = 4, opts) {
-	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
-}
-function postBody(url, payload, method = "POST") {
-	const init = { method };
-	if (payload !== void 0) {
-		init.headers = { "Content-Type": "application/json" };
-		init.body = JSON.stringify(payload);
-	}
-	return getJSON(url, init);
-}
-function fetchHostedSession(opts) {
-	return getJSON("/api/auth/session", opts);
-}
-function hostedSignup(email, password, inviteCode, acceptTerms = false) {
-	const body = {
-		email,
-		password
-	};
-	if (inviteCode) body.invite_code = inviteCode;
-	if (acceptTerms) body.accept_terms = true;
-	return postBody("/api/auth/signup", body);
-}
-function hostedLogin(email, password) {
-	return postBody("/api/auth/login", {
-		email,
-		password
-	});
-}
-function hostedLogout() {
-	return postBody("/api/auth/logout");
-}
-function hostedVerify(token) {
-	return postBody("/api/auth/verify", { token });
-}
-function hostedResendVerification() {
-	return postBody("/api/auth/resend-verification");
-}
-function hostedRequestReset(email) {
-	return postBody("/api/auth/request-reset", { email });
-}
-function hostedReset(token, newPassword) {
-	return postBody("/api/auth/reset", {
-		token,
-		new_password: newPassword
-	});
-}
-function hostedChangePassword(currentPassword, newPassword) {
-	return postBody("/api/auth/change-password", {
-		current_password: currentPassword,
-		new_password: newPassword
-	});
-}
-function hostedDeleteAccount(password) {
-	return postBody("/api/account/delete", { password });
-}
-function startCheckout() {
-	return postBody("/api/billing/checkout");
-}
-function openBillingPortal() {
-	return postBody("/api/billing/portal");
-}
-function fetchAdminUsers() {
-	return getJSON("/api/admin/users");
-}
-function patchAdminUser(id, patch) {
-	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
-}
-function fetchAdminInvites() {
-	return getJSON("/api/admin/invites");
-}
-function createAdminInvite(body) {
-	return postBody("/api/admin/invites", body);
-}
-function revokeAdminInvite(id) {
-	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
-}
 // src/api/hosted_fetch.ts
 var nativeFetch = typeof window !== "undefined" && typeof window.fetch === "function" ? window.fetch.bind(window) : null;
 function requestUrl(input) {
@@ -5735,9 +5956,9 @@ function timeAgo(ms) {
 var fmt = (n) => Number(n || 0).toLocaleString();
 var titleHref = (t, rest) => `#/title/${t}/${rest || ""}`;
 // src/components/ui.ts
-var SEP = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+var SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 var joinSep = (xs) => xs.filter(Boolean).join(SEP);
-var fmtDate$1 = (iso) => {
+var fmtDate$2 = (iso) => {
 	if (!iso) return "";
 	const d = /* @__PURE__ */ new Date(iso + "T00:00:00");
 	return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString(void 0, {
@@ -5814,7 +6035,7 @@ function titleStatus(t) {
 	if (isStale(t)) return {
 		state: "stale",
 		text: "Update available",
-		title: `eCFR has a newer edition (${fmtDate$1(t.latest)})`
+		title: `eCFR has a newer edition (${fmtDate$2(t.latest)})`
 	};
 	if (!inst.whole) {
 		const what = [inst.parts ? pluralWord(inst.parts, "part") : "", inst.sections ? pluralWord(inst.sections, "section") : ""].filter(Boolean).join(", ");
@@ -5827,7 +6048,7 @@ function titleStatus(t) {
 	return {
 		state: "synced",
 		text: "Installed",
-		title: `Edition ${fmtDate$1(inst.edition)}`
+		title: `Edition ${fmtDate$2(inst.edition)}`
 	};
 }
 function amendedWeek(d) {
@@ -5869,6 +6090,61 @@ function suiteState(s, d) {
 		needs,
 		label,
 		busy
+	};
+}
+/** A row name that repeats its own label ("[Reserved] — Reserved", "General — General")
+renders the label once; eCFR descriptions often duplicate the heading verbatim. */
+function rowName(num, name) {
+	const a = String(num || "").trim();
+	const b = String(name || "").trim();
+	if (!b || a === b) return "";
+	const bracketed = /^\[.*\]$/.exec(a);
+	if (bracketed && bracketed[0].slice(1, -1).trim().toLowerCase() === b.toLowerCase()) return "";
+	return b;
+}
+function installedCorpusSummary(opts) {
+	const cfrTitles = (opts.catalog?.titles || []).filter((t) => !t.reserved && t.installed);
+	const cfr = {
+		titles: cfrTitles.length,
+		sections: cfrTitles.reduce((a, t) => a + (t.installed?.section_count || 0), 0),
+		bytes: cfrTitles.reduce((a, t) => a + (t.installed?.bytes || 0), 0)
+	};
+	const uscTitles = (opts.usc || []).filter((t) => Boolean(t.title));
+	const usc = {
+		titles: uscTitles.length,
+		sections: uscTitles.reduce((a, t) => a + (t.section_count || 0), 0),
+		bytes: uscTitles.reduce((a, t) => a + (t.bytes || 0), 0)
+	};
+	const constitution = opts.constitution && opts.constitution.installed ? {
+		installed: true,
+		units: opts.constitution.unit_count,
+		notes: opts.constitution.note_count,
+		bytes: opts.constitution.bytes || 0
+	} : {
+		installed: false,
+		units: 0,
+		notes: 0,
+		bytes: 0
+	};
+	const plaw = opts.plaw && opts.plaw.installed ? {
+		installed: true,
+		laws: opts.plaw.law_count,
+		bytes: opts.plaw.bytes || 0
+	} : {
+		installed: false,
+		laws: 0,
+		bytes: 0
+	};
+	return {
+		cfr,
+		usc,
+		constitution,
+		plaw,
+		totals: {
+			titles: cfr.titles + usc.titles + (constitution.installed ? 1 : 0) + (plaw.installed ? 1 : 0),
+			sections: cfr.sections + usc.sections + constitution.units,
+			bytes: cfr.bytes + usc.bytes + constitution.bytes + plaw.bytes
+		}
 	};
 }
 var isUscAppendix = (title) => title > 100;
@@ -6389,7 +6665,7 @@ function newsKicker(a) {
 }
 function newsBylineHtml(a) {
 	const src = a.source || "";
-	return `<div class="news-byline">${escapeHtml(fmtDate$1(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
+	return `<div class="news-byline">${escapeHtml(fmtDate$2(a.published_at))}<span class="sep" aria-hidden="true">—</span>${escapeHtml(NEWS_SOURCE_LABELS[src] || src)}</div>`;
 }
 function newsStatusPillHtml(status) {
 	if (!status) return "";
@@ -6398,7 +6674,7 @@ function newsStatusPillHtml(status) {
 	const enabled = Object.values(status.sources || {}).filter((s) => s.enabled);
 	const lastOk = enabled.map((s) => s.last_ok_at).filter(Boolean).sort().pop();
 	const failed = enabled.find((s) => s.last_error);
-	if (failed && lastOk) return statPill("stale", `Last update failed · showing data from ${fmtDate$1(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
+	if (failed && lastOk) return statPill("stale", `Last update failed — showing data from ${fmtDate$2(lastOk.slice(0, 10))}`, { title: failed.last_error || "" });
 	return lastOk ? statPill("synced", `Updated ${timeAgo(Date.parse(lastOk))}`) : "";
 }
 function linkifyNewsText(text) {
@@ -6406,14 +6682,14 @@ function linkifyNewsText(text) {
 		return `<a class="citation-link" href="${newsSectionHref(29, a || b)}">${m}</a>`;
 	});
 }
-/** "Fatality · fell 20 ft from a height of 25 ft · DOL cause code 4", leaving out what DOL left blank. */
+/** "Fatality — fell 20 ft from a height of 25 ft — DOL cause code 4", leaving out what DOL left blank. */
 function accidentInjuryLine(inj) {
 	const fall = [inj.fall_distance_ft ? `fell ${inj.fall_distance_ft} ft` : "", inj.fall_height_ft ? `${inj.fall_distance_ft ? "from" : "fall from"} a height of ${inj.fall_height_ft} ft` : ""].filter(Boolean).join(" ");
 	return [
 		inj.degree || (inj.degree_code ? `Injury degree code ${inj.degree_code}` : "Injury"),
 		fall,
 		inj.fatality_cause_code ? `DOL cause code ${inj.fatality_cause_code}` : ""
-	].filter(Boolean).join(" · ");
+	].filter(Boolean).join(" — ");
 }
 // src/api/jobs.ts
 var titleRefresher = null;
@@ -7015,7 +7291,7 @@ function allSystemFrameworks(titles = state.installedTitles, snapshotRows = stat
 			agencies: ["U.S. Congress"],
 			edition: u.release_point || null,
 			section_count: u.section_count || 0,
-			summary: `${u.section_count || 0} sections${u.positive_law ? " · Positive law" : ""}`,
+			summary: `${u.section_count || 0} sections${u.positive_law ? " — Positive law" : ""}`,
 			installed: true,
 			linked_titles: [],
 			status_label: "Installed"
@@ -7482,7 +7758,7 @@ function frameworkGroups(data) {
 		href: lawHref(r.id),
 		num: lawShort(r),
 		name: r.title || "",
-		meta: [r.statute, r.approved_date].filter(Boolean).join(" · "),
+		meta: [r.statute, r.approved_date].filter(Boolean).join(" — "),
 		snippet: r.snippet || ""
 	})));
 	const f = data.fr;
@@ -7490,7 +7766,7 @@ function frameworkGroups(data) {
 		href: frDocumentHref(r.document_number),
 		num: r.citation || r.document_number,
 		name: r.title || "",
-		meta: [r.type, r.publication_date].filter(Boolean).join(" · "),
+		meta: [r.type, r.publication_date].filter(Boolean).join(" — "),
 		snippet: r.snippet || r.abstract || ""
 	})));
 	const a = data.agenda;
@@ -7502,7 +7778,7 @@ function frameworkGroups(data) {
 			r.parent_acronym,
 			stageShort(r.stage),
 			editionLabel(r.edition)
-		].filter(Boolean).join(" · "),
+		].filter(Boolean).join(" — "),
 		snippet: r.snippet || ""
 	})));
 	return out;
@@ -7617,6 +7893,9 @@ var drawerShown = () => {
 function routeTarget(path = state.activeRoute) {
 	const p = (path || "/").split("?")[0] || "/";
 	if (p === "/") return "overview";
+	if (p === "/chat" || p.startsWith("/chat/")) return "chat";
+	if (p === "/feed" || p.startsWith("/feed/")) return "feed";
+	if (p.startsWith("/calendar")) return "calendar";
 	if (p.startsWith("/corpus/")) return "corpus";
 	if (/^\/usc\/\d+/.test(p)) return "corpus";
 	if (/^\/constitution(?:\/|$)/.test(p)) return "corpus";
@@ -7795,6 +8074,9 @@ function toggleDrawer(focus = true) {
 function goTarget(t) {
 	if (t === "overview") window.location.hash = "#/";
 	else if (t === "projects") window.location.hash = "#/projects";
+	else if (t === "chat") window.location.hash = "#/chat";
+	else if (t === "feed") window.location.hash = "#/feed";
+	else if (t === "calendar") window.location.hash = "#/calendar";
 	else if (t === "library") window.location.hash = "#/library";
 	else if (t === "settings") window.location.hash = "#/settings";
 	else if (t === "help") window.location.hash = "#/help";
@@ -7823,6 +8105,7 @@ function syncNavToRoute(path) {
 		} else document.body.classList.remove("nav-open");
 	}
 	state.navRetracted = !inFw;
+	if (t === "calendar") loadCalendarSummary();
 	if (inFw) {
 		navState.panel = t === "corpus" ? "corpus" : "reader";
 		saveNav();
@@ -7846,12 +8129,26 @@ function updateRailHome() {
 	}
 	renderSidebarFrameworks();
 }
+var navCalendar = { loading: null };
+/** `GET /api/calendar/summary` once at boot and on every route change into the calendar. */
+function loadCalendarSummary() {
+	if (navCalendar.loading) return navCalendar.loading;
+	navCalendar.loading = getJSON("/api/calendar/summary").then((data) => {
+		state.calendarSummary = data;
+		updateRailBadge();
+		emit("calendar:summary");
+	}).catch(() => {}).finally(() => {
+		navCalendar.loading = null;
+	});
+	return navCalendar.loading;
+}
 function updateRailBadge() {
 	if (!HAS_DOC) return;
 	const badge = document.getElementById("ar-library-badge");
 	const libPill = document.getElementById("ar-library-pill");
 	const projPill = document.getElementById("ar-projects-count");
 	const newsPill = document.getElementById("ar-news-pill");
+	const calPill = document.getElementById("ar-calendar-pill");
 	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
 	const libData = state.navLibData;
 	const stale = libData?.titles ? libData.titles.filter(isStale).length : 0;
@@ -7859,7 +8156,7 @@ function updateRailBadge() {
 		badge.hidden = !busy && !stale;
 		badge.className = `ar-badge${busy ? " is-busy" : stale ? " is-stale" : ""}`;
 		const btn = badge.closest(".ar-btn");
-		if (btn) btn.dataset.tip = busy ? "Library · downloading" : stale ? `Library · ${plural(stale, "update")}` : "Library";
+		if (btn) btn.dataset.tip = busy ? "Library — downloading" : stale ? `Library — ${plural(stale, "update")}` : "Library";
 	}
 	if (libPill) {
 		if (busy) {
@@ -7881,6 +8178,14 @@ function updateRailBadge() {
 		const frCount = Number(state.navNewsStatus?.articles || 0);
 		newsPill.hidden = frCount === 0;
 		newsPill.textContent = frCount ? String(frCount) : "";
+	}
+	if (calPill) {
+		const soon = Number(state.calendarSummary?.closing_7d || 0);
+		calPill.hidden = soon === 0;
+		calPill.textContent = soon ? String(soon) : "";
+		calPill.className = "ar-pill is-warn";
+		const btn = calPill.closest(".ar-btn");
+		if (btn) btn.setAttribute("aria-label", soon ? `Calendar — ${soon} ${plural(soon, "deadline")} closing in 7 days` : "Calendar");
 	}
 	renderSidebarFrameworks();
 }
@@ -7994,7 +8299,7 @@ function renderCorpusDrawer(corpus = state.activeCorpus) {
       <h3 class="dr-label"><span>Other ${escapeHtml(meta.short)} Frameworks</span></h3>
       ${peerFrameworks.map((p) => `<a class="dr-row" href="${escapeHtml(corpusHashFor(p))}">
         <span class="tier-pip${p.installed === false ? " is-hollow" : ""}" data-ref-tier="${refTier}" aria-hidden="true"></span>
-        <span class="dr-name">${escapeHtml(p.code)} · ${escapeHtml(p.name)}</span>
+        <span class="dr-name">${escapeHtml(p.code)} — ${escapeHtml(p.name)}</span>
       </a>`).join("")}
     </section>` : "";
 	el.innerHTML = `<div class="dr-scroll">
@@ -8061,9 +8366,11 @@ var GO_KEYS = {
 	t: "home",
 	c: "reader",
 	p: "projects",
+	d: "calendar",
 	n: "news",
 	l: "library",
-	s: "settings"
+	s: "settings",
+	a: "chat"
 };
 if (HAS_DOC) document.addEventListener("keydown", (e) => {
 	const active = document.activeElement;
@@ -8436,7 +8743,7 @@ function hl(str) {
 	}
 	return out + escapeHtml(text.slice(last));
 }
-function itemHtml(node) {
+function itemHtml$1(node) {
 	const leaf = Boolean(node.t && LEAF_TYPES.has(node.t));
 	const [num, text] = rowParts(node);
 	const href = `#/${leaf ? "section" : "part"}/${encodeURIComponent(String(node.id || ""))}`;
@@ -8477,7 +8784,7 @@ function groupedHtml(keys) {
 			if (agency != null) html += agencyLabelHtml(treeIdx.nodes[agency]);
 			lastAgency = agency;
 		}
-		html += itemHtml(node);
+		html += itemHtml$1(node);
 	}
 	return `<div class="side-list">${html}</div>`;
 }
@@ -8496,14 +8803,14 @@ function agencyViewHtml(agency) {
 	let body = "";
 	for (const c of agency.c || []) {
 		if (c.r) continue;
-		if (c.t === "part") body += itemHtml(c);
+		if (c.t === "part") body += itemHtml$1(c);
 		else if (c.t === "subchapter") {
 			const parts = (c.c || []).filter((ch) => ch.t === "part" && !ch.r);
 			if (!parts.length) continue;
 			const l = (c.l || "").trim();
 			const d = (c.d || "").trim();
 			body += `<div class="side-label">${escapeHtml(d ? `${l} — ${d}` : l)}</div>`;
-			body += parts.map(itemHtml).join("");
+			body += parts.map(itemHtml$1).join("");
 		}
 	}
 	const meta = agencyMetaHtml(info.range, agency.partCount || 0);
@@ -8542,7 +8849,7 @@ function partViewHtml(part) {
 		let out = "";
 		for (const c of node.c || []) {
 			if (c.r) continue;
-			if (c.t && LEAF_TYPES.has(c.t)) out += itemHtml(c);
+			if (c.t && LEAF_TYPES.has(c.t)) out += itemHtml$1(c);
 			else if (c.n) {
 				const l = (c.l || "").trim();
 				const d = (c.d || "").trim();
@@ -8902,7 +9209,7 @@ function dockModel(j) {
 	if (j.phase === "Downloading text" && (j.total == null || j.total > 1e5) && j.done) {
 		left = j.total ? `${fmtBytes(Math.min(j.done, j.total))} of ${fmtBytes(j.total)}` : fmtBytes(j.done);
 		const speed = rate.id === j.id && rate.bps > 51200 ? `${fmtBytes(rate.bps)}/s` : "";
-		right = [speed, speed && j.total ? fmtEta((j.total - j.done) / rate.bps) : ""].filter(Boolean).join(" · ");
+		right = [speed, speed && j.total ? fmtEta((j.total - j.done) / rate.bps) : ""].filter(Boolean).join(" — ");
 	} else if (j.phase === "Downloading text" && has) left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, "file")}`;
 	else if ((j.phase === "Reading text" || j.phase === "Indexing") && has) left = `${Number(j.done).toLocaleString()} of ${fmtSections(j.total)}`;
 	return {
@@ -9180,19 +9487,19 @@ function resolverBodyHtml(target, { info = null, error = null, loading = false, 
 	const job = activeJobForTarget(target);
 	const reserved = Boolean(info && info.reserved);
 	const titleName = info && info.name || installedMeta && installedMeta.name || `Title ${titleNum}`;
-	const edition = info && info.latest ? ` · Edition ${fmtDate$1(info.latest)}` : "";
+	const edition = info && info.latest ? ` — Edition ${fmtDate$2(info.latest)}` : "";
 	const statusMsg = reserved ? `Title ${titleNum} is reserved on eCFR and contains no regulatory text.` : installedMeta?.partial ? `Title ${titleNum} is partially installed — this ${target.section ? "section" : "part"} hasn’t been downloaded yet.` : `Title ${titleNum} is not installed in the local reader.`;
 	let jobHtml = "";
 	if (job) {
 		const m = dockModel(job);
-		const pctText = m.pct == null ? "" : ` · ${m.pct}%`;
+		const pctText = m.pct == null ? "" : ` — ${m.pct}%`;
 		const isQueued = job.state === "queued";
 		const note = openInSplit ? "Downloading in background — will open side-by-side when ready." : "Downloading in background — will open automatically when ready.";
 		jobHtml = `
       <div class="resolver-progress" data-res-job="${job.id}">
         <div class="resolver-progress-head">
           <span class="stat-dot is-busy" aria-hidden="true"></span>
-          <span>${escapeHtml(isQueued ? `Queued · ${job.label}` : `${m.label}${pctText}`)}</span>
+          <span>${escapeHtml(isQueued ? `Queued — ${job.label}` : `${m.label}${pctText}`)}</span>
         </div>
         ${transferTrackHtml(m.pct)}
         <p class="resolver-note">${escapeHtml(note)}</p>
@@ -9220,7 +9527,7 @@ function resolverBodyHtml(target, { info = null, error = null, loading = false, 
       ${isPage ? `<a class="btn" href="#/library/${titleNum}">Open in Library</a>` : ""}
     </div>`;
 	return `
-    <div class="resolver-meta">${escapeHtml(titleName)}${escapeHtml(edition)}${loading ? " · Checking eCFR…" : ""}</div>
+    <div class="resolver-meta">${escapeHtml(titleName)}${escapeHtml(edition)}${loading ? " — Checking eCFR…" : ""}</div>
     <p class="resolver-msg">${escapeHtml(error || statusMsg)}</p>
     ${jobHtml}
     ${actionsHtml}
@@ -9327,7 +9634,7 @@ async function renderResolverPage(container, rawTarget) {
       </div>
     `;
 	};
-	document.title = `${targetDisplayTitle(target)} · FRAMEWORK`;
+	document.title = `${targetDisplayTitle(target)} — FRAMEWORK`;
 	container.innerHTML = `<div class="resolver-card">
     <div class="doc-kicker">External Regulatory Reference</div>
     <h1 class="doc-title">${escapeHtml(targetDisplayTitle(target))}</h1>
@@ -9518,7 +9825,7 @@ function docStepBtn(kind, dir, href, label, name, labelHtml) {
 	const what = `${prev ? "Previous" : "Next"} ${kind}`;
 	const chevron = icon(prev ? "chevronLeft" : "chevronRight");
 	const title = (name || "").trim();
-	return `<a class="doc-step-btn is-${prev ? "prev" : "next"}" href="${href}" data-step="${kind}-${prev ? "prev" : "next"}" aria-label="${escapeHtml(`${what}: ${label}${title ? " " + title : ""}`)}">${prev ? chevron : ""}<span class="step-label">${labelHtml || escapeHtml(label)}</span>${prev ? "" : chevron}<span class="tip" aria-hidden="true"><span class="tip-kind">${what} · ${escapeHtml(label)}</span>${escapeHtml(title)}</span></a>`;
+	return `<a class="doc-step-btn is-${prev ? "prev" : "next"}" href="${href}" data-step="${kind}-${prev ? "prev" : "next"}" aria-label="${escapeHtml(`${what}: ${label}${title ? " " + title : ""}`)}">${prev ? chevron : ""}<span class="step-label">${labelHtml || escapeHtml(label)}</span>${prev ? "" : chevron}<span class="tip" aria-hidden="true"><span class="tip-kind">${what} — ${escapeHtml(label)}</span>${escapeHtml(title)}</span></a>`;
 }
 function partNeighbors(partId) {
 	const list = treeIdx.partList;
@@ -9629,7 +9936,8 @@ function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
 }
 function fillTitleSelect() {
 	if (!dom.titleSelect) return;
-	const corpora = syncCorporaState();
+	syncCorporaState();
+	const corpora = allSystemFrameworks();
 	const kind = activeRouteKind();
 	const numEl = document.getElementById("title-select-num");
 	const nameEl = document.getElementById("title-select-name");
@@ -9640,7 +9948,7 @@ function fillTitleSelect() {
 		dom.titleSelect.title = "Federal Register — switch federal framework";
 		if (dom.edition) {
 			const frDate = state.navNewsStatus?.sources?.federal_register?.last_ok_at?.slice(0, 10) || "";
-			dom.edition.textContent = frDate ? `FR ${frDate}` : "Federal Register";
+			dom.edition.textContent = frDate ? `Updated ${shortDate(frDate)}` : "Federal Register";
 			dom.edition.title = "Federal Register feed";
 		}
 	} else if (kind === "usc" && state.currentUscTitle) {
@@ -9848,10 +10156,10 @@ function renderCorpusStaging(corpus) {
       </div>
     </div>` : "";
 	const jurText = corpus.jurisdiction_label || "Federal";
-	document.title = `${corpus.code} — ${corpus.name} · FRAMEWORK`;
+	document.title = `${corpus.code} — ${corpus.name} — FRAMEWORK`;
 	dom.view.innerHTML = `
     <div class="resolver-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">·</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ""}</div>
+      <div class="doc-kicker"><span class="ref-badge">${escapeHtml(meta.tag)}</span> <span class="sep" aria-hidden="true">—</span> ${escapeHtml(jurText)}${corpus.status_label ? ` (${escapeHtml(corpus.status_label)})` : ""}</div>
       <h1 class="doc-title">${escapeHtml(corpus.code)} — ${escapeHtml(corpus.name)}</h1>
       <p class="resolver-msg">${escapeHtml(corpus.summary || `This ${meta.label.toLowerCase()} framework is integrated into FRAMEWORK’s federal navigation and authority chain.`)}</p>
       ${frQuick}
@@ -9869,7 +10177,7 @@ function renderCorpusStaging(corpus) {
 }
 function renderNotFound() {
 	clearTreeSelection();
-	document.title = "Not found · FRAMEWORK";
+	document.title = "Not found — FRAMEWORK";
 	setViewHead("");
 	const onTitleRoute = /^\/title\/\d+/.test(state.activeRoute || "");
 	dom.view.innerHTML = `
@@ -9910,7 +10218,7 @@ function tabIdentityMatch(a, b) {
 function formatTabLabel(entry) {
 	if (entry.label) return entry.label;
 	const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
-	if (entry.kind === "part" && entry.partId) return `${t} CFR Part ${entry.partId}${entry.full ? " · Full" : ""}`;
+	if (entry.kind === "part" && entry.partId) return `${t} CFR Part ${entry.partId}${entry.full ? " — Full" : ""}`;
 	return `${t} CFR § ${entry.sectionId || ""}`;
 }
 function persistSessionTabs() {
@@ -10214,6 +10522,180 @@ if (dom.mainTabs) dom.mainTabs.addEventListener("click", (e) => {
 	const saveBtn = t?.closest("[data-tabs-act=\"save-group\"]");
 	if (saveBtn) emit("tabs:save-group", { anchor: saveBtn });
 });
+// src/core/chat_stream.ts
+var TOOL_LABELS = {
+	search_framework: "Searching the frameworks…",
+	search_cfr: "Searching the CFR…",
+	search_usc: "Searching the U.S. Code…",
+	search_fr: "Searching the Federal Register…",
+	search_plaw: "Searching Public Laws…",
+	search_agenda: "Searching the Unified Agenda…",
+	search_constitution: "Searching the Constitution…",
+	read_section: "Reading a CFR section…",
+	read_ref: "Reading a provision…",
+	read_provision: "Reading a provision…",
+	search_enforcement: "Searching local enforcement records…"
+};
+var ChatStreamError = class extends Error {
+	status;
+	constructor(message, status) {
+		super(message);
+		this.name = "ChatStreamError";
+		this.status = status;
+	}
+};
+function parseFrame(frame) {
+	const line = frame.trim();
+	if (!line.startsWith("data: ")) return null;
+	try {
+		return JSON.parse(line.slice(6));
+	} catch {
+		return null;
+	}
+}
+/** POST one turn to `/api/{title}/chat` and yield each parsed SSE event in order.
+*  Throws `ChatStreamError` (with the server's `detail`) when the response is not ok. */
+async function* streamChatTurn(opts) {
+	const res = await fetch(`/api/${opts.title}/chat`, {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		signal: opts.signal,
+		body: JSON.stringify({
+			messages: opts.messages,
+			section_id: opts.sectionId ?? null,
+			open: opts.open ?? null,
+			model: opts.model,
+			...opts.provider ? { provider: opts.provider } : {},
+			...opts.threadId ? { thread_id: opts.threadId } : {}
+		})
+	});
+	if (!res.ok) {
+		let detail = "Request failed";
+		try {
+			const body = await res.json();
+			if (body.detail) detail = body.detail;
+		} catch {}
+		throw new ChatStreamError(detail, res.status);
+	}
+	const reader = res.body?.getReader();
+	if (!reader) return;
+	const decoder = new TextDecoder();
+	let buffer = "";
+	while (true) {
+		const { done, value } = await reader.read();
+		if (done) {
+			buffer += decoder.decode();
+			for (const frame of buffer.split("\n\n")) {
+				const ev = parseFrame(frame);
+				if (ev) yield ev;
+			}
+			return;
+		}
+		buffer += decoder.decode(value, { stream: true });
+		const frames = buffer.split("\n\n");
+		buffer = frames.pop() ?? "";
+		for (const frame of frames) {
+			const ev = parseFrame(frame);
+			if (ev) yield ev;
+		}
+	}
+}
+// src/core/models.ts
+/** Helpers for the multi-provider model pickers (Campaign 021): tool-capable filtering,
+*  provider + BYOK/Platform labels and badge text. Only tool-capable models ever appear. */
+function toolCapableModels(models) {
+	return (models || []).filter((m) => m.tools !== false);
+}
+function modelSourceLabel(m) {
+	return m?.key_source === "byok" ? "BYOK" : "Platform";
+}
+function modelOptionLabel(m) {
+	const provider = m.provider_label || m.provider || "";
+	const source = modelSourceLabel(m);
+	return provider ? `${provider} · ${source} — ${m.name}` : m.name;
+}
+function findModel(models, id) {
+	if (!id) return null;
+	return models.find((m) => m.id === id) ?? null;
+}
+function selectedModel(models, selectedId) {
+	return findModel(models, selectedId) || models[0] || null;
+}
+/** Provider + BYOK/Platform badge beside a model `<select>` (sidebar picker). */
+function syncBadgeFor(select, badge) {
+	if (!badge) return;
+	const opt = select && !select.hidden ? select.options[select.selectedIndex] : void 0;
+	if (!select || select.hidden || !opt) {
+		badge.hidden = true;
+		badge.textContent = "";
+		badge.className = "chat-model-badge";
+		return;
+	}
+	const source = opt.dataset.source === "byok" ? "BYOK" : "Platform";
+	const provider = opt.dataset.provider || "";
+	badge.hidden = false;
+	badge.textContent = provider ? `${provider} · ${source}` : source;
+	badge.className = `chat-model-badge is-${source === "BYOK" ? "byok" : "platform"}`;
+}
+// src/components/result_cards.ts
+/** Result cards (Campaign 020): one card per tool result, linking into the reader at the exact
+*  provision. Pure + DOM-free so both chat surfaces and the node unit tests share it. */
+var CORPUS_KICKER = {
+	cfr: "CFR",
+	usc: "U.S.C.",
+	constitution: "U.S. Const.",
+	plaw: "Pub. L.",
+	fr: "Fed. Reg.",
+	agenda: "Unified Agenda"
+};
+function str(value, max) {
+	return typeof value === "string" ? value.slice(0, max) : "";
+}
+function safeCardRoute(value) {
+	const route = str(value, 400).trim();
+	return route.startsWith("#/") ? route : "";
+}
+function cardHtml(card) {
+	const corpus = str(card.corpus, 24);
+	const kicker = CORPUS_KICKER[corpus] || corpus.toUpperCase();
+	const title = escapeHtml(str(card.title, 160) || str(card.citation, 160));
+	const subtitle = str(card.subtitle, 160);
+	const excerpt = str(card.excerpt, 260);
+	const citation = str(card.citation, 160);
+	const route = safeCardRoute(card.route);
+	const inner = `<span class="rc-kicker">${escapeHtml(kicker)}</span><span class="rc-title">${title}</span>` + (subtitle ? `<span class="rc-sub">${escapeHtml(subtitle)}</span>` : "") + (excerpt ? `<span class="rc-excerpt">${escapeHtml(excerpt)}</span>` : "") + (citation ? `<span class="rc-cite">${escapeHtml(citation)}</span>` : "");
+	return route ? `<a class="rc-card" href="${escapeHtml(route)}" data-rc-corpus="${escapeHtml(corpus)}">${inner}</a>` : `<div class="rc-card is-static" data-rc-corpus="${escapeHtml(corpus)}">${inner}</div>`;
+}
+/** Cards persisted on a thread message's `meta` (or carried by any unknown meta object). */
+function cardsFromMeta(meta) {
+	if (!meta || typeof meta !== "object") return [];
+	const raw = meta.cards;
+	if (!Array.isArray(raw)) return [];
+	const out = [];
+	for (const item of raw) {
+		if (!item || typeof item !== "object") continue;
+		const r = item;
+		const title = str(r.title, 160) || str(r.citation, 160);
+		if (!title) continue;
+		out.push({
+			v: typeof r.v === "number" ? r.v : 1,
+			corpus: str(r.corpus, 24),
+			kind: str(r.kind, 32) || "result",
+			title,
+			subtitle: str(r.subtitle, 160),
+			citation: str(r.citation, 160),
+			route: safeCardRoute(r.route),
+			excerpt: str(r.excerpt, 260)
+		});
+		if (out.length >= 12) break;
+	}
+	return out;
+}
+function resultCardsHtml(cards) {
+	const valid = (cards || []).filter((c) => c && typeof c.title === "string" && c.title.trim());
+	if (!valid.length) return "";
+	return `<div class="rc-list" aria-label="Sources">${valid.slice(0, 12).map(cardHtml).join("")}</div>`;
+}
 // src/core/chat_context.ts
 /**
 * What Claude should know is open when the reader is on a non-CFR page (TL-09).
@@ -10262,7 +10744,7 @@ function openItemFromHash(hash) {
 		return {
 			corpus: "constitution",
 			key,
-			label: `U.S. Constitution · ${key}`
+			label: `U.S. Constitution — ${key}`
 		};
 	}
 	m = /^\/law\/([^/]+)/.exec(path);
@@ -10449,14 +10931,6 @@ function renderChatWelcome() {
 		});
 	});
 }
-var TOOL_LABELS = {
-	search_regulations: "Searching the regulations…",
-	read_section: "Reading a section…",
-	list_part: "Looking through a part…",
-	search_federal: "Searching federal law…",
-	read_provision: "Reading a provision…",
-	search_enforcement: "Searching local enforcement records…"
-};
 async function submitChat() {
 	const text = dom.chatText.value.trim();
 	if (!text || state.isGenerating) return;
@@ -10464,8 +10938,9 @@ async function submitChat() {
 		openChat();
 		return;
 	}
-	if (!(dom.modelSelect.value || state.chatConfig.default)) {
-		showToast(state.chatConfig.error || "Claude isn’t available right now.", 5e3);
+	const chosen = selectedModel(toolCapableModels(state.chatConfig.models), dom.modelSelect.value || state.chatConfig.default);
+	if (!chosen) {
+		showToast(state.chatConfig.error || "The assistant isn’t available right now.", 5e3);
 		return;
 	}
 	dom.chatText.value = "";
@@ -10478,7 +10953,8 @@ async function submitChat() {
 	const assistantMsgEl = appendChatMessage("assistant", "");
 	state.isGenerating = true;
 	dom.chatSend.disabled = true;
-	const model = dom.modelSelect.value || state.chatConfig.default;
+	const model = chosen.id;
+	const provider = chosen.provider || null;
 	const includeContext = dom.contextToggle.checked;
 	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
 	const openItem = includeContext ? currentOpenItem() : null;
@@ -10507,74 +10983,64 @@ async function submitChat() {
 	const scheduleMarkdown = () => {
 		if (!renderRaf) renderRaf = requestAnimationFrame(flushMarkdown);
 	};
-	try {
-		const res = await fetch("/api/" + state.currentTitle + "/chat", {
-			method: "POST",
-			headers: { "Content-Type": "application/json" },
-			signal: chatAbort?.signal,
-			body: JSON.stringify({
-				messages: state.chatHistory,
-				section_id: sectionId,
-				open,
-				model
-			})
-		});
-		if (!res.ok) {
-			assistantMsgEl.innerHTML = `<div class="msg-error">${escapeHtml((await res.json()).detail || "Request failed")}</div>`;
-			return;
+	let toolsEl = null;
+	let cardsHost = null;
+	const turnCards = [];
+	const handleEvent = (ev) => {
+		if (ev.type === "context_manifest") {
+			const audit = document.createElement("details");
+			audit.className = "chat-audit";
+			const openEv = ev.open;
+			audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${openEv ? `${escapeHtml(openEv.citation)} — edition ${escapeHtml(openEv.edition || "unknown")}${openEv.fetched_at ? ` — downloaded ${escapeHtml(openEv.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
+			assistantMsgEl.prepend(audit);
+		} else if (ev.type === "tool") {
+			if (!toolsEl) {
+				toolsEl = document.createElement("div");
+				toolsEl.className = "tool-activity";
+				assistantMsgEl.prepend(toolsEl);
+			}
+			const chip = document.createElement("span");
+			chip.className = "tool-chip running";
+			chip.id = `tool-${Date.now()}`;
+			chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
+			toolsEl.appendChild(chip);
+		} else if (ev.type === "tool_result") {
+			if (toolsEl && toolsEl.lastElementChild) {
+				toolsEl.lastElementChild.className = "tool-chip";
+				toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
+			}
+			if (ev.cards && ev.cards.length) {
+				turnCards.push(...ev.cards);
+				if (!cardsHost) {
+					cardsHost = document.createElement("div");
+					cardsHost.className = "rc-host";
+					assistantMsgEl.appendChild(cardsHost);
+				}
+				cardsHost.innerHTML = resultCardsHtml(turnCards);
+				dom.chatMessages.scrollTop = dom.chatMessages.scrollHeight;
+			}
+		} else if (ev.type === "text") {
+			replyText += ev.text || "";
+			scheduleMarkdown();
+		} else if (ev.type === "error") {
+			const errDiv = document.createElement("div");
+			errDiv.className = "msg-error";
+			errDiv.textContent = ev.message || "Chat error";
+			assistantMsgEl.appendChild(errDiv);
 		}
-		const reader = res.body?.getReader();
-		if (!reader) return;
-		const decoder = new TextDecoder();
-		let buffer = "";
-		let toolsEl = null;
-		const handleEvent = (line) => {
-			if (!line.startsWith("data: ")) return;
-			const ev = JSON.parse(line.slice(6));
-			if (ev.type === "context_manifest") {
-				const audit = document.createElement("details");
-				audit.className = "chat-audit";
-				const open = ev.open;
-				audit.innerHTML = `<summary>What was sent · workspace notes excluded</summary><div class="chat-audit-body">${open ? `${escapeHtml(open.citation)} · edition ${escapeHtml(open.edition || "unknown")}${open.fetched_at ? ` · downloaded ${escapeHtml(open.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
-				assistantMsgEl.prepend(audit);
-			} else if (ev.type === "tool") {
-				if (!toolsEl) {
-					toolsEl = document.createElement("div");
-					toolsEl.className = "tool-activity";
-					assistantMsgEl.prepend(toolsEl);
-				}
-				const chip = document.createElement("span");
-				chip.className = "tool-chip running";
-				chip.id = `tool-${Date.now()}`;
-				chip.textContent = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
-				toolsEl.appendChild(chip);
-			} else if (ev.type === "tool_result") {
-				if (toolsEl && toolsEl.lastElementChild) {
-					toolsEl.lastElementChild.className = "tool-chip";
-					toolsEl.lastElementChild.textContent = ev.summary || `Finished ${ev.name || "tool"}`;
-				}
-			} else if (ev.type === "text") {
-				replyText += ev.text || "";
-				scheduleMarkdown();
-			} else if (ev.type === "error") {
-				const errDiv = document.createElement("div");
-				errDiv.className = "msg-error";
-				errDiv.textContent = ev.message || "Chat error";
-				assistantMsgEl.appendChild(errDiv);
-			}
-		};
-		while (true) {
-			const { done, value } = await reader.read();
+	};
+	try {
+		for await (const ev of streamChatTurn({
+			title: state.currentTitle,
+			messages: state.chatHistory,
+			model,
+			sectionId,
+			open,
+			...provider ? { provider } : {},
+			signal: chatAbort?.signal
+		})) {
 			if (seq !== chatGenSeq) break;
-			if (done) {
-				buffer += decoder.decode();
-				for (const line of buffer.split("\n\n")) if (line.trim()) handleEvent(line.trim());
-				break;
-			}
-			buffer += decoder.decode(value, { stream: true });
-			const lines = buffer.split("\n\n");
-			buffer = lines.pop() ?? "";
-			for (const line of lines) handleEvent(line);
+			handleEvent(ev);
 		}
 		if (renderRaf) {
 			cancelAnimationFrame(renderRaf);
@@ -10639,39 +11105,17 @@ if (typeof document !== "undefined") {
 		chatHead.after(note);
 	}
 }
+function syncChatModelBadge() {
+	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
+}
+if (dom.modelSelect) {
+	dom.modelSelect.addEventListener("change", syncChatModelBadge);
+	syncChatModelBadge();
+}
 on$1("models:updated", () => {
+	syncChatModelBadge();
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
-// src/core/hosted.ts
-function isHosted() {
-	return Boolean(state.hostedSession?.hosted);
-}
-function hostedUser() {
-	return state.hostedSession?.user ?? null;
-}
-function isHostedAdmin() {
-	return isHosted() && hostedUser()?.role === "admin";
-}
-/** True when the UI may show global data management (library downloads, sources, jobs). */
-function canManage() {
-	return !isHosted() || isHostedAdmin();
-}
-/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
-function syncHostedChrome() {
-	if (typeof document === "undefined") return;
-	const account = document.getElementById("ar-account");
-	const admin = document.getElementById("ar-admin");
-	const user = hostedUser();
-	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
-	if (account) {
-		account.hidden = !signedIn;
-		if (signedIn && user) {
-			account.setAttribute("data-tip", `Account · ${user.email}`);
-			account.setAttribute("aria-label", `Account: ${user.email}`);
-		}
-	}
-	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
-}
 // src/components/env_modal.ts
 var envModalEl = typeof document !== "undefined" ? document.getElementById("env-modal") : null;
 var envModalDialog = envModalEl ? envModalEl.querySelector(".modal-dialog") : null;
@@ -10821,22 +11265,28 @@ function closeEnvModal(restoreFocus = true) {
 	if (restoreFocus && state.envModalReturnFocus && document.contains(state.envModalReturnFocus)) state.envModalReturnFocus.focus?.();
 	state.envModalReturnFocus = null;
 }
+function syncModelBadge() {
+	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
+}
 async function refreshModelsConfig() {
 	try {
 		const cfg = await fetchTitleModels(state.currentTitle);
 		if (!cfg) return;
 		state.chatConfig = cfg;
 		const modelSelect = dom.modelSelect;
-		if (state.chatConfig.configured && state.chatConfig.models.length > 0) {
-			modelSelect.innerHTML = state.chatConfig.models.map((m) => `
-        <option value="${escapeHtml(m.id)}" ${m.id === state.chatConfig.default ? "selected" : ""}>
-          ${escapeHtml(m.name)}
+		const models = toolCapableModels(state.chatConfig.models);
+		if (state.chatConfig.configured && models.length > 0) {
+			modelSelect.innerHTML = models.map((m) => `
+        <option value="${escapeHtml(m.id)}" data-provider="${escapeHtml(m.provider || "")}" data-source="${escapeHtml(m.key_source || "platform")}" ${m.id === state.chatConfig.default ? "selected" : ""}>
+          ${escapeHtml(modelOptionLabel(m))}
         </option>
       `).join("");
 			modelSelect.hidden = false;
+			syncModelBadge();
 		} else {
 			modelSelect.innerHTML = "";
 			modelSelect.hidden = true;
+			syncModelBadge();
 		}
 		emit("models:updated");
 	} catch {}
@@ -10872,7 +11322,7 @@ async function submitEnvModal(e) {
 		const [newsSt] = await Promise.all([getJSON("/api/news/status").catch(() => null), refreshModelsConfig()]);
 		if (newsSt) state.navNewsStatus = newsSt;
 		closeEnvModal(true);
-		showToast((res.news_sync_queued || []).length > 0 ? "Saved to reader/.env · Syncing DOL enforcement data…" : "Saved to reader/.env — active immediately");
+		showToast((res.news_sync_queued || []).length > 0 ? "Saved to reader/.env — Syncing DOL enforcement data…" : "Saved to reader/.env — active immediately");
 		emit("env:saved");
 	} catch (err) {
 		if (errEl) {
@@ -11112,6 +11562,11 @@ function splitClauses(text) {
 		n: null,
 		text: out[0]?.text || t
 	}];
+}
+/** Replace a run of GPO's `* * * * * *` omission markers (escaped text) with one quiet
+*  ellipsis carrying an accessible label, instead of a row of literal asterisks. */
+function markAsteriskElisions(html) {
+	return html.replace(/\*(?:\s*\*)+/g, () => "<span class=\"reg-elide\" role=\"img\" aria-label=\"Text omitted\">…</span>");
 }
 // src/views/doc_utils.ts
 var figModal = typeof document !== "undefined" ? document.getElementById("figure-modal") : null;
@@ -11821,7 +12276,7 @@ function switchboardHtml({ id, idPrefix, dataAttr, panelId, label, tabs, active 
 		const on = active === t.id;
 		const tag = t.href ? "a" : "button";
 		return `<${tag} ${t.href ? `href="${escapeHtml(t.href)}"` : "type=\"button\""} class="pg-tab${on ? " is-active" : ""}" id="${escapeHtml(`${idPrefix}-${t.id}`)}" role="tab" aria-selected="${on}" aria-controls="${escapeHtml(panelId)}" tabindex="${on ? "0" : "-1"}" data-${dataAttr}="${escapeHtml(t.id)}"${t.refTier ? ` data-ref-tier="${escapeHtml(t.refTier)}"` : ""}${t.sub ? ` title="${escapeHtml(t.sub)}"` : ""}>
-          <span class="pg-tab-label">${t.refTier ? "<span class=\"tier-pip\" aria-hidden=\"true\"></span>" : ""}${escapeHtml(t.label)}</span>
+          <span class="pg-tab-label">${escapeHtml(t.label)}</span>
           <span class="pg-tab-right">
             ${t.alert ? `<span class="stat-dot is-stale" title="${escapeHtml(t.alertTitle || "Update or sync due")}" aria-hidden="true"></span>` : ""}
             ${t.countLabel ? `<span class="pg-tab-count">${escapeHtml(t.countLabel)}</span>` : ""}
@@ -11935,8 +12390,8 @@ function templateBarHtml() {
 	const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon("key")} Needs a free key for ${escapeHtml(cur.needs_keys.join(", "))}</span>` : "";
 	return tabLeadHtml({
 		kickerHtml: "Templates",
-		title: "Start from a template, then tick your own boxes",
-		subHtml: "A template fills in the whole checklist below. Nothing downloads until you review the changes and apply them. Unticking only stops updates; your data stays until you choose to remove it.",
+		title: "Start from a template or pick sources yourself",
+		subHtml: "A template fills in the choices below. Nothing downloads until you review the changes and apply them. Turning a source off stops updates; data already on this computer stays until you remove it.",
 		actionsHtml: `<button type="button" class="btn" data-ds-act="export"${ds.templates.filter((t) => !t.builtin).length ? "" : " disabled"}>Export my templates</button>
       <button type="button" class="btn" data-ds-act="import">Import</button>
       <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">`,
@@ -11963,7 +12418,7 @@ function statusLine(s) {
 	} else bits.push("Nothing downloaded yet");
 	if (st.last_refresh) bits.push(`updated ${timeAgo(Date.parse(st.last_refresh))}`);
 	if (st.jobs?.length) bits.push("download in progress");
-	return `<p class="ds-status">${escapeHtml(bits.join(" · "))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ""}</p>`;
+	return `<p class="ds-status">${escapeHtml(bits.join(" — "))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ""}</p>`;
 }
 var MODAL_KEYS = /* @__PURE__ */ new Set(["dol_api_key", "anthropic_api_key"]);
 function addKeyHtml(env) {
@@ -12076,7 +12531,7 @@ function reviewHtml() {
         ${list(p.actions, "is-actions")}
         ${list(p.changes, "is-changes")}
         ${p.keeps.length ? `<p class="dr-note">Kept on this computer without updates: ${escapeHtml(p.keeps.join(", "))}.</p>` : ""}
-        <label class="ds-check ds-remove"><input type="checkbox" data-ds-remove${ds.removeUnselected ? " checked" : ""}> Also delete the data for anything I unticked</label>
+        <label class="ds-check ds-remove"><input type="checkbox" data-ds-remove${ds.removeUnselected ? " checked" : ""}> Also delete the data for sources I turned off</label>
         <div class="ds-review-acts">
           <button type="button" class="btn" data-ds-act="cancel-review">Back</button>
           <button type="button" class="btn btn-accent" data-ds-act="apply"${ds.busy || !ds.planFor ? " disabled" : ""}>${p.needs_confirm || ds.planFor?.remove ? "Yes, apply these changes" : "Apply"}</button>
@@ -12096,7 +12551,7 @@ function dataSourcesHtml() {
 	const byCat = (c) => ds.data.sources.filter((s) => s.category === c);
 	return `<div class="ds" id="ds-root">
       ${templateBarHtml()}
-      ${!ds.data.saved && !ds.dirty ? "<p class=\"dr-note ds-derived\">You haven't saved a checklist yet, so the app follows what is already on this computer. Pick a template or tick boxes, then apply.</p>" : ""}
+      ${!ds.data.saved && !ds.dirty ? "<p class=\"dr-note ds-derived\">You haven't saved a checklist yet, so the app follows what is already on this computer. Pick a template or change a source below, then review and apply.</p>" : ""}
       ${cats.map((c) => byCat(c).length ? `${flagHtml(c)}<div class="ds-grid">${byCat(c).map(sourceCardHtml).join("")}</div>` : "").join("")}
       <div id="ds-review-slot">${reviewHtml()}</div>
     </div>`;
@@ -12510,7 +12965,7 @@ function integrityHtml() {
 		`${s.WARN || 0} to check`,
 		`${s.OK || 0} OK`,
 		`${s.INFO || 0} notes`
-	].join(" · ") : "";
+	].join(" — ") : "";
 	const when = report?.checked_at ? new Date(report.checked_at).toLocaleString() : "";
 	const bar = `<div class="int-bar">
       <p class="int-lead">Checks every installed store: that the database opens and is intact, that its counts match what was recorded, and where its text came from with the checksum taken when it was downloaded. ${report?.online ? "This run also compared editions with the official sources." : "This run stayed offline."}</p>
@@ -12518,7 +12973,7 @@ function integrityHtml() {
         <button type="button" class="btn" data-int-act="offline"${busy}>Check again</button>
         <button type="button" class="btn" data-int-act="online"${busy}>Compare with official sources</button>
       </div>
-      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` · checked ${escapeHtml(when)}` : ""}</p>` : ""}
+      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` — checked ${escapeHtml(when)}` : ""}</p>` : ""}
     </div>`;
 	if (error) return `${bar}<div class="empty-state"><h2>The integrity check didn’t run</h2><p>${escapeHtml(error)}</p></div>`;
 	if (!report) return `${bar}${skeletonHtml("list", "Checking every store…")}`;
@@ -12542,6 +12997,7 @@ async function loadIntegrity(online = false) {
 	}
 }
 // src/panels/settings_panel.ts
+var SET_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 state.navStorage = null;
 state.navNewsStatus = null;
 state.navEnvStatus = null;
@@ -12574,7 +13030,7 @@ function newsSettingsHtml() {
 	const lastOk = enabled.map(([, s]) => s.last_ok_at).filter(Boolean).sort().pop();
 	const nextDue = enabled.map(([, s]) => s.next_due_at).filter(Boolean).sort()[0];
 	const backing = enabled.filter(([, s]) => s.retry_after);
-	const when = backing.length ? backing.map(([, s]) => `${escapeHtml(s.last_error || "Update failed")} · retrying ${escapeHtml(timeUntil(s.retry_after))}`).join(" · ") : `Last update ${lastOk ? escapeHtml(timeAgo(Date.parse(lastOk))) : "never"} · next check ${nextDue ? escapeHtml(timeUntil(nextDue)) || "due now" : "—"}`;
+	const when = backing.length ? backing.map(([, s]) => `${escapeHtml(s.last_error || "Update failed")} — retrying ${escapeHtml(timeUntil(s.retry_after))}`).join(" — ") : `Last update ${lastOk ? escapeHtml(timeAgo(Date.parse(lastOk))) : "never"} — next check ${nextDue ? escapeHtml(timeUntil(nextDue)) || "due now" : "—"}`;
 	return `
     <div class="dr-row is-static"><span class="dr-name">Federal Register</span><span class="dr-time">on</span></div>
     <div class="dr-row is-static"><span class="dr-name">DOL enforcement</span><span class="dr-time">${ns.dol_configured ? "on" : "off"}</span></div>
@@ -12605,9 +13061,10 @@ var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
 	}))
 });
 function settingsClaudeHtml() {
-	if (state.chatConfig.configured && state.chatConfig.models.length) return `<select class="set-select" data-set-model aria-label="Claude model">${state.chatConfig.models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(m.name)}</option>`).join("")}</select>`;
-	if (isHosted()) return "<p class=\"dr-note\">Claude is not configured on this server. Ask the administrator to set <code>ANTHROPIC_API_KEY</code> in the deployment environment.</p>";
-	return "<p class=\"dr-note\">Claude requires an <code>ANTHROPIC_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
+	const models = toolCapableModels(state.chatConfig.models);
+	if (state.chatConfig.configured && models.length) return `<select class="set-select" data-set-model aria-label="Assistant model">${models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(modelOptionLabel(m))}</option>`).join("")}</select>`;
+	if (isHosted()) return "<p class=\"dr-note\">The assistant is not configured for this account. Ask the administrator to set a provider key (<code>OLLAMA_API_KEY</code>, <code>OPENROUTER_API_KEY</code> or <code>ANTHROPIC_API_KEY</code>) or save your own key on the <a class=\"dr-inline-link\" href=\"#/account\">Account</a> page.</p>";
+	return "<p class=\"dr-note\">The assistant requires a provider key — <code>ANTHROPIC_API_KEY</code>, <code>OLLAMA_API_KEY</code> or <code>OPENROUTER_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
 }
 function settingsStorageHtml() {
 	const st = state.navStorage;
@@ -12648,7 +13105,7 @@ function renderSettingsPanel() {
 	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
 	const envKeys = state.navEnvStatus && state.navEnvStatus.keys;
 	const configuredKeysCount = envKeys ? (envKeys.DOL_API_KEY?.configured ? 1 : 0) + (envKeys.ANTHROPIC_API_KEY?.configured ? 1 : 0) : null;
-	const settingsMeta = configuredKeysCount == null ? "Claude · News · Storage · Keyboard" : `${configuredKeysCount} of 2 optional keys set`;
+	const settingsMeta = configuredKeysCount == null ? "Claude — News — Storage — Keyboard" : `${configuredKeysCount} of 2 optional keys set`;
 	setPanel("settings", `
     <section class="dr-sec">${drLabel("Quick settings")}
       <div class="set-row"><span class="set-name">Reading text</span>
@@ -12719,13 +13176,13 @@ async function renderDataSourcesPage(opts = {}) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "Data sources · Settings · FRAMEWORK";
+	document.title = "Data sources — Settings — FRAMEWORK";
 	const paint = () => {
 		dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 			title: "Data sources",
-			subHtml: "Choose, in plain checkboxes, what FRAMEWORK downloads and keeps up to date from each federal source.",
+			subHtml: "Choose which federal sources FRAMEWORK downloads and keeps up to date.",
 			tabsHtml: settingsTabsHtml()
 		})}
       <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-sources">${dataSourcesHtml()}</div>
@@ -12751,12 +13208,12 @@ async function renderIntegrityPage(opts = {}) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "Data integrity · Settings · FRAMEWORK";
+	document.title = "Data integrity — Settings — FRAMEWORK";
 	const paint = () => {
 		if (!onIntegrityPage()) return;
 		dom.view.innerHTML = `<div class="settings-front pg">
       ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 			title: "Data integrity",
 			subHtml: "Is every downloaded framework intact, and where did its text come from? The same report as <code>python -m app.integrity</code>.",
 			tabsHtml: settingsTabsHtml()
@@ -12777,13 +13234,13 @@ function renderSettingsPage(opts = {}) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "Settings · FRAMEWORK";
+	document.title = "Settings — FRAMEWORK";
 	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
 	const top = dom.main.scrollTop;
 	dom.view.innerHTML = `
     <div class="settings-front pg">
       ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Settings</span>`,
+		folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
 		title: "Settings",
 		subHtml: "Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
 		actionsHtml: isHosted() ? "" : `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
@@ -12804,7 +13261,7 @@ function renderSettingsPage(opts = {}) {
 		["less", "Less"],
 		["full", "Full"]
 	])}</div>
-          <p class="dr-note">Full uses slow, soothing glides and tactile settling. Less keeps quiet fades without movement. No turns motion off.</p>
+          <p class="dr-note">Full plays transitions and the split-flap flips. Less keeps short fades without movement. No turns motion off.</p>
         </section>
         <section class="set-card">
           <h2 class="set-card-label">Claude</h2>
@@ -12911,6 +13368,1484 @@ on$1("env:saved", () => refreshSettingsViews());
 on$1("jobs:finished", () => {
 	if (drawerShown() || onSettingsPage()) refreshSettingsViews();
 });
+// src/core/calendar_model.ts
+/** Reading order of the kinds wherever they share a day or a legend. */
+var KIND_ORDER = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi",
+	"publication",
+	"agenda_nprm",
+	"agenda_final_rule",
+	"agenda_comment_end",
+	"plaw_enacted"
+];
+var KIND_LABELS = {
+	comment_deadline: "Comments close",
+	effective_date: "Effective",
+	scheduled_pi: "On inspection",
+	publication: "Published",
+	agenda_nprm: "Proposed rule (Agenda)",
+	agenda_final_rule: "Final rule (Agenda)",
+	agenda_comment_end: "Comments close (Agenda)",
+	plaw_enacted: "Enacted"
+};
+var KIND_SHORT_LABELS = {
+	comment_deadline: "Comment",
+	effective_date: "Effective",
+	scheduled_pi: "Inspection",
+	publication: "Published",
+	agenda_nprm: "Agenda NPRM",
+	agenda_final_rule: "Agenda final",
+	agenda_comment_end: "Agenda comment",
+	plaw_enacted: "Enacted"
+};
+/** Which source emits each kind; the toolbar hides the kinds of a switched-off source. */
+var KIND_SOURCE = {
+	comment_deadline: "fr",
+	effective_date: "fr",
+	publication: "fr",
+	scheduled_pi: "pi",
+	agenda_nprm: "agenda",
+	agenda_final_rule: "agenda",
+	agenda_comment_end: "agenda",
+	plaw_enacted: "plaw"
+};
+var ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+var MS_PER_DAY = 864e5;
+var pad2 = (n) => String(n).padStart(2, "0");
+var pad4 = (n) => String(n).padStart(4, "0");
+var isLeapYear = (year) => year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+function daysInMonth(year, month) {
+	if (month === 2) return isLeapYear(year) ? 29 : 28;
+	return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+/** `YYYY-MM-DD`, or false when the parts are not a real calendar day. */
+function isIsoDay(value) {
+	const m = ISO_DAY_RE.exec(value);
+	if (!m) return false;
+	const year = Number(m[1]);
+	const month = Number(m[2]);
+	const day = Number(m[3]);
+	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
+}
+function toUtc(iso) {
+	const year = Number(iso.slice(0, 4));
+	const month = Number(iso.slice(5, 7));
+	const day = Number(iso.slice(8, 10));
+	return new Date(Date.UTC(year, month - 1, day));
+}
+function fromUtc(date) {
+	return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+function addDays(iso, days) {
+	const date = toUtc(iso);
+	date.setUTCDate(date.getUTCDate() + days);
+	return fromUtc(date);
+}
+/** 0 = Sunday … 6 = Saturday. */
+function dayOfWeek(iso) {
+	return toUtc(iso).getUTCDay();
+}
+/** Signed whole days from `from` to `to` (`+3` means `to` is three days later). */
+function daysBetween(from, to) {
+	return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / MS_PER_DAY);
+}
+function monthOf(iso) {
+	return {
+		year: Number(iso.slice(0, 4)),
+		month: Number(iso.slice(5, 7))
+	};
+}
+/** The month an ISO day belongs to, as its first and last day. */
+function monthWindow(iso) {
+	const { year, month } = monthOf(iso);
+	return {
+		start: `${pad4(year)}-${pad2(month)}-01`,
+		end: `${pad4(year)}-${pad2(month)}-${pad2(daysInMonth(year, month))}`
+	};
+}
+/** The same day-of-month `months` away, clamped into the target month. */
+function shiftMonth(iso, months) {
+	const { year, month } = monthOf(iso);
+	const total = year * 12 + (month - 1) + months;
+	const targetYear = Math.floor(total / 12);
+	const targetMonth = (total % 12 + 12) % 12 + 1;
+	const day = Math.min(Number(iso.slice(8, 10)), daysInMonth(targetYear, targetMonth));
+	return `${pad4(targetYear)}-${pad2(targetMonth)}-${pad2(day)}`;
+}
+/**
+* The six Sunday-first weeks (42 ISO keys) that hold `year`-`month`.
+* Leading and trailing keys belong to the neighbouring months, so a date
+* grid can render a stable 6x7 shape that never reflows between months.
+*/
+function monthMatrix(year, month) {
+	const first = `${pad4(year)}-${pad2(month)}-01`;
+	const start = addDays(first, -dayOfWeek(first));
+	const days = [];
+	for (let i = 0; i < 42; i += 1) days.push(addDays(start, i));
+	return days;
+}
+/** The day a day-precision event belongs on, or null for a month-wide event. */
+function eventDayKey(event) {
+	if (event.kind === "plaw_enacted") return null;
+	if (event.precision !== "day") return null;
+	return isIsoDay(event.date) ? event.date.slice(0, 10) : null;
+}
+/** Days from the reference date to `date`, `today` when they coincide. */
+function countdownLabel(date, referenceDate) {
+	if (!isIsoDay(date) || !isIsoDay(referenceDate)) return null;
+	const days = daysBetween(referenceDate, date);
+	if (days === 0) return {
+		state: "today",
+		days: 0
+	};
+	return days < 0 ? {
+		state: "past",
+		days: -days
+	} : {
+		state: "future",
+		days
+	};
+}
+var LIFECYCLE_ORDER = [
+	{
+		key: "scheduled_on",
+		label: "On inspection"
+	},
+	{
+		key: "publication_date",
+		label: "Published"
+	},
+	{
+		key: "comments_close_on",
+		label: "Comments close"
+	},
+	{
+		key: "effective_on",
+		label: "Effective"
+	}
+];
+/** The document's own dates in reading order, skipping absent or malformed ones. */
+function lifecycleSteps(event) {
+	const steps = [];
+	for (const step of LIFECYCLE_ORDER) {
+		const date = event.lifecycle[step.key];
+		if (!date || !isIsoDay(date)) continue;
+		steps.push({
+			key: step.key,
+			label: step.label,
+			date: date.slice(0, 10)
+		});
+	}
+	return steps;
+}
+/** Events grouped by day key, each day in kind order, month-precision events dropped. */
+function eventsByDay(events) {
+	const out = /* @__PURE__ */ new Map();
+	const sorted = [...events].sort((a, b) => {
+		const ka = KIND_ORDER.indexOf(a.kind);
+		const kb = KIND_ORDER.indexOf(b.kind);
+		if (ka !== kb) return ka - kb;
+		return a.date.localeCompare(b.date) || a.document_number.localeCompare(b.document_number);
+	});
+	for (const event of sorted) {
+		const key = eventDayKey(event);
+		if (!key) continue;
+		const list = out.get(key);
+		if (list) list.push(event);
+		else out.set(key, [event]);
+	}
+	return out;
+}
+/** A readable agency from its FR slug (`osha` → `OSHA`, hyphenated names title-cased). */
+function agencyLabel(slug) {
+	if (!slug) return "";
+	const text = slug.replace(/[-_]+/g, " ").trim();
+	if (!text) return "";
+	if (!text.includes(" ") && text.length <= 5) return text.toUpperCase();
+	const small = /* @__PURE__ */ new Set([
+		"and",
+		"of",
+		"the",
+		"for",
+		"in",
+		"on",
+		"to"
+	]);
+	return text.split(" ").map((word, i) => {
+		if (i > 0 && small.has(word.toLowerCase())) return word.toLowerCase();
+		return word.charAt(0).toUpperCase() + word.slice(1);
+	}).join(" ");
+}
+/** The kinds the calendar asks for unless the query says otherwise. */
+var DEFAULT_CALENDAR_TYPES = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi"
+];
+/** The sources the calendar asks for unless the source chips say otherwise. */
+var DEFAULT_CALENDAR_SOURCES = ["fr", "pi"];
+/** Which kinds each source can emit — mirrors `calendar.SOURCE_KINDS` on the server. */
+var SOURCE_KINDS = {
+	fr: [
+		"comment_deadline",
+		"effective_date",
+		"publication"
+	],
+	pi: ["scheduled_pi"],
+	agenda: [
+		"agenda_nprm",
+		"agenda_final_rule",
+		"agenda_comment_end"
+	],
+	plaw: ["plaw_enacted"]
+};
+/** The kinds a window of these sources asks for by default: all of theirs but the opt-in publication. */
+function defaultKindsForSources(sources) {
+	return KIND_ORDER.filter((kind) => kind !== "publication" && sources.some((source) => SOURCE_KINDS[source].includes(kind)));
+}
+function defaultFilters() {
+	return {
+		types: [...DEFAULT_CALENDAR_TYPES],
+		sources: [...DEFAULT_CALENDAR_SOURCES],
+		agency: "",
+		title: "",
+		part: "",
+		doctype: ""
+	};
+}
+var isDefaultSourceSet = (sources) => sources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((source) => sources.includes(source));
+/** True when any filter narrows the fetched window. */
+function filtersActive(filters) {
+	return filters.types.length !== DEFAULT_CALENDAR_TYPES.length || DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) || !isDefaultSourceSet(filters.sources) || Boolean(filters.agency || filters.title || filters.part || filters.doctype);
+}
+/** Month-precision milestones dated in `monthKey` (`YYYY-MM`), in stored order. */
+function projectedEvents(events, monthKey) {
+	return events.filter((event) => event.precision === "month" && event.date.slice(0, 7) === monthKey);
+}
+var byKindThenTitle = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title) || a.document_number.localeCompare(b.document_number);
+/**
+* Split month-precision Agenda steps into the real month projections (grouped by agency,
+* largest first so the busiest desk leads) and the edition's run-month placeholders, which
+* share one "Date not yet set" group rather than reading as a claim about that month.
+*/
+function projectedPlan(events) {
+	const dated = /* @__PURE__ */ new Map();
+	const undated = [];
+	for (const event of events) {
+		if (event.undated) {
+			undated.push(event);
+			continue;
+		}
+		const key = event.agency || event.agencies[0] || "";
+		const group = dated.get(key);
+		if (group) group.push(event);
+		else dated.set(key, [event]);
+	}
+	const groups = [...dated.entries()].map(([key, list]) => ({
+		key,
+		label: agencyLabel(key) || "Other agencies",
+		events: list.sort(byKindThenTitle)
+	})).sort((a, b) => b.events.length - a.events.length || a.label.localeCompare(b.label));
+	undated.sort(byKindThenTitle);
+	return {
+		dated: groups,
+		undated: {
+			key: "undated",
+			label: "Date not yet set",
+			events: undated
+		}
+	};
+}
+/** The rows a group shows: its preview slice, or all of them once revealed. */
+function visibleProjectedRows(group, expanded) {
+	if (expanded || group.events.length <= 3) return {
+		rows: group.events,
+		more: 0
+	};
+	return {
+		rows: group.events.slice(0, 3),
+		more: group.events.length - 3
+	};
+}
+/** The agency groups a banner shows: the largest few, or all of them once revealed. */
+function visibleProjectedGroups(groups, expanded) {
+	if (expanded || groups.length <= 6) return {
+		groups,
+		more: 0
+	};
+	return {
+		groups: groups.slice(0, 6),
+		more: groups.length - 6
+	};
+}
+/** Enacted Public Laws of `monthKey` — a list, never a day cell. */
+function enactedEvents(events, monthKey) {
+	return events.filter((event) => event.kind === "plaw_enacted" && event.date.slice(0, 7) === monthKey);
+}
+var byDateThenKind = (a, b) => a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.document_number.localeCompare(b.document_number);
+/**
+* The next 90 days in three bands, one event per deadline. Past days and
+* month-precision events stay out — the radar only counts down to real days.
+*/
+function radarBuckets(events, referenceDate) {
+	const buckets = {
+		week: [],
+		days30: [],
+		days90: []
+	};
+	if (!isIsoDay(referenceDate)) return buckets;
+	for (const event of events) {
+		const day = eventDayKey(event);
+		if (!day) continue;
+		const days = daysBetween(referenceDate, day);
+		if (days < 0 || days > 90) continue;
+		if (days <= 7) buckets.week.push(event);
+		else if (days <= 30) buckets.days30.push(event);
+		else buckets.days90.push(event);
+	}
+	buckets.week.sort(byDateThenKind);
+	buckets.days30.sort(byDateThenKind);
+	buckets.days90.sort(byDateThenKind);
+	return buckets;
+}
+var hasText = (haystack, needle) => haystack.toLowerCase().includes(needle);
+/** Apply the toolbar filters to what the window already fetched. */
+function filterEvents(events, filters) {
+	const agency = filters.agency.trim().toLowerCase();
+	const title = filters.title.trim();
+	const part = filters.part.trim();
+	const doctype = filters.doctype.trim().toLowerCase();
+	return events.filter((event) => {
+		if (!filters.sources.includes(event.source)) return false;
+		if (!filters.types.includes(event.kind)) return false;
+		if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
+		if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
+		if (part && !event.cfr_refs.some((ref) => ref.part === part || hasText(ref.part, part))) return false;
+		if (doctype && !(event.doc_type && hasText(event.doc_type, doctype))) return false;
+		return true;
+	});
+}
+var byCountThenLabel = (a, b) => b.count - a.count || a.label.localeCompare(b.label);
+/** How many events each toolbar option would keep, computed on the unfiltered window. */
+function facetCounts(events) {
+	const types = Object.fromEntries(KIND_ORDER.map((kind) => [kind, 0]));
+	const agencies = /* @__PURE__ */ new Map();
+	const doctypes = /* @__PURE__ */ new Map();
+	for (const event of events) {
+		types[event.kind] += 1;
+		if (event.agency) agencies.set(event.agency, (agencies.get(event.agency) || 0) + 1);
+		if (event.doc_type) doctypes.set(event.doc_type, (doctypes.get(event.doc_type) || 0) + 1);
+	}
+	return {
+		types,
+		agencies: [...agencies.entries()].map(([value, count]) => ({
+			value,
+			label: agencyLabel(value),
+			count
+		})).sort(byCountThenLabel),
+		doctypes: [...doctypes.entries()].map(([value, count]) => ({
+			value,
+			label: value,
+			count
+		})).sort(byCountThenLabel)
+	};
+}
+/** The part a pinned section id belongs to (`1910.1200` → `1910`). */
+function pinPart(id) {
+	const dot = id.indexOf(".");
+	return dot > 0 ? id.slice(0, dot) : id;
+}
+/** A deadline that cites the pinned section itself, or its part for part-level references. */
+function pinMatchesEvent(event, pin) {
+	const part = pinPart(pin.id);
+	return event.cfr_refs.some((ref) => ref.title === pin.title && (ref.section === pin.id || ref.part === part));
+}
+function scopeEvents(events, scope) {
+	if (scope.kind === "installed") {
+		const titles = new Set(scope.titles);
+		return events.filter((event) => event.cfr_refs.some((ref) => titles.has(ref.title)));
+	}
+	return events.filter((event) => scope.pins.some((pin) => pinMatchesEvent(event, pin)));
+}
+var parseSources = (raw) => {
+	if (raw === null) return [...DEFAULT_CALENDAR_SOURCES];
+	const picked = raw.split(",").map((part) => part.trim()).filter((source) => [
+		"fr",
+		"pi",
+		"agenda",
+		"plaw"
+	].includes(source));
+	return picked.length ? Array.from(new Set(picked)) : [...DEFAULT_CALENDAR_SOURCES];
+};
+var parseKinds = (raw) => {
+	if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
+	return raw.split(",").map((part) => part.trim()).filter((kind) => KIND_ORDER.includes(kind));
+};
+/** Every typed field `#/calendar` reads off its hash query. */
+function decodeCalendarQuery(params) {
+	const date = params.get("date") || "";
+	const preset = params.get("preset");
+	const sources = parseSources(params.get("source"));
+	return {
+		view: params.get("view") === "radar" ? "radar" : "month",
+		date: isIsoDay(date) ? date : "",
+		filters: {
+			types: params.get("types") === null ? defaultKindsForSources(sources) : parseKinds(params.get("types")),
+			sources,
+			agency: (params.get("agency") || "").trim(),
+			title: (params.get("title") || "").trim(),
+			part: (params.get("part") || "").trim(),
+			doctype: (params.get("doctype") || "").trim()
+		},
+		preset: preset === "installed" || preset === "workspaces" ? preset : null
+	};
+}
+var isDefaultTypeSet = (types) => types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+/** The query record, defaults and empties dropped. */
+function calendarQueryRecord(state) {
+	const types = state.filters.types;
+	const defaultTypes = isDefaultTypeSet(types);
+	return {
+		view: state.view === "radar" ? "radar" : void 0,
+		date: isIsoDay(state.date) ? state.date : void 0,
+		types: defaultTypes ? void 0 : types.join(","),
+		source: isDefaultSourceSet(state.filters.sources) ? void 0 : state.filters.sources.join(","),
+		agency: state.filters.agency.trim() || void 0,
+		title: state.filters.title.trim() || void 0,
+		part: state.filters.part.trim() || void 0,
+		doctype: state.filters.doctype.trim() || void 0,
+		preset: state.preset || void 0
+	};
+}
+/** `#/calendar` or `#/calendar?view=radar&…`, always in a stable key order. */
+function calendarHash(state) {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(calendarQueryRecord(state))) if (value !== void 0) params.set(key, value);
+	const qs = params.toString();
+	return qs ? `#/calendar?${qs}` : "#/calendar";
+}
+/** Replace the address bar without a history entry; a no-op outside a browser. */
+function writeCalendarHash(state) {
+	if (typeof history === "undefined") return;
+	history.replaceState(null, "", calendarHash(state));
+}
+/**
+* The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
+* the active filter bar so the file matches what the page shows. Only the
+* fields that narrow the window are sent; the server's defaults fill the rest.
+*/
+function exportHref(target) {
+	if ("id" in target) return `/api/calendar/export.ics?id=${encodeURIComponent(target.id)}`;
+	const params = new URLSearchParams();
+	params.set("start", target.start);
+	params.set("end", target.end);
+	if (!isDefaultTypeSet(target.filters.types)) params.set("types", target.filters.types.join(","));
+	if (!isDefaultSourceSet(target.filters.sources)) params.set("source", target.filters.sources.join(","));
+	const agency = target.filters.agency.trim();
+	if (agency) params.set("agency", agency);
+	const title = target.filters.title.trim();
+	if (title) params.set("title", title);
+	const part = target.filters.part.trim();
+	if (part) params.set("part", part);
+	const doctype = target.filters.doctype.trim();
+	if (doctype) params.set("doc_type", doctype);
+	return `/api/calendar/export.ics?${params.toString()}`;
+}
+/**
+* The APG date-grid keys: arrows move a day/week, Home/End the week's
+* Sunday/Saturday, PageUp/PageDown a month (Shift: a year) with the day
+* clamped, Enter/Space choose. Anything else returns null and is ignored.
+*/
+function gridKeyMove(key, shift, focusedDate) {
+	if (!isIsoDay(focusedDate)) return null;
+	switch (key) {
+		case "ArrowLeft": return {
+			date: addDays(focusedDate, -1),
+			monthDelta: 0
+		};
+		case "ArrowRight": return {
+			date: addDays(focusedDate, 1),
+			monthDelta: 0
+		};
+		case "ArrowUp": return {
+			date: addDays(focusedDate, -7),
+			monthDelta: 0
+		};
+		case "ArrowDown": return {
+			date: addDays(focusedDate, 7),
+			monthDelta: 0
+		};
+		case "Home": return {
+			date: addDays(focusedDate, -dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "End": return {
+			date: addDays(focusedDate, 6 - dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "PageUp": return {
+			date: shiftMonth(focusedDate, shift ? -12 : -1),
+			monthDelta: shift ? -12 : -1
+		};
+		case "PageDown": return {
+			date: shiftMonth(focusedDate, shift ? 12 : 1),
+			monthDelta: shift ? 12 : 1
+		};
+		case "Enter":
+		case " ": return { select: true };
+		default: return null;
+	}
+}
+/** title → the edition on disk, from the library rows (`installed.edition`). */
+function installedEditionMap(rows) {
+	const map = /* @__PURE__ */ new Map();
+	for (const row of rows || []) {
+		const edition = row.installed?.edition;
+		if (edition) map.set(row.title, edition);
+	}
+	return map;
+}
+/**
+* Plain-text freshness notes for an effective date that lands after the local
+* edition of a title it cites: the reader would be reading superseded text.
+* Only effective dates can outrun an edition; the other kinds say nothing.
+*/
+function staleEditionNotes(event, editions) {
+	if (event.kind !== "effective_date") return [];
+	const notes = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const ref of event.cfr_refs) {
+		if (seen.has(ref.title)) continue;
+		seen.add(ref.title);
+		const edition = editions.get(ref.title);
+		if (edition && event.date > edition) notes.push(`${ref.title} CFR local edition is ${edition} — this effective date is newer`);
+	}
+	return notes;
+}
+var MONTHS_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** The Home card's rows: at most `limit`, each opening its own day in `#/calendar`. */
+function deadlineRows(items, limit = 3) {
+	const rows = [];
+	for (const item of items) {
+		if (rows.length >= limit) break;
+		if (!isIsoDay(item.date)) continue;
+		const date = item.date.slice(0, 10);
+		const month = MONTHS_SHORT[Number(date.slice(5, 7)) - 1] || "";
+		rows.push({
+			id: item.id,
+			date,
+			label: `${month} ${Number(date.slice(8, 10))}`.trim(),
+			href: `#/calendar?date=${date}`,
+			title: item.title,
+			agency: agencyLabel(item.agency),
+			citation: item.citation || ""
+		});
+	}
+	return rows;
+}
+// src/panels/library_panel.ts
+var navLib = {
+	data: null,
+	at: 0,
+	loading: null
+};
+async function ensureNavLibrary(force = false) {
+	if (!force && navLib.data && Date.now() - navLib.at < 6e4) return navLib.data;
+	if (!navLib.loading) navLib.loading = getJSON("/api/library").then((d) => {
+		navLib.data = d;
+		navLib.at = Date.now();
+		state.navLibData = d;
+		return d;
+	}).finally(() => {
+		navLib.loading = null;
+	});
+	return navLib.loading;
+}
+function transferHtml() {
+	const j = state.jobs.current;
+	if (!j && !state.jobs.queued.length) return "<p class=\"dr-note\">Nothing downloading.</p>";
+	const m = dockModel(j);
+	return (!j ? "" : `<div class="dr-job">
+      <div class="dr-job-head"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-job-title">${escapeHtml(j.label)}</span><span class="dr-job-pct" data-f="pct">${m.pct == null ? "" : m.pct + "%"}</span></div>
+      <div class="dr-job-phase" data-f="phase">${escapeHtml(j.cancelling ? "Cancelling…" : m.label)}</div>
+      ${transferTrackHtml(m.pct, { bindFill: true })}
+      <div class="dock-tele"><span data-f="left">${escapeHtml(m.left)}</span><span data-f="right">${escapeHtml(m.right)}</span></div>
+      <div class="dr-job-acts"><button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${j.cancelling || j.phase === "Installing" ? " disabled" : ""}>Cancel</button></div>
+    </div>`) + state.jobs.queued.map((q) => `<div class="dr-row is-static"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-name">${escapeHtml(q.label)}</span><span class="dr-time">Queued</span></div>`).join("") + (state.jobs.queued.length ? "<button type=\"button\" class=\"dr-link\" data-dock=\"clear\">Clear queue</button>" : "");
+}
+state.navTransferKey = "";
+function updateNavTransfers() {
+	updateRailBadge();
+	if (navState.panel !== "library" || !drawerShown()) return;
+	const box = document.getElementById("dr-transfers");
+	if (!box) return;
+	const j = state.jobs.current;
+	const m = dockModel(j);
+	const key = [
+		j && j.id,
+		j && j.cancelling,
+		j && j.phase === "Installing",
+		m.pct == null,
+		state.jobs.queued.map((q) => q.id).join(".")
+	].join("|");
+	if (key !== state.navTransferKey) {
+		state.navTransferKey = key;
+		box.innerHTML = transferHtml();
+		const count = document.getElementById("dr-transfers-count");
+		const n = (j ? 1 : 0) + state.jobs.queued.length;
+		if (count) count.textContent = n ? String(n) : "";
+		const sec = document.getElementById("dr-transfers-sec");
+		if (sec) sec.hidden = !n;
+		return;
+	}
+	const set = (f, v) => {
+		const n = box.querySelector(`[data-f="${f}"]`);
+		if (n && n.textContent !== v) n.textContent = v;
+	};
+	set("pct", m.pct == null ? "" : `${m.pct}%`);
+	set("phase", j && j.cancelling ? "Cancelling…" : m.label);
+	set("left", m.left);
+	set("right", m.right);
+	const fill = box.querySelector("[data-f=\"fill\"]");
+	if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
+}
+function renderLibraryPanel() {
+	const d = navLib.data;
+	state.navTransferKey = "";
+	const active = (state.jobs.current ? 1 : 0) + state.jobs.queued.length;
+	const transfers = `<section class="dr-sec" id="dr-transfers-sec"${active ? "" : " hidden"}>${drLabel("Transfers", `<span class="dr-count" id="dr-transfers-count">${active || ""}</span>`)}<div id="dr-transfers">${transferHtml()}</div></section>`;
+	if (!d) {
+		setPanel("library", transfers + "<div class=\"loading\">Loading the library…</div>");
+		ensureNavLibrary().then(() => {
+			if (navState.panel === "library") renderLibraryPanel();
+			updateRailBadge();
+		}).catch(() => setPanel("library", transfers + drEmpty("Couldn’t reach eCFR", "The installed titles are still in the reader. Try the library again in a moment.")));
+		return;
+	}
+	const live = d.titles.filter((t) => !t.reserved);
+	const installed = live.filter((t) => t.installed);
+	const stale = installed.filter(isStale);
+	const rows = installed.map((t) => {
+		const st = titleStatus(t);
+		return `<a class="dr-row" href="#/title/${t.title}/">
+      <span class="dr-num">${t.title}</span><span class="dr-name">${escapeHtml(t.name)}</span>
+      <span class="stat-dot is-${st.state}" title="${escapeHtml(st.text)}" aria-hidden="true"></span><span class="sr-only">${escapeHtml(st.text)}</span></a>`;
+	}).join("");
+	const suites = Object.values(d.suites || {}).map((s) => {
+		const st = suiteState(s, d);
+		const have = st.ts.filter((t) => t.installed && t.installed.whole).length;
+		return `<div class="dr-suite">
+      <div class="dr-suite-text"><span class="dr-suite-name">${escapeHtml(s.name)}</span>
+        <span class="dr-suite-meta">${joinSep([`${have} of ${st.total} installed`, fmtMB(s.size_mb)])}</span></div>
+      ${st.label ? `<button type="button" class="icon-btn drawer-icon" data-act="download-suite" data-suite="${escapeHtml(s.id)}" title="${escapeHtml(st.label)}" aria-label="${escapeHtml(st.label)}: ${escapeHtml(s.name)}">${icon("download")}</button>` : st.busy.length ? "<span class=\"stat-dot is-busy\" title=\"In progress\" aria-hidden=\"true\"></span>" : st.ts.length ? "<span class=\"stat-dot is-synced\" title=\"Installed\" aria-hidden=\"true\"></span>" : "<span class=\"stat-dot is-uninstalled\" title=\"Not installed\" aria-hidden=\"true\"></span>"}
+    </div>`;
+	}).join("");
+	setPanel("library", `
+    <a class="dr-cta" href="#/library">
+      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles — ${amendedWeek(d).recent} amended this week</span></span>${icon("chevronRight")}
+    </a>
+    ${transfers}
+    <section class="dr-sec">${drLabel("Installed", `<span class="dr-count">${installed.length}</span>${stale.length ? `<button type="button" class="dr-link" data-act="update-all">Update ${stale.length}</button>` : ""}`)}
+      ${rows || "<p class=\"dr-note\">No titles installed.</p>"}</section>
+    ${suites ? `<section class="dr-sec">${drLabel("Suites")}${suites}</section>` : ""}`);
+	updateRailBadge();
+}
+registerDrawerPanel("library", renderLibraryPanel);
+on$1("jobs:updated", () => updateNavTransfers());
+on$1("jobs:finished", () => {
+	navLib.at = 0;
+	if (drawerShown() && navState.panel === "library") ensureNavLibrary(true).then(renderLibraryPanel).catch(() => {});
+});
+dom.sidebar.addEventListener("click", async (e) => {
+	const t = e.target;
+	const dockBtn = t?.closest("[data-dock]");
+	if (dockBtn) {
+		onDockAction(dockBtn);
+		return;
+	}
+	const act = t?.closest("button[data-act]");
+	if (act && (act.dataset.act === "download-suite" || act.dataset.act === "update-all")) {
+		act.disabled = true;
+		try {
+			if (act.dataset.act === "download-suite") await queueBatch("/api/library/batch-download", { suite: act.dataset.suite }, "Every title in this suite is installed and current");
+			else await queueBatch("/api/library/update-all", null, "Every installed title is already current");
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Download failed", 5e3);
+			act.disabled = false;
+		}
+	}
+});
+// src/views/calendar.ts
+var WEEKDAYS = [
+	"Sunday",
+	"Monday",
+	"Tuesday",
+	"Wednesday",
+	"Thursday",
+	"Friday",
+	"Saturday"
+];
+var monthLabel = (start) => {
+	const date = /* @__PURE__ */ new Date(`${start}T12:00:00`);
+	return Number.isNaN(date.getTime()) ? start : date.toLocaleDateString(void 0, {
+		month: "long",
+		year: "numeric"
+	});
+};
+var weekdayName = (iso) => {
+	const date = /* @__PURE__ */ new Date(`${iso}T12:00:00`);
+	return Number.isNaN(date.getTime()) ? "" : date.toLocaleDateString(void 0, { weekday: "long" });
+};
+var countdownText = (countdown) => {
+	if (!countdown) return "";
+	if (countdown.state === "today") return "Today";
+	if (countdown.state === "future") return countdown.days === 1 ? "Tomorrow" : `In ${countdown.days} days`;
+	return countdown.days === 1 ? "Yesterday" : `${countdown.days} days ago`;
+};
+var queryState = () => {
+	const cal = state.calendar;
+	const date = state.calendarView === "radar" || cal.selected === cal.data?.reference_date ? "" : cal.selected;
+	return {
+		view: state.calendarView,
+		date,
+		filters: state.calendarFilters,
+		preset: state.calendarPreset
+	};
+};
+var writeHash = () => writeCalendarHash(queryState());
+var isDefaultSources = (sources) => sources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((source) => sources.includes(source));
+/** `&source=agenda` — the chips are a server-side filter, so the fetch carries them. */
+var sourceQuery = () => {
+	const sources = state.calendarFilters.sources;
+	return isDefaultSources(sources) ? "" : `&source=${sources.join(",")}`;
+};
+/** `start`/`end` plus the source filter, which only rides along when the chips narrowed it. */
+var windowUrl = (query) => {
+	const source = sourceQuery();
+	if (source) return `/api/calendar?${query}${source}`;
+	return query ? `/api/calendar?${query}` : "/api/calendar";
+};
+function workspacePinsFromProjects() {
+	const pins = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const workspace of loadProjects()) for (const section of workspace.sections) {
+		const key = `${section.title}|${section.id}`;
+		if (seen.has(key)) continue;
+		seen.add(key);
+		pins.push({
+			title: section.title,
+			id: section.id
+		});
+	}
+	return pins;
+}
+/** The fetched window narrowed by the toolbar filters and My Scope preset. */
+function visibleEvents(events) {
+	let out = filterEvents(events, state.calendarFilters);
+	if (state.calendarPreset === "installed") out = scopeEvents(out, {
+		kind: "installed",
+		titles: state.installedTitles.map((t) => t.title)
+	});
+	else if (state.calendarPreset === "workspaces") out = scopeEvents(out, {
+		kind: "workspaces",
+		pins: state.calendar.pins
+	});
+	return out;
+}
+var errorMessage = (err) => {
+	if (err instanceof ApiError) return err.message;
+	return "The calendar could not load. The server may still be starting.";
+};
+function focusCell(day) {
+	if (!day) return;
+	dom.view.querySelector(`td[data-day="${day}"]`)?.focus();
+}
+/** Keep focus on a Projected reveal button across the in-place repaint. */
+function focusProjRow(key) {
+	[...dom.view.querySelectorAll("[data-cal-proj-more]")].find((el) => el.dataset.calProjMore === key)?.focus();
+}
+function focusProjAll() {
+	dom.view.querySelector("[data-cal-proj-all]")?.focus();
+}
+function lifecycleClass(date, reference) {
+	if (date < reference) return "is-past";
+	return date === reference ? "is-today" : "is-next";
+}
+/** Day-cell summary: one compact line per kind (with a ×N count) instead of truncated
+*  titles, which are unreadable in a 90px cell. Full titles live in the day detail and
+*  the title tooltip. `+N more` selects the day. */
+function dayPillsHtml(list, key) {
+	if (!list.length) return "";
+	const counts = /* @__PURE__ */ new Map();
+	for (const e of list) counts.set(e.kind, (counts.get(e.kind) || 0) + 1);
+	const shown = KIND_ORDER.filter((k) => counts.has(k)).slice(0, 3);
+	const rows = shown.map((kind) => {
+		const n = counts.get(kind) || 0;
+		const titles = list.filter((e) => e.kind === kind).map((e) => e.title);
+		return `<span class="cal-pill" data-k="${kind}" title="${escapeHtml(n === 1 ? `${KIND_LABELS[kind]}: ${titles[0]}` : `${n} ${KIND_LABELS[kind].toLowerCase()}: ${titles.slice(0, 3).join("; ")}${n > 3 ? "…" : ""}`)}"><span class="cal-pill-k">${escapeHtml(KIND_SHORT_LABELS[kind])}</span>` + (n > 1 ? `<span class="cal-pill-n">×${n}</span>` : "") + "</span>";
+	}).join("");
+	const shownCount = shown.reduce((sum, k) => sum + (counts.get(k) || 0), 0);
+	const rest = list.length - shownCount;
+	return rows + (rest > 0 ? `<button type="button" class="cal-more" data-cal-more="${key}">+${rest} more</button>` : "");
+}
+function freshNoteHtml(event, editions) {
+	const notes = staleEditionNotes(event, editions);
+	return notes.length ? `<ul class="cal-fresh">${notes.map((note) => `<li>${escapeHtml(note)}</li>`).join("")}</ul>` : "";
+}
+/** One deadline as a calendar file, for a phone or a desktop calendar app. */
+var icsLinkHtml = (event) => `<a class="cal-ics" data-cal-ics href="${escapeHtml(exportHref({ id: event.id }))}" download>Add to Calendar (.ics)</a>`;
+/** The toolbar's whole-view export, carrying the same filters the page is showing. */
+var exportViewLink = (data) => `<a class="btn cal-export" data-cal-export href="${escapeHtml(exportHref({
+	start: data.start,
+	end: data.end,
+	filters: state.calendarFilters
+}))}" download>Export view (.ics)</a>`;
+var agencyText = (event) => agencyLabel(event.agency) || event.agencies.map((a) => agencyLabel(a)).join(", ");
+/** The title, linked to where that framework reads it: Newsroom, Agenda RIN or the law. */
+function eventTitleHtml(event, className) {
+	const text = escapeHtml(event.title);
+	if (event.source === "fr") return `<a class="${className}" href="${escapeHtml(frDocumentHref(event.document_number))}">${text}</a>`;
+	if (event.kind === "plaw_enacted" && event.law_id) return `<a class="${className}" href="${escapeHtml(lawHref(event.law_id))}">${text}</a>`;
+	if (event.source === "agenda" && event.rin) return `<a class="${className}" href="${escapeHtml(agendaHref(event.rin, event.edition))}">${text}</a>`;
+	return `<span class="${className}">${text}</span>`;
+}
+function eventCardHtml(event, reference, editions) {
+	const steps = lifecycleSteps(event);
+	const countdown = countdownLabel(event.date, reference);
+	const agency = agencyText(event);
+	const cfr = event.cfr_refs.map((ref) => {
+		const label = `${ref.title} CFR ${ref.section ? `§ ${ref.section}` : `Part ${ref.part}`}`;
+		const href = ref.section ? newsSectionHref(ref.title, ref.section) : ref.part ? newsPartHref(ref.title, ref.part) : "";
+		return href ? `<a class="citation-chip" data-ref-tier="cfr" href="${escapeHtml(href)}">${escapeHtml(label)}</a>` : `<span class="citation-chip" data-ref-tier="cfr">${escapeHtml(label)}</span>`;
+	}).join("");
+	const tags = [...event.docket_ids.map((id) => `<span class="cal-tag">${escapeHtml(id)}</span>`), ...event.rins.map((id) => `<span class="cal-tag">RIN ${escapeHtml(id)}</span>`)].join("");
+	const meta = [
+		agency,
+		event.doc_type,
+		event.citation
+	].filter(Boolean).join(" — ");
+	const title = eventTitleHtml(event, "cal-ev-title");
+	return `<li class="cal-ev" data-k="${event.kind}">
+      <div class="cal-ev-top">
+        <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_LABELS[event.kind])}</span>
+        ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+      </div>
+      <h3 class="cal-ev-h">${title}</h3>
+      ${meta ? `<p class="cal-ev-meta">${escapeHtml(meta)}</p>` : ""}
+      ${cfr ? `<div class="cal-chips">${cfr}</div>` : ""}
+      ${tags ? `<p class="cal-tags">${tags}</p>` : ""}
+      ${freshNoteHtml(event, editions)}
+      ${steps.length ? `<ol class="cal-life">${steps.map((step) => `<li class="${lifecycleClass(step.date, reference)}"><span class="cal-life-label">${escapeHtml(step.label)}</span><span class="cal-life-date">${escapeHtml(fmtDate$2(step.date))}</span></li>`).join("")}</ol>` : ""}
+      ${event.source === "fr" ? `<a class="cal-ev-open" href="${escapeHtml(frDocumentHref(event.document_number))}">Read in the Newsroom</a>${icsLinkHtml(event)}` : event.kind === "plaw_enacted" && event.law_id ? `<a class="cal-ev-open" href="${escapeHtml(lawHref(event.law_id))}">Read the law</a>${icsLinkHtml(event)}` : event.source === "agenda" && event.rin ? `<a class="cal-ev-open" href="${escapeHtml(agendaHref(event.rin, event.edition))}">Read the rulemaking</a>${icsLinkHtml(event)}` : `<p class="cal-ev-note">On public inspection — the published text appears once it prints.</p>${icsLinkHtml(event)}`}
+    </li>`;
+}
+function detailHtml(data, cal, events, editions) {
+	const list = eventsByDay(events).get(cal.selected) || [];
+	const countdown = countdownLabel(cal.selected, data.reference_date);
+	return `<aside class="cal-detail" data-cal-detail aria-label="${escapeHtml(fmtDate$2(cal.selected))} deadlines">
+      <div class="cal-detail-head">
+        <div>
+          <div class="cal-detail-kicker">${escapeHtml(weekdayName(cal.selected))}</div>
+          <h2 class="cal-detail-date">${escapeHtml(fmtDate$2(cal.selected))}</h2>
+        </div>
+        ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+      </div>
+      ${list.length ? `<ul class="cal-events">${list.map((event) => eventCardHtml(event, data.reference_date, editions)).join("")}</ul>` : `<div class="cal-day-empty">
+      <p>No federal deadlines on this day.</p>
+      <p class="cal-day-links"><a href="#/news">Newsroom</a><a href="#/library">Library</a></p>
+    </div>`}
+      <p class="cal-source-note">Dates come from the Federal Register archive, the Newsroom cache, the Unified Agenda and Public Laws on this computer; the calendar reads them, it never fetches. Verify against the official edition before acting.</p>
+    </aside>`;
+}
+function emptyMonthHtml() {
+	const noSources = !state.installedFrameworks.fr && state.navNewsStatus != null && !state.navNewsStatus.articles;
+	return `<div class="cal-empty">${emptyStateHtml({
+		title: noSources ? "The calendar has no sources yet" : "No federal deadlines this month",
+		body: noSources ? "The calendar assembles dates from stores already on this computer. Add the Federal Register archive in the Library, or open the Newsroom so its Federal Register and inspection items sync; either one fills this grid." : "None of the switched-on sources has a comment deadline, effective date, scheduled filing or enactment dated this month. Step to another month, or turn on another source.",
+		actionsHtml: "<a class=\"btn\" href=\"#/news\">Open the Newsroom</a><a class=\"btn\" href=\"#/library\">Open the Library</a>"
+	})}</div>`;
+}
+var projectedExpanded = /* @__PURE__ */ new Set();
+var projectedGroupsExpanded = false;
+/** One month-precision Agenda step: a title link, its kind and its RIN (and month, in the radar). */
+function projectedRowHtml(event, showMonth) {
+	const href = event.rin ? agendaHref(event.rin, event.edition) : "";
+	const meta = [event.rin ? `RIN ${event.rin}` : "", showMonth && !event.undated ? monthLabel(event.date) : ""].filter(Boolean).join(" — ");
+	return `<li class="cal-projected-row" data-k="${event.kind}">
+          <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
+          ${href ? `<a class="cal-projected-title" href="${escapeHtml(href)}">${escapeHtml(event.title)}</a>` : `<span class="cal-projected-title">${escapeHtml(event.title)}</span>`}
+          <span class="cal-projected-meta">${escapeHtml(meta)}</span>
+        </li>`;
+}
+/** A group's rows, capped with a "Show N more" reveal; the button stays put so focus holds. */
+function projectedListHtml(group, expanded, showMonth) {
+	const { rows, more } = visibleProjectedRows(group, expanded);
+	const button = group.events.length > 3 ? `<button type="button" class="cal-proj-more" data-cal-proj-more="${escapeHtml(group.key)}">${expanded ? "Show fewer" : `Show ${more} more`}</button>` : "";
+	return `<ul class="cal-projected-list">${rows.map((event) => projectedRowHtml(event, showMonth)).join("")}</ul>${button}`;
+}
+function projectedGroupHtml(group, expanded, showMonth) {
+	return `<div class="cal-proj-group" data-proj-group="${escapeHtml(group.key)}">
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">${escapeHtml(group.label)}</span>
+            <span class="cal-proj-group-n">${group.events.length}</span>
+          </div>
+          ${projectedListHtml(group, expanded, showMonth)}
+        </div>`;
+}
+/** The grouped body shared by the month banner and the radar's Projected section. */
+function projectedBodyHtml(plan, showMonth) {
+	const parts = [];
+	if (plan.dated.length) {
+		const { groups, more } = visibleProjectedGroups(plan.dated, projectedGroupsExpanded);
+		parts.push(`<div class="cal-proj-groups">${groups.map((group) => projectedGroupHtml(group, projectedExpanded.has(group.key), showMonth)).join("")}</div>`);
+		if (plan.dated.length > 6) parts.push(`<button type="button" class="cal-proj-more cal-proj-all" data-cal-proj-all>${projectedGroupsExpanded ? "Show fewer agency groups" : `Show ${more} more agency groups`}</button>`);
+	}
+	if (plan.undated.events.length) parts.push(`<div class="cal-proj-undated" data-proj-undated>
+          <div class="cal-proj-group-h">
+            <span class="cal-proj-group-label">Date not yet set</span>
+            <span class="cal-proj-group-n">${plan.undated.events.length}</span>
+          </div>
+          <p class="cal-proj-note">This edition of the Unified Agenda lists these steps with no date. They are not tied to any day or month until the agency prints one.</p>
+          ${projectedListHtml(plan.undated, projectedExpanded.has(plan.undated.key), false)}
+        </div>`);
+	return parts.join("");
+}
+/** Agenda milestones the source knows only to the month — a grouped banner, never a day cell. */
+function projectedHtml(events) {
+	if (!events.length) return "";
+	return `<section class="cal-projected" data-cal-projected aria-labelledby="cal-projected-h">
+      <div class="cal-projected-head">
+        <h2 class="cal-projected-h" id="cal-projected-h">Projected milestones</h2>
+        <p class="cal-projected-note">The Unified Agenda names the month, not the day, for these agency steps.</p>
+      </div>
+      ${projectedBodyHtml(projectedPlan(events), false)}
+    </section>`;
+}
+/** Laws signed in the shown month: a list under the grid, because a signing has no deadline duty. */
+function enactedHtml(events) {
+	if (!events.length) return "";
+	return `<section class="cal-enacted" data-cal-enacted aria-labelledby="cal-enacted-h">
+        <h2 class="cal-enacted-h" id="cal-enacted-h">Enacted this month</h2>
+        <ul class="cal-enacted-list">${events.map((event) => `<li class="cal-enacted-row">
+          ${event.law_id ? `<a class="cal-enacted-title" href="${escapeHtml(lawHref(event.law_id))}">${escapeHtml(event.title)}</a>` : `<span class="cal-enacted-title">${escapeHtml(event.title)}</span>`}
+          <span class="cal-enacted-meta">${escapeHtml([event.citation, fmtDate$2(event.date)].filter(Boolean).join(" — "))}</span>
+        </li>`).join("")}</ul>
+      </section>`;
+}
+function selectOptions(items, current, allLabel) {
+	const extra = current && !items.some((item) => item.value === current) ? `<option value="${escapeHtml(current)}" selected>${escapeHtml(current)}</option>` : "";
+	return `<option value="">${escapeHtml(allLabel)}</option>${extra}${items.map((item) => `<option value="${escapeHtml(item.value)}"${item.value === current ? " selected" : ""}>${escapeHtml(item.label)} (${item.count})</option>`).join("")}`;
+}
+/** View toggle, My Scope presets and the facet filter bar; every control writes the hash query. */
+function controlsHtml(data) {
+	const facets = facetCounts(data.events);
+	const filters = state.calendarFilters;
+	const segment = (attr, value, label, on) => `<button type="button" class="cal-seg" ${attr}="${value}" aria-pressed="${on}">${label}</button>`;
+	return `<div class="cal-controls">
+    <div class="cal-controls-row">
+      <div class="cal-seg-group" role="group" aria-label="Calendar view">
+        ${segment("data-cal-view", "month", "Month", state.calendarView === "month")}
+        ${segment("data-cal-view", "radar", "Radar", state.calendarView === "radar")}
+      </div>
+      <div class="cal-seg-group" role="group" aria-label="My scope">
+        <span class="cal-seg-label">My scope</span>
+        ${segment("data-cal-preset", "installed", "Installed titles", state.calendarPreset === "installed")}
+        ${segment("data-cal-preset", "workspaces", "My Workspaces", state.calendarPreset === "workspaces")}
+      </div>
+      <div class="cal-seg-group" role="group" aria-label="Sources">
+        <span class="cal-seg-label">Sources</span>
+        ${segment("data-cal-source", "fr", "Federal Register", filters.sources.includes("fr") && filters.sources.includes("pi"))}
+        ${segment("data-cal-source", "agenda", "Unified Agenda", filters.sources.includes("agenda"))}
+        ${segment("data-cal-source", "plaw", "Public Laws", filters.sources.includes("plaw"))}
+      </div>
+    </div>
+    <div class="cal-filters">
+      <fieldset class="cal-kinds">
+        <legend>Kinds</legend>
+        ${KIND_ORDER.filter((kind) => filters.sources.includes(KIND_SOURCE[kind])).map((kind) => `<label class="cal-check" data-k="${kind}">
+          <input type="checkbox" data-cal-kind="${kind}"${filters.types.includes(kind) ? " checked" : ""}>
+          <span>${escapeHtml(KIND_LABELS[kind])}</span>
+          <span class="cal-check-n">${facets.types[kind]}</span>
+        </label>`).join("")}
+      </fieldset>
+      <div class="cal-fields">
+        <label class="cal-field">Agency
+          <select data-cal-filter="agency">${selectOptions(facets.agencies, filters.agency, "All agencies")}</select>
+        </label>
+        <label class="cal-field">CFR title
+          <input data-cal-filter="title" inputmode="numeric" autocomplete="off" spellcheck="false" value="${escapeHtml(filters.title)}" placeholder="e.g. 29">
+        </label>
+        <label class="cal-field">Part
+          <input data-cal-filter="part" inputmode="numeric" autocomplete="off" spellcheck="false" value="${escapeHtml(filters.part)}" placeholder="e.g. 1910">
+        </label>
+        <label class="cal-field">Document type
+          <select data-cal-filter="doctype">${selectOptions(facets.doctypes, filters.doctype, "All types")}</select>
+        </label>
+      </div>
+    </div>
+  </div>`;
+}
+function filteredEmptyHtml() {
+	return `<div class="cal-empty cal-filtered">${emptyStateHtml({
+		title: "No deadlines match these filters",
+		body: "The filters narrow the deadlines already loaded for this window. Clear them to see everything again.",
+		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-reset>Reset filters</button>"
+	})}</div>`;
+}
+function radarRowHtml(event, reference, editions) {
+	const countdown = countdownLabel(event.date, reference);
+	const agency = agencyText(event);
+	const title = eventTitleHtml(event, "cal-radar-title");
+	return `<li class="cal-radar-row" data-k="${event.kind}">
+      <time class="cal-radar-date" datetime="${event.date}">${escapeHtml(fmtDate$2(event.date))}</time>
+      <span class="cal-kind" data-k="${event.kind}">${escapeHtml(KIND_SHORT_LABELS[event.kind])}</span>
+      <div class="cal-radar-main">${title}${agency ? `<span class="cal-radar-agency">${escapeHtml(agency)}</span>` : ""}${freshNoteHtml(event, editions)}${icsLinkHtml(event)}</div>
+      ${countdown ? `<span class="cal-when">${escapeHtml(countdownText(countdown))}</span>` : ""}
+    </li>`;
+}
+var RADAR_BANDS = [
+	{
+		key: "week",
+		label: "This Week",
+		empty: "Nothing due this week."
+	},
+	{
+		key: "days30",
+		label: "Next 30 Days",
+		empty: "Nothing due in the next 30 days."
+	},
+	{
+		key: "days90",
+		label: "Next 90 Days",
+		empty: "Nothing due in days 31–90."
+	}
+];
+function radarHtml(data, events, editions) {
+	const buckets = radarBuckets(events, data.reference_date);
+	const projected = events.filter((event) => event.precision === "month");
+	return `<div class="cal-radar">
+      <div class="cal-toolbar is-radar">
+        <h2 class="cal-month">Next 90 days</h2>
+        <p class="cal-count">${escapeHtml(plural(buckets.week.length + buckets.days30.length + buckets.days90.length, "deadline"))} ahead</p>
+        ${exportViewLink(data)}
+      </div>
+      ${RADAR_BANDS.map((band) => `<section class="cal-radar-sec" data-cal-bucket="${band.key}" aria-labelledby="cal-radar-${band.key}">
+        <h3 class="cal-radar-h" id="cal-radar-${band.key}">${band.label}<span class="cal-radar-n">${escapeHtml(plural(buckets[band.key].length, "deadline"))}</span></h3>
+        ${buckets[band.key].length ? `<ul class="cal-radar-list">${buckets[band.key].map((event) => radarRowHtml(event, data.reference_date, editions)).join("")}</ul>` : `<p class="cal-radar-empty">${band.empty}</p>`}
+      </section>`).join("")}
+      ${projected.length ? `<section class="cal-radar-sec is-projected" data-cal-bucket="projected" aria-labelledby="cal-radar-projected">
+        <h3 class="cal-radar-h" id="cal-radar-projected">Projected<span class="cal-radar-n">${escapeHtml(plural(projected.length, "projection"))}</span></h3>
+        ${projectedBodyHtml(projectedPlan(projected), true)}
+      </section>` : ""}
+      <p class="cal-source-note">The radar counts from ${escapeHtml(fmtDate$2(data.reference_date))} in Washington to days 1–90 ahead. The bands hold day-precision deadlines; Agenda month-only steps sit under Projected until an agency prints a date.</p>
+    </div>`;
+}
+function monthHtml(data, cal, events, editions) {
+	const byDay = eventsByDay(events);
+	const monthKey = data.start.slice(0, 7);
+	const { year, month } = monthOf(data.start);
+	const grid = monthMatrix(year, month);
+	const empty = events.length === 0;
+	const projected = projectedEvents(events, monthKey);
+	const enacted = enactedEvents(events, monthKey);
+	const narrowed = filtersActive(state.calendarFilters) || state.calendarPreset !== null;
+	const cellHtml = (key) => {
+		const list = byDay.get(key) || [];
+		const inMonth = key.slice(0, 7) === monthKey;
+		const selected = key === cal.selected;
+		const today = key === data.reference_date;
+		const focused = key === cal.focused;
+		const label = `${fmtDate$2(key)}${list.length ? `, ${plural(list.length, "deadline")}` : ""}`;
+		return `<td role="gridcell" class="${[
+			"cal-day",
+			inMonth ? "" : "is-outside",
+			selected ? "is-selected" : "",
+			today ? "is-today" : ""
+		].filter(Boolean).join(" ")}" data-day="${key}" tabindex="${focused ? "0" : "-1"}"${selected ? " aria-selected=\"true\"" : ""}${today ? " aria-current=\"date\"" : ""} aria-label="${escapeHtml(label)}"><div class="cal-day-head"><span class="cal-day-num">${Number(key.slice(8, 10))}</span>${today ? "<span class=\"cal-today\">Today</span>" : ""}</div><div class="cal-pills">${dayPillsHtml(list, key)}</div></td>`;
+	};
+	const rows = Array.from({ length: 6 }, (_, week) => `<tr role="row">${grid.slice(week * 7, week * 7 + 7).map(cellHtml).join("")}</tr>`).join("");
+	return `<div class="cal-toolbar"${cal.loading ? " aria-busy=\"true\"" : ""}>
+      <div class="cal-nav">
+        <button type="button" class="btn" data-cal-nav="prev">Previous</button>
+        <button type="button" class="btn" data-cal-nav="today">Today</button>
+        <button type="button" class="btn" data-cal-nav="next">Next</button>
+      </div>
+      <h2 class="cal-month" id="cal-month" aria-live="polite">${escapeHtml(monthLabel(data.start))}</h2>
+      <p class="cal-count">${escapeHtml(plural(events.length, "deadline"))} this month</p>
+      ${exportViewLink(data)}
+    </div>
+    ${projectedHtml(projected)}
+    <div class="cal-body${empty ? " is-empty" : ""}">
+      <div class="cal-gridwrap">
+        <table class="cal-grid" role="grid" aria-label="Federal deadlines calendar">
+          <thead><tr role="row">${WEEKDAYS.map((name) => `<th role="columnheader" scope="col" abbr="${name}">${name.slice(0, 3)}</th>`).join("")}</tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+        <p class="cal-hint" id="cal-hint">Arrow keys move by day; Home and End take the week’s ends; Page Up and Page Down step a month, with Shift a year. Enter opens the focused day.</p>
+        ${empty ? narrowed ? filteredEmptyHtml() : emptyMonthHtml() : ""}
+        ${enactedHtml(enacted)}
+      </div>
+      ${empty ? "" : detailHtml(data, cal, events, editions)}
+    </div>`;
+}
+function calendarHtml(data, cal, events) {
+	const editions = installedEditionMap(state.navLibData?.titles || []);
+	const legend = KIND_ORDER.filter((kind) => state.calendarFilters.sources.includes(KIND_SOURCE[kind]) && state.calendarFilters.types.includes(kind)).map((kind) => `<li class="cal-key" data-k="${kind}"><span class="cal-dot" aria-hidden="true"></span>${escapeHtml(KIND_LABELS[kind])}</li>`).join("");
+	return `<div class="cal-front">
+    <header class="cal-head">
+      <div>
+        <div class="doc-kicker">Federal deadlines — Eastern time</div>
+        <h1 class="doc-title">Calendar</h1>
+        <p class="cal-sub">Comment deadlines, effective dates, public-inspection filings and enacted laws assembled from stores already on this computer. Switch a source on to widen the net. “Today” is ${escapeHtml(fmtDate$2(data.reference_date))} in Washington.</p>
+      </div>
+      ${legend ? `<ul class="cal-legend" aria-label="Deadline kinds">${legend}</ul>` : ""}
+    </header>
+    ${controlsHtml(data)}
+    ${state.calendarView === "radar" ? radarHtml(data, events, editions) : monthHtml(data, cal, events, editions)}
+  </div>`;
+}
+function paintCalendar(opts = {}) {
+	const cal = state.calendar;
+	const top = dom.main.scrollTop;
+	if (!cal.data) dom.view.innerHTML = cal.error ? `<div class="cal-front"><div class="cal-head"><div><div class="doc-kicker">Federal deadlines — Eastern time</div><h1 class="doc-title">Calendar</h1></div></div>` + emptyStateHtml({
+		title: "The calendar didn’t load",
+		body: escapeHtml(cal.error),
+		actionsHtml: "<button type=\"button\" class=\"btn\" data-cal-retry>Try again</button>"
+	}) + "</div>" : skeletonHtml("cards", "Loading federal deadlines…");
+	else dom.view.innerHTML = calendarHtml(cal.data, cal, visibleEvents(cal.data.events));
+	if (opts.enter) enterView();
+	else dom.main.scrollTop = top;
+	if (opts.focus) focusCell(cal.focused);
+	if (opts.focusFilter) dom.view.querySelector(`[data-cal-filter="${opts.focusFilter}"]`)?.focus();
+	if (opts.focusKind) dom.view.querySelector(`[data-cal-kind="${opts.focusKind}"]`)?.focus();
+	if (opts.focusSource) dom.view.querySelector(`[data-cal-source="${opts.focusSource}"]`)?.focus();
+}
+/**
+* Fetch the window the view needs — the shown month, or the 90 days from the
+* server's ET reference date for the radar. `day` comes from `?date=`; an empty
+* one means "whatever month the server is in".
+*/
+async function fetchWindow(day, opts = {}) {
+	const seq = state.routeSeq;
+	const cal = state.calendar;
+	const token = cal.token + 1;
+	const explicit = Boolean(day) && isIsoDay(day);
+	projectedExpanded = /* @__PURE__ */ new Set();
+	projectedGroupsExpanded = false;
+	state.calendar = {
+		...cal,
+		loading: true,
+		error: "",
+		token
+	};
+	if (state.calendar.data || state.calendar.error) paintCalendar();
+	const stale = () => seq !== state.routeSeq || state.calendar.token !== token;
+	const signal = state.routeAbort?.signal;
+	try {
+		let data;
+		if (state.calendarView === "radar") {
+			let reference = explicit ? day : cal.data?.reference_date || "";
+			if (!reference) {
+				const boot = await getJSON(windowUrl(""), { signal });
+				if (stale()) return;
+				reference = boot.reference_date;
+			}
+			const start = monthWindow(reference).start;
+			data = await getJSON(windowUrl(`start=${reference}&end=${addDays(reference, 90)}`), { signal });
+			if (stale()) return;
+			const selected = explicit ? day : reference;
+			state.calendar = {
+				data,
+				month: start,
+				selected,
+				focused: selected,
+				loading: false,
+				error: "",
+				token,
+				pins: cal.pins
+			};
+		} else {
+			const win = explicit ? monthWindow(day) : null;
+			data = await getJSON(windowUrl(win ? `start=${win.start}&end=${win.end}` : ""), { signal });
+			if (stale()) return;
+			const selected = explicit ? day : data.reference_date;
+			state.calendar = {
+				data,
+				month: monthWindow(selected).start,
+				selected,
+				focused: selected,
+				loading: false,
+				error: "",
+				token,
+				pins: cal.pins
+			};
+		}
+		if (explicit) writeHash();
+		paintCalendar({
+			enter: Boolean(opts.initial),
+			focus: Boolean(opts.focus && explicit),
+			focusSource: opts.focusSource
+		});
+	} catch (err) {
+		if (stale()) return;
+		if (err instanceof DOMException && err.name === "AbortError") return;
+		state.calendar = {
+			...state.calendar,
+			loading: false,
+			error: errorMessage(err)
+		};
+		paintCalendar();
+	}
+}
+/** `#/calendar?view=&date=&types=&agency=&title=&part=&doctype=&preset=` — every control writes the query. */
+async function renderCalendar(params) {
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	document.title = "Calendar — FRAMEWORK";
+	const query = decodeCalendarQuery(params);
+	state.calendarView = query.view;
+	state.calendarFilters = query.filters;
+	state.calendarPreset = query.preset;
+	state.calendar = {
+		data: null,
+		month: "",
+		selected: "",
+		focused: "",
+		loading: true,
+		error: "",
+		token: state.calendar.token + 1,
+		pins: query.preset === "workspaces" ? workspacePinsFromProjects() : []
+	};
+	dom.view.innerHTML = skeletonHtml("cards", "Loading federal deadlines…");
+	enterView();
+	if (!state.navLibData) await ensureNavLibrary().catch(() => null);
+	await fetchWindow(query.date, { initial: true });
+}
+async function stepMonth(kind) {
+	const cal = state.calendar;
+	if (!cal.data) return;
+	const base = cal.selected || cal.data.reference_date;
+	await fetchWindow(kind === "today" ? cal.data.reference_date : shiftMonth(base, kind === "prev" ? -1 : 1), { focus: true });
+}
+function switchView(view) {
+	if (state.calendarView === view) return;
+	state.calendarView = view;
+	writeHash();
+	fetchWindow(state.calendar.selected);
+}
+function togglePreset(raw) {
+	if (raw !== "installed" && raw !== "workspaces") return;
+	const preset = raw;
+	state.calendarPreset = state.calendarPreset === preset ? null : preset;
+	state.calendar = {
+		...state.calendar,
+		pins: state.calendarPreset === "workspaces" ? workspacePinsFromProjects() : []
+	};
+	writeHash();
+	paintCalendar();
+}
+/** The Federal Register chip carries the Public Inspection cache: one published record, on and off together. */
+function toggleSources(raw) {
+	if (raw !== "fr" && raw !== "agenda" && raw !== "plaw") return;
+	const chip = raw;
+	const pair = chip === "fr" ? ["fr", "pi"] : [chip];
+	const on = chip === "fr" ? state.calendarFilters.sources.includes("fr") && state.calendarFilters.sources.includes("pi") : state.calendarFilters.sources.includes(chip);
+	const rest = state.calendarFilters.sources.filter((source) => !pair.includes(source));
+	const sources = on ? rest : [...rest, ...pair];
+	if (!sources.length) return;
+	const chipKinds = defaultKindsForSources(pair);
+	const types = KIND_ORDER.filter((kind) => on ? state.calendarFilters.types.includes(kind) && !chipKinds.includes(kind) : state.calendarFilters.types.includes(kind) || chipKinds.includes(kind));
+	state.calendarFilters = {
+		...state.calendarFilters,
+		sources,
+		types
+	};
+	writeHash();
+	fetchWindow(state.calendar.selected, { focusSource: chip });
+}
+function resetFilters() {
+	state.calendarFilters = defaultFilters();
+	state.calendarPreset = null;
+	writeHash();
+	fetchWindow(state.calendar.selected);
+}
+function selectDay(day, focus = false) {
+	const cal = state.calendar;
+	if (!cal.data || !isIsoDay(day)) return;
+	if (monthWindow(day).start !== cal.month) {
+		fetchWindow(day, { focus: true });
+		return;
+	}
+	state.calendar = {
+		...cal,
+		selected: day,
+		focused: day
+	};
+	writeHash();
+	paintCalendar({ focus });
+}
+function moveFocus(move) {
+	const cal = state.calendar;
+	if (!cal.data) return;
+	if (monthWindow(move.date).start !== cal.month) {
+		fetchWindow(move.date, { focus: true });
+		return;
+	}
+	state.calendar = {
+		...cal,
+		focused: move.date
+	};
+	paintCalendar({ focus: true });
+}
+onView("click", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	const target = ev.target;
+	if (!target) return;
+	const viewBtn = target.closest("[data-cal-view]");
+	if (viewBtn) {
+		switchView(viewBtn.dataset.calView === "radar" ? "radar" : "month");
+		return;
+	}
+	const presetBtn = target.closest("[data-cal-preset]");
+	if (presetBtn) {
+		togglePreset(presetBtn.dataset.calPreset);
+		return;
+	}
+	const sourceBtn = target.closest("[data-cal-source]");
+	if (sourceBtn) {
+		toggleSources(sourceBtn.dataset.calSource);
+		return;
+	}
+	if (target.closest("[data-cal-reset]")) {
+		resetFilters();
+		return;
+	}
+	const nav = target.closest("[data-cal-nav]");
+	if (nav) {
+		const kind = nav.dataset.calNav;
+		if (kind === "prev" || kind === "next" || kind === "today") stepMonth(kind);
+		return;
+	}
+	const more = target.closest("[data-cal-more]");
+	if (more?.dataset.calMore) {
+		selectDay(more.dataset.calMore, true);
+		return;
+	}
+	const projMore = target.closest("[data-cal-proj-more]");
+	if (projMore?.dataset.calProjMore) {
+		const key = projMore.dataset.calProjMore;
+		if (projectedExpanded.has(key)) projectedExpanded.delete(key);
+		else projectedExpanded.add(key);
+		paintCalendar();
+		focusProjRow(key);
+		return;
+	}
+	if (target.closest("[data-cal-proj-all]")) {
+		projectedGroupsExpanded = !projectedGroupsExpanded;
+		paintCalendar();
+		focusProjAll();
+		return;
+	}
+	if (target.closest("[data-cal-retry]")) {
+		renderCalendar(new URLSearchParams(location.hash.split("?")[1] || ""));
+		return;
+	}
+	const cell = target.closest("td[data-day]");
+	if (!cell?.dataset.day) return;
+	const day = cell.dataset.day;
+	const cal = state.calendar;
+	if (cal.data && monthWindow(day).start !== cal.month) fetchWindow(day, { focus: true });
+	else selectDay(day, true);
+});
+onView("keydown", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	if (ev.altKey || ev.ctrlKey || ev.metaKey) return;
+	const target = ev.target;
+	if (!target || target.closest("button, a, input, select, textarea")) return;
+	const cell = target.closest("td[data-day]");
+	if (!cell?.dataset.day) return;
+	const move = gridKeyMove(ev.key, ev.shiftKey, cell.dataset.day);
+	if (!move) return;
+	ev.preventDefault();
+	if ("select" in move) selectDay(cell.dataset.day, true);
+	else moveFocus(move);
+});
+onView("change", (ev) => {
+	if (!dom.view.querySelector(".cal-front")) return;
+	const target = ev.target;
+	if (!target) return;
+	const kind = target.dataset.calKind;
+	if (kind) {
+		const types = new Set(state.calendarFilters.types);
+		if (target.checked) types.add(kind);
+		else types.delete(kind);
+		state.calendarFilters = {
+			...state.calendarFilters,
+			types: KIND_ORDER.filter((k) => types.has(k))
+		};
+		writeHash();
+		paintCalendar({ focusKind: kind });
+		return;
+	}
+	const field = target.dataset.calFilter;
+	if (field === "agency" || field === "title" || field === "part" || field === "doctype") {
+		state.calendarFilters = {
+			...state.calendarFilters,
+			[field]: target.value.trim()
+		};
+		writeHash();
+		paintCalendar({ focusFilter: field });
+	}
+});
+// src/components/external_web.ts
+/** Opt-in external-web research results (Campaign 022). Deliberately separate from
+*  `components/result_cards.ts` (corpus cards): a dashed "outside FRAMEWORK corpus" banner,
+*  escaped plain-text answer, and `safeHttpUrl`-filtered web citations only. */
+var EXTERNAL_WEB_LABEL = "External web — outside FRAMEWORK corpus";
+function externalWebCitationsHtml(citations) {
+	if (!Array.isArray(citations)) return "";
+	const rows = [];
+	for (const raw of citations) {
+		if (!raw || typeof raw !== "object") continue;
+		const c = raw;
+		const title = escapeHtml(typeof c.title === "string" && c.title ? c.title : String(c.url || "Source"));
+		const href = safeHttpUrl(c.url);
+		rows.push(href ? `<li><a class="web-cite-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${title}</a></li>` : `<li class="web-cite-static">${title}</li>`);
+	}
+	return rows.length ? `<ul class="web-cite-list">${rows.join("")}</ul>` : "";
+}
+function externalWebResultHtml(result) {
+	if (!result || typeof result.answer !== "string") return "";
+	const label = escapeHtml(result.provenance_label || "External web — outside FRAMEWORK corpus");
+	const query = result.query ? `<div class="web-query">${escapeHtml(result.query)}</div>` : "";
+	const cached = result.cached ? "<span class=\"web-cached\">Cached</span>" : "";
+	const citations = externalWebCitationsHtml(result.citations);
+	return `<article class="web-card" data-provenance="external_web">
+    <span class="web-card-kicker">External web · not a corpus source</span>
+    <div class="web-banner" role="note">${label}</div>
+    ${query}
+    <div class="web-answer">${escapeHtml(result.answer)}</div>
+    ${citations ? `<div class="web-cites"><div class="web-cites-label">Web citations ${cached}</div>${citations}</div>` : cached ? `<div class="web-cites-label">${cached}</div>` : ""}
+  </article>`;
+}
 // src/views/hosted.ts
 function errText(err) {
 	return err instanceof Error ? err.message : "Something went wrong.";
@@ -12918,7 +14853,7 @@ function errText(err) {
 function fmtInt(n) {
 	return Math.max(0, Math.round(Number(n) || 0)).toLocaleString("en-US");
 }
-function fmtDate(iso) {
+function fmtDate$1(iso) {
 	if (!iso) return "";
 	const d = new Date(iso);
 	if (Number.isNaN(d.getTime())) return iso;
@@ -12930,7 +14865,8 @@ function fmtDate(iso) {
 }
 function fieldVal(form, name) {
 	const el = form.elements.namedItem(name);
-	return el instanceof HTMLInputElement ? el.value : "";
+	if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
+	return "";
 }
 function setFormMessage(form, kind, message) {
 	const slot = form.querySelector(kind === "error" ? ".hg-error" : ".hg-ok");
@@ -13026,16 +14962,16 @@ function renderAuthPage(path, params) {
 	const legalLinks = "<a href=\"#/terms\">Terms of Service</a><a href=\"#/privacy\">Privacy Policy</a>";
 	let html = "";
 	if (clean === "/signup") {
-		document.title = "Create account · FRAMEWORK";
+		document.title = "Create account — FRAMEWORK";
 		html = gateHtml("Create your account", "One account for this FRAMEWORK server.", signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled), Boolean(billing?.first_user), Boolean(billing?.legal?.terms)), `<a href="#/login">Already have an account? Sign in</a>${legalLinks}`);
 	} else if (clean === "/forgot") {
-		document.title = "Reset password · FRAMEWORK";
+		document.title = "Reset password — FRAMEWORK";
 		html = gateHtml("Reset your password", "We will email you a link to choose a new password.", forgotCard(), `<a href="#/login">Back to sign in</a>${legalLinks}`);
 	} else if (clean === "/reset") {
-		document.title = "Choose a new password · FRAMEWORK";
+		document.title = "Choose a new password — FRAMEWORK";
 		html = gateHtml("Choose a new password", "Your new password should be at least 10 characters.", resetCard(params.get("token") || ""), `<a href="#/login">Back to sign in</a>${legalLinks}`);
 	} else if (clean === "/verify") {
-		document.title = "Verify email · FRAMEWORK";
+		document.title = "Verify email — FRAMEWORK";
 		const token = params.get("token") || "";
 		html = gateHtml("Verify your email", "Confirming the email address on your account.", verifyCard(token), legalLinks);
 		dom.view.innerHTML = html;
@@ -13051,7 +14987,7 @@ function renderAuthPage(path, params) {
 		emit("route:changed", { path });
 		return;
 	} else {
-		document.title = "Sign in · FRAMEWORK";
+		document.title = "Sign in — FRAMEWORK";
 		html = gateHtml("Sign in", "Sign in with the email and password for your FRAMEWORK account.", loginCard(), `<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>${legalLinks}`);
 	}
 	dom.view.innerHTML = html;
@@ -13082,7 +15018,7 @@ function usageCard(usage) {
 	const capped = usage.cap > 0;
 	const pct = capped ? Math.min(100, Math.round(usage.total_tokens / usage.cap * 100)) : 0;
 	return `<section class="hg-card">
-    <h2 class="hg-card-label">Assistant usage · ${escapeHtml(usage.month)}</h2>
+    <h2 class="hg-card-label">Assistant usage — ${escapeHtml(usage.month)}</h2>
     <div class="hg-usage-head">
       <span class="hg-usage-total">${fmtInt(usage.total_tokens)}<span class="hg-usage-cap">${capped ? ` / ${fmtInt(usage.cap)} tokens` : " tokens"}</span></span>
       <span class="hg-hint">${capped ? `${pct}% used` : "Unlimited"}</span>
@@ -13091,8 +15027,9 @@ function usageCard(usage) {
       <div class="hg-usage-fill" style="width:${capped ? pct : 100}%"></div>
     </div>
     <dl class="hg-dl">
-      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in · ${fmtInt(usage.output_tokens)} out</dd>
+      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in — ${fmtInt(usage.output_tokens)} out</dd>
       <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
+      ${usage.byok_total_tokens ? `<dt>BYOK (uncapped)</dt><dd>${fmtInt(usage.byok_total_tokens)} tokens</dd>` : ""}
       <dt>Resets</dt><dd>1st of each month (UTC)</dd>
     </dl>
   </section>`;
@@ -13106,12 +15043,12 @@ function planCard(session, user) {
 	if (!billing?.billing_enabled) parts.push("<p class=\"hg-hint\">Online billing is not configured on this server. Access is managed by the administrator.</p>");
 	else parts.push(`<dl class="hg-dl">
         <dt>Subscription</dt><dd>${escapeHtml(status)}</dd>
-        ${user.current_period_end ? `<dt>Renews / ends</dt><dd>${escapeHtml(fmtDate(user.current_period_end))}</dd>` : ""}
-        ${user.trial_ends_at ? `<dt>Trial ends</dt><dd>${escapeHtml(fmtDate(user.trial_ends_at))}</dd>` : ""}
+        ${user.current_period_end ? `<dt>Renews / ends</dt><dd>${escapeHtml(fmtDate$1(user.current_period_end))}</dd>` : ""}
+        ${user.trial_ends_at ? `<dt>Trial ends</dt><dd>${escapeHtml(fmtDate$1(user.trial_ends_at))}</dd>` : ""}
         <dt>This month's chat usage</dt><dd>${session.usage ? `${fmtInt(session.usage.total_tokens)} tokens` : "—"}</dd>
       </dl>`);
 	if (user.comp_access) parts.push("<p class=\"hg-hint\">Complimentary access has been granted to this account.</p>");
-	if (user.trial_ends_at && !activeSub && user.trial_ends_at > (/* @__PURE__ */ new Date()).toISOString()) parts.push(`<p class="hg-hint">Your trial is active until ${escapeHtml(fmtDate(user.trial_ends_at))}.</p>`);
+	if (user.trial_ends_at && !activeSub && user.trial_ends_at > (/* @__PURE__ */ new Date()).toISOString()) parts.push(`<p class="hg-hint">Your trial is active until ${escapeHtml(fmtDate$1(user.trial_ends_at))}.</p>`);
 	const actions = [];
 	if (billing?.billing_enabled) {
 		if (billing.portal_available) actions.push(`<button type="button" class="btn" data-hosted-act="portal">${icon("external")} Manage billing</button>`);
@@ -13124,6 +15061,42 @@ function planCard(session, user) {
     ${actions.length ? `<div class="hg-actions">${actions.join("")}</div>` : ""}
   </section>`;
 }
+function keyStatusLabel(k) {
+	if (k.has_key) return `BYOK · ${k.key_hint}`;
+	if (k.platform_configured) return "Platform key available";
+	return "No key saved";
+}
+function keyRowHtml(k, encryption) {
+	const provider = escapeHtml(k.provider);
+	const label = escapeHtml(k.label);
+	const status = keyStatusLabel(k);
+	const statusClass = k.has_key ? "is-byok" : k.platform_configured ? "is-platform" : "is-none";
+	const disabled = encryption ? "" : " disabled";
+	const inputName = `key-${provider}`;
+	return `<form class="hg-form hg-key-form" data-hosted-form="byok-key" data-provider="${provider}" novalidate>
+    <div class="hg-key-head">
+      <span class="hg-key-name">${label}</span>
+      <span class="hg-key-status ${statusClass}">${escapeHtml(status)}</span>
+    </div>
+    <label class="hg-field" for="${inputName}"><span>${k.has_key ? "Replace key" : "Paste API key"}</span>
+      <input id="${inputName}" type="password" name="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your ${label} API key"${disabled}></label>
+    <p class="hg-error" role="alert" hidden></p>
+    <p class="hg-ok" role="status" hidden></p>
+    <div class="hg-actions">
+      <button type="submit" class="btn btn-sm"${disabled}>${icon("key")} ${k.has_key ? "Rotate key" : "Save key"}</button>
+      ${k.has_key ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="byok-delete" data-provider="${provider}">${icon("close")} Remove key</button>` : ""}
+    </div>
+  </form>`;
+}
+function keysCard(keys, encryption) {
+	const note = "<p class=\"hg-hint\">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>";
+	if (!keys) return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
+	return `<section class="hg-card" data-byok-card>
+    <h2 class="hg-card-label">API keys (BYOK)</h2>
+    ${note}${encryption ? "" : "<p class=\"hg-key-warn\">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>"}
+    <div class="hg-key-list">${keys.map((k) => keyRowHtml(k, encryption)).join("")}</div>
+  </section>`;
+}
 async function renderHostedAccount(params) {
 	if (typeof document === "undefined") return;
 	hideMainTabs();
@@ -13132,11 +15105,20 @@ async function renderHostedAccount(params) {
 	state.currentPart = null;
 	state.currentUscSection = null;
 	state.currentConstUnit = null;
-	document.title = "Account · FRAMEWORK";
+	document.title = "Account — FRAMEWORK";
 	dom.view.innerHTML = "<div class=\"hosted-gate is-account pg\"><div class=\"loading\">Loading your account…</div></div>";
 	try {
 		state.hostedSession = await getJSON("/api/account");
 	} catch {}
+	let keysData = null;
+	let keysEncryption = true;
+	try {
+		const keysRes = await fetchAccountKeys();
+		keysData = keysRes.keys || [];
+		keysEncryption = Boolean(keysRes.encryption_configured);
+	} catch {
+		keysData = null;
+	}
 	if (state.activeRoute !== "/account" && state.activeRoute !== "/account/") return;
 	const session = state.hostedSession;
 	const user = session?.user;
@@ -13172,7 +15154,7 @@ async function renderHostedAccount(params) {
 		folioLeftHtml: `<a href="#/">${escapeHtml("Home")}</a>${SEP}<span>Account</span>`,
 		folioRightHtml: escapeHtml(user.email),
 		title: "Account",
-		subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> · ${escapeHtml(user.role === "admin" ? "Administrator" : "Subscriber")}`,
+		subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> — ${escapeHtml(user.role === "admin" ? "Administrator" : "Subscriber")}`,
 		actionsHtml: headerActions
 	})}
     ${banners.join("")}
@@ -13180,6 +15162,7 @@ async function renderHostedAccount(params) {
     <div class="hg-grid">
       ${planCard(session, user)}
       ${usageCard(session.usage)}
+      ${keysCard(keysData, keysEncryption)}
       <section class="hg-card">
         <h2 class="hg-card-label">Change password</h2>
         <form class="hg-form" data-hosted-form="change-password" novalidate>
@@ -13241,20 +15224,41 @@ function adminInviteRow(invite) {
 	return `<tr>
     <td>${escapeHtml(invite.email || "Any email")}</td>
     <td>${escapeHtml(invite.note || "—")}</td>
-    <td>${escapeHtml(fmtDate(invite.created_at))}</td>
-    <td>${escapeHtml(fmtDate(invite.expires_at))}</td>
+    <td>${escapeHtml(fmtDate$1(invite.created_at))}</td>
+    <td>${escapeHtml(fmtDate$1(invite.expires_at))}</td>
     <td><span class="hg-pill${active ? "" : " is-danger"}">${status}</span></td>
     <td>${active ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="admin-revoke" data-invite-id="${escapeHtml(invite.id)}">Revoke</button>` : ""}</td>
   </tr>`;
 }
-function adminHtml(users, invites) {
+function adminResearchCard(status) {
+	const disabled = !status || !status.enabled || !status.configured;
+	const note = disabled ? "<p class=\"hg-key-warn\">Web research is disabled on this server. Set <code>PERPLEXITY_ENABLED=1</code> and <code>PERPLEXITY_API_KEY</code> in the deployment environment.</p>" : "<p class=\"hg-hint\">Admin research is cached and does not use the subscriber daily quota.</p>";
+	return `<section class="hg-card" data-research-console>
+      <h2 class="hg-card-label">Research Console</h2>
+      <p class="hg-hint">Operator-only external web research for official URL lookup, title blurb drafts and source verification. Every result is <strong>${escapeHtml(EXTERNAL_WEB_LABEL)}</strong> and never corpus evidence.</p>
+      ${note}
+      <form class="hg-form" data-hosted-form="admin-research" novalidate>
+        <label class="hg-field"><span>Task</span>
+          <select name="task"${disabled ? " disabled" : ""}>
+            <option value="lookup">Official URL lookup</option>
+            <option value="blurb">Title blurb draft</option>
+            <option value="verify">Source verification</option>
+          </select></label>
+        <label class="hg-field"><span>Query</span><input type="text" name="query" maxlength="1000" autocomplete="off" placeholder="e.g. 29 CFR 1910 — official eCFR title page" required${disabled ? " disabled" : ""}></label>
+        <p class="hg-error" role="alert" hidden></p>
+        <div class="hg-actions"><button type="submit" class="btn btn-sm"${disabled ? " disabled" : ""}>${icon("search")} Run research</button></div>
+      </form>
+      <div class="hg-research-result" data-admin-research-result hidden></div>
+    </section>`;
+}
+function adminHtml(users, invites, researchStatus) {
 	const code = state.hostedInviteCode;
 	return `<div class="hosted-gate is-account pg">
     ${pageMastheadHtml({
 		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Administrator</span>`,
-		folioRightHtml: `${users.count} account${users.count === 1 ? "" : "s"} · ${escapeHtml(users.month)}`,
+		folioRightHtml: `${users.count} account${users.count === 1 ? "" : "s"} — ${escapeHtml(users.month)}`,
 		title: "Subscribers",
-		subHtml: `Usage month ${escapeHtml(users.month)} · per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + " tokens" : "unlimited"} · billing ${users.billing_enabled ? "on" : "off"} · invitations ${users.invite_required ? "required" : "optional"}.`,
+		subHtml: `Usage month ${escapeHtml(users.month)} — per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + " tokens" : "unlimited"} — billing ${users.billing_enabled ? "on" : "off"} — invitations ${users.invite_required ? "required" : "optional"}.`,
 		actionsHtml: `<a class="btn" href="#/account">${icon("external")} My account</a>
         <button type="button" class="btn" data-hosted-act="refresh">${icon("refresh")} Refresh</button>`
 	})}
@@ -13287,6 +15291,7 @@ function adminHtml(users, invites) {
         </table>
       </div>
     </section>
+    ${adminResearchCard(researchStatus)}
     <section class="hg-card">
       <h2 class="hg-card-label">Invitations</h2>
       ${invites.length ? `<div class="hg-table-wrap"><table class="hg-table">
@@ -13302,12 +15307,17 @@ async function renderHostedAdmin() {
 	setViewHead("");
 	state.currentSection = null;
 	state.currentPart = null;
-	document.title = "Subscribers · FRAMEWORK";
+	document.title = "Subscribers — FRAMEWORK";
 	dom.view.innerHTML = "<div class=\"hosted-gate is-account pg\"><div class=\"loading\">Loading subscribers…</div></div>";
 	let usersRes;
 	let invitesRes;
+	let researchStatus = null;
 	try {
-		[usersRes, invitesRes] = await Promise.all([fetchAdminUsers(), fetchAdminInvites()]);
+		[usersRes, invitesRes, researchStatus] = await Promise.all([
+			fetchAdminUsers(),
+			fetchAdminInvites(),
+			getJSON("/api/research/status").catch(() => null)
+		]);
 	} catch (err) {
 		dom.view.innerHTML = `<div class="hosted-gate is-account pg"><div class="hg-card">
       <h2 class="hg-card-label">Could not load accounts</h2>
@@ -13321,7 +15331,7 @@ async function renderHostedAdmin() {
 	const legalWarning = !legal?.terms || !legal?.privacy ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
          <p class="hg-error" role="alert">${legal?.terms ? "" : "TERMS_PATH"}${!legal?.terms && !legal?.privacy ? " and " : ""}${legal?.privacy ? "" : "PRIVACY_PATH"} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
        </div>` : "";
-	dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
+	dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites, researchStatus)}`;
 	enterView();
 	emit("route:changed", { path: "/admin" });
 }
@@ -13391,6 +15401,28 @@ function handleHostedSubmit(ev) {
 				setFormBusy(form, false);
 			}
 		})();
+	} else if (kind === "byok-key") {
+		const provider = form.dataset.provider || "";
+		const input = form.elements.namedItem("key");
+		let raw = input instanceof HTMLInputElement ? input.value.trim() : "";
+		if (input instanceof HTMLInputElement) input.value = "";
+		if (!raw) {
+			setFormMessage(form, "error", "Paste an API key first.");
+			return;
+		}
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				await saveAccountKey(provider, raw);
+				raw = "";
+				showToast("API key saved");
+				if (state.activeRoute === "/account" || state.activeRoute === "/account/") renderHostedAccount(new URLSearchParams());
+			} catch (err) {
+				raw = "";
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
 	} else if (kind === "change-password") {
 		const current = fieldVal(form, "current_password");
 		const next = fieldVal(form, "new_password");
@@ -13424,6 +15456,28 @@ function handleHostedSubmit(ev) {
 			} catch (err) {
 				form.dataset.armed = "";
 				if (btn) btn.classList.remove("is-armed");
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "admin-research") {
+		const task = fieldVal(form, "task") || "lookup";
+		const query = fieldVal(form, "query").trim();
+		if (!query) {
+			setFormMessage(form, "error", "Enter a research query.");
+			return;
+		}
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				const result = await runAdminResearch(query, task);
+				const box = document.querySelector("[data-admin-research-result]");
+				if (box) {
+					box.hidden = false;
+					box.innerHTML = externalWebResultHtml(result);
+				}
+				setFormBusy(form, false);
+			} catch (err) {
 				setFormMessage(form, "error", errText(err));
 				setFormBusy(form, false);
 			}
@@ -13474,6 +15528,27 @@ function handleHostedClick(ev) {
 				showToast(errText(err), 5e3);
 			}
 			el.disabled = false;
+		})();
+	} else if (act === "byok-delete") {
+		if (btn.dataset.armed !== "1") {
+			btn.dataset.armed = "1";
+			btn.classList.add("is-armed");
+			btn.textContent = "Click again to remove";
+			return;
+		}
+		const provider = btn.dataset.provider || "";
+		btn.setAttribute("aria-busy", "true");
+		(async () => {
+			try {
+				await deleteAccountKey(provider);
+				showToast("API key removed");
+				if (state.activeRoute === "/account" || state.activeRoute === "/account/") renderHostedAccount(new URLSearchParams());
+			} catch (err) {
+				btn.removeAttribute("aria-busy");
+				btn.dataset.armed = "";
+				btn.classList.remove("is-armed");
+				showToast(errText(err), 5e3);
+			}
 		})();
 	} else if (act === "checkout") {
 		const el = btn;
@@ -13561,7 +15636,7 @@ async function renderLegalPage(kind) {
 	setViewHead("");
 	state.currentSection = null;
 	state.currentPart = null;
-	document.title = `${TITLES[kind]} · FRAMEWORK`;
+	document.title = `${TITLES[kind]} — FRAMEWORK`;
 	dom.view.innerHTML = "<div class=\"legal pg\"><div class=\"loading\">Loading…</div></div>";
 	try {
 		const res = await getJSON(`/api/legal/${kind}`);
@@ -13707,7 +15782,7 @@ function updateRefHubDom(data, titleNum) {
 		const count = Number(state.metaInfo.section_count || 0);
 		hubEl.innerHTML = `
       <div class="ts-colophon">
-        Edition Colophon · Title ${titleNum}${count ? ` · ${fmt(count)} sections` : ""} · No external web portals or incorporated consensus standards cited.
+        Edition Colophon — Title ${titleNum}${count ? ` — ${fmt(count)} sections` : ""} — No external web portals or incorporated consensus standards cited.
       </div>`;
 		return;
 	}
@@ -13715,7 +15790,7 @@ function updateRefHubDom(data, titleNum) {
 		const parts = [];
 		if (webTotal) parts.push(plural(webTotal, data.host_total ? "host" : "resource"));
 		if (ibrTotal) parts.push(plural(ibrTotal, "IBR standard"));
-		countEl.textContent = parts.join(" · ");
+		countEl.textContent = parts.join(" — ");
 	}
 	if (refUi.cat === "all" && !webTotal && ibrTotal) refUi.cat = "ibr";
 	if (refUi.cat === "ibr" && !ibrTotal) refUi.cat = "all";
@@ -13912,7 +15987,7 @@ function mainBroadsheetHtml(titleNum, beat) {
 	const beatK = beatKey ?? null;
 	const flagHtml = beatInfo ? `
       <div class="ts-sec-flag">
-        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` · ${escapeHtml(beatInfo.name)}` : ""}</span>
+        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` — ${escapeHtml(beatInfo.name)}` : ""}</span>
         <span class="ts-flag-acts">
           <button type="button" class="hm-inline-link" data-ts-open-agency="${beatK}">Open in Contents ${icon("chevronRight")}</button>
           <button type="button" class="hm-inline-link" data-ts-beat="front">All beats</button>
@@ -13944,7 +16019,7 @@ function mainBroadsheetHtml(titleNum, beat) {
 		return `
           <article class="ts-brief">
             <div class="ts-brief-top">
-              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} · Part ${escapeHtml(c.part)}</span>
+              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} — Part ${escapeHtml(c.part)}</span>
               ${cCount ? `<span class="ts-brief-count">${fmt(cCount)} §</span>` : ""}
             </div>
             <h3 class="ts-brief-title"><a href="${pHref}">${escapeHtml(c.title)}</a></h3>
@@ -13962,7 +16037,7 @@ function mainBroadsheetHtml(titleNum, beat) {
       <article class="ts-lead has-tier-bar" data-ref-tier="cfr">
         <div class="ts-lead-top">
           <span class="ts-lead-kicker"><span class="ref-badge">Lead beat</span> — ${escapeHtml(lead.kicker)} — Part ${escapeHtml(lead.part)}</span>
-          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? "section" : "sections"}${subCount ? ` · ${plural(subCount, "subpart")}` : ""}</span>` : ""}
+          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? "section" : "sections"}${subCount ? ` — ${plural(subCount, "subpart")}` : ""}</span>` : ""}
         </div>
         <h2 class="ts-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h2>
         <p class="ts-lead-dek">${escapeHtml(lead.desc)}</p>
@@ -14095,7 +16170,7 @@ function renderMostCitedHtml(data, titleNum) {
 	return `
     <div class="ts-rail-head">
       <span class="hm-kicker">Most-cited in Title ${titleNum}</span>
-      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} hubs</span>
+      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} sections</span>
     </div>
     <ol class="ts-cited-list">
       ${list.slice(0, 5).map((s, idx) => `
@@ -14137,7 +16212,7 @@ function departmentsDirectoryHtml() {
     <section class="ts-depts" id="ts-depts" aria-label="Departments and agencies">
       <div class="ts-sec-flag">
         <span class="ts-flag-label">Departments &amp; Agencies</span>
-        <span class="ts-flag-meta">${plural(beats.length, "chapter")} · Select a beat to focus the front page</span>
+        <span class="ts-flag-meta">${plural(beats.length, "chapter")} — Select a beat to focus the front page</span>
       </div>
       <div class="ts-dept-grid">
         ${beats.map((b) => {
@@ -14150,7 +16225,7 @@ function departmentsDirectoryHtml() {
                   ${b.info.range ? `<span class="ts-dept-range">Parts ${escapeHtml(b.info.range)}</span>` : ""}
                 </span>
                 <span class="ts-dept-name">${escapeHtml(b.info.name)}</span>
-                <span class="ts-dept-meta">${plural(b.node.partCount || 0, "part")} · ${fmt(b.node.n)} sections</span>
+                <span class="ts-dept-meta">${plural(b.node.partCount || 0, "part")} — ${fmt(b.node.n)} sections</span>
               </button>
               <button type="button" class="ts-dept-drawer" data-ts-open-agency="${b.k}" title="Browse ${escapeHtml(b.info.code)} in Contents" aria-label="Browse ${escapeHtml(b.info.code)} in Contents">Contents ${icon("chevronRight")}</button>
             </div>`;
@@ -14218,7 +16293,7 @@ async function renderHome() {
 		refUi.q = "";
 		refUi.expanded = false;
 	}
-	document.title = `Title ${titleNum} · FRAMEWORK`;
+	document.title = `Title ${titleNum} — FRAMEWORK`;
 	setViewHead("");
 	const snapRow = state.homeSnapshot?.titles?.find((x) => x.title === titleNum);
 	const name = state.metaInfo.name || snapRow?.name || "";
@@ -14228,17 +16303,17 @@ async function renderHome() {
 	const readCount = visitedCountFor(titleNum);
 	const edLabel = state.metaInfo.edition ? `Edition ${shortDate(state.metaInfo.edition) || state.metaInfo.edition}` : "";
 	const incomplete = incompleteTitleNotice(state.metaInfo);
-	const folioMeta = joinSep([
+	const folioMeta = [
 		edLabel,
 		count ? `${fmt(count)} sections` : "",
 		readCount ? `${fmt(readCount)} read` : ""
-	]);
+	].filter(Boolean).join(" — ");
 	dom.view.innerHTML = `
     <div class="ts-front">
       <header class="home-hero ts-masthead">
         <div class="ts-folio">
           <div class="doc-kicker" data-ref-tier="cfr">
-            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ""}</span>
+            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">—</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ""}</span>
           </div>
           <div class="ts-folio-right">
             ${folioMeta ? `<span class="ts-folio-meta">${folioMeta}</span>` : ""}
@@ -14251,6 +16326,7 @@ async function renderHome() {
             <p>${escapeHtml(tagline)}</p>
           </div>
           <div class="home-hero-acts">
+            ${followButtonHtml("cfr", String(titleNum), "btn btn-sm fd-follow-btn")}
             <button type="button" class="btn btn-sm" id="home-open-contents">${icon("book")} Browse contents</button>
             <a class="btn btn-sm" href="#/library/${titleNum}">Manage in Library</a>
           </div>
@@ -14270,7 +16346,7 @@ async function renderHome() {
 
       <section class="ref-hub ts-almanac" id="ts-almanac" aria-label="References and authorities">
         <div class="ts-sec-flag">
-          <span class="ts-flag-label">Almanac · References &amp; Authorities</span>
+          <span class="ts-flag-label">Almanac — References &amp; Authorities</span>
           <span class="ref-total-pill" id="ref-total-count">Indexing…</span>
         </div>
         <p class="ref-hub-sub">Standards organizations, incorporated consensus standards, federal portals, and external authorities cited across Title ${titleNum}.</p>
@@ -14282,6 +16358,7 @@ async function renderHome() {
       </section>
     </div>`;
 	enterView();
+	ensureFollows();
 	const signal = state.routeAbort?.signal;
 	hydrateTitleWire(titleNum, seq, signal);
 	if (!state.treeData) try {
@@ -14302,7 +16379,7 @@ async function renderHome() {
 		const pEl = dom.view.querySelector(".ts-title-copy > p");
 		if (!content && row.summary && pEl) pEl.textContent = row.summary;
 		const crumbSpan = dom.view.querySelector(".ts-folio .doc-kicker > span:last-child");
-		if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR · ${row.desk}`;
+		if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR — ${row.desk}`;
 	}).catch(() => {});
 	let refData = null;
 	try {
@@ -14387,138 +16464,6 @@ onView("click", (e) => {
 		if (data) updateRefHubDom(data, state.currentTitle);
 	}
 });
-// src/panels/library_panel.ts
-var navLib = {
-	data: null,
-	at: 0,
-	loading: null
-};
-async function ensureNavLibrary(force = false) {
-	if (!force && navLib.data && Date.now() - navLib.at < 6e4) return navLib.data;
-	if (!navLib.loading) navLib.loading = getJSON("/api/library").then((d) => {
-		navLib.data = d;
-		navLib.at = Date.now();
-		state.navLibData = d;
-		return d;
-	}).finally(() => {
-		navLib.loading = null;
-	});
-	return navLib.loading;
-}
-function transferHtml() {
-	const j = state.jobs.current;
-	if (!j && !state.jobs.queued.length) return "<p class=\"dr-note\">Nothing downloading.</p>";
-	const m = dockModel(j);
-	return (!j ? "" : `<div class="dr-job">
-      <div class="dr-job-head"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-job-title">${escapeHtml(j.label)}</span><span class="dr-job-pct" data-f="pct">${m.pct == null ? "" : m.pct + "%"}</span></div>
-      <div class="dr-job-phase" data-f="phase">${escapeHtml(j.cancelling ? "Cancelling…" : m.label)}</div>
-      ${transferTrackHtml(m.pct, { bindFill: true })}
-      <div class="dock-tele"><span data-f="left">${escapeHtml(m.left)}</span><span data-f="right">${escapeHtml(m.right)}</span></div>
-      <div class="dr-job-acts"><button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${j.cancelling || j.phase === "Installing" ? " disabled" : ""}>Cancel</button></div>
-    </div>`) + state.jobs.queued.map((q) => `<div class="dr-row is-static"><span class="stat-dot is-busy" aria-hidden="true"></span><span class="dr-name">${escapeHtml(q.label)}</span><span class="dr-time">Queued</span></div>`).join("") + (state.jobs.queued.length ? "<button type=\"button\" class=\"dr-link\" data-dock=\"clear\">Clear queue</button>" : "");
-}
-state.navTransferKey = "";
-function updateNavTransfers() {
-	updateRailBadge();
-	if (navState.panel !== "library" || !drawerShown()) return;
-	const box = document.getElementById("dr-transfers");
-	if (!box) return;
-	const j = state.jobs.current;
-	const m = dockModel(j);
-	const key = [
-		j && j.id,
-		j && j.cancelling,
-		j && j.phase === "Installing",
-		m.pct == null,
-		state.jobs.queued.map((q) => q.id).join(".")
-	].join("|");
-	if (key !== state.navTransferKey) {
-		state.navTransferKey = key;
-		box.innerHTML = transferHtml();
-		const count = document.getElementById("dr-transfers-count");
-		const n = (j ? 1 : 0) + state.jobs.queued.length;
-		if (count) count.textContent = n ? String(n) : "";
-		const sec = document.getElementById("dr-transfers-sec");
-		if (sec) sec.hidden = !n;
-		return;
-	}
-	const set = (f, v) => {
-		const n = box.querySelector(`[data-f="${f}"]`);
-		if (n && n.textContent !== v) n.textContent = v;
-	};
-	set("pct", m.pct == null ? "" : `${m.pct}%`);
-	set("phase", j && j.cancelling ? "Cancelling…" : m.label);
-	set("left", m.left);
-	set("right", m.right);
-	const fill = box.querySelector("[data-f=\"fill\"]");
-	if (fill && m.pct != null) fill.style.width = `${m.pct}%`;
-}
-function renderLibraryPanel() {
-	const d = navLib.data;
-	state.navTransferKey = "";
-	const active = (state.jobs.current ? 1 : 0) + state.jobs.queued.length;
-	const transfers = `<section class="dr-sec" id="dr-transfers-sec"${active ? "" : " hidden"}>${drLabel("Transfers", `<span class="dr-count" id="dr-transfers-count">${active || ""}</span>`)}<div id="dr-transfers">${transferHtml()}</div></section>`;
-	if (!d) {
-		setPanel("library", transfers + "<div class=\"loading\">Loading the library…</div>");
-		ensureNavLibrary().then(() => {
-			if (navState.panel === "library") renderLibraryPanel();
-			updateRailBadge();
-		}).catch(() => setPanel("library", transfers + drEmpty("Couldn’t reach eCFR", "The installed titles are still in the reader. Try the library again in a moment.")));
-		return;
-	}
-	const live = d.titles.filter((t) => !t.reserved);
-	const installed = live.filter((t) => t.installed);
-	const stale = installed.filter(isStale);
-	const rows = installed.map((t) => {
-		const st = titleStatus(t);
-		return `<a class="dr-row" href="#/title/${t.title}/">
-      <span class="dr-num">${t.title}</span><span class="dr-name">${escapeHtml(t.name)}</span>
-      <span class="stat-dot is-${st.state}" title="${escapeHtml(st.text)}" aria-hidden="true"></span><span class="sr-only">${escapeHtml(st.text)}</span></a>`;
-	}).join("");
-	const suites = Object.values(d.suites || {}).map((s) => {
-		const st = suiteState(s, d);
-		const have = st.ts.filter((t) => t.installed && t.installed.whole).length;
-		return `<div class="dr-suite">
-      <div class="dr-suite-text"><span class="dr-suite-name">${escapeHtml(s.name)}</span>
-        <span class="dr-suite-meta">${joinSep([`${have} of ${st.total} installed`, fmtMB(s.size_mb)])}</span></div>
-      ${st.label ? `<button type="button" class="icon-btn drawer-icon" data-act="download-suite" data-suite="${escapeHtml(s.id)}" title="${escapeHtml(st.label)}" aria-label="${escapeHtml(st.label)}: ${escapeHtml(s.name)}">${icon("download")}</button>` : st.busy.length ? "<span class=\"stat-dot is-busy\" title=\"In progress\" aria-hidden=\"true\"></span>" : st.ts.length ? "<span class=\"stat-dot is-synced\" title=\"Installed\" aria-hidden=\"true\"></span>" : "<span class=\"stat-dot is-uninstalled\" title=\"Not installed\" aria-hidden=\"true\"></span>"}
-    </div>`;
-	}).join("");
-	setPanel("library", `
-    <a class="dr-cta" href="#/library">
-      <span class="dr-cta-text"><span class="dr-cta-title">Browse the library</span><span class="dr-cta-meta">${live.length} titles · ${amendedWeek(d).recent} amended this week</span></span>${icon("chevronRight")}
-    </a>
-    ${transfers}
-    <section class="dr-sec">${drLabel("Installed", `<span class="dr-count">${installed.length}</span>${stale.length ? `<button type="button" class="dr-link" data-act="update-all">Update ${stale.length}</button>` : ""}`)}
-      ${rows || "<p class=\"dr-note\">No titles installed.</p>"}</section>
-    ${suites ? `<section class="dr-sec">${drLabel("Suites")}${suites}</section>` : ""}`);
-	updateRailBadge();
-}
-registerDrawerPanel("library", renderLibraryPanel);
-on$1("jobs:updated", () => updateNavTransfers());
-on$1("jobs:finished", () => {
-	navLib.at = 0;
-	if (drawerShown() && navState.panel === "library") ensureNavLibrary(true).then(renderLibraryPanel).catch(() => {});
-});
-dom.sidebar.addEventListener("click", async (e) => {
-	const t = e.target;
-	const dockBtn = t?.closest("[data-dock]");
-	if (dockBtn) {
-		onDockAction(dockBtn);
-		return;
-	}
-	const act = t?.closest("button[data-act]");
-	if (act && (act.dataset.act === "download-suite" || act.dataset.act === "update-all")) {
-		act.disabled = true;
-		try {
-			if (act.dataset.act === "download-suite") await queueBatch("/api/library/batch-download", { suite: act.dataset.suite }, "Every title in this suite is installed and current");
-			else await queueBatch("/api/library/update-all", null, "Every installed title is already current");
-		} catch (err) {
-			showToast(err instanceof Error ? err.message : "Download failed", 5e3);
-			act.disabled = false;
-		}
-	}
-});
 // src/components/news_activity.ts
 var newsPop = document.getElementById("news-pop");
 var newsActivityCache = /* @__PURE__ */ new Map();
@@ -14563,18 +16508,18 @@ function newsTimelineHtml(ctx) {
 	const label = ctx.kind === "part" ? `Part ${ctx.id}` : `§ ${ctx.id}`;
 	const articles = ctx.data.articles || [];
 	const nodes = articles.map((a) => {
-		let meta = fmtDate$1(a.published_at);
+		let meta = fmtDate$2(a.published_at);
 		let second = "";
 		if (a.category === "rules") {
-			meta += ` · Final rule${a.citation ? " · " + a.citation : ""}`;
-			if (a.effective_status === "Delayed") meta += " · Effective date delayed";
-			else if (a.effective_status === "Scheduled") meta += ` · Scheduled ${a.effective_on ? fmtDate$1(a.effective_on) : ""}`;
-		} else if (a.category === "rulemaking") meta += " · Proposed rule" + (a.comments_close_on ? ` · comments close ${fmtDate$1(a.comments_close_on)}` : "");
-		else if (a.category === "public_inspection") meta += " · Public inspection" + (a.scheduled_on ? ` · publishes ${fmtDate$1(a.scheduled_on)}` : "");
+			meta += ` — Final rule${a.citation ? " — " + a.citation : ""}`;
+			if (a.effective_status === "Delayed") meta += " — Effective date delayed";
+			else if (a.effective_status === "Scheduled") meta += ` — Scheduled ${a.effective_on ? fmtDate$2(a.effective_on) : ""}`;
+		} else if (a.category === "rulemaking") meta += " — Proposed rule" + (a.comments_close_on ? ` — comments close ${fmtDate$2(a.comments_close_on)}` : "");
+		else if (a.category === "public_inspection") meta += " — Public inspection" + (a.scheduled_on ? ` — publishes ${fmtDate$2(a.scheduled_on)}` : "");
 		else if (a.category === "enforcement") {
-			meta += " · Citation" + (a.penalty_usd ? ` · ${fmtMoney(a.penalty_usd)}` : "");
-			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" · ");
-		} else meta += " · Notice";
+			meta += " — Citation" + (a.penalty_usd ? ` — ${fmtMoney(a.penalty_usd)}` : "");
+			second = [a.company, [a.city, a.state].filter(Boolean).join(", ")].filter(Boolean).join(" — ");
+		} else meta += " — Notice";
 		const title = a.category === "enforcement" && second ? second : a.title || "";
 		const hay = `${meta} ${title} ${a.citation || ""}`.toLowerCase();
 		const actNr = inspectionActivityNr(a);
@@ -14604,10 +16549,10 @@ function newsTimelineHtml(ctx) {
 			if (ctx.kind === "section") return `<a class="citation-chip" href="${titleHref(titleNum, "section/" + encodeURIComponent(ctx.id) + "?p=" + encodeURIComponent(p.para))}" data-pop-nav>${escapeHtml(text)}</a>`;
 			return `<span class="citation-chip">${escapeHtml(text)}</span>`;
 		}).join("")}</div>` : "";
-		statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(" · "))}</div>${paraHtml}</div>`;
+		statsHtml = `<div class="news-pop-stats"><div class="news-pop-stats-line">${escapeHtml(bits.join(" — "))}</div>${paraHtml}</div>`;
 	}
 	return `<div class="news-pop-head-row">
-      <div class="news-pop-head">${escapeHtml(titleNum === 29 ? `Federal Register & OSHA activity · ${label}` : `Federal Register activity · ${titleNum} CFR ${label}`)}</div>
+      <div class="news-pop-head">${escapeHtml(titleNum === 29 ? `Federal Register & OSHA activity — ${label}` : `Federal Register activity — ${titleNum} CFR ${label}`)}</div>
       <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close activity">${icon("close")}</button>
     </div>
     ${statsHtml}
@@ -14945,7 +16890,7 @@ async function hydrateSlideExcerptNow(slide, titleNum, signal) {
 		const mins = totalChars > 0 ? Math.max(1, Math.round(totalChars / 1200)) : 0;
 		const appGroups = new Set(outline.filter((u) => u.kind === "appendix").map((u) => u.group || u.key));
 		const facts = [];
-		if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? "<1 min" : `~${mins} min`}</span>`);
+		if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? "<1 min" : `${mins} min read`}</span>`);
 		if (appGroups.size > 0) facts.push(`<span class="toc-fact is-app">+${appGroups.size} app.</span>`);
 		if (refCount > 0) facts.push(`<span class="toc-fact">${refCount} ${refCount === 1 ? "ref" : "refs"}</span>`);
 		infoEl.innerHTML = facts.join("");
@@ -15316,7 +17261,7 @@ on$1("projects:changed", () => updatePinButton());
 var LEDGER_GROUPS = [
 	{
 		tier: "usc",
-		label: "Federal Statutes · U.S.C."
+		label: "Federal Statutes — U.S.C."
 	},
 	{
 		tier: "cfr",
@@ -15818,7 +17763,7 @@ function renderSplitLoading(tNum, labelText) {
     ${splitTabsBarHtml()}
     ${splitHeaderHtml({
 		splitTier: tNum !== state.currentTitle ? "cross" : "cfr",
-		kickerHtml: `${tNum} CFR · ${escapeHtml(labelText)}`,
+		kickerHtml: `${tNum} CFR — ${escapeHtml(labelText)}`,
 		titleText: "Loading…",
 		isLoading: true
 	})}
@@ -15881,7 +17826,7 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
 		const heading = cleanInlineLabel(partNode?.d || partNode?.l || `Part ${partId}`);
 		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
 		if (tab) {
-			tab.label = `${tNum} CFR Part ${partId} · Full`;
+			tab.label = `${tNum} CFR Part ${partId} — Full`;
 			tab.heading = heading;
 			persistSessionTabs();
 		}
@@ -15899,7 +17844,7 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
       ${splitTabsBarHtml()}
       ${splitHeaderHtml({
 			splitTier,
-			kickerHtml: `${tNum} CFR · Full Part ${escapeHtml(partId)}`,
+			kickerHtml: `${tNum} CFR — Full Part ${escapeHtml(partId)}`,
 			titleText: heading,
 			hasBack
 		})}
@@ -15952,7 +17897,7 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
     ${splitTabsBarHtml()}
     ${splitHeaderHtml({
 		splitTier,
-		kickerHtml: `${tNum} CFR · ${escapeHtml(partNode.l)}`,
+		kickerHtml: `${tNum} CFR — ${escapeHtml(partNode.l)}`,
 		titleText: partNode.d || partNode.l || `Part ${partId}`,
 		hasBack
 	})}
@@ -16012,7 +17957,7 @@ async function openSplitPane({ kind = null, title, sectionId = null, partId = nu
 		title: tNum,
 		partId: String(partId),
 		full: Boolean(full),
-		label: label || `${tNum} CFR Part ${partId}${full ? " · Full" : ""}`,
+		label: label || `${tNum} CFR Part ${partId}${full ? " — Full" : ""}`,
 		heading
 	} : {
 		kind: "section",
@@ -16103,7 +18048,7 @@ async function openSplitPane({ kind = null, title, sectionId = null, partId = nu
           ${outline.map((u) => `<button type="button" class="split-unit-chip${data.unit === u.key ? " is-active" : ""}" data-split-unit="${escapeHtml(u.key)}">${escapeHtml(unitShort(u))}</button>`).join("")}
           <button type="button" class="split-unit-chip${!data.unit ? " is-active" : ""}" data-split-unit="full">Full</button>
         </div>` : "";
-		const partKicker = data.part ? ` · <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>` : "";
+		const partKicker = data.part ? ` — <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>` : "";
 		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
 		const pinRef = activeSplitSectionRef();
 		dom.splitPane.innerHTML = `
@@ -16994,7 +18939,7 @@ function renderProjects(id) {
 	const sections = list.reduce((a, p) => a + p.sections.length, 0);
 	const fresh = !dom.view.querySelector(`.proj-page[data-id="${id || ""}"]`);
 	if (!id) {
-		document.title = "Workspaces · FRAMEWORK";
+		document.title = "Workspaces — FRAMEWORK";
 		const cards = list.map((p) => {
 			const topTier = refTierForCorpus(p.sections[0]?.tier || "federal-reg");
 			const taskCount = (p.projects || []).length;
@@ -17014,7 +18959,6 @@ function renderProjects(id) {
 		}).join("");
 		const mod = isMac ? "⌘" : "Ctrl ";
 		dom.view.innerHTML = `<div class="lib lib-front proj-page" data-id="">
-      <div class="doc-kicker"><a href="#/">Home</a></div>
       <div class="lib-head">
         <div class="lib-head-text"><h1 class="doc-title">Workspaces</h1>
           <p class="lib-sub">${joinSep([
@@ -17034,7 +18978,7 @@ function renderProjects(id) {
 	}
 	const p = list.find((x) => x.id === id);
 	if (!p) {
-		document.title = "Workspaces · FRAMEWORK";
+		document.title = "Workspaces — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: "No such workspace",
 			body: "It may have been deleted, or it lives in another browser.",
@@ -17043,7 +18987,7 @@ function renderProjects(id) {
 		});
 		return;
 	}
-	document.title = `${p.name} · Workspaces · FRAMEWORK`;
+	document.title = `${p.name} — Workspaces — FRAMEWORK`;
 	const installed = new Set(state.installedTitles.map((t) => t.title));
 	const installedUsc = new Set((state.installedUscTitles || []).map((t) => t.title));
 	const constInstalled = constCached()?.installed !== false;
@@ -17103,7 +19047,6 @@ function renderProjects(id) {
       ${activeTabCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon("plus")} Save active tabs (${activeTabCount})</button>` : ""}
     </div>` : "";
 	dom.view.innerHTML = `<div class="lib proj-page proj-detail" data-id="${escapeHtml(p.id)}">
-    <div class="doc-kicker"><a href="#/projects">Workspaces</a></div>
     <div class="proj-head">
       <span class="proj-dot-lg" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>
       <input class="proj-name" value="${escapeHtml(p.name)}" maxlength="80" aria-label="Workspace name" spellcheck="false">
@@ -17116,7 +19059,7 @@ function renderProjects(id) {
     <div class="proj-meta-bar">
       <div class="proj-meta-row proj-meta-facts">
         <span>${plural(p.sections.length, "section")}${scopeLabel ? ` in ${escapeHtml(scopeLabel)}` : ""}</span>
-        <span>Created ${escapeHtml(fmtDate$1((p.created_at || "").slice(0, 10)))}</span>
+        <span>Created ${escapeHtml(fmtDate$2((p.created_at || "").slice(0, 10)))}</span>
         <span>Updated <span data-f="updated">${escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))}</span></span>
       </div>
       <input id="proj-tags-input" class="proj-tags-input" value="${escapeHtml((p.tags || []).join(", "))}" placeholder="+ Add tags" aria-label="Tags">
@@ -17174,7 +19117,7 @@ function commitProjectEdits(page) {
 	}, { quiet: true })) {
 		const upd = page.querySelector("[data-f=\"updated\"]");
 		if (upd) upd.textContent = "just now";
-		if (name) document.title = `${name.value.trim() || "Untitled workspace"} · Workspaces · FRAMEWORK`;
+		if (name) document.title = `${name.value.trim() || "Untitled workspace"} — Workspaces — FRAMEWORK`;
 	}
 }
 /** Commit any debounced workspace edits right now (navigation, export, blur). */
@@ -17225,7 +19168,7 @@ on$1("projects:changed", ({ quiet }) => {
 	if (!quiet && routeTarget() === "projects") renderProjects(projectRouteId$1());
 });
 // src/views/library_constitution.ts
-var SOURCE_LINE = "GovInfo · House Rules and Manual (official GPO XML)";
+var SOURCE_LINE = "GovInfo — House Rules and Manual (official GPO XML)";
 function constEdition(c) {
 	const cong = c?.meta?.congress;
 	return cong ? `House Manual, ${ordinal(Number(cong))} Congress` : "";
@@ -17269,7 +19212,7 @@ function constContentsHtml(c) {
 	const g = constGroups(c.outline);
 	const parts = [];
 	if (g.preamble) parts.push(`<div class="lib-label">Preamble</div>${g.preamble.units.map(rowHtml$1).join("")}`);
-	for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} · ${a.name}`)}</div>${a.units.map(rowHtml$1).join("")}`);
+	for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} — ${a.name}`)}</div>${a.units.map(rowHtml$1).join("")}`);
 	if (g.amendments.length) parts.push(`<div class="lib-label">Amendments</div>${g.amendments.flatMap((a) => a.units).map(rowHtml$1).join("")}`);
 	return parts.join("");
 }
@@ -17307,7 +19250,7 @@ function constTabHtml(c, filter) {
 	const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : "";
 	const checked = c.meta.checked_at ? shortDate(c.meta.checked_at.slice(0, 10)) : "";
 	const bytes = Number(c.meta.xml_bytes || 0);
-	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
+	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + followButtonHtml("constitution", "constitution", "btn") + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
 	return `
     ${tabLeadHtml({
 		refTier: "const",
@@ -17317,7 +19260,7 @@ function constTabHtml(c, filter) {
 			constEdition(c) || "Installed",
 			built ? `installed ${built}` : "",
 			checked ? `checked for updates ${checked}` : ""
-		].filter(Boolean).join(" · ")) + ".<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.",
+		].filter(Boolean).join(" — ")) + ".<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.",
 		actionsHtml: actions
 	})}
     ${kpiStripHtml([
@@ -17351,7 +19294,1626 @@ function constTabHtml(c, filter) {
     <div class="lib-list" id="lib-list">${constContentsHtml(c)}</div>
     <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches. Try a topic (“speech”, “taxes”) or a number (“14”).</div>`;
 }
-// src/views/home.ts
+// src/core/split_flap_model.ts
+/** Characters a flap can physically print. Uppercase alphanumerics plus the
+*  punctuation the board shows. Anything else folds to a blank cell. */
+var FLAP_SAFE = /[A-Z0-9 !#$%&'()*+,./:;<=>?@[\]^_`{|}~"—-]/;
+function normalizeFlapText(raw, width, align = "left") {
+	const safe = [...String(raw ?? "")].map((ch) => {
+		const up = ch.toUpperCase();
+		return FLAP_SAFE.test(up) ? up : " ";
+	}).join("").replace(/\s+/g, " ").trim();
+	if (safe.length >= width) return safe.slice(0, width);
+	const pad = " ".repeat(width - safe.length);
+	return align === "right" ? pad + safe : safe + pad;
+}
+/** Return only the cell indices whose character actually changed, so
+*  unchanged digits stay still during a board update. */
+function diffFlapCells(prev, next, width, align = "left") {
+	const a = normalizeFlapText(prev, width, align);
+	const b = normalizeFlapText(next, width, align);
+	const cells = [];
+	for (let i = 0; i < width; i += 1) if (a[i] !== b[i]) cells.push({
+		index: i,
+		from: a[i] ?? " ",
+		to: b[i] ?? " "
+	});
+	return cells;
+}
+var NUMERIC_FLAP_RE = /^\d[\d,]*$/;
+var COMMA_FMT = new Intl.NumberFormat("en-US");
+/** Plan intermediate display strings when rolling a numeric flap board up or
+*  down to a new target. Non-numeric values fall back to a single direct swap. */
+function planFlapSteps(from, to, opts = {}) {
+	const fromTrim = String(from ?? "").trim();
+	const toTrim = String(to ?? "").trim();
+	if (fromTrim === toTrim) return {
+		steps: [],
+		direction: "none"
+	};
+	if (!NUMERIC_FLAP_RE.test(fromTrim) || !NUMERIC_FLAP_RE.test(toTrim)) return {
+		steps: [toTrim],
+		direction: "none"
+	};
+	const a = Number(fromTrim.replace(/,/g, ""));
+	const b = Number(toTrim.replace(/,/g, ""));
+	if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return {
+		steps: a === b ? [] : [toTrim],
+		direction: "none"
+	};
+	const direction = b > a ? "up" : "down";
+	const sign = b > a ? 1 : -1;
+	const delta = Math.abs(b - a);
+	const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
+	const useCommas = toTrim.includes(",") || fromTrim.includes(",");
+	const format = (n) => useCommas && n >= 1e3 ? COMMA_FMT.format(n) : String(n);
+	if (delta <= maxSteps) {
+		const steps = [];
+		for (let i = 1; i <= delta; i += 1) steps.push(format(a + sign * i));
+		return {
+			steps,
+			direction
+		};
+	}
+	const steps = [];
+	let prevVal = a;
+	for (let i = 1; i <= maxSteps; i += 1) {
+		const t = i / maxSteps;
+		const eased = 1 - Math.pow(1 - t, 2.2);
+		const val = i === maxSteps ? b : Math.round(a + sign * delta * eased);
+		if (sign > 0 && val > prevVal && val <= b || sign < 0 && val < prevVal && val >= b) {
+			steps.push(format(val));
+			prevVal = val;
+		}
+	}
+	if (steps[steps.length - 1] !== format(b)) steps.push(format(b));
+	return {
+		steps,
+		direction
+	};
+}
+function createFlapQueue(opts = {}) {
+	const settleMs = opts.settleMs ?? 600;
+	const align = opts.align ?? "left";
+	const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
+	const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h));
+	let settledText = "";
+	let cellTargets = [];
+	let pendingText = null;
+	let timer = null;
+	let generation = 0;
+	const cancel = () => {
+		if (timer !== null) {
+			clearTimer(timer);
+			timer = null;
+		}
+	};
+	const settle = () => {
+		timer = null;
+		if (pendingText === null) return;
+		settledText = pendingText;
+		pendingText = null;
+	};
+	return {
+		push(text, width) {
+			const next = normalizeFlapText(text, width, align);
+			if (next === pendingText) return {
+				cells: [],
+				generation
+			};
+			const cells = [];
+			for (let i = 0; i < next.length; i += 1) {
+				const from = cellTargets[i] ?? settledText[i] ?? " ";
+				const to = next[i] ?? " ";
+				if (from !== to) cells.push({
+					index: i,
+					from,
+					to
+				});
+				cellTargets[i] = to;
+			}
+			if (cells.length === 0 && next === settledText) {
+				pendingText = null;
+				return {
+					cells,
+					generation
+				};
+			}
+			pendingText = next;
+			cancel();
+			generation += 1;
+			timer = setTimer(settle, settleMs);
+			return {
+				cells,
+				generation
+			};
+		},
+		prime(text, width) {
+			cancel();
+			const shown = normalizeFlapText(text, width, align);
+			settledText = shown;
+			cellTargets = [...shown];
+			pendingText = null;
+		},
+		settled: () => settledText,
+		pending: () => pendingText,
+		settleNow() {
+			settle();
+			return settledText;
+		},
+		destroy() {
+			cancel();
+		}
+	};
+}
+var ET_FMT = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/New_York",
+	hour: "numeric",
+	minute: "2-digit",
+	hour12: true
+});
+var WEEKDAY_FMT = new Intl.DateTimeFormat("en-US", {
+	timeZone: "America/New_York",
+	weekday: "short"
+});
+/** ET wall-clock parts of an absolute instant, from Intl parts. */
+function etParts(d) {
+	const parts = ET_FMT.formatToParts(d);
+	let hour = 0;
+	let minute = 0;
+	let dayPeriod = "AM";
+	for (const p of parts) if (p.type === "hour") hour = Number(p.value);
+	else if (p.type === "minute") minute = Number(p.value);
+	else if (p.type === "dayPeriod") dayPeriod = p.value;
+	if (dayPeriod === "PM" && hour !== 12) hour += 12;
+	if (dayPeriod === "AM" && hour === 12) hour = 0;
+	return {
+		hour,
+		minute,
+		weekday: WEEKDAY_FMT.format(d)
+	};
+}
+var isWeekend = (weekday) => weekday === "Sat" || weekday === "Sun";
+/** Milliseconds from `from` to the next 8:45 AM ET on a weekday.
+*  Probes in 30-minute steps, then backs up and forward-fills minute by
+*  minute to land exactly on 8:45 (bounded: ≤ 31 refinement steps). */
+function msToNextOpen(from) {
+	const step = 18e5;
+	const minStep = 6e4;
+	const target = 525;
+	let t = from.getTime();
+	let found = false;
+	for (let i = 0; i < 336; i += 1) {
+		const { hour, minute, weekday } = etParts(new Date(t));
+		if (!isWeekend(weekday) && hour * 60 + minute >= target) {
+			found = true;
+			break;
+		}
+		t += step;
+	}
+	if (!found) return t - from.getTime();
+	while (etParts(/* @__PURE__ */ new Date(t - minStep)).hour * 60 + etParts(/* @__PURE__ */ new Date(t - minStep)).minute >= target) t -= minStep;
+	while (etParts(new Date(t)).hour * 60 + etParts(new Date(t)).minute < target) t += minStep;
+	return t - from.getTime();
+}
+/** Offline schedule state for the 8:45 AM ET Public Inspection desk. */
+function registerScheduleState(now) {
+	const { hour, minute, weekday } = etParts(now);
+	const min = hour * 60 + minute;
+	const openMin = 525;
+	const isOpen = !isWeekend(weekday) && min >= openMin && min < 1020;
+	const clockEt = ET_FMT.format(now);
+	let statusLabel;
+	let countdownLabel;
+	if (isOpen) {
+		statusLabel = "Public Inspection desk is open";
+		countdownLabel = "open until 5:00 PM ET";
+	} else if (isWeekend(weekday)) {
+		statusLabel = "Public Inspection desk opens Monday at 8:45 AM ET";
+		const ms = msToNextOpen(now);
+		const d = Math.floor(ms / 864e5);
+		const h = Math.floor(ms % 864e5 / 36e5);
+		const m = Math.floor(ms % 36e5 / 6e4);
+		countdownLabel = `opens in ${d > 0 ? `${d}d ` : ""}${h}h ${m}m`;
+	} else if (min < openMin) {
+		statusLabel = "Public Inspection desk opens at 8:45 AM ET";
+		const ms = openMin - min;
+		const h = Math.floor(ms / 60);
+		const m = ms % 60;
+		countdownLabel = `opens in ${h > 0 ? `${h}h ${m}m` : `${m}m`}`;
+	} else {
+		statusLabel = "Public Inspection desk closed for the day";
+		countdownLabel = "opens tomorrow at 8:45 AM ET";
+	}
+	return {
+		clockEt,
+		statusLabel,
+		countdownLabel,
+		isOpen
+	};
+}
+// src/components/split_flap.ts
+/** Split-flap board component: anodized-aluminum mechanical cells driven by
+*  the pure engine in core/split_flap_model.ts.
+*
+*  - Visual layers are aria-hidden; one .sr-only node carries the readout.
+*  - Each cell has 4 layers: static top (shows `to`), static bottom (shows
+*    `from`), flap-top (folds 0 -> -90 deg showing `from`) and flap-bottom
+*    (unfolds 90 -> 0 deg showing `to` half a cycle later). Sequential
+*    hinge physics, per-cell left-to-right stagger, hinge shading.
+*  - Reduced motion (prefers-reduced-motion or html[data-motion]="less"/"none")
+*    skips the 3D rotation entirely: a 100ms opacity snap instead. */
+var motionReduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
+function motionLevel() {
+	const attr = document.documentElement.dataset.motion;
+	if (attr === "none" || attr === "less" || attr === "full") return attr;
+	return motionReduced() ? "none" : "full";
+}
+var DEFAULT_STAGGER_MS = 26;
+function createSplitFlap(host, opts) {
+	const width = Math.max(1, Math.floor(opts.width));
+	const flipMs = Math.max(80, opts.flipMs ?? 520);
+	const staggerMs = Math.max(0, opts.staggerMs ?? DEFAULT_STAGGER_MS);
+	const mode = opts.mode ?? "direct";
+	const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
+	const stepMs = Math.max(30, opts.stepMs ?? 80);
+	let text = "";
+	let currentShown = " ".repeat(width);
+	let stepGen = 0;
+	const sr = document.createElement("span");
+	sr.className = "sr-only";
+	sr.setAttribute("aria-live", "off");
+	host.classList.add("sf-board");
+	host.style.setProperty("--sf-flip", `${flipMs}ms`);
+	host.append(sr);
+	const mkFace = (cls) => {
+		const n = document.createElement("span");
+		n.className = cls;
+		n.textContent = " ";
+		return n;
+	};
+	const mkHalf = (cls) => {
+		const n = document.createElement("span");
+		n.className = cls;
+		return n;
+	};
+	const cells = [];
+	for (let i = 0; i < width; i += 1) {
+		const el = mkHalf("sf-cell");
+		el.setAttribute("aria-hidden", "true");
+		const parts = [
+			["sf-half sf-static-top", "st"],
+			["sf-half sf-static-bottom", "sb"],
+			["sf-half sf-flap sf-flap-top", "ft"],
+			["sf-half sf-flap sf-flap-bottom", "fb"]
+		];
+		const faces = {};
+		for (const [cls, key] of parts) {
+			const half = mkHalf(cls);
+			const face = mkFace("sf-face");
+			half.append(face);
+			el.append(half);
+			faces[key] = face;
+		}
+		host.append(el);
+		cells.push({
+			el,
+			stF: faces.st,
+			sbF: faces.sb,
+			ftF: faces.ft,
+			fbF: faces.fb
+		});
+	}
+	const timers = /* @__PURE__ */ new Set();
+	const stepTimers = /* @__PURE__ */ new Set();
+	const cellTimers = /* @__PURE__ */ new Map();
+	const clearStepChain = () => {
+		stepGen += 1;
+		for (const t of stepTimers) {
+			window.clearTimeout(t);
+			timers.delete(t);
+		}
+		stepTimers.clear();
+	};
+	const clearCellTimers = (index) => {
+		const pending = cellTimers.get(index);
+		if (!pending) return;
+		for (const t of pending) {
+			window.clearTimeout(t);
+			timers.delete(t);
+		}
+		cellTimers.delete(index);
+	};
+	const paintRest = (cell, char) => {
+		cell.stF.textContent = char;
+		cell.sbF.textContent = char;
+		cell.ftF.textContent = char;
+		cell.fbF.textContent = char;
+	};
+	const flip = (index, from, to, dir = "up", customFlipMs, customStaggerMs) => {
+		const cell = cells[index];
+		if (!cell) return;
+		clearCellTimers(index);
+		const wasFlipping = cell.el.classList.contains("is-flip");
+		cell.el.classList.remove("is-flip", "is-snap");
+		if (motionLevel() !== "full") {
+			delete cell.el.dataset.sfDir;
+			cell.el.style.removeProperty("--sf-delay");
+			cell.el.style.removeProperty("--sf-flip");
+			cell.el.classList.add("is-snap");
+			paintRest(cell, to);
+			const t = window.setTimeout(() => cell.el.classList.remove("is-snap"), 100);
+			timers.add(t);
+			cellTimers.set(index, [t]);
+			return;
+		}
+		const effFlip = customFlipMs ?? flipMs;
+		const delay = index * (customStaggerMs ?? staggerMs);
+		cell.el.dataset.sfDir = dir === "down" ? "down" : "up";
+		if (customFlipMs !== void 0) cell.el.style.setProperty("--sf-flip", `${effFlip}ms`);
+		else cell.el.style.removeProperty("--sf-flip");
+		if (dir === "down") {
+			cell.stF.textContent = from;
+			cell.sbF.textContent = to;
+			cell.fbF.textContent = from;
+			cell.ftF.textContent = to;
+		} else {
+			cell.stF.textContent = to;
+			cell.sbF.textContent = from;
+			cell.ftF.textContent = from;
+			cell.fbF.textContent = to;
+		}
+		cell.el.style.setProperty("--sf-delay", `${delay}ms`);
+		if (wasFlipping) cell.el.offsetWidth;
+		cell.el.classList.add("is-flip");
+		const t = window.setTimeout(() => {
+			cell.el.classList.remove("is-flip");
+			delete cell.el.dataset.sfDir;
+			cell.el.style.removeProperty("--sf-delay");
+			cell.el.style.removeProperty("--sf-flip");
+			paintRest(cell, to);
+			timers.delete(t);
+			cellTimers.delete(index);
+		}, delay + effFlip);
+		timers.add(t);
+		cellTimers.set(index, [t]);
+	};
+	const queue = createFlapQueue({
+		settleMs: flipMs,
+		align: opts.align
+	});
+	const set = (next) => {
+		clearStepChain();
+		for (let i = 0; i < width; i += 1) {
+			clearCellTimers(i);
+			const cell = cells[i];
+			cell.el.classList.remove("is-flip", "is-snap");
+			delete cell.el.dataset.sfDir;
+			cell.el.style.removeProperty("--sf-delay");
+			cell.el.style.removeProperty("--sf-flip");
+		}
+		text = normalizeFlapText(next, width, opts.align);
+		currentShown = text;
+		for (let i = 0; i < width; i += 1) paintRest(cells[i], text[i] ?? " ");
+		sr.textContent = text.trim();
+		queue.prime(text, width);
+	};
+	const update = (next) => {
+		clearStepChain();
+		const target = normalizeFlapText(next, width, opts.align);
+		if (mode === "count" && motionLevel() === "full") {
+			const plan = planFlapSteps(currentShown.trim(), next.trim(), { maxSteps });
+			if (plan.steps.length === 0) return;
+			if (plan.steps.length === 1) {
+				const single = normalizeFlapText(plan.steps[0], width, opts.align);
+				const event = queue.push(single, width);
+				for (const c of event.cells) flip(c.index, c.from, c.to, plan.direction);
+				currentShown = single;
+				if (event.cells.length || queue.pending() !== null) sr.textContent = single.trim();
+				return;
+			}
+			const myGen = stepGen;
+			sr.textContent = target.trim();
+			const effStagger = Math.min(staggerMs, 10);
+			plan.steps.forEach((stepVal, i) => {
+				const runStep = () => {
+					if (myGen !== stepGen) return;
+					const stepTarget = normalizeFlapText(stepVal, width, opts.align);
+					const diff = diffFlapCells(currentShown, stepTarget, width, opts.align);
+					currentShown = stepTarget;
+					queue.prime(stepTarget, width);
+					const effFlip = i === plan.steps.length - 1 ? Math.min(flipMs, 180) : Math.min(flipMs, stepMs + 25);
+					for (const c of diff) flip(c.index, c.from, c.to, plan.direction, effFlip, effStagger);
+				};
+				if (i === 0) runStep();
+				else {
+					const st = window.setTimeout(() => {
+						stepTimers.delete(st);
+						timers.delete(st);
+						runStep();
+					}, i * stepMs);
+					timers.add(st);
+					stepTimers.add(st);
+				}
+			});
+			return;
+		}
+		const event = queue.push(target, width);
+		for (const c of event.cells) flip(c.index, c.from, c.to);
+		currentShown = target;
+		if (event.cells.length || queue.pending() !== null) sr.textContent = target.trim();
+	};
+	set(" ".repeat(width));
+	return {
+		update,
+		set,
+		destroy() {
+			clearStepChain();
+			for (const t of timers) window.clearTimeout(t);
+			timers.clear();
+			queue.destroy();
+			host.replaceChildren(sr);
+		}
+	};
+}
+// src/components/home_hero.ts
+/** Home hero dispatch board — M7 / Campaign 014.
+*
+*  The `.hm-ticker-hero` section, extracted from `views/home.ts`: numbered
+*  hairline index tabs, serif headline, a mechanical instrument cluster on
+*  the right (split-flap counter, offline D.C. ET Register clock + 8:45 AM
+*  drop plate, a 14-day activity histogram), and a keycap footer. Pure
+*  rendering: `escapeHtml`, delegated listeners, inline SVG, zero network. */
+var HH_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
+function frCategoryLabel(cat) {
+	if (cat === "public_inspection") return "Public Inspection";
+	if (cat === "rules") return "Final Rule";
+	if (cat === "rulemaking") return "Proposed Rule";
+	if (cat === "notices") return "Notice";
+	return "Filing";
+}
+function articlePrimaryHref(a) {
+	const docNum = frDocumentNumber(a);
+	if (docNum) return `#/news/fr/${encodeURIComponent(docNum)}`;
+	const actNr = inspectionActivityNr(a);
+	if (actNr) return `#/news/inspection/${encodeURIComponent(actNr)}`;
+	return `#/news?cat=${encodeURIComponent(a.category || "all")}`;
+}
+function sectionLinkHref(e) {
+	return titleHref(e.ti, "section/" + encodeURIComponent(e.id) + (e.u ? "/" + encodeURIComponent(e.u) : ""));
+}
+/** Bin ISO dates into counts for the trailing `days` days; index 0 is the
+*  oldest day, index days-1 is today (local calendar days). */
+function binActivityByDay(dates, days, now = /* @__PURE__ */ new Date()) {
+	const bins = Array.from({ length: days }, () => 0);
+	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+	const dayMs = 864e5;
+	for (const raw of dates) {
+		if (!raw) continue;
+		const t = Date.parse(raw);
+		if (!Number.isFinite(t)) continue;
+		const d = new Date(t);
+		const local = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+		const idx = days - 1 - Math.round((today - local) / dayMs);
+		if (idx >= 0 && idx < days) bins[idx] = (bins[idx] ?? 0) + 1;
+	}
+	return bins;
+}
+/** Inline SVG micro-histogram bars; honest empty state when all bins are 0.
+*  Each bar carries its count and day for the hover readout and grows in on
+*  a CSS stagger (`--i`). */
+function heroHistogramSvgHtml(bins, dayLabels = [], isoDays = []) {
+	const max = Math.max(...bins, 1);
+	const w = 118;
+	const h = 26;
+	const gap = 2;
+	const bw = (w - gap * (bins.length - 1)) / bins.length;
+	return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="group" aria-label="14-day Federal Register activity; select a day to open it in the Calendar">${bins.map((n, i) => {
+		const bh = Math.max(2, Math.round(n / max * 24));
+		const x = (i * (bw + gap)).toFixed(1);
+		const y = (h - bh).toFixed(1);
+		const day = escapeHtml(dayLabels[i] || "");
+		const iso = escapeHtml(isoDays[i] || "");
+		const interactive = n > 0 ? ` tabindex="0" role="button" aria-label="${n} ${n === 1 ? "filing" : "filings"}${day ? ` on ${day}` : ""}. Open the Calendar for this day"` : "";
+		return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" style="--i:${i}" data-count="${n}" data-day="${day}" data-iso="${iso}" class="${n > 0 ? "has-data" : "is-empty"}"${interactive}/>`;
+	}).join("")}</svg>`;
+}
+function buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections) {
+	const cfrAttention = attention.filter((a) => a.tier === "cfr");
+	const cfrStaleCount = cfrAttention.length;
+	const frNeedsSync = attention.some((a) => a.tier === "fr");
+	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
+	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement").sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
+	const libTitles = state.navLibData?.titles || [];
+	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
+		newest: "",
+		cut: "",
+		recent: 0
+	};
+	const amendedSorted = libTitles.filter((t) => !t.reserved && t.amended).sort((a, b) => String(b.amended || "").localeCompare(String(a.amended || "")));
+	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
+	const boardStamp = frArticles.some((a) => {
+		if (!a.comments_close_on) return false;
+		const ms = Date.parse(a.comments_close_on) - Date.now();
+		return Number.isFinite(ms) && ms >= 0 && ms <= 6048e5;
+	}) ? "CLOSING" : attention.length ? "STALE" : "CURRENT";
+	const histBins = binActivityByDay([...frArticles.map((a) => a.published_at), ...frArticles.map((a) => a.comments_close_on)], 14);
+	const histDays = Array.from({ length: 14 }, (_, i) => {
+		const d = /* @__PURE__ */ new Date();
+		d.setDate(d.getDate() - (13 - i));
+		return `${d.getMonth() + 1}/${d.getDate()}`;
+	});
+	const histIsoDays = Array.from({ length: 14 }, (_, i) => {
+		const d = /* @__PURE__ */ new Date();
+		d.setDate(d.getDate() - (13 - i));
+		const m = String(d.getMonth() + 1).padStart(2, "0");
+		const day = String(d.getDate()).padStart(2, "0");
+		return `${d.getFullYear()}-${m}-${day}`;
+	});
+	const c = constCached();
+	const cJob = constJob();
+	const cInstalled = Boolean(c?.installed);
+	const cAmend = cInstalled ? new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size : 0;
+	const cArticles = cInstalled ? constGroups(c.outline).articles.length : 0;
+	const cNotes = cInstalled ? c.note_count : 0;
+	const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
+	const slides = [{
+		key: "const",
+		tab: "overview",
+		refTier: "const",
+		label: "Constitution",
+		statusHtml: cJob ? statPill("busy", cJob.state === "running" ? "Downloading" : "Queued", { bare: true }) : cInstalled ? statPill("synced", "Installed", { bare: true }) : `<span class="hm-sys-note">${c ? "Not installed" : "Checking…"}</span>`,
+		headline: cInstalled ? "U.S. Constitution" : "The supreme law",
+		rows: cInstalled ? [
+			{
+				tag: "Articles",
+				text: "Preamble and constitutional articles",
+				meta: `${cArticles} articles`,
+				href: constHref
+			},
+			{
+				tag: "Amendments",
+				text: "Bill of Rights through the 27th Amendment",
+				meta: `${cAmend} total`,
+				href: constHref
+			},
+			{
+				tag: "Annotations",
+				text: "House Parliamentarian’s notes kept beside the text",
+				meta: `${fmt(cNotes)} notes`,
+				href: constHref
+			}
+		] : [
+			{
+				tag: "Source",
+				text: "GovInfo official bulk data, no API key needed",
+				meta: "Ready",
+				href: constHref
+			},
+			{
+				tag: "Format",
+				text: "Preamble, articles, amendments and annotations",
+				meta: "Offline",
+				href: constHref
+			},
+			{
+				tag: "Action",
+				text: "Install from Library to read locally",
+				meta: "Library",
+				href: constHref
+			}
+		],
+		footer: cInstalled ? constEdition(c) || "Local archive" : "GovInfo bulk data",
+		actionsHtml: `
+      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? "Open Constitution" : "Download"}</a>
+      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
+		stats: [
+			{
+				val: cInstalled ? String(cAmend) : "—",
+				label: "Amendments"
+			},
+			{
+				val: cInstalled ? String(cArticles) : "—",
+				label: "Articles"
+			},
+			{
+				val: cInstalled ? fmt(cNotes) : "—",
+				label: "Annotations"
+			}
+		],
+		flapValue: cInstalled ? String(cArticles) : "0",
+		flapLabel: "Articles",
+		flapHref: constHref,
+		stamp: boardStamp
+	}];
+	for (const tier of SYSTEM_TIERS) {
+		const meta = TIER_META[tier];
+		const list = allFrameworks.filter((x) => x.tier === tier);
+		let headline = "";
+		let rows = [];
+		let footer = "";
+		let statusHtml = "";
+		let actionsHtml = "";
+		let stats = [];
+		let flapValue = "0";
+		let flapLabel = "Items";
+		if (tier === "federal-statute") {
+			const latestUsc = list.filter((x) => x.installed && x.edition).sort((a, b) => String(b.edition || "").localeCompare(String(a.edition || "")))[0];
+			const linkedCfrSet = new Set(list.flatMap((x) => x.linked_titles || []));
+			const linkedRules = frArticles.filter((a) => (a.category === "rules" || a.category === "rulemaking") && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
+			const latestLinked = linkedRules[0];
+			if (latestUsc) {
+				statusHtml = statPill("synced", "Current", { bare: true });
+				headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
+				footer = "Local U.S.C. edition verified";
+			} else if (latestLinked) {
+				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
+				headline = `${plural(linkedRules.length, "related rule")} in motion`;
+				footer = "USLM public-law diffing next";
+			} else {
+				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
+				headline = "Tracked enabling statutes";
+				footer = "USLM public-law sync planned";
+			}
+			rows = list.slice(0, 3).map((item) => {
+				const shortCode = (item.code.split("§§")[0] ?? item.code).trim();
+				const linked = (item.linked_titles || [])[0];
+				const linkedInstalled = linked ? titles.some((t) => t.title === linked) : false;
+				return {
+					tag: shortCode,
+					text: item.name,
+					meta: linked ? linkedInstalled ? `${linked} CFR installed` : `${linked} CFR` : item.installed ? "Installed" : "Tracked",
+					href: corpusHashFor(item)
+				};
+			});
+			if (!rows.length) rows = [{
+				tag: "U.S.C.",
+				text: "Install U.S. Code titles from the Library to track authority chains",
+				meta: "Library",
+				href: "#/library?tab=usc"
+			}];
+			actionsHtml = `
+        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
+        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
+			stats = [
+				{
+					val: String(list.length),
+					label: list.length === 1 ? "Statute" : "Statutes"
+				},
+				{
+					val: String(linkedCfrSet.size),
+					label: "Linked CFR"
+				},
+				{
+					val: String(linkedRules.length),
+					label: "Related rules"
+				}
+			];
+			flapValue = String(list.length);
+			flapLabel = "Statutes";
+			slides.push({
+				key: "usc",
+				tab: "usc",
+				refTier: "usc",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats,
+				flapValue,
+				flapLabel,
+				flapHref: "#/library/usc",
+				stamp: boardStamp
+			});
+		} else if (tier === "federal-reg") {
+			statusHtml = busy ? statPill("busy", "Updating", { bare: true }) : cfrStaleCount > 0 ? statPill("stale", `${cfrStaleCount} ${cfrStaleCount === 1 ? "update" : "updates"}`, { bare: true }) : statPill("synced", "Up to date", { bare: true });
+			if (cfrStaleCount > 0) {
+				headline = `${plural(cfrStaleCount, "edition update")} available`;
+				footer = "Newer eCFR edition ready to sync";
+				rows = cfrAttention.slice(0, 3).map((a) => ({
+					tag: a.code,
+					text: a.name,
+					meta: a.detail,
+					href: a.titleNum ? titleHref(a.titleNum) : "#/library/cfr"
+				}));
+			} else if (week.recent > 0) {
+				const recentTitles = amendedSorted.filter((t) => t.amended && t.amended >= week.cut);
+				headline = `${plural(week.recent, "title")} amended this week`;
+				footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
+				rows = recentTitles.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: shortDate(t.amended),
+					href: titles.some((x) => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`
+				}));
+			} else if (amendedSorted.length > 0) {
+				headline = "Recent CFR amendments";
+				footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : "Checked against eCFR";
+				rows = amendedSorted.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: shortDate(t.amended),
+					href: titles.some((x) => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`
+				}));
+			} else if (titles.length > 0) {
+				headline = "Installed CFR titles";
+				footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : "Ready offline";
+				rows = titles.slice(0, 3).map((t) => ({
+					tag: `${t.title} CFR`,
+					text: t.name || `Title ${t.title}`,
+					meta: t.section_count ? `${fmt(t.section_count)} §` : "Installed",
+					href: titleHref(t.title)
+				}));
+			} else {
+				headline = "No CFR titles installed";
+				footer = "Install any title 1–50 from Library";
+				rows = [{
+					tag: "eCFR",
+					text: "Browse all 50 federal regulatory titles to build an offline archive",
+					meta: "Library",
+					href: "#/library"
+				}];
+			}
+			actionsHtml = cfrStaleCount > 0 && canManage() ? `
+          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
+          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>` : `
+          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
+          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
+			stats = [
+				{
+					val: String(titles.length),
+					label: "Installed"
+				},
+				{
+					val: totalSections ? fmt(totalSections) : "0",
+					label: "Sections"
+				},
+				{
+					val: String(week.recent),
+					label: "Amended wk"
+				}
+			];
+			flapValue = totalSections ? fmt(totalSections) : String(titles.length);
+			flapLabel = totalSections ? "Sections" : "Installed";
+			slides.push({
+				key: "cfr",
+				tab: "cfr",
+				refTier: "cfr",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats,
+				flapValue,
+				flapLabel,
+				flapHref: "#/library/cfr",
+				stamp: boardStamp
+			});
+		} else if (tier === "federal-register") {
+			const lead = frArticles[0];
+			const lastOk = status?.sources?.federal_register?.last_ok_at;
+			const frSyncing = Boolean(status?.syncing);
+			const frTotal = Number(status?.articles || frArticles.length || 0);
+			statusHtml = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frNeedsSync ? statPill("stale", "Update due", { bare: true }) : lead ? statPill("synced", lastOk ? timeAgo(Date.parse(lastOk)) : "Current", { bare: true }) : "<span class=\"hm-sys-note\">Ready</span>";
+			if (lead) {
+				headline = "Recent Federal Register updates";
+				footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
+				rows = frArticles.slice(0, 3).map((a) => ({
+					tag: frCategoryLabel(a.category),
+					text: a.title,
+					meta: shortDate(a.published_at),
+					href: articlePrimaryHref(a)
+				}));
+				actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
+          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
+			} else {
+				headline = "No recent updates";
+				footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
+				rows = [{
+					tag: "Feed",
+					text: "Final rules, proposed rules, notices, and public inspection filings appear here after sync",
+					meta: "Ready",
+					href: "#/news"
+				}];
+				actionsHtml = `
+          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
+          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
+			}
+			stats = [
+				{
+					val: frTotal ? fmt(frTotal) : "0",
+					label: frTotal === 1 ? "Filing" : "Filings"
+				},
+				{
+					val: lead ? shortDate(lead.published_at) : "—",
+					label: "Latest"
+				},
+				{
+					val: lastOk ? timeAgo(Date.parse(lastOk)) : "—",
+					label: "Synced"
+				}
+			];
+			flapValue = frTotal ? fmt(frTotal) : "0";
+			flapLabel = frTotal === 1 ? "Filing" : "Filings";
+			slides.push({
+				key: "fr",
+				tab: "fr",
+				refTier: "fr",
+				label: meta.short,
+				statusHtml,
+				headline,
+				rows,
+				footer,
+				actionsHtml,
+				stats,
+				flapValue,
+				flapLabel,
+				flapHref: "#/news",
+				stamp: boardStamp
+			});
+		}
+	}
+	const frRules = frArticles.filter((a) => a.category === "rules").length;
+	const frProposed = frArticles.filter((a) => a.category === "rulemaking").length;
+	const frNotices = frArticles.filter((a) => a.category === "notices").length;
+	const deadlineItem = frArticles.find((a) => a.comments_close_on);
+	const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
+	const pulseSyncing = Boolean(status?.syncing);
+	const pulseLead = frArticles[0];
+	const pulseRows = [];
+	if (deadlineItem) pulseRows.push({
+		tag: "Deadline",
+		text: deadlineItem.title,
+		meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
+		href: articlePrimaryHref(deadlineItem)
+	});
+	for (const a of frArticles) {
+		if (pulseRows.length >= 3) break;
+		if (deadlineItem && a === deadlineItem) continue;
+		pulseRows.push({
+			tag: frCategoryLabel(a.category),
+			text: a.title,
+			meta: shortDate(a.published_at),
+			href: articlePrimaryHref(a)
+		});
+	}
+	if (!pulseRows.length) pulseRows.push({
+		tag: "Pulse",
+		text: "Sync the feed to see recent rules, proposed rules, and comment deadlines",
+		meta: "Quiet",
+		href: "#/news"
+	});
+	slides.push({
+		key: "pulse",
+		tab: "pulse",
+		refTier: "pulse",
+		label: "Pulse",
+		statusHtml: pulseSyncing ? statPill("busy", "Syncing…", { bare: true }) : frArticles.length ? statPill("synced", "Live feed", { bare: true }) : "<span class=\"hm-sys-note\">Quiet</span>",
+		headline: frArticles.length ? "Latest rulemaking pulse" : "Pulse is quiet",
+		rows: pulseRows,
+		footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : "Federal Register Pulse",
+		actionsHtml: `
+      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
+      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
+      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ""}`,
+		stats: [
+			{
+				val: String(frRules),
+				label: frRules === 1 ? "Final rule" : "Final rules"
+			},
+			{
+				val: String(frProposed),
+				label: "Proposed"
+			},
+			{
+				val: String(frNotices),
+				label: frNotices === 1 ? "Notice" : "Notices"
+			}
+		],
+		flapValue: String(frArticles.length),
+		flapLabel: "Items",
+		flapHref: "#/news",
+		stamp: boardStamp
+	});
+	return {
+		slides,
+		bins: histBins,
+		days: histDays,
+		isoDays: histIsoDays
+	};
+}
+var TICKER_SLIDE_KEYS = [
+	"const",
+	"usc",
+	"cfr",
+	"fr",
+	"pulse"
+];
+function tickerActiveSlideIndex(tab, slideIdx) {
+	if (tab === "usc") return 1;
+	if (tab === "cfr") return 2;
+	if (tab === "fr") return 3;
+	if (tab === "pulse") return 4;
+	return (slideIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+}
+var slideGen = 0;
+var slideTimerA = null;
+var slideTimerB = null;
+function transitionTickerSlide(nextIdx) {
+	const stage = document.getElementById("hm-tk-stage");
+	if (!stage) return;
+	const deck = stage.querySelector("#hm-tk-deck");
+	if (!deck) return;
+	const safeIdx = (nextIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+	const slides = Array.from(deck.querySelectorAll(".hm-tk-slide"));
+	const prevIdx = slides.findIndex((el) => el.classList.contains("is-active"));
+	const gen = ++slideGen;
+	if (prevIdx >= 0 && prevIdx !== safeIdx) stage.dataset.dir = safeIdx > prevIdx ? "next" : "prev";
+	if (slideTimerA !== null) {
+		window.clearTimeout(slideTimerA);
+		slideTimerA = null;
+	}
+	if (slideTimerB !== null) {
+		window.clearTimeout(slideTimerB);
+		slideTimerB = null;
+	}
+	slides.forEach((el, idx) => {
+		if (idx === safeIdx) {
+			el.classList.remove("is-leaving");
+			if (!el.classList.contains("is-active")) {
+				el.classList.add("is-active", "is-entering");
+				slideTimerA = window.setTimeout(() => {
+					if (gen === slideGen) el.classList.remove("is-entering");
+				}, 420);
+				el.setAttribute("aria-hidden", "false");
+			}
+		} else if (el.classList.contains("is-active")) {
+			el.classList.remove("is-active", "is-entering");
+			el.classList.add("is-leaving");
+			el.setAttribute("aria-hidden", "true");
+			slideTimerB = window.setTimeout(() => {
+				if (gen === slideGen) el.classList.remove("is-leaving");
+			}, 220);
+		} else {
+			el.classList.remove("is-leaving", "is-entering");
+			el.setAttribute("aria-hidden", "true");
+		}
+	});
+	const root = document.getElementById("hm-updates");
+	if (root) root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || "const";
+	applyConsole(TICKER_SLIDE_KEYS[safeIdx] || "const");
+}
+var heroModel = null;
+var consoleCounter = null;
+var consoleCounterNode = null;
+var consoleCounterWidth = 0;
+var consoleStamp = null;
+var consoleStampNode = null;
+var consoleStampWidth = 0;
+var consoleClock = null;
+var consoleClockNode = null;
+var heroClockTimer = null;
+var heroLiveTimer = null;
+var heroLiveRemaining = 7500;
+var heroLiveStartedAt = 0;
+var heroLivePaused = false;
+var heroAbort = null;
+var heroInkObserver = null;
+var heroHistBooted = false;
+var lastClockText = "";
+var CLOCK_FLAP_WIDTH = 8;
+var LIVE_CYCLE_MS = 7500;
+function heroClockNow() {
+	const s = registerScheduleState(/* @__PURE__ */ new Date());
+	return {
+		time: s.clockEt,
+		drop: s.countdownLabel,
+		sub: s.statusLabel
+	};
+}
+function consoleEls(root) {
+	const c = root.querySelector(".hm-tk-console");
+	return {
+		counter: c?.querySelector("[data-hm-flap]") ?? null,
+		counterLink: c?.querySelector("[data-hm-flap-link]") ?? null,
+		stamp: c?.querySelector("[data-hm-stamp]") ?? null,
+		clockFlap: c?.querySelector("[data-hm-clock-flap]") ?? null,
+		lbl: c?.querySelector(".hm-tk-flap-lbl") ?? null,
+		drop: c?.querySelector("[data-hm-drop]") ?? null,
+		dropSub: c?.querySelector("[data-hm-drop-sub]") ?? null,
+		hist: c?.querySelector(".hm-tk-hist") ?? null,
+		histSvg: c?.querySelector(".hm-hist-svg") ?? null
+	};
+}
+function paintHeroClock() {
+	const root = document.getElementById("hm-updates");
+	if (!root) return;
+	const els = consoleEls(root);
+	const now = heroClockNow();
+	if (els.clockFlap) {
+		if (!(consoleClockNode && consoleClockNode.isConnected && consoleClockNode === els.clockFlap)) {
+			consoleClock?.destroy();
+			consoleClock = createSplitFlap(els.clockFlap, {
+				width: CLOCK_FLAP_WIDTH,
+				flipMs: 440,
+				align: "right",
+				staggerMs: 18
+			});
+			consoleClockNode = els.clockFlap;
+			consoleClock.set(lastClockText);
+		}
+		consoleClock?.update(now.time);
+		lastClockText = now.time;
+	}
+	if (els.drop) els.drop.textContent = now.drop;
+	if (els.dropSub) els.dropSub.textContent = now.sub;
+}
+/** Roll the single persistent console to the values of `key`. */
+function applyConsole(key) {
+	const root = document.getElementById("hm-updates");
+	if (!root || !heroModel) return;
+	const slide = heroModel.slides.find((s) => s.key === key) ?? heroModel.slides[0];
+	if (!slide) return;
+	const els = consoleEls(root);
+	if (els.counter) {
+		if (!(consoleCounterNode && consoleCounterNode.isConnected && consoleCounterNode === els.counter && consoleCounterWidth === heroModel.flapWidth)) {
+			consoleCounter?.destroy();
+			consoleCounter = createSplitFlap(els.counter, {
+				width: heroModel.flapWidth,
+				flipMs: 520,
+				align: "right",
+				mode: "count",
+				maxSteps: 6,
+				stepMs: 80
+			});
+			consoleCounterNode = els.counter;
+			consoleCounterWidth = heroModel.flapWidth;
+			consoleCounter.set(slide.flapValue);
+		} else consoleCounter?.update(slide.flapValue);
+		els.counter.dataset.hmFlap = slide.flapValue;
+	}
+	if (els.counterLink) {
+		els.counterLink.href = slide.flapHref;
+		els.counterLink.setAttribute("aria-label", `${slide.flapValue} ${slide.flapLabel} — open ${slide.label}`);
+	}
+	if (els.stamp) {
+		const width = heroModel.stampWidth;
+		if (!(consoleStampNode && consoleStampNode.isConnected && consoleStampNode === els.stamp && consoleStampWidth === width)) {
+			consoleStamp?.destroy();
+			consoleStamp = createSplitFlap(els.stamp, {
+				width,
+				flipMs: 420,
+				staggerMs: 20
+			});
+			consoleStampNode = els.stamp;
+			consoleStampWidth = width;
+			consoleStamp.set(slide.stamp);
+		} else consoleStamp?.update(slide.stamp);
+		els.stamp.dataset.hmStamp = slide.stamp;
+	}
+	if (els.lbl) els.lbl.textContent = slide.flapLabel;
+	paintHeroClock();
+}
+function positionHeroInk(animate) {
+	const root = document.getElementById("hm-updates");
+	if (!root) return;
+	const rail = root.querySelector(".hm-tk-rail");
+	const ink = rail?.querySelector(".hm-tk-ink");
+	const openBtn = root.querySelector(".hm-tk-tab.is-open");
+	if (!rail || !ink || !openBtn) return;
+	ink.classList.toggle("is-static", !animate);
+	ink.dataset.refTier = openBtn.dataset.refTier || "";
+	const rr = rail.getBoundingClientRect();
+	const br = openBtn.getBoundingClientRect();
+	const x = Math.round(br.left - rr.left);
+	const y = Math.max(0, Math.round(br.bottom - rr.top - 2));
+	ink.style.transform = `translate(${x}px, ${y}px) scaleX(${Math.max(1, Math.round(br.width))})`;
+	if (!animate) {
+		ink.offsetWidth;
+		ink.classList.remove("is-static");
+	}
+}
+function restartLiveSweep() {
+	const root = document.getElementById("hm-updates");
+	const ink = root?.querySelector(".hm-tk-ink");
+	if (!ink) return;
+	ink.classList.remove("is-sweep");
+	ink.offsetWidth;
+	if (root?.dataset.live === "1") ink.classList.add("is-sweep");
+}
+function stopLiveSweep() {
+	document.getElementById("hm-updates")?.querySelector(".hm-tk-ink")?.classList.remove("is-sweep");
+}
+function advanceLive() {
+	const root = document.getElementById("hm-updates");
+	if (!root || root.dataset.live !== "1" || heroLivePaused) return;
+	const order = [
+		"overview",
+		"usc",
+		"cfr",
+		"fr",
+		"pulse"
+	];
+	const cur = root.dataset.activeTier === "desk" ? "overview" : root.dataset.activeTier;
+	const next = order[(order.indexOf(cur) + 1) % order.length];
+	state.homeTickerTab = next;
+	syncTickerTabState(next);
+}
+function armLiveTimer() {
+	if (heroLiveTimer !== null) return;
+	heroLiveStartedAt = Date.now();
+	heroLiveTimer = window.setTimeout(() => {
+		heroLiveTimer = null;
+		if (document.getElementById("hm-updates")?.dataset.live !== "1" || heroLivePaused) return;
+		advanceLive();
+		heroLiveRemaining = LIVE_CYCLE_MS;
+		restartLiveSweep();
+		armLiveTimer();
+	}, heroLiveRemaining);
+}
+function pauseLive() {
+	if (heroLivePaused) return;
+	heroLivePaused = true;
+	if (heroLiveTimer !== null) {
+		window.clearTimeout(heroLiveTimer);
+		heroLiveTimer = null;
+		heroLiveRemaining = Math.max(200, heroLiveRemaining - (Date.now() - heroLiveStartedAt));
+	}
+}
+function resumeLive() {
+	if (!heroLivePaused) return;
+	heroLivePaused = false;
+	if (document.getElementById("hm-updates")?.dataset.live === "1") armLiveTimer();
+}
+function stopLiveCycle() {
+	if (heroLiveTimer !== null) {
+		window.clearTimeout(heroLiveTimer);
+		heroLiveTimer = null;
+	}
+	heroLiveRemaining = LIVE_CYCLE_MS;
+	heroLivePaused = false;
+	stopLiveSweep();
+}
+function mountHomeHero() {
+	const root = document.getElementById("hm-updates");
+	if (!root) return;
+	heroAbort?.abort();
+	heroAbort = new AbortController();
+	const { signal } = heroAbort;
+	const liveBtn = root.querySelector("[data-hm-live]");
+	liveBtn?.addEventListener("click", () => {
+		const on = root.dataset.live !== "1";
+		root.dataset.live = on ? "1" : "";
+		liveBtn.setAttribute("aria-pressed", String(on));
+		liveBtn.textContent = on ? "Live cycle: on" : "Live cycle";
+		if (on) {
+			heroLivePaused = false;
+			heroLiveRemaining = LIVE_CYCLE_MS;
+			armLiveTimer();
+			restartLiveSweep();
+		} else stopLiveCycle();
+	}, { signal });
+	root.addEventListener("pointerenter", pauseLive, { signal });
+	root.addEventListener("pointerleave", resumeLive, { signal });
+	root.addEventListener("focusin", pauseLive, { signal });
+	root.addEventListener("focusout", resumeLive, { signal });
+	const histLabel = () => root.querySelector(".hm-tk-console [data-hm-hist-lbl]");
+	root.addEventListener("pointerover", (ev) => {
+		const bar = ev.target?.closest?.(".hm-hist-svg rect");
+		if (!bar) return;
+		const label = histLabel();
+		if (!label) return;
+		const count = Number(bar.getAttribute("data-count") || 0);
+		const day = bar.getAttribute("data-day") || "";
+		label.textContent = `${count} ${count === 1 ? "filing" : "filings"}${day ? ` — ${day}` : ""}`;
+	}, { signal });
+	root.addEventListener("pointerout", (ev) => {
+		if (!ev.target?.closest?.(".hm-hist-svg rect")) return;
+		const label = histLabel();
+		if (label) label.textContent = "14-day activity";
+	}, { signal });
+	const histBarHref = (bar) => {
+		const iso = bar.getAttribute("data-iso") || "";
+		return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `#/calendar?date=${iso}` : "#/news";
+	};
+	root.addEventListener("click", (ev) => {
+		const t = ev.target;
+		const histBar = t?.closest(".hm-hist-svg rect.has-data");
+		if (histBar) {
+			window.location.hash = histBarHref(histBar);
+			return;
+		}
+		const stepBtn = t?.closest("[data-hm-step]");
+		if (stepBtn) {
+			stepTickerTab(stepBtn.dataset.hmStep === "prev" ? "ArrowLeft" : "ArrowRight");
+			return;
+		}
+		const stampBtn = t?.closest("[data-hm-console-act=\"stamp\"]");
+		if (stampBtn) {
+			const stamp = stampBtn.dataset.hmStamp || "CURRENT";
+			if (stamp === "CLOSING") window.location.hash = "#/news?cat=rulemaking";
+			else if (stamp === "STALE") {
+				const updateAllBtn = root.querySelector("[data-hm-act=\"update-all-attention\"]");
+				if (updateAllBtn) updateAllBtn.click();
+				else window.location.hash = "#/library";
+			} else {
+				const checkBtn = root.querySelector("[data-hm-act=\"check-updates\"]");
+				if (checkBtn) checkBtn.click();
+				else window.location.hash = "#/library";
+			}
+		}
+	}, { signal });
+	root.addEventListener("keydown", (ev) => {
+		const e = ev;
+		if (e.key !== "Enter" && e.key !== " ") return;
+		const bar = e.target?.closest?.(".hm-hist-svg rect.has-data");
+		if (!bar) return;
+		e.preventDefault();
+		window.location.hash = histBarHref(bar);
+	}, { signal });
+	const svg = consoleEls(root).histSvg;
+	if (svg) {
+		const boot = !heroHistBooted;
+		heroHistBooted = true;
+		if (boot && motionLevel() === "full") {
+			svg.classList.add("is-boot");
+			window.setTimeout(() => svg.classList.remove("is-boot"), 1200);
+		}
+	}
+	const rail = root.querySelector(".hm-tk-rail");
+	if (rail && typeof ResizeObserver !== "undefined") {
+		heroInkObserver = new ResizeObserver(() => positionHeroInk(false));
+		heroInkObserver.observe(rail);
+	}
+	if (heroClockTimer === null) heroClockTimer = window.setInterval(() => {
+		if (!document.getElementById("hm-updates")) {
+			destroyHomeHero();
+			return;
+		}
+		paintHeroClock();
+	}, 3e4);
+	syncTickerTabState(state.homeTickerTab || "overview");
+	positionHeroInk(false);
+	if (root.dataset.live === "1") {
+		armLiveTimer();
+		restartLiveSweep();
+	}
+}
+/** Stop every hero timer; the clock interval re-arms on the next mount. */
+function destroyHomeHero() {
+	if (heroClockTimer !== null) {
+		window.clearInterval(heroClockTimer);
+		heroClockTimer = null;
+	}
+	if (heroLiveTimer !== null) {
+		window.clearTimeout(heroLiveTimer);
+		heroLiveTimer = null;
+	}
+	if (slideTimerA !== null) {
+		window.clearTimeout(slideTimerA);
+		slideTimerA = null;
+	}
+	if (slideTimerB !== null) {
+		window.clearTimeout(slideTimerB);
+		slideTimerB = null;
+	}
+	consoleCounter?.destroy();
+	consoleCounter = null;
+	consoleCounterNode = null;
+	consoleCounterWidth = 0;
+	consoleStamp?.destroy();
+	consoleStamp = null;
+	consoleStampNode = null;
+	consoleStampWidth = 0;
+	consoleClock?.destroy();
+	consoleClock = null;
+	consoleClockNode = null;
+	heroAbort?.abort();
+	heroAbort = null;
+	heroInkObserver?.disconnect();
+	heroInkObserver = null;
+	heroLivePaused = false;
+	heroLiveRemaining = LIVE_CYCLE_MS;
+}
+function tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount) {
+	const checkedAt = state.navLibData?.checked_at;
+	const frSyncing = Boolean(status?.syncing);
+	const openTab = state.homeTickerTab || "overview";
+	const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
+	const { slides, bins, days, isoDays } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
+	const activeSlide = slides[activeSlideIdx] ?? slides[0];
+	heroModel = {
+		slides,
+		bins,
+		days,
+		isoDays,
+		flapWidth: Math.max(1, ...slides.map((s) => s.flapValue.length)),
+		stampWidth: Math.max(4, ...slides.map((s) => s.stamp.length))
+	};
+	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
+	const cfrCount = titles.length;
+	const frCount = Number(status?.articles || 0);
+	const pulseCount = articles.filter((a) => a && a.category !== "enforcement").length;
+	const cfrAlert = attention.some((a) => a.tier === "cfr");
+	const frAlert = attention.some((a) => a.tier === "fr");
+	const tabsHtml = [
+		{
+			id: "overview",
+			abbr: "Desk",
+			fullName: "Overview",
+			sub: totalRead ? `${plural(totalRead, "section")} studied${projectsCount ? ` across ${plural(projectsCount, "workspace")}` : ""}` : "All systems, reading desk and workspaces",
+			metric: String(frameworkFamilyCount ?? allFrameworks.length),
+			metricSub: (frameworkFamilyCount ?? allFrameworks.length) === 1 ? "framework" : "frameworks",
+			alert: attention.length > 0
+		},
+		{
+			id: "usc",
+			abbr: "U.S.C.",
+			fullName: "United States Code",
+			sub: "Enabling acts & CFR delegation chains",
+			metric: String(uscCount),
+			metricSub: uscCount === 1 ? "statute" : "statutes",
+			refTier: "usc"
+		},
+		{
+			id: "cfr",
+			abbr: "CFR",
+			fullName: "Code of Federal Regulations",
+			sub: totalSections ? `${fmt(totalSections)} offline sections indexed locally` : "Codified rules & offline editions",
+			metric: String(cfrCount),
+			metricSub: cfrCount === 1 ? "title" : "titles",
+			refTier: "cfr",
+			alert: cfrAlert
+		},
+		{
+			id: "fr",
+			abbr: "FR",
+			fullName: "Federal Register",
+			sub: "Daily rules, deadlines & public dockets",
+			metric: frCount ? fmt(frCount) : "—",
+			metricSub: frCount === 1 ? "filing" : "filings",
+			refTier: "fr",
+			alert: frAlert
+		},
+		{
+			id: "pulse",
+			abbr: "Pulse",
+			fullName: "Federal Register Pulse",
+			sub: "Latest rules, proposals and deadlines",
+			metric: pulseCount ? fmt(pulseCount) : "0",
+			metricSub: pulseCount === 1 ? "item" : "items",
+			refTier: "pulse"
+		}
+	].map((t, idx) => {
+		const isOpen = openTab === t.id;
+		const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : "";
+		const num = String(idx + 1).padStart(2, "0");
+		return `
+      <button
+        type="button"
+        class="hm-tk-tab${isOpen ? " is-open" : ""}${t.alert ? " has-alert" : ""}"
+        id="hm-tk-tab-${t.id}"
+        data-hm-tk-tab="${t.id}"
+        ${tierAttr}
+        role="tab"
+        aria-selected="${isOpen}"
+        aria-expanded="${isOpen}"
+      >
+        <span class="hm-tk-tab-top">
+          <span class="hm-tk-index">${num}</span>
+          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
+          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
+        </span>
+        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
+          <span class="hm-tk-expand-inner">
+            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
+            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
+          </span>
+        </span>
+      </button>`;
+	}).join("");
+	const slidesHtml = slides.map((s, idx) => {
+		const isActive = idx === activeSlideIdx;
+		const idAttr = s.key === "const" ? " id=\"hm-sys-const\"" : "";
+		const rowsHtml = s.rows.map((r) => {
+			const inner = `
+        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
+        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
+        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
+			if (r.href) return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
+			return `<div class="hm-tk-row">${inner}</div>`;
+		}).join("");
+		return `
+      <div class="hm-tk-slide${isActive ? " is-active" : ""}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
+        <div class="hm-tk-slide-main">
+          <div class="hm-tk-slide-meta">
+            <span class="hm-tk-slide-status">${s.statusHtml}</span>
+            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
+          </div>
+          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
+          <div class="hm-tk-rows">${rowsHtml}</div>
+          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
+        </div>
+      </div>`;
+	}).join("");
+	const consoleHtml = `
+    <aside class="hm-tk-console" aria-label="${escapeHtml(activeSlide.label)} instruments">
+      <button type="button" class="hm-tk-stamp hm-tk-console-btn" data-hm-stamp="${activeSlide.stamp}" data-hm-console-act="stamp" title="Check edition status or open updates" aria-label="Status: ${escapeHtml(activeSlide.stamp)}"></button>
+      <a class="hm-tk-flap-link" data-hm-flap-link href="${activeSlide.flapHref}" aria-label="${escapeHtml(activeSlide.flapValue)} ${escapeHtml(activeSlide.flapLabel)} — open ${escapeHtml(activeSlide.label)}">
+        <span class="hm-tk-flap" data-hm-flap="${escapeHtml(activeSlide.flapValue)}" aria-hidden="true"></span>
+        <span class="hm-tk-flap-lbl">${escapeHtml(activeSlide.flapLabel)}</span>
+      </a>
+      <a class="hm-tk-clock-wrap hm-tk-console-link" href="#/news?cat=public_inspection" title="Open Federal Register Public Inspection desk">
+        <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
+        <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
+        <span class="hm-tk-drop" data-hm-drop></span>
+        <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
+      </a>
+      <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days, isoDays)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
+    </aside>`;
+	const verifiedText = checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready";
+	const lastRead = recent[0];
+	const resumeLinkHtml = lastRead ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>` : "";
+	const statusLineHtml = attention.length ? `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-stale" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${resumeLinkHtml}
+        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ""}
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>` : `
+      <div class="hm-tk-base-left">
+        <span class="stat-dot is-synced" aria-hidden="true"></span>
+        <span class="hm-tk-base-title">All editions current</span>
+        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
+      </div>
+      <div class="hm-tk-base-acts">
+        ${resumeLinkHtml}
+        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ""}
+        <a class="hm-inline-link" href="#/library">Browse library</a>
+      </div>`;
+	const attentionListHtml = attention.length ? `
+      <div class="hm-tk-attn">
+        ${attention.map((item) => `
+          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
+            <span class="tier-pip" aria-hidden="true"></span>
+            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
+            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
+            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : ""}
+          </div>`).join("")}
+      </div>` : "";
+	const openTierAttr = openTab === "usc" || openTab === "cfr" || openTab === "fr" || openTab === "pulse" ? ` data-active-tier="${openTab}"` : " data-active-tier=\"desk\"";
+	return `
+    <section
+      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? "is-attention" : "is-synced"} has-open-tab"
+      id="hm-updates"
+      ${openTierAttr}
+      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || "const"}"
+      aria-label="${attention.length ? "Frameworks needing updates" : "Federal framework live ticker"}"
+    >
+      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
+        ${tabsHtml}
+        <span class="hm-tk-ink" aria-hidden="true"></span>
+      </div>
+      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
+        <div class="hm-tk-deck" id="hm-tk-deck">${slidesHtml}</div>
+        ${consoleHtml}
+      </div>
+      <div class="hm-tk-base">
+        <div class="hm-tk-base-status">${statusLineHtml}</div>
+        <span class="hm-tk-keycaps" aria-hidden="true">
+          <span class="hm-tk-keycap-set"><kbd>←</kbd><kbd>→</kbd> tabs</span>
+          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
+          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
+        </span>
+        <div class="hm-tk-step-group" role="group" aria-label="Step hero tabs">
+          <button type="button" class="icon-btn hm-tk-step" data-hm-step="prev" aria-label="Previous framework tab" title="Previous tab ([)">‹</button>
+          <button type="button" class="icon-btn hm-tk-step" data-hm-step="next" aria-label="Next framework tab" title="Next tab (])">›</button>
+        </div>
+        <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
+      </div>
+      <div class="hm-tk-attn-host" data-hm-attn>${attentionListHtml}</div>
+    </section>`;
+}
+function syncTickerTabState(nextTab) {
+	const root = document.getElementById("hm-updates");
+	if (!root || !root.classList.contains("hm-ticker-hero")) return;
+	root.classList.add("has-open-tab");
+	root.dataset.activeTier = nextTab === "usc" || nextTab === "cfr" || nextTab === "fr" || nextTab === "pulse" ? nextTab : "desk";
+	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
+		const isOpen = nextTab === btn.dataset.hmTkTab;
+		btn.classList.toggle("is-open", isOpen);
+		btn.setAttribute("aria-selected", String(isOpen));
+		btn.setAttribute("aria-expanded", String(isOpen));
+		btn.tabIndex = isOpen ? 0 : -1;
+		const expand = btn.querySelector(".hm-tk-expand");
+		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
+	});
+	positionHeroInk(true);
+	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
+}
+/** Patch the live hero in place on background refreshes: deck, tabs, status
+*  and attention list swap while the persistent console (flap instances,
+*  clock, histogram) keeps running. Returns false if the hero is absent. */
+function patchHeroInPlace(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount) {
+	const root = document.getElementById("hm-updates");
+	if (!root || !root.classList.contains("hm-ticker-hero")) return false;
+	const tpl = document.createElement("template");
+	tpl.innerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount);
+	const fresh = tpl.content.querySelector("#hm-updates");
+	if (!fresh) return false;
+	root.className = fresh.className;
+	root.dataset.slideKey = fresh.dataset.slideKey || root.dataset.slideKey || "const";
+	root.setAttribute("aria-label", fresh.getAttribute("aria-label") || "");
+	const liveBtn = root.querySelector("[data-hm-live]");
+	if (liveBtn && root.dataset.live === "1") liveBtn.textContent = "Live cycle: on";
+	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
+		const id = btn.dataset.hmTkTab || "";
+		const freshBtn = fresh.querySelector(`[data-hm-tk-tab="${id}"]`);
+		if (!freshBtn) return;
+		btn.classList.toggle("has-alert", freshBtn.classList.contains("has-alert"));
+		const num = btn.querySelector(".hm-tk-mini-num");
+		const freshNum = freshBtn.querySelector(".hm-tk-mini-num");
+		if (num && freshNum) num.innerHTML = freshNum.innerHTML;
+		const sub = btn.querySelector(".hm-tk-sub");
+		const freshSub = freshBtn.querySelector(".hm-tk-sub");
+		if (sub && freshSub) sub.textContent = freshSub.textContent || "";
+	});
+	const deck = root.querySelector("#hm-tk-deck");
+	const freshDeck = fresh.querySelector("#hm-tk-deck");
+	if (deck && freshDeck) deck.innerHTML = freshDeck.innerHTML;
+	const statusHost = root.querySelector(".hm-tk-base-status");
+	const freshStatus = fresh.querySelector(".hm-tk-base-status");
+	if (statusHost && freshStatus) statusHost.innerHTML = freshStatus.innerHTML;
+	const attnHost = root.querySelector("[data-hm-attn]");
+	const freshAttn = fresh.querySelector("[data-hm-attn]");
+	if (attnHost && freshAttn) attnHost.innerHTML = freshAttn.innerHTML;
+	const oldSvg = root.querySelector(".hm-tk-console .hm-hist-svg");
+	const newSvg = fresh.querySelector(".hm-tk-console .hm-hist-svg");
+	if (oldSvg && newSvg) oldSvg.replaceWith(newSvg.cloneNode(true));
+	syncTickerTabState(state.homeTickerTab || "overview");
+	return true;
+}
+var HERO_TAB_ORDER = [
+	"overview",
+	"usc",
+	"cfr",
+	"fr",
+	"pulse"
+];
+/** Keyboard stepping shared by the view-level keydown handler: arrow keys,
+*  Home/End and the `[` / `]` shortcuts move through the numbered index tabs. */
+function stepTickerTab(key) {
+	const root = document.getElementById("hm-updates");
+	if (!root) return false;
+	const cur = root.dataset.activeTier === "desk" ? "overview" : root.dataset.activeTier;
+	const idx = HERO_TAB_ORDER.indexOf(cur);
+	if (idx < 0) return false;
+	let nextIdx = -1;
+	if (key === "ArrowRight" || key === "]") nextIdx = (idx + 1) % HERO_TAB_ORDER.length;
+	else if (key === "ArrowLeft" || key === "[") nextIdx = (idx - 1 + HERO_TAB_ORDER.length) % HERO_TAB_ORDER.length;
+	else if (key === "Home") nextIdx = 0;
+	else if (key === "End") nextIdx = HERO_TAB_ORDER.length - 1;
+	if (nextIdx < 0) return false;
+	const next = HERO_TAB_ORDER[nextIdx];
+	state.homeTickerTab = next;
+	syncTickerTabState(next);
+	document.getElementById(`hm-tk-tab-${next}`)?.focus();
+	return true;
+}
+// src/views/home/shared.ts
 var HOME_NEWS_CACHE = "newsCache:v1:all";
 var HOME_STATUS_CACHE = "newsCache:v1:status";
 var HOME_TAB_ORDER = [
@@ -17360,6 +20922,8 @@ var HOME_TAB_ORDER = [
 	"cfr",
 	"fr"
 ];
+var HM_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
+var hmJoinSep = (xs) => xs.filter(Boolean).join(HM_SEP);
 var FEATURED_CATALOG_FALLBACK = [
 	{
 		title: 21,
@@ -17444,9 +21008,6 @@ function installedFallbackList() {
 		};
 	});
 }
-function sectionLinkHref(e) {
-	return titleHref(e.ti, "section/" + encodeURIComponent(e.id) + (e.u ? "/" + encodeURIComponent(e.u) : ""));
-}
 function recentSectionsFor(usage, installedSet) {
 	const split = (key) => {
 		const i = key.indexOf("|");
@@ -17524,7 +21085,7 @@ function collectAttentionItems(titles, status) {
 				tier: "cfr",
 				code: `${t.title} CFR`,
 				name: t.name,
-				detail: `${fromEd} → eCFR ${toEd}`,
+				detail: `${fromEd} — eCFR ${toEd}`,
 				actionLabel: "Update",
 				act: "update-title",
 				titleNum: t.title
@@ -17553,7 +21114,7 @@ function activeTransfersHtml() {
 	if (!j && !queued.length) return "";
 	const pill = statPill("busy", j ? j.state === "running" ? j.phase || "Downloading" : "Queued" : "Queued");
 	const text = j ? j.label : "Preparing download";
-	const more = queued.length ? ` · +${queued.length} queued` : "";
+	const more = queued.length ? ` — +${queued.length} queued` : "";
 	return `
     <a class="hm-transfer" href="#/library">
       ${pill}
@@ -17565,20 +21126,6 @@ function cachedNewsArticles() {
 	const cachedNews = lsGetJSON(HOME_NEWS_CACHE);
 	return Array.isArray(cachedNews?.data?.articles) ? cachedNews.data.articles : [];
 }
-function frCategoryLabel(cat) {
-	if (cat === "public_inspection") return "Public Inspection";
-	if (cat === "rules") return "Final Rule";
-	if (cat === "rulemaking") return "Proposed Rule";
-	if (cat === "notices") return "Notice";
-	return "Filing";
-}
-function articlePrimaryHref(a) {
-	const docNum = frDocumentNumber(a);
-	if (docNum) return `#/news/fr/${encodeURIComponent(docNum)}`;
-	const actNr = inspectionActivityNr(a);
-	if (actNr) return `#/news/inspection/${encodeURIComponent(actNr)}`;
-	return `#/news?cat=${encodeURIComponent(a.category || "all")}`;
-}
 function articleDateNoteHtml(a) {
 	if (a.comments_close_on) return `<span class="hm-fr-date-badge is-deadline">Comments close ${escapeHtml(shortDate(a.comments_close_on))}</span>`;
 	if (a.effective_on) {
@@ -17588,262 +21135,9 @@ function articleDateNoteHtml(a) {
 	if (a.scheduled_on) return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
 	return "";
 }
-function updatesBannerHtml(attention, titles) {
-	const checkedAt = state.navLibData?.checked_at;
-	const frSyncing = Boolean(cachedNewsStatus()?.syncing);
-	if (attention.length) return `
-      <section class="hm-updates is-attention" id="hm-updates" aria-label="Frameworks needing updates">
-        <div class="hm-upd-head">
-          <div class="hm-upd-title-wrap">
-            <span class="stat-dot is-stale" aria-hidden="true"></span>
-            <h2 class="hm-upd-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</h2>
-            <span class="hm-upd-sub">Keep offline editions and Federal Register filings current</span>
-          </div>
-          <div class="hm-upd-head-acts">
-            ${canManage() && attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
-            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Recheck</button>` : ""}
-          </div>
-        </div>
-        <div class="hm-upd-list">
-          ${attention.map((item) => `
-            <div class="hm-upd-row" data-ref-tier="${item.tier}">
-              <span class="tier-pip" aria-hidden="true"></span>
-              <span class="hm-upd-code">${escapeHtml(item.code)}</span>
-              <span class="hm-upd-name">${escapeHtml(item.name)}</span>
-              <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-              ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`}
-            </div>`).join("")}
-        </div>
-      </section>`;
-	return `
-    <section class="hm-updates is-synced" id="hm-updates" aria-label="Framework update status">
-      <div class="hm-upd-calm">
-        <div class="hm-upd-calm-left">
-          <span class="stat-dot is-synced" aria-hidden="true"></span>
-          <span class="hm-upd-calm-title">All editions current</span>
-          ${SEP}
-          <span class="hm-upd-calm-meta">${escapeHtml(checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready")}</span>
-        </div>
-        <div class="hm-upd-calm-acts">
-          ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon("refresh")} Check for updates</button>` : ""}
-          <a class="hm-inline-link" href="#/library">Browse library ${icon("chevronRight")}</a>
-        </div>
-      </div>
-    </section>`;
-}
-function workFootprintHtml(titles, usage, projects, totalRead) {
-	const installedSet = new Set(titles.map((t) => t.title));
-	const visitsByTitle = /* @__PURE__ */ new Map();
-	let totalVisits = 0;
-	for (const [k, e] of Object.entries(usage.s)) {
-		const ti = parseInt(k.slice(0, k.indexOf("|")), 10);
-		if (!installedSet.has(ti)) continue;
-		const n = Number(e.n || 1);
-		visitsByTitle.set(ti, (visitsByTitle.get(ti) || 0) + n);
-		totalVisits += n;
-	}
-	const partsExplored = Object.keys(usage.p).filter((k) => installedSet.has(parseInt(k.slice(0, k.indexOf("|")), 10))).length;
-	const totalPinned = projects.reduce((sum, p) => sum + (p.sections?.length || 0) + (p.cases?.length || 0), 0);
-	const openTasks = projects.reduce((sum, p) => sum + (p.projects || []).filter((t) => t.status !== "done").length, 0);
-	const slices = [...visitsByTitle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([ti, visits], idx) => ({
-		ti,
-		visits,
-		pct: totalVisits ? Math.max(4, Math.round(visits / totalVisits * 100)) : 0,
-		tone: idx === 0 ? "cfr" : idx === 1 ? "usc" : idx === 2 ? "fr" : "ibr"
-	}));
-	const distHtml = slices.length ? `
-    <div class="hm-fp-dist">
-      <div class="hm-fp-bar" role="img" aria-label="Reading activity distribution across frameworks">
-        ${slices.map((s) => `<span class="hm-fp-seg" data-ref-tier="${s.tone}" style="width:${s.pct}%" title="${s.ti} CFR: ${s.pct}% of study sessions"></span>`).join("")}
-      </div>
-      <div class="hm-fp-legend">
-        ${slices.map((s) => `<span class="hm-fp-leg-item" data-ref-tier="${s.tone}"><span class="hm-fp-swatch" aria-hidden="true"></span>${s.ti} CFR <strong>${s.pct}%</strong></span>`).join("")}
-      </div>
-    </div>` : "";
-	return `
-    <div class="hm-footprint" aria-label="Your work across frameworks">
-      <div class="hm-fp-metrics">
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(totalRead)}</span>
-          <span class="hm-fp-lbl">Sections read</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(partsExplored)}</span>
-          <span class="hm-fp-lbl">Parts explored</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(totalPinned)}</span>
-          <span class="hm-fp-lbl">Saved &amp; clipped</span>
-        </div>
-        <div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(openTasks)}</span>
-          <span class="hm-fp-lbl">Open tasks</span>
-        </div>
-      </div>
-      ${distHtml}
-    </div>`;
-}
-function resumeCardHtml(recent, titles, usage, projects, totalRead) {
-	const footprint = workFootprintHtml(titles, usage, projects, totalRead);
-	if (recent.length) {
-		const last = recent[0];
-		const href = sectionLinkHref(last);
-		const expanded = Boolean(state.homeHistoryExpanded);
-		const trail = expanded ? recent.slice(1, 13) : recent.slice(1, 4);
-		const hasMore = recent.length > 4;
-		return `
-      <section class="hm-resume" aria-label="Continue reading">
-        <div class="hm-card-top">
-          <span class="hm-kicker">Continue reading</span>
-          <span class="hm-time">${escapeHtml(timeAgo(last.t || 0))}</span>
-        </div>
-        <div class="hm-resume-loc">
-          <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
-          ${last.p ? `${SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
-          ${last.ul ? `${SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
-        </div>
-        <a class="hm-resume-title" href="${href}">${escapeHtml(last.l)} ${escapeHtml(last.h || "")}</a>
-        <div class="hm-resume-acts">
-          <a class="btn btn-sm btn-accent" href="${href}">Resume reading ${icon("chevronRight")}</a>
-          ${last.p ? `<a class="hm-inline-link hm-part-link" href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Open Part ${escapeHtml(last.p)} ${icon("chevronRight")}</a>` : ""}
-          <button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.ti}" data-section="${escapeHtml(last.id)}"${last.u ? ` data-unit="${escapeHtml(last.u)}"` : ""}>${icon("stack")} Side-by-side</button>
-        </div>
-        ${footprint}
-        ${trail.length ? `
-          <div class="hm-trail">
-            <div class="hm-trail-head">
-              <span class="hm-kicker">Recently opened</span>
-              ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? "Show less" : `Show all (${recent.length - 1})`}</button>` : ""}
-            </div>
-            <div class="hm-trail-list">
-              ${trail.map((e) => `
-                <a class="hm-trail-row" href="${sectionLinkHref(e)}">
-                  <span class="hm-tag" data-ref-tier="cfr">${e.ti} CFR</span>
-                  <span class="hm-row-num">${escapeHtml(String(e.l || e.id).replace(/^§\s*/, ""))}</span>
-                  <span class="hm-row-text">${escapeHtml(e.h || "")}</span>
-                  <span class="hm-row-val">${escapeHtml(timeAgo(e.t || 0))}</span>
-                </a>`).join("")}
-            </div>
-          </div>` : ""}
-      </section>`;
-	}
-	const starters = [];
-	for (const t of titles) {
-		if (t.partial && t.scope_parts && t.scope_parts.length) for (const p of t.scope_parts.slice(0, 2)) {
-			starters.push({
-				ti: t.title,
-				part: p,
-				kicker: `${t.title} CFR`,
-				title: `Part ${p}`
-			});
-			if (starters.length >= 4) break;
-		}
-		else {
-			const c = HOME_CONTENT[t.title];
-			if (c) for (const card of c.cards.slice(0, 2)) {
-				starters.push({
-					ti: t.title,
-					part: card.part,
-					kicker: `${t.title} CFR · ${card.kicker}`,
-					title: card.title
-				});
-				if (starters.length >= 4) break;
-			}
-		}
-		if (starters.length >= 4) break;
-	}
-	return `
-    <section class="hm-resume" aria-label="Start reading">
-      <div class="hm-card-top">
-        <span class="hm-kicker">Start here</span>
-      </div>
-      <div class="hm-resume-title is-static">Open a federal code or rulemaking feed</div>
-      <p class="hm-muted">Pick a framework below, check Federal Register updates, or search across federal codes from the bar above.</p>
-      ${starters.length ? `
-        <div class="hm-starter-grid">
-          ${starters.map((s) => `
-            <a class="hm-starter" href="${titleHref(s.ti, "part/" + encodeURIComponent(s.part))}">
-              <span class="hm-starter-kicker">${escapeHtml(s.kicker)}</span>
-              <span class="hm-starter-name">${escapeHtml(s.title)}</span>
-            </a>`).join("")}
-        </div>` : ""}
-      ${footprint}
-    </section>`;
-}
-function workspacesCardHtml(projects) {
-	const sorted = [...projects].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
-	const body = sorted.length ? `
-    <div class="hm-ws-list">
-      ${sorted.map((p) => {
-		const chips = (p.sections || []).slice(0, 3).map((s) => {
-			const tier = s.tier || "federal-reg";
-			const label = escapeHtml(s.label || "§ " + s.id);
-			if (tier === "federal-constitution") {
-				const ok = constCached()?.installed !== false;
-				const tip = ok ? "" : " title=\"The Constitution isn’t installed. Open Library\"";
-				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "const" : "uninstalled"}" href="${ok ? constHref(s.id) : CONST_LIB_HREF}"${tip}>${label}</a>`;
-			}
-			if (tier === "federal-statute") {
-				const ok = (state.installedUscTitles || []).some((t) => t.title === s.title);
-				const href = ok ? uscSectionHref$1(s.title, s.id) : `#/library/usc/${s.title}`;
-				const tip = ok ? "" : ` title="${escapeHtml(uscCite(s.title))} isn’t installed. Open Library"`;
-				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "usc" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
-			}
-			const ok = titleInstalled(s.title);
-			const href = ok ? cfrSectionHref(s.title, s.id) : `#/library/${s.title}`;
-			const tip = ok ? "" : ` title="Title ${s.title} isn’t installed. Open Library"`;
-			return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
-		}).join("");
-		const extra = (p.sections || []).length - 3;
-		const tasks = p.projects || [];
-		const openTasks = tasks.filter((x) => x.status !== "done").length;
-		const cases = (p.cases || []).length;
-		const tabGroups = p.tab_groups || [];
-		const firstGroup = tabGroups[0];
-		const metaParts = [
-			plural(p.sections.length, "section"),
-			tasks.length ? `${openTasks}/${tasks.length} open tasks` : "",
-			cases ? plural(cases, "case") : "",
-			tabGroups.length ? plural(tabGroups.length, "tab group") : "",
-			escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))
-		];
-		return `
-          <article class="hm-ws-item">
-            <div class="hm-ws-top">
-              <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>
-              <span class="hm-ws-meta">${joinSep(metaParts)}</span>
-            </div>
-            ${p.description ? `<p class="hm-ws-desc">${escapeHtml(p.description)}</p>` : ""}
-            ${chips || firstGroup ? `<div class="hm-ws-chips">
-              ${chips}
-              ${extra > 0 ? `<a class="hm-more-chip" href="#/projects/${encodeURIComponent(p.id)}">+${extra}</a>` : ""}
-              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs ${icon("chevronRight")}</button>` : ""}
-            </div>` : ""}
-          </article>`;
-	}).join("")}
-    </div>` : `
-    <div class="hm-empty-block">
-      <div class="hm-empty-title">Organize your federal research</div>
-      <p class="hm-muted">Curate pinned provisions, Federal Register filings, notes, and side-by-side reading sets in one place.</p>
-      <div class="hm-empty-acts">
-        <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} Create workspace</button>
-      </div>
-    </div>`;
-	return `
-    <section class="hm-ws" aria-label="Workspaces">
-      <div class="hm-panel-head">
-        <h2 class="hm-panel-title">Workspaces${projects.length ? ` <span class="hm-count">${projects.length}</span>` : ""}</h2>
-        <div class="hm-panel-acts">
-          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">+ New</button>
-          <a class="hm-inline-link" href="#/projects">View all</a>
-        </div>
-      </div>
-      ${body}
-    </section>`;
-}
 function titleLivingSignalHtml(t, recent, projects) {
 	const lastInTitle = recent.find((e) => e.ti === t.title);
-	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
+	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${HM_SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
 	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg"));
 	if (ws) return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
 	if (t.news && t.news.count > 0) return `<a class="hm-signal-link" href="#/news">${escapeHtml(plural(t.news.count, "recent update"))}</a>`;
@@ -17856,7 +21150,7 @@ function titleStatusHtml(t, staleSet) {
 	if (staleSet.has(t.title)) return statPill("stale", "Update available", { bare: true });
 	if (t.partial) {
 		const parts = (t.scope_parts || []).length;
-		return statPill("partial", parts ? `Partial · ${plural(parts, "part")}` : "Partial", { bare: true });
+		return statPill("partial", parts ? `Partial, ${plural(parts, "part")}` : "Partial", { bare: true });
 	}
 	return `<span class="hm-title-ed">${escapeHtml(shortDate(t.edition) || "Ready")}</span>`;
 }
@@ -17890,7 +21184,7 @@ function cfrCardHtml(t, staleSet, recent, projects, usage) {
 	return `
     <article class="hm-title-card has-tier-bar" data-ref-tier="cfr">
       <div class="hm-title-top">
-        <span class="hm-title-kicker">${t.title} CFR${agencies.length ? `${SEP}<span class="hm-title-ag">${agencies.map(escapeHtml).join(" · ")}</span>` : ""}</span>
+        <span class="hm-title-kicker">${t.title} CFR${agencies.length ? `${HM_SEP}<span class="hm-title-ag">${agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
         ${titleStatusHtml(t, staleSet)}
       </div>
       <h3 class="hm-title-name"><a href="${titleHref(t.title)}">${escapeHtml(t.name)}</a></h3>
@@ -17937,7 +21231,7 @@ function extraFrameworkCardHtml(c, status) {
 		const provChips = (authorityForCorpus(c)?.provisions || []).slice(0, 2).map((p) => {
 			const targetHref = titleInstalled(p.cfrTitle) ? p.cfrSection ? `#/title/${p.cfrTitle}/section/${encodeURIComponent(p.cfrSection)}` : `#/title/${p.cfrTitle}/part/${encodeURIComponent(p.cfrPart || "")}` : `#/library/${p.cfrTitle}`;
 			const label = p.cfrSection ? `${p.cfrTitle} CFR § ${p.cfrSection}` : `${p.cfrTitle} CFR Part ${p.cfrPart}`;
-			return `<a class="hm-part-chip" href="${targetHref}"><span class="hm-part-num">${escapeHtml(p.cite.replace(/^\d+\s+U\.S\.C\.\s*/, ""))}</span><span>→ ${escapeHtml(label)}</span></a>`;
+			return `<a class="hm-part-chip" href="${targetHref}"><span class="hm-part-num">${escapeHtml(p.cite.replace(/^\d+\s+U\.S\.C\.\s*/, ""))}</span><span>${escapeHtml(label)}</span></a>`;
 		}).join("");
 		const linked = !provChips ? (c.linked_titles || []).filter((n) => titleInstalled(n)).slice(0, 2).map((n) => `<a class="hm-part-chip" href="#/title/${n}/"><span class="hm-part-num">${n} CFR</span><span>Implementing rules</span></a>`).join("") : "";
 		chipsHtml = `
@@ -17950,7 +21244,7 @@ function extraFrameworkCardHtml(c, status) {
 	return `
     <article class="hm-title-card has-tier-bar" data-ref-tier="${refTier}">
       <div class="hm-title-top">
-        <span class="hm-title-kicker">${escapeHtml(c.tier === "federal-register" ? "Federal Register" : c.tier === "federal-statute" ? c.code : `${c.code} · ${meta.short}`)}${c.tier !== "federal-statute" && c.agencies.length ? `${SEP}<span class="hm-title-ag">${c.agencies.slice(0, 2).map(escapeHtml).join(" · ")}</span>` : ""}</span>
+        <span class="hm-title-kicker">${escapeHtml(c.tier === "federal-register" ? "Federal Register" : c.tier === "federal-statute" ? c.code : `${c.code} — ${meta.short}`)}${c.tier !== "federal-statute" && c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.slice(0, 2).map(escapeHtml).join(", ")}</span>` : ""}</span>
         ${statusPill}
       </div>
       <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
@@ -17964,65 +21258,6 @@ function extraFrameworkCardHtml(c, status) {
         <div class="hm-prog-track is-tier" aria-hidden="true"><span style="width:${isInstalled ? 100 : 28}%"></span></div>
       </div>
     </article>`;
-}
-function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage) {
-	const staleSet = new Set((state.navLibData && state.navLibData.titles || []).filter(isStale).map((t) => t.title));
-	syncCorporaState();
-	const deskId = state.activeDesk || "all";
-	const tierFilter = state.homeTierFilter || "all";
-	const snapByTitle = new Map(titles.map((t) => [t.title, t]));
-	const filteredByTier = tierFilter === "all" ? allFrameworks : allFrameworks.filter((c) => c.tier === tierFilter);
-	const filtered = deskId === "all" ? filteredByTier : filteredByTier.filter((c) => c.tier === "federal-register" || mapRawDeskToId(c.desk, c.title_num ?? null) === deskId);
-	const shown = filtered.length ? filtered : filteredByTier;
-	const tierCounts = /* @__PURE__ */ new Map([["all", allFrameworks.length]]);
-	for (const c of allFrameworks) tierCounts.set(c.tier, (tierCounts.get(c.tier) || 0) + 1);
-	const tierTabsHtml = `
-    <div class="hm-tier-tabs" role="group" aria-label="Filter by legal framework system">
-      <button type="button" class="hm-tier-tab${tierFilter === "all" ? " is-active" : ""}" data-hm-tier="all" aria-pressed="${tierFilter === "all"}">
-        <span>All</span><span class="hm-tier-count">${tierCounts.get("all") || 0}</span>
-      </button>
-      ${SYSTEM_TIERS.map((t) => {
-		const m = TIER_META[t];
-		const cnt = tierCounts.get(t) || 0;
-		const on = tierFilter === t;
-		return `<button type="button" class="hm-tier-tab${on ? " is-active" : ""}" data-ref-tier="${m.refTier}" data-hm-tier="${escapeHtml(t)}" aria-pressed="${on}">
-          <span>${escapeHtml(m.short)}</span><span class="hm-tier-count">${cnt}</span>
-        </button>`;
-	}).join("")}
-    </div>`;
-	const ribbonHtml = deskFilterRibbonHtml(deskId, filteredByTier);
-	const orderRank = {
-		"federal-statute": 0,
-		"federal-reg": 1,
-		"federal-register": 2,
-		"standard": 3
-	};
-	const cards = [...shown].sort((a, b) => (orderRank[a.tier] ?? 9) - (orderRank[b.tier] ?? 9)).map((c) => {
-		if (c.tier === "federal-reg" && c.title_num != null) {
-			const snap = snapByTitle.get(c.title_num);
-			if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
-		}
-		return extraFrameworkCardHtml(c, status);
-	}).join("");
-	return `
-    <section class="hm-titles" id="hm-titles" aria-label="Federal frameworks">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Federal Frameworks</h2>
-          <span class="hm-sec-meta">${joinSep([
-		plural(shown.length, "framework"),
-		totalSections ? `${fmt(totalSections)} offline sections` : "",
-		totalRead ? `${fmt(totalRead)} read` : ""
-	])}</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Add or update frameworks ${icon("chevronRight")}</a>
-      </div>
-      <div class="hm-filters">
-        ${tierTabsHtml}
-        ${ribbonHtml}
-      </div>
-      <div class="hm-title-grid">${cards}</div>
-    </section>`;
 }
 function pulseChipsHtml(a) {
 	const chips = [];
@@ -18077,6 +21312,49 @@ function newsDispatchCardHtml(a) {
       </div>
     </article>`;
 }
+function updatesBannerHtml(attention, titles) {
+	const checkedAt = state.navLibData?.checked_at;
+	const frSyncing = Boolean(cachedNewsStatus()?.syncing);
+	if (attention.length) return `
+      <section class="hm-updates is-attention" id="hm-updates" aria-label="Frameworks needing updates">
+        <div class="hm-upd-head">
+          <div class="hm-upd-title-wrap">
+            <span class="stat-dot is-stale" aria-hidden="true"></span>
+            <h2 class="hm-upd-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</h2>
+            <span class="hm-upd-sub">Keep offline editions and Federal Register filings current</span>
+          </div>
+          <div class="hm-upd-head-acts">
+            ${canManage() && attention.length > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
+            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Recheck</button>` : ""}
+          </div>
+        </div>
+        <div class="hm-upd-list">
+          ${attention.map((item) => `
+            <div class="hm-upd-row" data-ref-tier="${item.tier}">
+              <span class="tier-pip" aria-hidden="true"></span>
+              <span class="hm-upd-code">${escapeHtml(item.code)}</span>
+              <span class="hm-upd-name">${escapeHtml(item.name)}</span>
+              <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
+              ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`}
+            </div>`).join("")}
+        </div>
+      </section>`;
+	return `
+    <section class="hm-updates is-synced" id="hm-updates" aria-label="Framework update status">
+      <div class="hm-upd-calm">
+        <div class="hm-upd-calm-left">
+          <span class="stat-dot is-synced" aria-hidden="true"></span>
+          <span class="hm-upd-calm-title">All editions current</span>
+          ${HM_SEP}
+          <span class="hm-upd-calm-meta">${escapeHtml(checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready")}</span>
+        </div>
+        <div class="hm-upd-calm-acts">
+          ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">${icon("refresh")} Check for updates</button>` : ""}
+          <a class="hm-inline-link" href="#/library">Browse library ${icon("chevronRight")}</a>
+        </div>
+      </div>
+    </section>`;
+}
 function newsSectionHtml(data, status, opts = {}) {
 	const articles = data && data.articles || [];
 	const pill = newsStatusPillHtml(status);
@@ -18105,6 +21383,321 @@ function newsSectionHtml(data, status, opts = {}) {
     </div>
     <div class="hm-news-grid">${items}</div>`;
 }
+// src/views/home/overview.ts
+function workFootprintHtml(titles, usage, projects, totalRead) {
+	const installedSet = new Set(titles.map((t) => t.title));
+	const visitsByTitle = /* @__PURE__ */ new Map();
+	let totalVisits = 0;
+	for (const [k, e] of Object.entries(usage.s)) {
+		const ti = parseInt(k.slice(0, k.indexOf("|")), 10);
+		if (!installedSet.has(ti)) continue;
+		const n = Number(e.n || 1);
+		visitsByTitle.set(ti, (visitsByTitle.get(ti) || 0) + n);
+		totalVisits += n;
+	}
+	const partsExplored = Object.keys(usage.p).filter((k) => installedSet.has(parseInt(k.slice(0, k.indexOf("|")), 10))).length;
+	const totalPinned = projects.reduce((sum, p) => sum + (p.sections?.length || 0) + (p.cases?.length || 0), 0);
+	const openTasks = projects.reduce((sum, p) => sum + (p.projects || []).filter((t) => t.status !== "done").length, 0);
+	const slices = [...visitsByTitle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([ti, visits], idx) => ({
+		ti,
+		visits,
+		pct: totalVisits ? Math.max(4, Math.round(visits / totalVisits * 100)) : 0,
+		tone: idx === 0 ? "cfr" : idx === 1 ? "usc" : idx === 2 ? "fr" : "ibr"
+	}));
+	const distHtml = slices.length > 1 ? `
+    <div class="hm-fp-dist">
+      <div class="hm-fp-bar" role="img" aria-label="Reading activity distribution across frameworks">
+        ${slices.map((s) => `<span class="hm-fp-seg" data-ref-tier="${s.tone}" style="width:${s.pct}%" title="${s.ti} CFR: ${s.pct}% of study sessions"></span>`).join("")}
+      </div>
+      <div class="hm-fp-legend">
+        ${slices.map((s) => `<span class="hm-fp-leg-item" data-ref-tier="${s.tone}"><span class="hm-fp-swatch" aria-hidden="true"></span>${s.ti} CFR <strong>${s.pct}%</strong></span>`).join("")}
+      </div>
+    </div>` : "";
+	const stats = [
+		{
+			n: totalRead,
+			label: totalRead === 1 ? "Section read" : "Sections read"
+		},
+		{
+			n: partsExplored,
+			label: partsExplored === 1 ? "Part explored" : "Parts explored"
+		},
+		{
+			n: totalPinned,
+			label: "Saved & clipped"
+		},
+		{
+			n: openTasks,
+			label: openTasks === 1 ? "Open task" : "Open tasks"
+		}
+	].filter((s) => s.n > 0);
+	if (!stats.length) return "";
+	return `
+    <div class="hm-footprint" aria-label="Your work across frameworks">
+      <div class="hm-fp-metrics">
+        ${stats.map((s) => `<div class="hm-fp-stat">
+          <span class="hm-fp-num">${fmt(s.n)}</span>
+          <span class="hm-fp-lbl">${escapeHtml(s.label)}</span>
+        </div>`).join("")}
+      </div>
+      ${distHtml}
+    </div>`;
+}
+function resumeCardHtml(recent, titles, usage, projects, totalRead) {
+	const footprint = workFootprintHtml(titles, usage, projects, totalRead);
+	if (recent.length) {
+		const last = recent[0];
+		const href = sectionLinkHref(last);
+		const expanded = Boolean(state.homeHistoryExpanded);
+		const trail = expanded ? recent.slice(1, 13) : recent.slice(1, 4);
+		const hasMore = recent.length > 4;
+		return `
+      <section class="hm-resume" aria-label="Continue reading">
+        <div class="hm-card-top">
+          <span class="hm-kicker">Continue reading</span>
+          <span class="hm-time">${escapeHtml(timeAgo(last.t || 0))}</span>
+        </div>
+        <div class="hm-resume-loc">
+          <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
+          ${last.p ? `${HM_SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
+          ${last.ul ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
+        </div>
+        <a class="hm-resume-title" href="${href}">${escapeHtml(last.l)} ${escapeHtml(last.h || "")}</a>
+        <div class="hm-resume-acts">
+          <a class="btn btn-sm btn-accent" href="${href}">Resume reading ${icon("chevronRight")}</a>
+          ${last.p ? `<a class="hm-inline-link hm-part-link" href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Open Part ${escapeHtml(last.p)} ${icon("chevronRight")}</a>` : ""}
+          <button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.ti}" data-section="${escapeHtml(last.id)}"${last.u ? ` data-unit="${escapeHtml(last.u)}"` : ""}>${icon("stack")} Side-by-side</button>
+        </div>
+        ${footprint}
+        ${trail.length ? `
+          <div class="hm-trail">
+            <div class="hm-trail-head">
+              <span class="hm-kicker">Recently opened</span>
+              ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? "Show less" : `Show all (${recent.length - 1})`}</button>` : ""}
+            </div>
+            <div class="hm-trail-list">
+              ${trail.map((e) => `
+                <a class="hm-trail-row" href="${sectionLinkHref(e)}">
+                  <span class="hm-tag" data-ref-tier="cfr">${e.ti} CFR</span>
+                  <span class="hm-row-num">${escapeHtml(String(e.l || e.id).replace(/^§\s*/, ""))}</span>
+                  <span class="hm-row-text">${escapeHtml(e.h || "")}</span>
+                  <span class="hm-row-val">${escapeHtml(timeAgo(e.t || 0))}</span>
+                </a>`).join("")}
+            </div>
+          </div>` : ""}
+      </section>`;
+	}
+	const starters = [];
+	for (const t of titles) {
+		if (t.partial && t.scope_parts && t.scope_parts.length) for (const p of t.scope_parts.slice(0, 2)) {
+			starters.push({
+				ti: t.title,
+				part: p,
+				kicker: `${t.title} CFR`,
+				title: `Part ${p}`
+			});
+			if (starters.length >= 4) break;
+		}
+		else {
+			const c = HOME_CONTENT[t.title];
+			if (c) for (const card of c.cards.slice(0, 2)) {
+				starters.push({
+					ti: t.title,
+					part: card.part,
+					kicker: `${t.title} CFR — ${card.kicker}`,
+					title: card.title
+				});
+				if (starters.length >= 4) break;
+			}
+		}
+		if (starters.length >= 4) break;
+	}
+	return `
+    <section class="hm-resume" aria-label="Start reading">
+      <div class="hm-card-top">
+        <span class="hm-kicker">Start here</span>
+      </div>
+      <div class="hm-resume-title is-static">Open a federal code or rulemaking feed</div>
+      <p class="hm-muted">Open a framework from the tabs above, check the Federal Register, or search across every installed framework from the top bar.</p>
+      ${starters.length ? `
+        <div class="hm-starter-grid">
+          ${starters.map((s) => `
+            <a class="hm-starter" href="${titleHref(s.ti, "part/" + encodeURIComponent(s.part))}">
+              <span class="hm-starter-kicker">${escapeHtml(s.kicker)}</span>
+              <span class="hm-starter-name">${escapeHtml(s.title)}</span>
+            </a>`).join("")}
+        </div>` : ""}
+      ${footprint}
+    </section>`;
+}
+var deadlineDaysText = (days) => {
+	if (days === 0) return "Closes today";
+	if (days === 1) return "Closes tomorrow";
+	return `Closes in ${days} days`;
+};
+/** The next comment deadlines, or nothing: the card is absent when there are none. */
+function deadlinesCardHtml() {
+	const summary = state.calendarSummary;
+	if (!summary) {
+		loadCalendarSummary();
+		return "";
+	}
+	const rows = deadlineRows(summary.upcoming);
+	if (!rows.length) return "";
+	return `
+    <section class="hm-ws hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
+      <div class="hm-panel-head">
+        <h2 class="hm-panel-title">Upcoming deadlines <span class="hm-count">${rows.length}</span></h2>
+        <a class="hm-inline-link" href="#/calendar">Open calendar ${icon("chevronRight")}</a>
+      </div>
+      <div class="hm-trail-list">
+        ${rows.map((row) => {
+		const countdown = countdownLabel(row.date, summary.reference_date);
+		const when = countdown && countdown.state !== "past" ? deadlineDaysText(countdown.days) : "";
+		const meta = hmJoinSep([escapeHtml(row.agency), when]);
+		return `
+            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
+              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
+              <span class="hm-dead-body">
+                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
+                <span class="hm-dead-meta">${meta}</span>
+              </span>
+            </a>`;
+	}).join("")}
+      </div>
+    </section>`;
+}
+function workspacesCardHtml(projects) {
+	const sorted = [...projects].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
+	const body = sorted.length ? `
+    <div class="hm-ws-list">
+      ${sorted.map((p) => {
+		const chips = (p.sections || []).slice(0, 3).map((s) => {
+			const tier = s.tier || "federal-reg";
+			const label = escapeHtml(s.label || "§ " + s.id);
+			if (tier === "federal-constitution") {
+				const ok = constCached()?.installed !== false;
+				const tip = ok ? "" : " title=\"The Constitution isn’t installed. Open Library\"";
+				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "const" : "uninstalled"}" href="${ok ? constHref(s.id) : CONST_LIB_HREF}"${tip}>${label}</a>`;
+			}
+			if (tier === "federal-statute") {
+				const ok = (state.installedUscTitles || []).some((t) => t.title === s.title);
+				const href = ok ? uscSectionHref$1(s.title, s.id) : `#/library/usc/${s.title}`;
+				const tip = ok ? "" : ` title="${escapeHtml(uscCite(s.title))} isn’t installed. Open Library"`;
+				return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "usc" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
+			}
+			const ok = titleInstalled(s.title);
+			const href = ok ? cfrSectionHref(s.title, s.id) : `#/library/${s.title}`;
+			const tip = ok ? "" : ` title="Title ${s.title} isn’t installed. Open Library"`;
+			return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${href}"${tip}>${label}</a>`;
+		}).join("");
+		const extra = (p.sections || []).length - 3;
+		const tasks = p.projects || [];
+		const openTasks = tasks.filter((x) => x.status !== "done").length;
+		const cases = (p.cases || []).length;
+		const tabGroups = p.tab_groups || [];
+		const firstGroup = tabGroups[0];
+		const metaParts = [
+			plural(p.sections.length, "section"),
+			tasks.length ? `${openTasks}/${tasks.length} open tasks` : "",
+			cases ? plural(cases, "case") : "",
+			tabGroups.length ? plural(tabGroups.length, "tab group") : "",
+			escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))
+		];
+		return `
+          <article class="hm-ws-item">
+            <div class="hm-ws-top">
+              <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>
+              <span class="hm-ws-meta">${hmJoinSep(metaParts)}</span>
+            </div>
+            ${p.description ? `<p class="hm-ws-desc">${escapeHtml(p.description)}</p>` : ""}
+            ${chips || firstGroup ? `<div class="hm-ws-chips">
+              ${chips}
+              ${extra > 0 ? `<a class="hm-more-chip" href="#/projects/${encodeURIComponent(p.id)}">+${extra}</a>` : ""}
+              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs ${icon("chevronRight")}</button>` : ""}
+            </div>` : ""}
+          </article>`;
+	}).join("")}
+    </div>` : `
+    <div class="hm-empty-block">
+      <div class="hm-empty-title">Organize your federal research</div>
+      <p class="hm-muted">Pin provisions, save clips, and keep side-by-side reading sets together.</p>
+      <div class="hm-empty-acts">
+        <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} Create workspace</button>
+      </div>
+    </div>`;
+	return `
+    <section class="hm-ws" aria-label="Workspaces">
+      <div class="hm-panel-head">
+        <h2 class="hm-panel-title">Workspaces${projects.length ? ` <span class="hm-count">${projects.length}</span>` : ""}</h2>
+        <div class="hm-panel-acts">
+          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">+ New</button>
+          <a class="hm-inline-link" href="#/projects">View all</a>
+        </div>
+      </div>
+      ${body}
+    </section>`;
+}
+function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage) {
+	const staleSet = new Set((state.navLibData && state.navLibData.titles || []).filter(isStale).map((t) => t.title));
+	syncCorporaState();
+	const deskId = state.activeDesk || "all";
+	const tierFilter = state.homeTierFilter || "all";
+	const snapByTitle = new Map(titles.map((t) => [t.title, t]));
+	const filteredByTier = tierFilter === "all" ? allFrameworks : allFrameworks.filter((c) => c.tier === tierFilter);
+	const filtered = deskId === "all" ? filteredByTier : filteredByTier.filter((c) => c.tier === "federal-register" || mapRawDeskToId(c.desk, c.title_num ?? null) === deskId);
+	const shown = filtered.length ? filtered : filteredByTier;
+	const tierCounts = /* @__PURE__ */ new Map([["all", allFrameworks.length]]);
+	for (const c of allFrameworks) tierCounts.set(c.tier, (tierCounts.get(c.tier) || 0) + 1);
+	const tierTabsHtml = `
+    <div class="hm-tier-tabs" role="group" aria-label="Filter by legal framework system">
+      <button type="button" class="hm-tier-tab${tierFilter === "all" ? " is-active" : ""}" data-hm-tier="all" aria-pressed="${tierFilter === "all"}">
+        <span>All</span><span class="hm-tier-count">${tierCounts.get("all") || 0}</span>
+      </button>
+      ${SYSTEM_TIERS.map((t) => {
+		const m = TIER_META[t];
+		const cnt = tierCounts.get(t) || 0;
+		const on = tierFilter === t;
+		return `<button type="button" class="hm-tier-tab${on ? " is-active" : ""}" data-ref-tier="${m.refTier}" data-hm-tier="${escapeHtml(t)}" aria-pressed="${on}">
+          <span>${escapeHtml(m.short)}</span><span class="hm-tier-count">${cnt}</span>
+        </button>`;
+	}).join("")}
+    </div>`;
+	const ribbonHtml = deskFilterRibbonHtml(deskId, filteredByTier);
+	const orderRank = {
+		"federal-statute": 0,
+		"federal-reg": 1,
+		"federal-register": 2,
+		"standard": 3
+	};
+	const cards = [...shown].sort((a, b) => (orderRank[a.tier] ?? 9) - (orderRank[b.tier] ?? 9)).map((c) => {
+		if (c.tier === "federal-reg" && c.title_num != null) {
+			const snap = snapByTitle.get(c.title_num);
+			if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
+		}
+		return extraFrameworkCardHtml(c, status);
+	}).join("");
+	return `
+    <section class="hm-titles" id="hm-titles" aria-label="Federal frameworks">
+      <div class="hm-sec-flag">
+        <div class="hm-sec-head-left">
+          <h2 class="hm-flag-label">Federal Frameworks</h2>
+          <span class="hm-sec-meta">${hmJoinSep([
+		plural(shown.length, "framework"),
+		totalSections ? `${fmt(totalSections)} offline sections` : "",
+		totalRead ? `${fmt(totalRead)} read` : ""
+	])}</span>
+        </div>
+        <a class="hm-inline-link" href="#/library">Add or update frameworks ${icon("chevronRight")}</a>
+      </div>
+      <div class="hm-filters">
+        ${tierTabsHtml}
+        ${ribbonHtml}
+      </div>
+      <div class="hm-title-grid">${cards}</div>
+    </section>`;
+}
+// src/views/home/usc_tab.ts
 function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	const auth = authorityForCorpus(c);
 	const href = corpusHashFor(c);
@@ -18116,13 +21709,13 @@ function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	const readInLinked = linkedTitleNum ? readCountForTitle(linkedTitleNum, usage) : 0;
 	const pinnedInLinked = linkedTitleNum ? projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === linkedTitleNum).length, 0) : 0;
 	const lastInLinked = linkedTitleNum ? recent.find((e) => e.ti === linkedTitleNum) : null;
-	const statusPill = linkedInstalled ? statPill("synced", `Linked · ${linkedTitleNum} CFR`, { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
+	const statusPill = linkedInstalled ? statPill("synced", `Linked to ${linkedTitleNum} CFR`, { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
 	const chainHtml = `
     <div class="hm-chain-bar" aria-label="Federal authority delegation chain">
       <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml((c.code.split("§§")[0] ?? "").trim())}</span>
-      <span class="hm-chain-arrow" aria-hidden="true">→</span>
+      <span class="hm-chain-arrow" aria-hidden="true"></span>
       ${linkedTitleNum ? `<a class="hm-chain-node is-cfr" data-ref-tier="cfr" href="${linkedInstalled ? titleHref(linkedTitleNum) : `#/library/${linkedTitleNum}`}"><span class="tier-pip" aria-hidden="true"></span>${linkedTitleNum} CFR ${escapeHtml(linkedTitle?.name || "")}</a>` : "<span class=\"hm-chain-node is-cfr\" data-ref-tier=\"cfr\">Implementing CFR</span>"}
-      <span class="hm-chain-arrow" aria-hidden="true">→</span>
+      <span class="hm-chain-arrow" aria-hidden="true"></span>
       <a class="hm-chain-node is-fr" data-ref-tier="fr" href="${linkedTitleNum ? `#/news?cfr_title=${linkedTitleNum}` : "#/news"}"><span class="tier-pip" aria-hidden="true"></span>${relatedRules.length ? plural(relatedRules.length, "FR filing") : "FR Rulemaking"}</a>
     </div>`;
 	const actsHtml = auth && auth.acts.length ? `
@@ -18134,7 +21727,7 @@ function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
     </div>` : "";
 	const provsHtml = auth && auth.provisions.length ? `
     <div class="hm-usc-block">
-      <div class="hm-usc-sec-lbl">Enabling Provisions → Implementing CFR</div>
+      <div class="hm-usc-sec-lbl">Enabling provisions</div>
       <div class="hm-usc-provs">
         ${auth.provisions.map((p) => {
 		const ok = titleInstalled(p.cfrTitle);
@@ -18151,11 +21744,11 @@ function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
 	}).join("")}
       </div>
     </div>` : "";
-	const footprintSignal = lastInLinked ? `<a class="hm-signal-link" href="${sectionLinkHref(lastInLinked)}">Studied ${escapeHtml(lastInLinked.l)} under this mandate${SEP}${escapeHtml(timeAgo(lastInLinked.t || 0))}</a>` : readInLinked || pinnedInLinked ? `<span class="hm-signal-muted">${joinSep([readInLinked ? `${fmt(readInLinked)} implementing sections read` : "", pinnedInLinked ? `${plural(pinnedInLinked, "provision")} saved` : ""])}</span>` : `<span class="hm-signal-muted">${escapeHtml(auth?.frNote || "Federal statutory authority")}</span>`;
+	const footprintSignal = lastInLinked ? `<a class="hm-signal-link" href="${sectionLinkHref(lastInLinked)}">Studied ${escapeHtml(lastInLinked.l)} under this mandate${HM_SEP}${escapeHtml(timeAgo(lastInLinked.t || 0))}</a>` : readInLinked || pinnedInLinked ? `<span class="hm-signal-muted">${hmJoinSep([readInLinked ? `${fmt(readInLinked)} implementing sections read` : "", pinnedInLinked ? `${plural(pinnedInLinked, "provision")} saved` : ""])}</span>` : `<span class="hm-signal-muted">${escapeHtml(auth?.frNote || "Federal statutory authority")}</span>`;
 	return `
     <article class="hm-title-card hm-usc-card has-tier-bar" data-ref-tier="usc">
       <div class="hm-title-top">
-        <span class="hm-title-kicker">${escapeHtml(c.code)}${SEP}<span class="hm-title-ag">U.S. Congress</span></span>
+        <span class="hm-title-kicker">${escapeHtml(c.code)}${HM_SEP}<span class="hm-title-ag">U.S. Congress</span></span>
         ${statusPill}
       </div>
       <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
@@ -18228,7 +21821,7 @@ function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage
       <div class="hm-sec-flag">
         <div class="hm-sec-head-left">
           <h2 class="hm-flag-label">Statutory Delegation &amp; Implementing Regulations</h2>
-          <span class="hm-sec-meta">${joinSep([plural(shown.length, "statutory title"), `${fmt(totalProvs)} mapped provisions`])}</span>
+          <span class="hm-sec-meta">${hmJoinSep([plural(shown.length, "statutory title"), `${fmt(totalProvs)} mapped provisions`])}</span>
         </div>
         <a class="hm-inline-link" href="#/library">Add CFR titles to expand statutory coverage ${icon("chevronRight")}</a>
       </div>
@@ -18239,7 +21832,7 @@ function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage
       <div class="hm-sec-flag">
         <div class="hm-sec-head-left">
           <h2 class="hm-flag-label">Cross-Agency Rulemaking &amp; Administrative Law Bedrock</h2>
-          <span class="hm-sec-meta">Title 5 &amp; Title 44 U.S.C. · Governing all federal agency rulemaking and enforcement</span>
+          <span class="hm-sec-meta">Title 5 &amp; Title 44 U.S.C. — governing all federal agency rulemaking and enforcement</span>
         </div>
       </div>
       <div class="hm-found-grid">
@@ -18266,6 +21859,7 @@ function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage
 	})}
     </section>`;
 }
+// src/views/home/cfr_tab.ts
 function cfrCatalogDiscoveryHtml(titles) {
 	const installedSet = new Set(titles.map((t) => t.title));
 	const libRows = (state.navLibData?.titles || []).filter((r) => !r.reserved && !installedSet.has(r.title));
@@ -18293,13 +21887,13 @@ function cfrCatalogDiscoveryHtml(titles) {
 		return `
             <article class="hm-catalog-card" data-ref-tier="uninstalled">
               <div class="hm-title-top">
-                <span class="hm-title-kicker">${c.title} CFR${c.agencies.length ? `${SEP}<span class="hm-title-ag">${c.agencies.map(escapeHtml).join(" · ")}</span>` : ""}</span>
+                <span class="hm-title-kicker">${c.title} CFR${c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
                 ${busy ? statPill("busy", "Queued", { bare: true }) : statPill("uninstalled", "Available", { bare: true })}
               </div>
               <h3 class="hm-catalog-name"><a href="#/library/${c.title}">${escapeHtml(c.name)}</a></h3>
               ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
               <div class="hm-catalog-foot">
-                <span class="hm-signal-muted">${joinSep([c.sections ? fmtSections(c.sections) : "", c.size_mb ? fmtMB(c.size_mb) : ""])}</span>
+                <span class="hm-signal-muted">${hmJoinSep([c.sections ? fmtSections(c.sections) : "", c.size_mb ? fmtMB(c.size_mb) : ""])}</span>
                 <div class="hm-catalog-acts">
                   <a class="hm-inline-link" href="#/library/${c.title}">Parts</a>
                   ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? " disabled" : ""}>${icon("download")} ${busy ? "Queued" : "Install"}</button>` : ""}
@@ -18339,7 +21933,7 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
 			keyParts.push({
 				ti: t.title,
 				part: c.part,
-				kicker: `${t.title} CFR · ${c.kicker}`,
+				kicker: `${t.title} CFR — ${c.kicker}`,
 				title: c.title,
 				desc: c.desc
 			});
@@ -18356,8 +21950,8 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
       </div>
       <div class="hm-resume-loc">
         <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
-        ${last.p ? `${SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
-        ${last.ul ? `${SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
+        ${last.p ? `${HM_SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
+        ${last.ul ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
       </div>
       <a class="hm-resume-title" href="${sectionLinkHref(last)}">${escapeHtml(last.l)} ${escapeHtml(last.h || "")}</a>
       <div class="hm-resume-acts">
@@ -18452,7 +22046,7 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
       <div class="hm-sec-flag">
         <div class="hm-sec-head-left">
           <h2 class="hm-flag-label">Installed CFR Titles</h2>
-          <span class="hm-sec-meta">${joinSep([
+          <span class="hm-sec-meta">${hmJoinSep([
 		plural(shown.length, "title"),
 		totalSections ? `${fmt(totalSections)} offline sections` : "",
 		totalRead ? `${fmt(totalRead)} read` : ""
@@ -18465,6 +22059,7 @@ function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, st
     </section>
     ${cfrCatalogDiscoveryHtml(titles)}`;
 }
+// src/views/home/fr_tab.ts
 function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
 	if (!allFrArticles.length) return "";
 	const lead = filteredArticles.find((a) => a.category === "rules") || filteredArticles[0] || allFrArticles[0];
@@ -18547,7 +22142,7 @@ function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
             <div class="hm-news-chips">
               ${touchedParts.map((p) => {
 		const ok = titleInstalled(p.title);
-		return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(p.title, p.part)}">${p.title} CFR Part ${escapeHtml(String(p.part))}${p.count > 1 ? ` · ${p.count}` : ""}</a>`;
+		return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(p.title, p.part)}">${p.title} CFR Part ${escapeHtml(String(p.part))}${p.count > 1 ? ` (${p.count})` : ""}</a>`;
 	}).join("")}
               ${sectionSet.map((s) => {
 		const ok = titleInstalled(29);
@@ -18638,662 +22233,20 @@ function renderFrTabHtml(allFrameworks, projects, status, articles, attention, h
       ${feedHtml}
     </section>`;
 }
-function buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections) {
-	const cfrAttention = attention.filter((a) => a.tier === "cfr");
-	const cfrStaleCount = cfrAttention.length;
-	const frNeedsSync = attention.some((a) => a.tier === "fr");
-	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
-	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement").sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
-	const libTitles = state.navLibData?.titles || [];
-	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
-		newest: "",
-		cut: "",
-		recent: 0
-	};
-	const amendedSorted = libTitles.filter((t) => !t.reserved && t.amended).sort((a, b) => String(b.amended || "").localeCompare(String(a.amended || "")));
-	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
-	const c = constCached();
-	const cJob = constJob();
-	const cInstalled = Boolean(c?.installed);
-	const cAmend = cInstalled ? new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size : 0;
-	const cArticles = cInstalled ? constGroups(c.outline).articles.length : 0;
-	const cNotes = cInstalled ? c.note_count : 0;
-	const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
-	const slides = [{
-		key: "const",
-		tab: "overview",
-		refTier: "const",
-		label: "Constitution",
-		statusHtml: cJob ? statPill("busy", cJob.state === "running" ? "Downloading" : "Queued", { bare: true }) : cInstalled ? statPill("synced", "Installed", { bare: true }) : `<span class="hm-sys-note">${c ? "Not installed" : "Checking…"}</span>`,
-		headline: cInstalled ? "U.S. Constitution" : "The supreme law",
-		rows: cInstalled ? [
-			{
-				tag: "Articles",
-				text: "Preamble and constitutional articles",
-				meta: `${cArticles} articles`,
-				href: constHref
-			},
-			{
-				tag: "Amendments",
-				text: "Bill of Rights through the 27th Amendment",
-				meta: `${cAmend} total`,
-				href: constHref
-			},
-			{
-				tag: "Annotations",
-				text: "House Parliamentarian’s notes kept beside the text",
-				meta: `${fmt(cNotes)} notes`,
-				href: constHref
-			}
-		] : [
-			{
-				tag: "Source",
-				text: "GovInfo official bulk data, no API key needed",
-				meta: "Ready",
-				href: constHref
-			},
-			{
-				tag: "Format",
-				text: "Preamble, articles, amendments and annotations",
-				meta: "Offline",
-				href: constHref
-			},
-			{
-				tag: "Action",
-				text: "Install from Library to read locally",
-				meta: "Library",
-				href: constHref
-			}
-		],
-		footer: cInstalled ? constEdition(c) || "Local archive" : "GovInfo bulk data",
-		actionsHtml: `
-      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? "Open Constitution" : "Download"}</a>
-      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
-		stats: [
-			{
-				val: cInstalled ? String(cAmend) : "—",
-				label: "Amendments"
-			},
-			{
-				val: cInstalled ? String(cArticles) : "—",
-				label: "Articles"
-			},
-			{
-				val: cInstalled ? fmt(cNotes) : "—",
-				label: "Annotations"
-			}
-		]
-	}];
-	for (const tier of SYSTEM_TIERS) {
-		const meta = TIER_META[tier];
-		const list = allFrameworks.filter((x) => x.tier === tier);
-		let headline = "";
-		let rows = [];
-		let footer = "";
-		let statusHtml = "";
-		let actionsHtml = "";
-		let stats = [];
-		if (tier === "federal-statute") {
-			const latestUsc = list.filter((x) => x.installed && x.edition).sort((a, b) => String(b.edition || "").localeCompare(String(a.edition || "")))[0];
-			const linkedCfrSet = new Set(list.flatMap((x) => x.linked_titles || []));
-			const linkedRules = frArticles.filter((a) => (a.category === "rules" || a.category === "rulemaking") && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
-			const latestLinked = linkedRules[0];
-			if (latestUsc) {
-				statusHtml = statPill("synced", "Current", { bare: true });
-				headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
-				footer = "Local U.S.C. edition verified";
-			} else if (latestLinked) {
-				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
-				headline = `${plural(linkedRules.length, "related rule")} in motion`;
-				footer = "USLM public-law diffing next";
-			} else {
-				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
-				headline = "Tracked enabling statutes";
-				footer = "USLM public-law sync planned";
-			}
-			rows = list.slice(0, 3).map((item) => {
-				const shortCode = (item.code.split("§§")[0] ?? item.code).trim();
-				const linked = (item.linked_titles || [])[0];
-				const linkedInstalled = linked ? titles.some((t) => t.title === linked) : false;
-				return {
-					tag: shortCode,
-					text: item.name,
-					meta: linked ? linkedInstalled ? `${linked} CFR installed` : `${linked} CFR` : item.installed ? "Installed" : "Tracked",
-					href: corpusHashFor(item)
-				};
-			});
-			if (!rows.length) rows = [{
-				tag: "U.S.C.",
-				text: "Install U.S. Code titles from the Library to track authority chains",
-				meta: "Library",
-				href: "#/library?tab=usc"
-			}];
-			actionsHtml = `
-        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
-        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
-			stats = [
-				{
-					val: String(list.length),
-					label: list.length === 1 ? "Statute" : "Statutes"
-				},
-				{
-					val: String(linkedCfrSet.size),
-					label: "Linked CFR"
-				},
-				{
-					val: String(linkedRules.length),
-					label: "Related rules"
-				}
-			];
-			slides.push({
-				key: "usc",
-				tab: "usc",
-				refTier: "usc",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats
-			});
-		} else if (tier === "federal-reg") {
-			statusHtml = busy ? statPill("busy", "Updating", { bare: true }) : cfrStaleCount > 0 ? statPill("stale", `${cfrStaleCount} ${cfrStaleCount === 1 ? "update" : "updates"}`, { bare: true }) : statPill("synced", "Up to date", { bare: true });
-			if (cfrStaleCount > 0) {
-				headline = `${plural(cfrStaleCount, "edition update")} available`;
-				footer = "Newer eCFR edition ready to sync";
-				rows = cfrAttention.slice(0, 3).map((a) => ({
-					tag: a.code,
-					text: a.name,
-					meta: a.detail
-				}));
-			} else if (week.recent > 0) {
-				const recentTitles = amendedSorted.filter((t) => t.amended && t.amended >= week.cut);
-				headline = `${plural(week.recent, "title")} amended this week`;
-				footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
-				rows = recentTitles.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: shortDate(t.amended)
-				}));
-			} else if (amendedSorted.length > 0) {
-				headline = "Recent CFR amendments";
-				footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : "Checked against eCFR";
-				rows = amendedSorted.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: shortDate(t.amended)
-				}));
-			} else if (titles.length > 0) {
-				headline = "Installed CFR titles";
-				footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : "Ready offline";
-				rows = titles.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: t.section_count ? `${fmt(t.section_count)} §` : "Installed",
-					href: titleHref(t.title)
-				}));
-			} else {
-				headline = "No CFR titles installed";
-				footer = "Install any title 1–50 from Library";
-				rows = [{
-					tag: "eCFR",
-					text: "Browse all 50 federal regulatory titles to build an offline archive",
-					meta: "Library",
-					href: "#/library"
-				}];
-			}
-			actionsHtml = cfrStaleCount > 0 && canManage() ? `
-          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
-          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>` : `
-          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
-          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
-			stats = [
-				{
-					val: String(titles.length),
-					label: "Installed"
-				},
-				{
-					val: totalSections ? fmt(totalSections) : "0",
-					label: "Sections"
-				},
-				{
-					val: String(week.recent),
-					label: "Amended wk"
-				}
-			];
-			slides.push({
-				key: "cfr",
-				tab: "cfr",
-				refTier: "cfr",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats
-			});
-		} else if (tier === "federal-register") {
-			const lead = frArticles[0];
-			const lastOk = status?.sources?.federal_register?.last_ok_at;
-			const frSyncing = Boolean(status?.syncing);
-			const frTotal = Number(status?.articles || frArticles.length || 0);
-			statusHtml = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frNeedsSync ? statPill("stale", "Update due", { bare: true }) : lead ? statPill("synced", lastOk ? timeAgo(Date.parse(lastOk)) : "Current", { bare: true }) : "<span class=\"hm-sys-note\">Ready</span>";
-			if (lead) {
-				headline = "Recent Federal Register updates";
-				footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-				rows = frArticles.slice(0, 3).map((a) => ({
-					tag: frCategoryLabel(a.category),
-					text: a.title,
-					meta: shortDate(a.published_at),
-					href: articlePrimaryHref(a)
-				}));
-				actionsHtml = `
-          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
-			} else {
-				headline = "No recent updates";
-				footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-				rows = [{
-					tag: "Feed",
-					text: "Final rules, proposed rules, notices, and public inspection filings appear here after sync",
-					meta: "Ready",
-					href: "#/news"
-				}];
-				actionsHtml = `
-          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
-          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
-			}
-			stats = [
-				{
-					val: frTotal ? fmt(frTotal) : "0",
-					label: frTotal === 1 ? "Filing" : "Filings"
-				},
-				{
-					val: lead ? shortDate(lead.published_at) : "—",
-					label: "Latest"
-				},
-				{
-					val: lastOk ? timeAgo(Date.parse(lastOk)) : "—",
-					label: "Synced"
-				}
-			];
-			slides.push({
-				key: "fr",
-				tab: "fr",
-				refTier: "fr",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats
-			});
-		}
-	}
-	const frRules = frArticles.filter((a) => a.category === "rules").length;
-	const frProposed = frArticles.filter((a) => a.category === "rulemaking").length;
-	const frNotices = frArticles.filter((a) => a.category === "notices").length;
-	const deadlineItem = frArticles.find((a) => a.comments_close_on);
-	const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
-	const pulseSyncing = Boolean(status?.syncing);
-	const pulseLead = frArticles[0];
-	const pulseRows = [];
-	if (deadlineItem) pulseRows.push({
-		tag: "Deadline",
-		text: deadlineItem.title,
-		meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
-		href: articlePrimaryHref(deadlineItem)
-	});
-	for (const a of frArticles) {
-		if (pulseRows.length >= 3) break;
-		if (deadlineItem && a === deadlineItem) continue;
-		pulseRows.push({
-			tag: frCategoryLabel(a.category),
-			text: a.title,
-			meta: shortDate(a.published_at),
-			href: articlePrimaryHref(a)
-		});
-	}
-	if (!pulseRows.length) pulseRows.push({
-		tag: "Pulse",
-		text: "Sync the feed to see recent rules, proposed rules, and comment deadlines",
-		meta: "Quiet",
-		href: "#/news"
-	});
-	slides.push({
-		key: "pulse",
-		tab: "pulse",
-		refTier: "pulse",
-		label: "Pulse",
-		statusHtml: pulseSyncing ? statPill("busy", "Syncing…", { bare: true }) : frArticles.length ? statPill("synced", "Live feed", { bare: true }) : "<span class=\"hm-sys-note\">Quiet</span>",
-		headline: frArticles.length ? "Latest rulemaking pulse" : "Pulse is quiet",
-		rows: pulseRows,
-		footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : "Federal Register Pulse",
-		actionsHtml: `
-      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
-      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ""}`,
-		stats: [
-			{
-				val: String(frRules),
-				label: frRules === 1 ? "Final rule" : "Final rules"
-			},
-			{
-				val: String(frProposed),
-				label: "Proposed"
-			},
-			{
-				val: String(frNotices),
-				label: frNotices === 1 ? "Notice" : "Notices"
-			}
-		]
-	});
-	return slides;
-}
-var TICKER_INTERVAL_MS = 7500;
-var TICKER_SLIDE_KEYS = [
-	"const",
-	"usc",
-	"cfr",
-	"fr",
-	"pulse"
-];
-function tickerActiveSlideIndex(tab, slideIdx) {
-	if (tab === "usc") return 1;
-	if (tab === "cfr") return 2;
-	if (tab === "fr") return 3;
-	if (tab === "pulse") return 4;
-	return (slideIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
-}
-function stopTickerTimer() {
-	if (state.homeTickerTimer !== null) {
-		window.clearInterval(state.homeTickerTimer);
-		state.homeTickerTimer = null;
-	}
-}
-function restartTickerTimer() {
-	stopTickerTimer();
-	const root = document.getElementById("hm-updates");
-	if (!root || !root.classList.contains("hm-ticker-hero")) return;
-	if (state.homeTickerPaused || (state.homeTickerTab || "overview") !== "overview") return;
-	state.homeTickerTimer = window.setInterval(() => {
-		const host = document.getElementById("hm-updates");
-		if (!host || !host.classList.contains("hm-ticker-hero")) {
-			stopTickerTimer();
-			return;
-		}
-		if (state.homeTickerPaused || (state.homeTickerTab || "overview") !== "overview") {
-			stopTickerTimer();
-			return;
-		}
-		if (host.matches(":hover") || host.contains(document.activeElement)) return;
-		const nextIdx = (state.homeTickerSlide + 1) % TICKER_SLIDE_KEYS.length;
-		state.homeTickerSlide = nextIdx;
-		transitionTickerSlide(nextIdx);
-	}, TICKER_INTERVAL_MS);
-}
-function transitionTickerSlide(nextIdx) {
-	const stage = document.getElementById("hm-tk-stage");
-	if (!stage) return;
-	const safeIdx = (nextIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
-	Array.from(stage.querySelectorAll(".hm-tk-slide")).forEach((el, idx) => {
-		if (idx === safeIdx) {
-			el.classList.remove("is-leaving");
-			if (!el.classList.contains("is-active")) {
-				el.classList.add("is-active");
-				el.setAttribute("aria-hidden", "false");
-			}
-		} else if (el.classList.contains("is-active")) {
-			el.classList.remove("is-active");
-			el.classList.add("is-leaving");
-			el.setAttribute("aria-hidden", "true");
-			window.setTimeout(() => {
-				el.classList.remove("is-leaving");
-			}, 540);
-		} else el.setAttribute("aria-hidden", "true");
-	});
-	const root = document.getElementById("hm-updates");
-	if (root) {
-		root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || "const";
-		const progress = root.querySelector(".hm-tk-progress");
-		if (progress) {
-			progress.classList.remove("is-running");
-			progress.offsetWidth;
-			if (!state.homeTickerPaused && (state.homeTickerTab || "overview") === "overview") progress.classList.add("is-running");
-		}
-		root.querySelectorAll("[data-hm-tk-dot]").forEach((dot, idx) => {
-			const isCur = idx === safeIdx;
-			dot.classList.toggle("is-current", isCur);
-			dot.setAttribute("aria-pressed", String(isCur));
-		});
-	}
-}
-function tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount) {
-	const checkedAt = state.navLibData?.checked_at;
-	const frSyncing = Boolean(cachedNewsStatus()?.syncing);
-	const openTab = state.homeTickerTab || "overview";
-	const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
-	const slides = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
-	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
-	const cfrCount = titles.length;
-	const frCount = Number(status?.articles || 0);
-	const pulseCount = articles.filter((a) => a && a.category !== "enforcement").length;
-	const cfrAlert = attention.some((a) => a.tier === "cfr");
-	const frAlert = attention.some((a) => a.tier === "fr");
-	const tabsHtml = [
-		{
-			id: "overview",
-			abbr: "Desk",
-			fullName: "Overview",
-			sub: totalRead ? `${fmt(totalRead)} sections studied across ${plural(projectsCount, "workspace")}` : "All systems, reading desk and workspaces",
-			metric: String(allFrameworks.length),
-			metricSub: allFrameworks.length === 1 ? "framework" : "frameworks",
-			alert: attention.length > 0
-		},
-		{
-			id: "usc",
-			abbr: "U.S.C.",
-			fullName: "United States Code",
-			sub: "Enabling acts & CFR delegation chains",
-			metric: String(uscCount),
-			metricSub: uscCount === 1 ? "statute" : "statutes",
-			refTier: "usc"
-		},
-		{
-			id: "cfr",
-			abbr: "CFR",
-			fullName: "Code of Federal Regulations",
-			sub: totalSections ? `${fmt(totalSections)} offline sections indexed locally` : "Codified rules & offline editions",
-			metric: String(cfrCount),
-			metricSub: cfrCount === 1 ? "title" : "titles",
-			refTier: "cfr",
-			alert: cfrAlert
-		},
-		{
-			id: "fr",
-			abbr: "FR",
-			fullName: "Federal Register",
-			sub: "Daily rules, deadlines & public dockets",
-			metric: frCount ? fmt(frCount) : "—",
-			metricSub: frCount === 1 ? "filing" : "filings",
-			refTier: "fr",
-			alert: frAlert
-		},
-		{
-			id: "pulse",
-			abbr: "Pulse",
-			fullName: "Federal Register Pulse",
-			sub: "Latest rules, proposals and deadlines",
-			metric: pulseCount ? fmt(pulseCount) : "0",
-			metricSub: pulseCount === 1 ? "item" : "items",
-			refTier: "pulse"
-		}
-	].map((t) => {
-		const isOpen = openTab === t.id;
-		const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : "";
-		return `
-      <button
-        type="button"
-        class="hm-tk-tab${isOpen ? " is-open" : ""}${t.alert ? " has-alert" : ""}"
-        id="hm-tk-tab-${t.id}"
-        data-hm-tk-tab="${t.id}"
-        ${tierAttr}
-        role="tab"
-        aria-selected="${isOpen}"
-        aria-expanded="${isOpen}"
-      >
-        <span class="hm-tk-tab-top">
-          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
-          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
-        </span>
-        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
-          <span class="hm-tk-expand-inner">
-            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
-            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
-          </span>
-        </span>
-      </button>`;
-	}).join("");
-	const slidesHtml = slides.map((s, idx) => {
-		const isActive = idx === activeSlideIdx;
-		const idAttr = s.key === "const" ? " id=\"hm-sys-const\"" : "";
-		const statsHtml = s.stats.map((st) => `
-      <div class="hm-tk-stat">
-        <dd class="hm-tk-stat-val">${escapeHtml(st.val)}</dd>
-        <dt class="hm-tk-stat-lbl">${escapeHtml(st.label)}</dt>
-      </div>`).join("");
-		const rowsHtml = s.rows.map((r) => {
-			const inner = `
-        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
-        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
-        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
-			if (r.href) return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
-			return `<div class="hm-tk-row">${inner}</div>`;
-		}).join("");
-		return `
-      <div class="hm-tk-slide${isActive ? " is-active" : ""}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
-        <div class="hm-tk-slide-main">
-          <div class="hm-tk-slide-meta">
-            <span class="hm-tk-slide-status">${s.statusHtml}</span>
-            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
-          </div>
-          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
-          <div class="hm-tk-rows">${rowsHtml}</div>
-          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
-        </div>
-        <dl class="hm-tk-slide-stats" aria-label="${escapeHtml(s.label)} metrics">
-          ${statsHtml}
-        </dl>
-      </div>`;
-	}).join("");
-	const dotsHtml = `
-    <div class="hm-tk-dots" role="group" aria-label="Featured framework rotation">
-      ${slides.map((s, idx) => `
-        <button
-          type="button"
-          class="hm-tk-dot${idx === activeSlideIdx ? " is-current" : ""}"
-          data-hm-tk-dot="${idx}"
-          data-ref-tier="${s.refTier}"
-          aria-label="Show ${escapeHtml(s.label)}"
-          aria-pressed="${idx === activeSlideIdx}"
-        ></button>`).join("")}
-    </div>`;
-	const verifiedText = checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready";
-	const lastRead = recent[0];
-	const resumeLinkHtml = lastRead ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>` : "";
-	const pauseBtnHtml = openTab === "overview" ? `<button type="button" class="hm-inline-link hm-tk-pause" data-hm-act="toggle-ticker-pause" aria-pressed="${state.homeTickerPaused}">${state.homeTickerPaused ? "Play" : "Pause"}</button>` : "";
-	const statusLineHtml = attention.length ? `
-      <div class="hm-tk-base-left">
-        <span class="stat-dot is-stale" aria-hidden="true"></span>
-        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</span>
-        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
-      </div>
-      <div class="hm-tk-base-acts">
-        ${dotsHtml}
-        ${pauseBtnHtml}
-        ${resumeLinkHtml}
-        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
-        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ""}
-        <a class="hm-inline-link" href="#/library">Browse library</a>
-      </div>` : `
-      <div class="hm-tk-base-left">
-        <span class="stat-dot is-synced" aria-hidden="true"></span>
-        <span class="hm-tk-base-title">All editions current</span>
-        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
-      </div>
-      <div class="hm-tk-base-acts">
-        ${dotsHtml}
-        ${pauseBtnHtml}
-        ${resumeLinkHtml}
-        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ""}
-        <a class="hm-inline-link" href="#/library">Browse library</a>
-      </div>`;
-	const attentionListHtml = attention.length ? `
-      <div class="hm-tk-attn">
-        ${attention.map((item) => `
-          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
-            <span class="tier-pip" aria-hidden="true"></span>
-            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
-            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
-            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : ""}
-          </div>`).join("")}
-      </div>` : "";
-	const openTierAttr = openTab === "usc" || openTab === "cfr" || openTab === "fr" || openTab === "pulse" ? ` data-active-tier="${openTab}"` : " data-active-tier=\"desk\"";
-	return `
-    <section
-      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? "is-attention" : "is-synced"} has-open-tab"
-      id="hm-updates"
-      ${openTierAttr}
-      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || "const"}"
-      aria-label="${attention.length ? "Frameworks needing updates" : "Federal framework live ticker"}"
-    >
-      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
-        ${tabsHtml}
-        <span class="hm-tk-progress${!state.homeTickerPaused && openTab === "overview" ? " is-running" : ""}" aria-hidden="true"></span>
-      </div>
-      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
-        ${slidesHtml}
-      </div>
-      <div class="hm-tk-base">
-        ${statusLineHtml}
-      </div>
-      ${attentionListHtml}
-    </section>`;
-}
-function syncTickerTabState(nextTab) {
-	const root = document.getElementById("hm-updates");
-	if (!root || !root.classList.contains("hm-ticker-hero")) return;
-	root.classList.add("has-open-tab");
-	root.dataset.activeTier = nextTab === "usc" || nextTab === "cfr" || nextTab === "fr" || nextTab === "pulse" ? nextTab : "desk";
-	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
-		const isOpen = nextTab === btn.dataset.hmTkTab;
-		btn.classList.toggle("is-open", isOpen);
-		btn.setAttribute("aria-selected", String(isOpen));
-		btn.setAttribute("aria-expanded", String(isOpen));
-		const expand = btn.querySelector(".hm-tk-expand");
-		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
-	});
-	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
-	restartTickerTimer();
-}
-function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, hasCachedNews) {
+// src/views/home/index.ts
+function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, hasCachedNews, frameworkCount) {
 	const tab = state.homeTab || "overview";
 	if (tab === "usc") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
 	if (tab === "cfr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention)}`;
 	if (tab === "fr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews)}`;
 	return `
     ${activeTransfersHtml()}
-    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length)}
+    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount ?? homeFrameworkFamilies(status).length)}
     <div class="hm-top">
       ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
       ${workspacesCardHtml(projects)}
     </div>
+    ${deadlinesCardHtml()}
     <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
       ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
     </section>`;
@@ -19306,6 +22259,9 @@ function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles(), 
 	const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
 	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
+	const frameworkCount = homeFrameworkFamilies(status).length;
+	const folioRight = document.querySelector(".hm .pg-folio-right");
+	if (folioRight) folioRight.innerHTML = homeFolioRightHtml(status);
 	const activeTab = state.homeTab || "overview";
 	const tabBody = document.getElementById("hm-tab-body");
 	if (tabBody && activeTab === "overview") tabBody.setAttribute("aria-label", "Home desk");
@@ -19313,19 +22269,21 @@ function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles(), 
 		if (tabBody) {
 			const prevSnapLoaded = document.getElementById("hm-titles")?.dataset.snapshotLoaded;
 			const prevNewsLoaded = document.getElementById("hm-news")?.dataset.newsLoaded;
-			tabBody.innerHTML = renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true);
+			tabBody.innerHTML = renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true, frameworkCount);
+			mountHomeHero();
 			const nextTitles = document.getElementById("hm-titles");
 			if (nextTitles && prevSnapLoaded) nextTitles.dataset.snapshotLoaded = prevSnapLoaded;
 			const nextNews = document.getElementById("hm-news");
 			if (nextNews && prevNewsLoaded) nextNews.dataset.newsLoaded = prevNewsLoaded;
-			restartTickerTimer();
 		}
 		return;
 	}
 	const updEl = document.getElementById("hm-updates");
 	if (updEl) {
-		updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length);
-		restartTickerTimer();
+		if (!patchHeroInPlace(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount)) {
+			updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount);
+			mountHomeHero();
+		}
 	}
 	const box = document.getElementById("hm-titles");
 	if (box) {
@@ -19398,13 +22356,34 @@ async function hydrateHome(seq) {
 		constPromise
 	]);
 }
+/** Framework families the app can actually open here, used by the Home folio and the Desk
+*  tab so both show one number. The Federal Register counts once the Newsroom feed has any
+*  status or cached filings, even before the search archive is built. */
+function homeFrameworkFamilies(status) {
+	const fw = state.installedFrameworks;
+	const cached = lsGetJSON(HOME_NEWS_CACHE);
+	const frFeed = Boolean(fw.fr || status?.articles || status?.sources?.federal_register?.last_ok_at || cached?.data?.articles?.length);
+	return [
+		fw.constitution ? "Const." : "",
+		(state.installedUscTitles || []).length || fw.usc ? "U.S.C." : "",
+		state.installedTitles.length || fw.cfr ? "CFR" : "",
+		fw.plaw ? "Pub. L." : "",
+		frFeed ? "FR" : "",
+		fw.agenda ? "Agenda" : ""
+	].filter(Boolean);
+}
+function homeFolioRightHtml(status) {
+	const codes = homeFrameworkFamilies(status);
+	return `<span>${escapeHtml(plural(codes.length, "federal framework"))}</span>${HM_SEP}<span>${codes.length ? escapeHtml(codes.join(" / ")) : "Nothing installed yet"}</span>`;
+}
 function renderHomeScreen({ enter = true } = {}) {
 	state.currentSection = null;
 	state.currentPart = null;
 	clearTreeSelection();
 	updateChatContext();
-	document.title = "Home · FRAMEWORK";
+	document.title = "Home — FRAMEWORK";
 	setViewHead("");
+	destroyHomeHero();
 	const usage = loadUsage();
 	const titles = installedFallbackList();
 	const recent = recentSectionsFor(usage, new Set(titles.map((t) => t.title)));
@@ -19415,41 +22394,32 @@ function renderHomeScreen({ enter = true } = {}) {
 	const status = cachedNewsStatus();
 	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
-	const sub = joinSep([
+	const sub = hmJoinSep([
 		"Federal codes, statutes & daily rulemaking",
 		totalRead ? `${fmt(totalRead)} ${totalRead === 1 ? "section" : "sections"} studied` : "",
 		projects.length ? escapeHtml(plural(projects.length, "active workspace")) : ""
 	]);
 	const scrollTop = dom.main.scrollTop;
 	const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : "Local Archive";
-	const fw = state.installedFrameworks;
-	const fwCodes = [
-		fw.constitution ? "Const." : "",
-		fw.usc ? "U.S.C." : "",
-		fw.cfr ? "CFR" : "",
-		fw.plaw ? "Pub. L." : "",
-		fw.fr ? "FR" : "",
-		fw.agenda ? "Agenda" : ""
-	].filter(Boolean);
-	const installedCount = (fw.constitution ? 1 : 0) + (fw.plaw ? 1 : 0) + (fw.fr ? 1 : 0) + (fw.agenda ? 1 : 0) + Number(fw.usc || 0) + Number(fw.cfr || 0);
+	const frameworkCount = homeFrameworkFamilies(status).length;
 	dom.view.innerHTML = `
     <div class="hm pg">
       ${pageMastheadHtml({
-		folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${SEP}<span>${edText}</span>`,
-		folioRightHtml: `<span>${escapeHtml(plural(installedCount, "federal framework"))}</span>${SEP}<span>${fwCodes.length ? escapeHtml(fwCodes.join(" / ")) : "Nothing installed yet"}</span>`,
+		folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${HM_SEP}<span>${edText}</span>`,
+		folioRightHtml: homeFolioRightHtml(status),
 		title: "Home",
 		subHtml: sub,
 		actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} New workspace</button>
             <a class="btn btn-sm" href="#/library">${icon("download")} Library</a>`
 	})}
       <div id="hm-tab-body" role="tabpanel" aria-label="Home desk">
-        ${renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, cachedNews?.data?.articles || [], Boolean(cachedNews && cachedNews.data))}
+        ${renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, cachedNews?.data?.articles || [], Boolean(cachedNews && cachedNews.data), frameworkCount)}
       </div>
     </div>`;
+	mountHomeHero();
 	if (enter) enterView();
 	else dom.main.scrollTop = scrollTop;
 	hydrateHome(state.routeSeq);
-	restartTickerTimer();
 }
 function watchHomeNewsSync(seq) {
 	const token = ++state.homeSyncToken;
@@ -19551,34 +22521,24 @@ function activateHomeTab(nextTab, focusTab = false) {
 }
 onView("keydown", (ev) => {
 	const e = ev;
-	const tkTabBtn = e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]");
-	if (tkTabBtn) {
-		const tkOrder = [
-			"overview",
-			"usc",
-			"cfr",
-			"fr",
-			"pulse"
-		];
-		const cur = tkTabBtn.dataset.hmTkTab || "overview";
-		const idx = tkOrder.indexOf(cur);
+	if (e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]")) {
 		if (e.key === "Escape" && state.homeTickerTab !== "overview") {
 			e.preventDefault();
 			state.homeTickerTab = "overview";
 			syncTickerTabState("overview");
 			return;
 		}
-		if (idx >= 0) {
-			let nextIdx = -1;
-			if (e.key === "ArrowRight") nextIdx = (idx + 1) % tkOrder.length;
-			else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + tkOrder.length) % tkOrder.length;
-			else if (e.key === "Home") nextIdx = 0;
-			else if (e.key === "End") nextIdx = tkOrder.length - 1;
-			if (nextIdx >= 0) {
-				e.preventDefault();
-				document.getElementById(`hm-tk-tab-${tkOrder[nextIdx]}`)?.focus();
-				return;
-			}
+		if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
+			e.preventDefault();
+			stepTickerTab(e.key);
+			return;
+		}
+	}
+	if ((e.key === "[" || e.key === "]") && state.homeTab === "overview" && document.getElementById("hm-updates")) {
+		if (!e.target?.closest("input, textarea, select, [contenteditable=\"true\"]")) {
+			e.preventDefault();
+			stepTickerTab(e.key);
+			return;
 		}
 	}
 	const tabBtn = e.target?.closest("#hm-tabs [data-hm-tab]");
@@ -19599,46 +22559,12 @@ onView("keydown", (ev) => {
 onView("click", async (e) => {
 	if (!dom.view.querySelector(".hm")) return;
 	const t = e.target;
-	const tkDotBtn = t?.closest("[data-hm-tk-dot]");
-	if (tkDotBtn) {
-		const nextIdx = parseInt(tkDotBtn.dataset.hmTkDot || "0", 10);
-		if (!Number.isNaN(nextIdx)) {
-			const targetTab = nextIdx === 1 ? "usc" : nextIdx === 2 ? "cfr" : nextIdx === 3 ? "fr" : nextIdx === 4 ? "pulse" : "overview";
-			state.homeTickerSlide = nextIdx;
-			state.homeTickerTab = targetTab === "overview" ? "overview" : state.homeTickerTab;
-			if (state.homeTickerTab === "overview") {
-				transitionTickerSlide(nextIdx);
-				restartTickerTimer();
-			} else {
-				state.homeTickerTab = targetTab;
-				syncTickerTabState(targetTab);
-			}
-		}
-		return;
-	}
 	const tkTabBtn = t?.closest("[data-hm-tk-tab]");
 	if (tkTabBtn) {
 		const clickedTab = tkTabBtn.dataset.hmTkTab || "overview";
 		const nextTab = state.homeTickerTab === clickedTab && clickedTab !== "overview" ? "overview" : clickedTab;
 		state.homeTickerTab = nextTab;
 		syncTickerTabState(nextTab);
-		return;
-	}
-	const pauseBtn = t?.closest("[data-hm-act=\"toggle-ticker-pause\"]");
-	if (pauseBtn) {
-		state.homeTickerPaused = !state.homeTickerPaused;
-		pauseBtn.setAttribute("aria-pressed", String(state.homeTickerPaused));
-		pauseBtn.textContent = state.homeTickerPaused ? "Play" : "Pause";
-		const progress = document.querySelector("#hm-updates .hm-tk-progress");
-		if (progress) {
-			progress.classList.remove("is-running");
-			if (!state.homeTickerPaused && (state.homeTickerTab || "overview") === "overview") {
-				progress.offsetWidth;
-				progress.classList.add("is-running");
-			}
-		}
-		if (state.homeTickerPaused) stopTickerTimer();
-		else restartTickerTimer();
 		return;
 	}
 	const tabBtn = t?.closest("[data-hm-tab]");
@@ -19791,6 +22717,15 @@ on$1("projects:changed", ({ quiet }) => {
 	if (!quiet) refreshHomeIfActive();
 });
 on$1("env:saved", () => refreshHomeIfActive());
+on$1("calendar:summary", () => {
+	if (routeTarget() !== "overview" || !dom.view.querySelector(".hm")) return;
+	const html = deadlinesCardHtml();
+	const slot = document.getElementById("hm-deadlines");
+	if (slot) {
+		if (html) slot.outerHTML = html;
+		else slot.remove();
+	} else if (html) document.getElementById("hm-news")?.insertAdjacentHTML("beforebegin", html);
+});
 on$1("jobs:updated", () => {
 	if (routeTarget() === "overview" && dom.view.querySelector(".hm")) {
 		const existing = dom.view.querySelector(".hm-transfer");
@@ -19806,6 +22741,934 @@ on$1("jobs:updated", () => {
 on$1("jobs:finished", () => {
 	refreshHomeIfActive();
 });
+// src/views/chat_home.ts
+var SUGGESTIONS = [
+	"What changed in the latest Federal Register?",
+	"Explain 29 CFR 1910.134 in plain language.",
+	"Which U.S.C. sections cite 29 CFR 1910?",
+	"Summarize the newest Unified Agenda entries."
+];
+function chatTitle() {
+	if (state.currentTitle) return state.currentTitle;
+	const first = state.installedTitles[0];
+	return first ? first.title : 29;
+}
+function activeThread() {
+	const shell = state.chatShell;
+	return shell.threads.find((t) => t.id === shell.activeId) ?? null;
+}
+function fmtDate(iso) {
+	if (!iso) return "";
+	const d = new Date(iso);
+	if (Number.isNaN(d.getTime())) return "";
+	return d.toLocaleDateString(void 0, {
+		month: "short",
+		day: "numeric"
+	});
+}
+async function parseError(res, fallback) {
+	try {
+		return (await res.json()).detail || fallback;
+	} catch {
+		return fallback;
+	}
+}
+async function createThread(title = "New thread") {
+	try {
+		const res = await fetch("/api/threads", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ title })
+		});
+		if (!res.ok) {
+			state.chatShell.error = await parseError(res, "Could not create a thread.");
+			return null;
+		}
+		return await res.json();
+	} catch {
+		state.chatShell.error = "Could not create a thread.";
+		return null;
+	}
+}
+async function patchThread(id, body) {
+	try {
+		const res = await fetch(`/api/threads/${encodeURIComponent(id)}`, {
+			method: "PATCH",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body)
+		});
+		if (!res.ok) {
+			state.chatShell.error = await parseError(res, "Could not update the thread.");
+			return null;
+		}
+		return await res.json();
+	} catch {
+		state.chatShell.error = "Could not update the thread.";
+		return null;
+	}
+}
+async function removeThread(id) {
+	try {
+		const res = await fetch(`/api/threads/${encodeURIComponent(id)}`, { method: "DELETE" });
+		if (!res.ok && res.status !== 404) {
+			state.chatShell.error = await parseError(res, "Could not delete the thread.");
+			return false;
+		}
+		return true;
+	} catch {
+		state.chatShell.error = "Could not delete the thread.";
+		return false;
+	}
+}
+function paintThreads(root) {
+	const box = root.querySelector(".ch-threads");
+	if (!box) return;
+	const shell = state.chatShell;
+	if (!shell.threads.length) {
+		box.innerHTML = "<div class=\"ch-rail-empty\">No conversations yet. Ask a question to start one.</div>";
+		return;
+	}
+	box.innerHTML = shell.threads.map((t) => {
+		const active = t.id === shell.activeId;
+		return `<div class="ch-thread-row${active ? " is-active" : ""}">
+      <button type="button" class="ch-thread" data-ch="open" data-id="${escapeHtml(t.id)}"${active ? " aria-current=\"true\"" : ""}>
+        <span class="ch-thread-title">${escapeHtml(t.title)}</span>
+        <span class="ch-thread-meta">${t.message_count} ${t.message_count === 1 ? "turn" : "turns"}${t.updated_at ? ` · ${escapeHtml(fmtDate(t.updated_at))}` : ""}</span>
+      </button>
+      <button type="button" class="ch-thread-pin${t.pinned ? " is-pinned" : ""}" data-ch="pin" data-id="${escapeHtml(t.id)}"
+        aria-label="${t.pinned ? "Unpin thread" : "Pin thread"}" title="${t.pinned ? "Unpin" : "Pin"}">${icon(t.pinned ? "bookmarkFilled" : "bookmark")}</button>
+    </div>`;
+	}).join("");
+}
+function paintHeader(root) {
+	const thread = activeThread();
+	const input = root.querySelector(".ch-title-input");
+	if (input) {
+		input.value = thread ? thread.title : "New thread";
+		input.disabled = !thread;
+		input.setAttribute("aria-label", "Thread title");
+	}
+	const pin = root.querySelector("[data-ch=\"pin-active\"]");
+	if (pin) {
+		pin.hidden = !thread;
+		pin.classList.toggle("is-pinned", Boolean(thread?.pinned));
+		pin.title = thread?.pinned ? "Unpin thread" : "Pin thread";
+		pin.setAttribute("aria-label", pin.title);
+	}
+	const del = root.querySelector("[data-ch=\"delete\"]");
+	if (del) del.hidden = !thread;
+	const exp = root.querySelector(".ch-export");
+	if (exp) {
+		exp.hidden = !thread;
+		if (thread) exp.href = `/api/threads/${encodeURIComponent(thread.id)}/export?format=md`;
+	}
+	const picker = root.querySelector(".ch-model");
+	const badge = root.querySelector(".ch-model-badge");
+	const models = shellModels();
+	if (picker) {
+		if (models.length && state.chatShell.configured) {
+			picker.innerHTML = models.map((m) => `<option value="${escapeHtml(m.id)}"${m.id === state.chatShell.model ? " selected" : ""}>${escapeHtml(modelOptionLabel(m))}</option>`).join("");
+			picker.hidden = false;
+			const current = findModel(models, state.chatShell.model) || models[0];
+			if (badge && current) {
+				badge.hidden = false;
+				badge.textContent = `${current.provider_label || current.provider || ""} · ${modelSourceLabel(current)}`;
+				badge.className = `ch-model-badge is-${current.key_source === "byok" ? "byok" : "platform"}`;
+			}
+		} else {
+			picker.innerHTML = "";
+			picker.hidden = true;
+			if (badge) {
+				badge.hidden = true;
+				badge.textContent = "";
+			}
+		}
+	}
+}
+function shellModels() {
+	return state.chatShell.models || [];
+}
+function paintMessages(root) {
+	const shell = state.chatShell;
+	const box = root.querySelector(".ch-messages");
+	if (!box) return;
+	if (!shell.messages.length) {
+		box.innerHTML = `<div class="ch-empty">
+      <h2>Ask the federal frameworks</h2>
+      <p>Every answer is grounded in the installed corpora — the Constitution, U.S. Code, CFR, Federal Register, Public Laws and the Unified Agenda — with citations back to the source. Conversations are saved to your account.</p>
+      <div class="ch-suggestions">
+        ${SUGGESTIONS.map((p) => `<button type="button" class="ch-suggestion" data-ch="suggest" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
+      </div>
+    </div>`;
+		return;
+	}
+	box.innerHTML = shell.messages.map((m) => {
+		if (m.role === "user") return `<div class="ch-msg is-user">${escapeHtml(m.content)}</div>`;
+		const cards = cardsFromMeta(m.meta);
+		return `<div class="ch-msg is-assistant">${m.content ? `<div class="md">${renderMarkdown(m.content)}</div>` : cards.length ? "" : "<div class=\"ch-thinking\">Thinking…</div>"}${resultCardsHtml(cards)}</div>`;
+	}).join("");
+	box.scrollTop = box.scrollHeight;
+}
+function paintComposer(root) {
+	const shell = state.chatShell;
+	const input = root.querySelector(".ch-input");
+	const send = root.querySelector(".ch-send");
+	const stop = root.querySelector("[data-ch=\"stop\"]");
+	if (input) {
+		input.disabled = !shell.configured || shell.streaming;
+		if (input.value !== shell.draft && document.activeElement !== input) input.value = shell.draft;
+	}
+	if (send) {
+		send.disabled = shell.streaming || !shell.configured || !shell.defaultModel || !shell.draft.trim();
+		send.textContent = shell.streaming ? "Sending…" : "Send";
+	}
+	if (stop) stop.hidden = !shell.streaming;
+	const configNote = root.querySelector(".ch-config-note");
+	if (configNote) configNote.hidden = shell.configured && Boolean(shell.defaultModel);
+	const notice = root.querySelector(".ch-notice");
+	if (notice) {
+		notice.hidden = !shell.notice;
+		if (shell.notice) notice.textContent = shell.notice;
+	}
+	const errBox = root.querySelector(".ch-error");
+	if (errBox) {
+		errBox.hidden = !shell.error;
+		errBox.textContent = shell.error || "";
+	}
+}
+function paint(root) {
+	paintThreads(root);
+	paintHeader(root);
+	paintMessages(root);
+	paintResearch(root);
+	paintComposer(root);
+}
+function paintResearch(root) {
+	const shell = state.chatShell;
+	const panel = root.querySelector("[data-ch-web]");
+	if (!panel) return;
+	const status = shell.research;
+	if (!status || !status.enabled || !status.configured) {
+		panel.hidden = true;
+		panel.innerHTML = "";
+		return;
+	}
+	panel.hidden = false;
+	const mode = shell.researchMode;
+	const quota = status.remaining === null || status.remaining === void 0 ? "Unlimited daily searches" : `${status.remaining} of ${status.daily_limit} searches left today`;
+	const busy = shell.researchBusy;
+	const disabled = busy ? " disabled" : "";
+	panel.innerHTML = `<div class="ch-web-head">
+      <span class="ch-web-title">External web research</span>
+      <span class="ch-web-quota">${escapeHtml(quota)}</span>
+      <span class="web-banner ch-web-banner">${escapeHtml(EXTERNAL_WEB_LABEL)}</span>
+    </div>
+    <div class="ch-web-modes" role="group" aria-label="Web research mode">
+      <button type="button" class="ch-web-mode${mode === "web" ? " is-active" : ""}" data-ch="web-mode" data-mode="web" aria-pressed="${mode === "web"}">Search the web</button>
+      <button type="button" class="ch-web-mode${mode === "url" ? " is-active" : ""}" data-ch="web-mode" data-mode="url" aria-pressed="${mode === "url"}">Summarize URL</button>
+    </div>
+    ${mode === "web" ? `<form class="ch-web-form" data-ch-form="web">
+          <input class="ch-web-input" type="text" name="query" maxlength="1000" autocomplete="off" placeholder="Search the web — opt-in, outside FRAMEWORK corpus…" aria-label="Web search query" value="${escapeHtml(shell.researchQuery)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? "Searching…" : "Search the web"}</button>
+        </form>` : `<form class="ch-web-form" data-ch-form="url">
+          <input class="ch-web-input" type="url" name="url" maxlength="2048" autocomplete="off" placeholder="https://public.example.gov/page" aria-label="Public URL to summarize" value="${escapeHtml(shell.researchUrl)}">
+          <input class="ch-web-input ch-web-question" type="text" name="question" maxlength="500" autocomplete="off" placeholder="Optional focus question" aria-label="Focus question" value="${escapeHtml(shell.researchQuestion)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? "Summarizing…" : "Summarize URL"}</button>
+        </form>`}
+    <p class="ch-web-error" role="alert"${shell.researchError ? "" : " hidden"}>${escapeHtml(shell.researchError || "")}</p>
+    <div class="ch-web-result" data-ch-web-result>${shell.researchResult ? externalWebResultHtml(shell.researchResult) : ""}</div>`;
+}
+async function refreshResearchStatus(root) {
+	const seq = state.routeSeq;
+	const shell = state.chatShell;
+	try {
+		const status = await getJSON("/api/research/status", { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || state.chatShell !== shell) return;
+		shell.research = status.enabled && status.configured ? status : null;
+	} catch {}
+	paintResearch(root);
+}
+async function runWebResearch(root, mode) {
+	const shell = state.chatShell;
+	if (shell.researchBusy) return;
+	const status = shell.research;
+	if (!status || !status.enabled || !status.configured) return;
+	const seq = state.routeSeq;
+	let url = "";
+	let body;
+	if (mode === "web") {
+		const query = shell.researchQuery.trim();
+		if (!query) {
+			shell.researchError = "Enter a question to search the web for.";
+			paintResearch(root);
+			return;
+		}
+		body = { query };
+	} else {
+		url = shell.researchUrl.trim();
+		if (!url) {
+			shell.researchError = "Enter a public http(s) URL to summarize.";
+			paintResearch(root);
+			return;
+		}
+		const question = shell.researchQuestion.trim();
+		body = question ? {
+			url,
+			question
+		} : { url };
+	}
+	shell.researchBusy = true;
+	shell.researchError = null;
+	paintResearch(root);
+	try {
+		const res = await fetch(`/api/research/${mode === "web" ? "web" : "summarize"}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal: state.routeAbort?.signal
+		});
+		if (!res.ok) {
+			shell.researchError = await parseError(res, "Web research failed.");
+			shell.researchResult = null;
+		} else {
+			shell.researchResult = await res.json();
+			shell.researchError = null;
+		}
+	} catch (err) {
+		if (!(err instanceof Error && err.name === "AbortError")) {
+			shell.researchError = err instanceof Error ? err.message : "Web research failed.";
+			shell.researchResult = null;
+		}
+	} finally {
+		if (seq === state.routeSeq && state.chatShell === shell) {
+			shell.researchBusy = false;
+			refreshResearchStatus(root);
+			paintResearch(root);
+		}
+	}
+}
+function schedulePaint(root) {
+	const shell = state.chatShell;
+	if (shell.frame) return;
+	shell.frame = requestAnimationFrame(() => {
+		shell.frame = 0;
+		paintMessages(root);
+		paintComposer(root);
+	});
+}
+async function refreshThreads(root) {
+	const seq = state.routeSeq;
+	const shell = state.chatShell;
+	try {
+		const list = await getJSON("/api/threads", { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || state.chatShell !== shell) return;
+		shell.threads = list.threads || [];
+		if (shell.activeId && !shell.threads.some((t) => t.id === shell.activeId)) shell.activeId = shell.threads[0]?.id ?? null;
+		paintThreads(root);
+		paintHeader(root);
+	} catch {}
+}
+async function openThread(root, id) {
+	const shell = state.chatShell;
+	if (shell.streaming) shell.abort?.abort();
+	const seq = state.routeSeq;
+	shell.activeId = id;
+	shell.error = null;
+	paintThreads(root);
+	paintHeader(root);
+	try {
+		const detail = await getJSON(`/api/threads/${encodeURIComponent(id)}`, { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || shell.activeId !== id) return;
+		shell.messages = detail.messages.map((m) => ({
+			id: m.id,
+			role: m.role,
+			content: m.content,
+			created_at: m.created_at,
+			meta: m.meta
+		}));
+		const summary = {
+			id: detail.id,
+			title: detail.title,
+			kind: detail.kind,
+			pinned: detail.pinned,
+			context: detail.context,
+			created_at: detail.created_at,
+			updated_at: detail.updated_at,
+			message_count: detail.message_count
+		};
+		shell.threads = shell.threads.map((t) => t.id === id ? summary : t);
+		paintThreads(root);
+		paintHeader(root);
+		paintMessages(root);
+		paintComposer(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		shell.error = err instanceof Error ? err.message : "Could not open the thread.";
+		paintComposer(root);
+	}
+}
+async function sendMessage(root) {
+	const shell = state.chatShell;
+	const text = shell.draft.trim();
+	if (!text || shell.streaming) return;
+	if (!shell.configured || !shell.defaultModel) {
+		shell.error = "The assistant is not configured on this server yet.";
+		paintComposer(root);
+		return;
+	}
+	const chosen = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel);
+	const model = chosen ? chosen.id : shell.defaultModel;
+	const provider = chosen?.provider || shell.provider || null;
+	shell.error = null;
+	let thread = activeThread();
+	if (!thread) {
+		const created = await createThread(text.slice(0, 80));
+		if (!created) {
+			paintComposer(root);
+			return;
+		}
+		shell.threads.unshift(created);
+		shell.activeId = created.id;
+		shell.messages = [];
+		thread = created;
+	}
+	const threadId = thread.id;
+	shell.draft = "";
+	const input = root.querySelector(".ch-input");
+	if (input) {
+		input.value = "";
+		input.style.height = "auto";
+	}
+	const history = shell.messages.map((m) => ({
+		role: m.role,
+		content: m.content
+	})).filter((m) => m.content.trim());
+	history.push({
+		role: "user",
+		content: text
+	});
+	const userMsg = {
+		role: "user",
+		content: text
+	};
+	const assistantMsg = {
+		role: "assistant",
+		content: ""
+	};
+	shell.messages.push(userMsg, assistantMsg);
+	shell.streaming = true;
+	const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+	shell.abort = controller;
+	paintHeader(root);
+	paintMessages(root);
+	paintComposer(root);
+	let reply = "";
+	const turnCards = [];
+	try {
+		for await (const ev of streamChatTurn({
+			title: chatTitle(),
+			messages: history,
+			model,
+			...provider ? { provider } : {},
+			threadId,
+			signal: controller?.signal
+		})) {
+			if (state.chatShell !== shell) break;
+			if (state.activeRoute !== "/chat" && state.activeRoute !== "/chat/") break;
+			if (ev.type === "text") {
+				reply += ev.text || "";
+				assistantMsg.content = reply;
+				schedulePaint(root);
+			} else if (ev.type === "tool") {
+				shell.notice = ev.name && TOOL_LABELS[ev.name] || `Using ${ev.name || "tool"}…`;
+				schedulePaint(root);
+			} else if (ev.type === "tool_result") {
+				shell.notice = ev.summary || null;
+				if (ev.cards && ev.cards.length) {
+					turnCards.push(...ev.cards);
+					assistantMsg.meta = { cards: [...turnCards] };
+				}
+				schedulePaint(root);
+			} else if (ev.type === "error") {
+				shell.error = ev.message || "Chat error";
+				paintComposer(root);
+			}
+		}
+	} catch (err) {
+		if (!(err instanceof Error && err.name === "AbortError")) shell.error = err instanceof Error ? err.message : "Chat error";
+	} finally {
+		shell.streaming = false;
+		shell.abort = null;
+		shell.notice = null;
+		if (!reply.trim() && !turnCards.length) {
+			const idx = shell.messages.indexOf(assistantMsg);
+			if (idx >= 0) shell.messages.splice(idx, 1);
+		}
+		if (shell.frame) {
+			cancelAnimationFrame(shell.frame);
+			shell.frame = 0;
+		}
+		paintHeader(root);
+		paintMessages(root);
+		paintComposer(root);
+		refreshThreads(root);
+	}
+}
+function bind(root) {
+	root.addEventListener("input", (e) => {
+		const target = e.target;
+		if (!target?.closest("form[data-ch-form]") || !target) return;
+		const shell = state.chatShell;
+		if (target.name === "query") shell.researchQuery = target.value;
+		else if (target.name === "url") shell.researchUrl = target.value;
+		else if (target.name === "question") shell.researchQuestion = target.value;
+	});
+	root.addEventListener("submit", (e) => {
+		const form = e.target?.closest("form[data-ch-form]");
+		if (!form) return;
+		e.preventDefault();
+		runWebResearch(root, form.dataset.chForm === "url" ? "url" : "web");
+	});
+	root.addEventListener("change", (e) => {
+		const sel = e.target;
+		if (!sel || !sel.matches(".ch-model")) return;
+		const shell = state.chatShell;
+		const chosen = findModel(shellModels(), sel.value);
+		shell.model = chosen ? chosen.id : null;
+		shell.provider = chosen?.provider || null;
+		paintHeader(root);
+	});
+	root.addEventListener("click", (e) => {
+		const btn = e.target?.closest("[data-ch]");
+		if (!btn || !root.contains(btn)) return;
+		const act = btn.dataset.ch;
+		const shell = state.chatShell;
+		if (act === "web-mode") {
+			shell.researchMode = btn.dataset.mode === "url" ? "url" : "web";
+			shell.researchError = null;
+			paintResearch(root);
+		} else if (act === "new") {
+			if (shell.streaming) shell.abort?.abort();
+			shell.activeId = null;
+			shell.messages = [];
+			shell.error = null;
+			shell.draft = "";
+			paint(root);
+			root.querySelector(".ch-input")?.focus();
+		} else if (act === "open") {
+			const id = btn.dataset.id;
+			if (id && id !== shell.activeId) openThread(root, id);
+		} else if (act === "suggest") {
+			shell.draft = btn.dataset.prompt || "";
+			const input = root.querySelector(".ch-input");
+			if (input) {
+				input.value = shell.draft;
+				input.focus();
+			}
+			paintComposer(root);
+		} else if (act === "stop") shell.abort?.abort();
+		else if (act === "pin") {
+			const id = btn.dataset.id;
+			const thread = shell.threads.find((t) => t.id === id);
+			if (!thread) return;
+			patchThread(thread.id, { pinned: !thread.pinned }).then((updated) => {
+				if (!updated) return;
+				shell.threads = shell.threads.map((t) => t.id === updated.id ? updated : t).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+				paintThreads(root);
+				paintHeader(root);
+			});
+		} else if (act === "pin-active") {
+			const thread = activeThread();
+			if (!thread) return;
+			patchThread(thread.id, { pinned: !thread.pinned }).then((updated) => {
+				if (!updated) return;
+				shell.threads = shell.threads.map((t) => t.id === updated.id ? updated : t).sort((a, b) => Number(b.pinned) - Number(a.pinned));
+				paintThreads(root);
+				paintHeader(root);
+			});
+		} else if (act === "mark-seen") {
+			if (btn instanceof HTMLButtonElement) btn.disabled = true;
+			markFeedSeen("all").then(() => refreshDigest(root)).catch(() => paintDigest(root));
+		} else if (act === "delete") {
+			const thread = activeThread();
+			if (!thread) return;
+			removeThread(thread.id).then((ok) => {
+				if (!ok) {
+					paintComposer(root);
+					return;
+				}
+				shell.threads = shell.threads.filter((t) => t.id !== thread.id);
+				if (shell.activeId === thread.id) {
+					shell.activeId = shell.threads[0]?.id ?? null;
+					shell.messages = [];
+					if (shell.activeId) openThread(root, shell.activeId);
+				}
+				paint(root);
+			});
+		}
+	});
+	root.addEventListener("submit", (e) => {
+		const form = e.target;
+		if (form && form.matches?.("form.ch-composer")) {
+			e.preventDefault();
+			sendMessage(root);
+		}
+	});
+	root.addEventListener("input", (e) => {
+		const target = e.target;
+		if (target instanceof HTMLTextAreaElement && target.classList.contains("ch-input")) {
+			state.chatShell.draft = target.value;
+			target.style.height = "auto";
+			target.style.height = `${Math.min(target.scrollHeight, 180)}px`;
+			paintComposer(root);
+		}
+	});
+	root.addEventListener("keydown", (e) => {
+		const target = e.target;
+		if (e.key === "Enter" && !e.shiftKey && target instanceof HTMLTextAreaElement && target.classList.contains("ch-input")) {
+			e.preventDefault();
+			sendMessage(root);
+		} else if (e.key === "Enter" && target instanceof HTMLInputElement && target.classList.contains("ch-title-input")) target.blur();
+	});
+	root.addEventListener("change", (e) => {
+		const target = e.target;
+		if (!(target instanceof HTMLInputElement) || !target.classList.contains("ch-title-input")) return;
+		const thread = activeThread();
+		const title = target.value.trim();
+		if (!thread || !title || title === thread.title) {
+			target.value = thread ? thread.title : "New thread";
+			return;
+		}
+		patchThread(thread.id, { title }).then((updated) => {
+			if (!updated) {
+				paintHeader(root);
+				return;
+			}
+			state.chatShell.threads = state.chatShell.threads.map((t) => t.id === updated.id ? updated : t);
+			paintThreads(root);
+			paintHeader(root);
+		});
+	});
+}
+function digestRoute(route) {
+	return route.startsWith("#/") ? route : "#";
+}
+function digestHtml(d) {
+	const head = "<strong>Daily Follows Digest</strong>";
+	if (!d) return `${head}<div class="ch-digest-note">Loading digest…</div>`;
+	if (!d.follows_count) return `${head}<div class="ch-digest-note">Follow whole titles — 29 CFR, a U.S.C. title or the Constitution — from their pages or Library cards to see their changes here. <a href="#/library">Open Library</a></div>`;
+	const items = d.days.flatMap((day) => day.parts.flatMap((part) => part.items)).slice(0, 4);
+	const meta = `${d.follows_count} ${d.follows_count === 1 ? "title" : "titles"} followed — ${d.unread ? `${d.unread} unread` : "all read"}`;
+	const list = items.length ? `<ul class="ch-digest-list">${items.map((it) => `<li><a href="${escapeHtml(digestRoute(it.route))}">${escapeHtml(it.summary)}</a></li>`).join("")}</ul>` : "<div class=\"ch-digest-note\">No changes in the last 24 hours.</div>";
+	const acts = `<div class="ch-digest-acts"><a href="#/feed">Open feed</a>${d.unread ? "<button type=\"button\" class=\"ch-digest-btn\" data-ch=\"mark-seen\">Mark all read</button>" : ""}</div>`;
+	return `${head}<div class="ch-digest-meta">${escapeHtml(meta)}</div>${list}${acts}`;
+}
+function paintDigest(root) {
+	const box = root.querySelector("[data-ch-digest]");
+	if (box) box.innerHTML = digestHtml(state.chatShell.digest);
+}
+async function refreshDigest(root) {
+	const seq = state.routeSeq;
+	try {
+		const digest = await fetchDigest(state.routeAbort?.signal);
+		if (seq !== state.routeSeq) return;
+		state.chatShell.digest = digest;
+	} catch {
+		if (seq !== state.routeSeq) return;
+		state.chatShell.digest = null;
+	}
+	paintDigest(root);
+}
+async function renderChatHome() {
+	const seq = state.routeSeq;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	document.title = "Assistant — FRAMEWORK";
+	const shell = state.chatShell;
+	shell.error = null;
+	shell.notice = null;
+	shell.research = null;
+	shell.researchBusy = false;
+	shell.researchError = null;
+	shell.researchResult = null;
+	dom.view.innerHTML = `<div class="ch-shell">
+    <aside class="ch-rail">
+      <div class="ch-rail-head">
+        <span class="ch-rail-label">Threads</span>
+        <button type="button" class="btn btn-sm" data-ch="new">${icon("plus")} New</button>
+      </div>
+      <div class="ch-threads" role="list" aria-label="Threads"><div class="loading">Loading threads…</div></div>
+      <div class="ch-digest"><div data-ch-digest><strong>Daily Follows Digest</strong><div class="ch-digest-note">Loading digest…</div></div></div>
+    </aside>
+    <section class="ch-main" aria-label="Assistant conversation">
+      <header class="ch-head">
+        <input class="ch-title-input" type="text" maxlength="200" placeholder="New thread">
+        <div class="ch-head-actions">
+          <select class="ch-model" aria-label="Assistant model" title="Assistant model" hidden></select>
+          <span class="ch-model-badge" hidden></span>
+          <button type="button" class="ch-icon-btn" data-ch="pin-active" aria-label="Pin thread" title="Pin" hidden>${icon("bookmark")}</button>
+          <a class="ch-icon-btn ch-export" href="#" download title="Export thread as Markdown" aria-label="Export thread" hidden>${icon("download")}</a>
+          <button type="button" class="ch-icon-btn is-danger" data-ch="delete" aria-label="Delete thread" title="Delete thread" hidden>${icon("close")}</button>
+        </div>
+      </header>
+      <div class="ch-messages" aria-live="polite"><div class="loading">Loading…</div></div>
+      <section class="ch-web" data-ch-web aria-label="External web research" hidden></section>
+      <p class="ch-config-note" hidden>The assistant is not configured on this server yet, so threads cannot generate answers. You can still browse your saved threads.</p>
+      <p class="ch-notice" role="status" hidden></p>
+      <p class="ch-error" role="alert" hidden></p>
+      <form class="ch-composer">
+        <textarea class="ch-input" rows="1" placeholder="Ask about the federal frameworks…" aria-label="Message"></textarea>
+        <button type="button" class="btn btn-sm" data-ch="stop" hidden>Stop</button>
+        <button type="submit" class="ch-send">Send</button>
+      </form>
+      <div class="ch-footnote">Not legal advice. Answers are built from the installed federal corpora with citations back to the source.</div>
+    </section>
+  </div>`;
+	const root = dom.view.querySelector(".ch-shell");
+	if (!root) return;
+	bind(root);
+	paintDigest(root);
+	refreshDigest(root);
+	try {
+		const [list, cfg, researchStatus] = await Promise.all([
+			getJSON("/api/threads", { signal: state.routeAbort?.signal }),
+			fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null),
+			getJSON("/api/research/status", { signal: state.routeAbort?.signal }).catch(() => null)
+		]);
+		if (seq !== state.routeSeq) return;
+		shell.research = researchStatus && researchStatus.enabled && researchStatus.configured ? researchStatus : null;
+		shell.threads = list.threads || [];
+		shell.models = toolCapableModels(cfg?.models || []);
+		shell.configured = Boolean(cfg?.configured);
+		shell.defaultModel = cfg?.default || null;
+		const chosenModel = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel) || shell.models[0] || null;
+		shell.model = chosenModel ? chosenModel.id : null;
+		shell.provider = chosenModel?.provider || null;
+		if (!shell.activeId || !shell.threads.some((t) => t.id === shell.activeId)) {
+			shell.activeId = shell.threads[0]?.id ?? null;
+			shell.messages = [];
+		}
+		if (shell.activeId) {
+			const detail = await getJSON(`/api/threads/${encodeURIComponent(shell.activeId)}`, { signal: state.routeAbort?.signal });
+			if (seq !== state.routeSeq) return;
+			shell.messages = detail.messages.map((m) => ({
+				id: m.id,
+				role: m.role,
+				content: m.content,
+				created_at: m.created_at,
+				meta: m.meta
+			}));
+			const summary = {
+				id: detail.id,
+				title: detail.title,
+				kind: detail.kind,
+				pinned: detail.pinned,
+				context: detail.context,
+				created_at: detail.created_at,
+				updated_at: detail.updated_at,
+				message_count: detail.message_count
+			};
+			shell.threads = shell.threads.map((t) => t.id === summary.id ? summary : t);
+		}
+		shell.loaded = true;
+		paint(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		shell.error = err instanceof Error ? err.message : "Could not load threads.";
+		paint(root);
+		const box = root.querySelector(".ch-messages");
+		if (box) box.innerHTML = "";
+	}
+}
+// src/views/feed.ts
+/** `#/feed`: the cited subscriber feed for followed whole titles, grouped by day and part.
+*  Reached from the chat-first home digest slot, the Library and direct links in either mode. */
+function safeRoute(route) {
+	return route.startsWith("#/") ? route : "#";
+}
+function titleHrefFor(corpus, unit) {
+	if (corpus === "cfr") return `#/title/${encodeURIComponent(unit)}/`;
+	if (corpus === "usc") return `#/usc/${encodeURIComponent(unit)}/`;
+	return "#/constitution";
+}
+function fmtDay(date) {
+	const d = /* @__PURE__ */ new Date(`${date}T12:00:00Z`);
+	if (Number.isNaN(d.getTime())) return date;
+	return d.toLocaleDateString(void 0, {
+		weekday: "short",
+		month: "short",
+		day: "numeric",
+		year: "numeric"
+	});
+}
+function shellHtml() {
+	return `<div class="fd-shell pg">
+    <header class="fd-head">
+      <div>
+        <p class="fd-kicker">Your feed</p>
+        <h1 class="fd-title">Changes in the titles you follow</h1>
+        <p class="fd-sub" data-fd-sub>Loading…</p>
+      </div>
+      <div class="fd-head-acts">
+        <div class="fd-filter" role="group" aria-label="Filter changes">
+          <button type="button" class="fd-seg" data-fd="filter" data-unread="0">All</button>
+          <button type="button" class="fd-seg" data-fd="filter" data-unread="1">Unread</button>
+        </div>
+        <button type="button" class="btn btn-sm" data-fd="seen">${icon("bookmark")} Mark all read</button>
+      </div>
+    </header>
+    <div class="fd-error" role="alert" hidden></div>
+    <div class="fd-body">
+      <aside class="fd-rail" aria-label="Followed titles">
+        <h2 class="fd-rail-title">Following</h2>
+        <div class="fd-follows" data-fd-follows></div>
+      </aside>
+      <section class="fd-days" data-fd-days aria-live="polite"><div class="loading">Loading your feed…</div></section>
+    </div>
+  </div>`;
+}
+function itemHtml(item) {
+	const parts = [escapeHtml(item.follow_label || "")];
+	if (item.kind === "routed") parts.push("Routed document");
+	else if (item.edition_from && item.edition_to && item.edition_from !== item.edition_to) parts.push(`Edition ${escapeHtml(item.edition_from)} → ${escapeHtml(item.edition_to)}`);
+	const meta = parts.filter(Boolean).join(" — ");
+	const unread = item.unread ? " — <span class=\"fd-unread\">Unread</span>" : "";
+	return `<article class="fd-item${item.unread ? " is-unread" : ""}">
+    <a class="fd-item-link" href="${escapeHtml(safeRoute(item.route))}">${escapeHtml(item.summary)}</a>
+    <p class="fd-item-meta">${meta}${unread}</p>
+  </article>`;
+}
+function dayHtml(day) {
+	return `<section class="fd-day">
+    <h2 class="fd-day-date">${escapeHtml(fmtDay(day.date))}</h2>
+    ${day.parts.map((part) => `<div class="fd-part">
+      <h3 class="fd-part-label">${escapeHtml(part.label)}</h3>
+      <div class="fd-items">${part.items.map(itemHtml).join("")}</div>
+    </div>`).join("")}
+  </section>`;
+}
+function paintFeed(root) {
+	const feedState = state.feed;
+	const data = feedState.data;
+	const sub = root.querySelector("[data-fd-sub]");
+	const followsBox = root.querySelector("[data-fd-follows]");
+	const daysBox = root.querySelector("[data-fd-days]");
+	const errBox = root.querySelector(".fd-error");
+	if (errBox) {
+		errBox.hidden = !feedState.error;
+		errBox.textContent = feedState.error || "";
+	}
+	root.querySelectorAll("[data-fd=\"filter\"]").forEach((btn) => {
+		const active = btn.dataset.unread === "1" === feedState.unreadOnly;
+		btn.classList.toggle("is-active", active);
+		btn.setAttribute("aria-pressed", String(active));
+	});
+	if (!data) {
+		if (sub) sub.textContent = feedState.loading ? "Loading…" : "";
+		if (!feedState.loading && daysBox) daysBox.innerHTML = "";
+		return;
+	}
+	const follows = data.follows || [];
+	const unread = Number(data.unread || 0);
+	if (sub) sub.textContent = follows.length ? `${follows.length} ${follows.length === 1 ? "title" : "titles"} followed — ${unread} unread — last ${data.window_days} days` : `Nothing followed yet — last ${data.window_days} days`;
+	if (followsBox) followsBox.innerHTML = follows.length ? follows.map((f) => {
+		const count = Number(f.unread_count || 0);
+		return `<div class="fd-follow${count ? " has-unread" : ""}">
+          <a class="fd-follow-main" href="${titleHrefFor(f.corpus, f.unit)}">
+            <span class="fd-follow-label">${escapeHtml(f.label)}</span>
+            <span class="fd-follow-meta">${count ? `${count} unread` : "Up to date"}</span>
+          </a>
+          <button type="button" class="fd-follow-off" data-fd="unfollow" data-corpus="${escapeHtml(f.corpus)}"
+            data-unit="${escapeHtml(f.unit)}" aria-label="Unfollow ${escapeHtml(f.label)}" title="Unfollow">${icon("close")}</button>
+        </div>`;
+	}).join("") : "<p class=\"fd-rail-empty\">Follow a whole title from its page or a Library card.</p>";
+	if (!daysBox) return;
+	if (!follows.length) {
+		daysBox.innerHTML = `<div class="fd-empty">
+      <h2>Follow the titles you care about</h2>
+      <p>Open a CFR title page or a Library card and choose <strong>Follow</strong>. Every change to that
+      title — section amendments, new sections, plus the Federal Register rules, Public Laws and Unified
+      Agenda entries routed to it — lands here with a one-line summary and a link into the text.</p>
+      <a class="btn btn-sm" href="#/library">Open Library</a>
+    </div>`;
+		return;
+	}
+	if (!data.days.length) {
+		daysBox.innerHTML = `<div class="fd-empty">
+      <h2>No ${feedState.unreadOnly ? "unread " : ""}changes in the last ${data.window_days} days</h2>
+      <p>When the next edition changes one of your followed titles, it appears here automatically.</p>
+    </div>`;
+		return;
+	}
+	daysBox.innerHTML = data.days.map(dayHtml).join("");
+}
+async function loadFeed(root) {
+	const feedState = state.feed;
+	const seq = state.routeSeq;
+	feedState.loading = true;
+	feedState.error = null;
+	paintFeed(root);
+	try {
+		const res = await fetchFeed({
+			days: feedState.days,
+			unreadOnly: feedState.unreadOnly
+		}, state.routeAbort?.signal);
+		if (seq !== state.routeSeq) return;
+		feedState.data = res;
+		state.follows = res.follows || [];
+		feedState.loading = false;
+		paintFeed(root);
+	} catch (err) {
+		if (seq !== state.routeSeq) return;
+		feedState.loading = false;
+		feedState.error = err instanceof Error ? err.message : "Could not load your feed.";
+		paintFeed(root);
+	}
+}
+function bindFeed(root) {
+	root.addEventListener("click", (e) => {
+		const btn = e.target?.closest("[data-fd]");
+		if (!btn || !root.contains(btn)) return;
+		const act = btn.dataset.fd;
+		const feedState = state.feed;
+		if (act === "filter") {
+			const next = btn.dataset.unread === "1";
+			if (feedState.unreadOnly === next) return;
+			feedState.unreadOnly = next;
+			loadFeed(root);
+		} else if (act === "seen") markFeedSeen("all").then(() => loadFeed(root)).catch((err) => {
+			feedState.error = err instanceof Error ? err.message : "Could not update read state.";
+			paintFeed(root);
+		});
+		else if (act === "unfollow") removeFollow(btn.dataset.corpus || "", btn.dataset.unit || "").then((ok) => {
+			if (ok) loadFeed(root);
+		});
+	});
+}
+async function renderFeed() {
+	const seq = state.routeSeq;
+	hideMainTabs();
+	setViewHead("");
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	document.title = "Your feed — FRAMEWORK";
+	const feedState = state.feed;
+	feedState.error = null;
+	feedState.data = null;
+	dom.view.innerHTML = shellHtml();
+	const root = dom.view.querySelector(".fd-shell");
+	if (!root) return;
+	bindFeed(root);
+	paintFeed(root);
+	if (seq !== state.routeSeq) return;
+	await loadFeed(root);
+}
 // src/views/help.ts
 var HELP_LOGOS = {
 	dol: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
@@ -19847,7 +23710,7 @@ async function loadHelp() {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "Connections & API Keys · FRAMEWORK";
+	document.title = "Connections & keys — FRAMEWORK";
 	if (!state.navEnvStatus) {
 		dom.view.innerHTML = skeletonHtml("cards", "Loading setup guide…");
 		enterView();
@@ -19892,7 +23755,7 @@ function renderHelp(env, opts = {}) {
 		title: "DOL Enforcement Data",
 		pill: dol.configured ? statPill("synced", `On (${dol.masked || "key saved"})`) : statPill("uninstalled", "Off"),
 		body: `
-        <p><strong>What this key allows:</strong> Unlocks the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
+        <p><strong>What this key allows:</strong> Shows the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
         <p>You’ll see cited companies, city/state locations, violation severity (Willful, Repeat, Serious), cited 29 CFR standards, and current penalty totals directly from <code>apiprod.dol.gov/v4</code>.</p>`,
 		actions: `
         <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon("key")} ${dol.configured ? "Update DOL key" : "Add DOL key"}</button>
@@ -19959,9 +23822,9 @@ function renderHelp(env, opts = {}) {
     <div class="help-front">
       <header class="help-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Settings · Help</div>
-          <h1 class="doc-title">Connections &amp; API Keys</h1>
-          <p class="help-lead">Reading and search work offline out of the box. The optional keys below unlock more—each is saved locally and applies instantly, with no restart.</p>
+          <div class="doc-kicker">FRAMEWORK Help</div>
+          <h1 class="doc-title">Connections &amp; keys</h1>
+          <p class="help-lead">Reading and search work offline. The optional keys below add live enforcement data and the AI assistant — each is saved locally and applies instantly, with no restart.</p>
         </div>
         <div class="help-head-actions">
           <button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>
@@ -19973,7 +23836,7 @@ function renderHelp(env, opts = {}) {
         ${optionalCards.map(cardHtml).join("")}
       </section>
       <section class="help-group" aria-labelledby="help-group-included">
-        <h2 class="help-group-label" id="help-group-included">Included · already running</h2>
+        <h2 class="help-group-label" id="help-group-included">Included with FRAMEWORK</h2>
         ${includedCards.map(cardHtml).join("")}
       </section>
       <footer class="help-footnote">
@@ -19991,6 +23854,8 @@ on$1("env:saved", () => {
 	if (state.activeRoute === "/help" || state.activeRoute === "/help/") renderHelp(state.navEnvStatus);
 });
 // src/views/library_usc.ts
+var LIB_SEP$1 = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
+var libJoinSep$1 = (xs) => xs.filter(Boolean).join(LIB_SEP$1);
 var USC_JOB_BASE = 1e3;
 var uscLibHref = (title) => `#/library/usc${title ? `/${title}` : ""}`;
 var uscSectionHref = (title, id) => `#/usc/${title}/section/${encodeURIComponent(id)}`;
@@ -20039,7 +23904,7 @@ function uscAct(act, label, title, cls = "") {
 function uscActions(t) {
 	if (t.reserved || uscJobFor(t.title)) return "";
 	if (!t.installed) return uscAct("usc-download", `${icon("download")}Download`, t.title, "is-primary");
-	return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>` + (t.installed.stale ? uscAct("usc-update", "Update", t.title) : "") + uscAct("usc-remove", "Remove", t.title, "is-danger");
+	return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>` + followButtonHtml("usc", String(t.title), "lib-act fd-follow-btn") + (t.installed.stale ? uscAct("usc-update", "Update", t.title) : "") + uscAct("usc-remove", "Remove", t.title, "is-danger");
 }
 /** CFR chips: installed titles open their start page, others their Library page. */
 function cfrChipsHtml(titles, installedCfr) {
@@ -20054,19 +23919,18 @@ function authorizedBy(cfrTitle, cat) {
 }
 function uscStory(t, installedCfr) {
 	const inst = t.installed;
-	const kicker = `${uscCite(t.title)}${t.positive_law ? `${SEP}Positive law` : ""}`;
+	const kicker = `${uscCite(t.title)}${t.positive_law ? `${LIB_SEP$1}Positive law` : ""}`;
 	const name = escapeHtml(t.name);
 	const headline = t.reserved ? name : `<a href="${uscLibHref(t.title)}">${name}</a>`;
-	const dateline = joinSep([
+	const dateline = libJoinSep$1([
 		inst?.release_point ? `Release ${escapeHtml(inst.release_point)}` : "",
 		inst ? fmtSections(inst.section_count) : "",
-		inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : "",
-		!inst && !t.reserved ? "Installs the whole title" : ""
+		inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : ""
 	]);
 	const acts = uscActions(t);
 	const hay = `${isUscAppendix(t.title) ? `${uscCite(t.title)} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? "positive law" : ""} ${t.cfr.map((n) => `${n} cfr`).join(" ")}`.toLowerCase();
 	return `<article class="lib-story has-tier-bar${t.reserved ? " is-dim" : ""}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${uscStatusPill(t, !inst)}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : ""}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.cfr.length ? `<div class="story-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(t.cfr, installedCfr)}</div>` : ""}
     <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ""}</div>
@@ -20135,8 +23999,8 @@ function uscTabHtml(cat, filter, installedCfr) {
 		},
 		{
 			labelHtml: "Positive law",
-			valueHtml: `${s.inst.filter((t) => t.positive_law).length} installed`,
-			subHtml: `${s.live.filter((t) => t.positive_law).length} titles are legal evidence of the law`
+			valueHtml: `${s.inst.filter((t) => t.positive_law).length} <span class="pg-kpi-of">of ${s.live.filter((t) => t.positive_law).length}</span>`,
+			subHtml: "Positive-law titles installed"
 		},
 		s.stale.length ? {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Release point",
@@ -20209,12 +24073,12 @@ function uscDetailBodyHtml(t, tree, installedCfr) {
 }
 function uscDetailSub(t) {
 	const inst = t.installed;
-	if (!inst) return joinSep([
+	if (!inst) return libJoinSep$1([
 		"Not installed",
 		t.positive_law ? "Positive law" : "",
 		escapeHtml(t.desk)
 	]);
-	return joinSep([
+	return libJoinSep$1([
 		inst.stale ? "Update available" : "Installed",
 		inst.release_point ? `Release ${escapeHtml(inst.release_point)}` : "",
 		fmtSections(inst.section_count),
@@ -20243,7 +24107,7 @@ function plawTabCounts(st) {
 	const n = plawCounts(st).size;
 	return {
 		countLabel: `${fmt(st.law_count)} laws`,
-		sub: n ? `${n} ${n === 1 ? "Congress" : "Congresses"} · since the ${ordinal$1(Math.min(...plawCounts(st).keys()))}` : "No laws yet"
+		sub: n ? `${n} ${n === 1 ? "Congress" : "Congresses"} — since the ${ordinal$1(Math.min(...plawCounts(st).keys()))}` : "No laws yet"
 	};
 }
 function congressTiles(st, selected) {
@@ -20264,7 +24128,7 @@ function lawRow(l) {
 	const hay = `${lawShort(l)} ${l.congress}-${l.number} ${l.title || ""} ${l.bill || ""} ${l.statute || ""}`.toLowerCase();
 	return `<a class="lib-row" href="${lawHref(l.id)}" data-hay="${escapeHtml(hay)}">
       <span class="lib-main"><span class="lib-num">${escapeHtml(lawShort(l))}</span><span class="lib-name">${escapeHtml(l.title || "Untitled law")}</span></span>
-      <span class="lib-status">${escapeHtml([l.bill, l.approved_date ? shortDate(l.approved_date) : ""].filter(Boolean).join(" · "))}</span>
+      <span class="lib-status">${escapeHtml([l.bill, l.approved_date ? shortDate(l.approved_date) : ""].filter(Boolean).join(" — "))}</span>
     </a>`;
 }
 /** The selected Congress's laws: public laws, then private laws under their own label. */
@@ -20272,8 +24136,8 @@ function lawListHtml(sel, laws) {
 	if (!laws.length) return "<p class=\"lib-none\">No laws yet in this Congress.</p>";
 	const { public: pub, private: pvt } = splitLawTypes(laws);
 	const count = (n, one, many) => `${n} ${n === 1 ? one : many}`;
-	const head = `${ordinal$1(sel)} Congress · ${congressYears(sel)} · ${count(pub.length, "public law", "public laws")}`;
-	return (pub.length ? `<div class="lib-label">${escapeHtml(head)}</div>${pub.map(lawRow).join("")}` : "") + (pvt.length ? `<div class="lib-label">${escapeHtml(`Private laws · ${count(pvt.length, "law", "laws")} for named people or entities`)}</div>${pvt.map(lawRow).join("")}` : "");
+	const head = `${ordinal$1(sel)} Congress — ${congressYears(sel)} — ${count(pub.length, "public law", "public laws")}`;
+	return (pub.length ? `<div class="lib-label">${escapeHtml(head)}</div>${pub.map(lawRow).join("")}` : "") + (pvt.length ? `<div class="lib-label">${escapeHtml(`Private laws — ${count(pvt.length, "law", "laws")} for named people or entities`)}</div>${pvt.map(lawRow).join("")}` : "");
 }
 function plawTabHtml(st, congress, laws, filter) {
 	if (!st) return `<div class="empty-state"><h2>Public Laws didn’t load</h2><p>Reload the page to try again.</p></div>`;
@@ -20303,11 +24167,10 @@ function plawTabHtml(st, congress, laws, filter) {
 		kickerHtml: kicker,
 		title: "Public Laws",
 		subHtml: escapeHtml([
-			`${fmt(st.law_count)} laws`,
-			`${counts.size} ${counts.size === 1 ? "Congress" : "Congresses"}`,
+			`${fmt(st.law_count)} laws from ${counts.size} ${counts.size === 1 ? "Congress" : "Congresses"}`,
 			scope?.follow ? "new Congresses added automatically" : "",
-			newest ? `updated ${newest}` : ""
-		].filter(Boolean).join(" · ")) + ". Open a law to read it a section at a time and see where it went in the U.S. Code.",
+			newest ? `installed ${newest}` : ""
+		].filter(Boolean).join(" — ")) + ". Open a law to read it section by section and follow its changes into the U.S. Code.",
 		actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon("refresh")} Check for new laws</button><button type="button" class="btn" data-act="plaw-remove">Remove</button>` : "")
 	});
 	const kpis = kpiStripHtml([
@@ -20359,6 +24222,8 @@ function plawSelected(st, congress) {
 	return counts.size ? Math.max(...counts.keys()) : st.current_congress;
 }
 // src/views/library.ts
+var LIB_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
+var libJoinSep = (xs) => xs.filter(Boolean).join(LIB_SEP);
 var LIB_TAB_ORDER = [
 	"overview",
 	"constitution",
@@ -20526,16 +24391,16 @@ function titleActions(t) {
 	if (t.reserved || jobFor(t.title, "title")) return "";
 	const inst = t.installed;
 	if (!inst) return canManage() ? actBtn("download", `${icon("download")}Download`, `data-title="${t.title}"`, "is-primary") : "";
-	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$1(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
+	return `<a class="lib-act" href="#/title/${t.title}/">Open</a>` + followButtonHtml("cfr", String(t.title), "lib-act fd-follow-btn") + (canManage() ? (inst.whole ? "" : actBtn("download", "Download all", `data-title="${t.title}"`)) + (isStale(t) ? actBtn("update", "Update", `data-title="${t.title}" title="eCFR has a newer edition (${escapeHtml(fmtDate$2(t.latest))})"`) : "") + actBtn("remove", "Remove", `data-title="${t.title}"`, "is-danger") : "");
 }
 function libStory(t) {
 	const inst = t.installed;
 	const agencies = (t.agencies || []).slice(0, 3);
-	const kicker = `Title ${t.title}${agencies.length ? `${SEP}<span class="story-ag">${agencies.map(escapeHtml).join(" ")}</span>` : ""}`;
+	const kicker = `Title ${t.title}${agencies.length ? `${LIB_SEP}<span class="story-ag">${agencies.map(escapeHtml).join(" ")}</span>` : ""}`;
 	const name = escapeHtml(t.name || "");
 	const headline = t.reserved ? name : `<a href="${libHref(t.title)}">${name}</a>`;
 	const sections = inst ? inst.section_count : t.sections;
-	const dateline = joinSep([
+	const dateline = libJoinSep([
 		t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : "",
 		t.reserved ? "" : fmtSections(sections),
 		t.reserved || !t.size_mb ? "" : `<span title="Size of the title's text on eCFR">${fmtMB(t.size_mb)}</span>`
@@ -20544,7 +24409,7 @@ function libStory(t) {
 	const auth = t.reserved ? [] : authorizedBy(t.title, lib.usc);
 	const hay = `${t.title} title cfr ${t.name || ""} ${t.summary || ""} ${t.desk || ""} ${(t.agencies || []).join(" ")} ${auth.map((u) => `${u.title} usc`).join(" ")}`.toLowerCase();
 	return `<article class="lib-story has-tier-bar${t.reserved ? " is-dim" : ""}" data-ref-tier="cfr" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${renderStatusPill(t, { bare: !inst })}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved ? renderStatusPill(t, { bare: !inst }) : ""}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.summary ? `<p class="story-dek">${escapeHtml(t.summary)}</p>` : ""}
     ${auth.length ? `<div class="story-links"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(auth)}</div>` : ""}
@@ -20568,12 +24433,12 @@ function libMetrics(d) {
 		{
 			labelHtml: "Installed",
 			valueHtml: `${inst.length} <span class="pg-kpi-of">of ${live.length}</span>`,
-			subHtml: joinSep([fmtSections(sections) || "No sections yet", bytes ? `${fmtBytes(bytes)} on disk` : ""])
+			subHtml: libJoinSep([fmtSections(sections) || "No sections yet", bytes ? `${fmtBytes(bytes)} on disk` : ""])
 		},
 		{
 			labelHtml: "Amended this week",
 			valueHtml: String(recent),
-			subHtml: cut ? `Since ${escapeHtml(shortDate(cut))}${recent ? `${SEP}<button type="button" class="metric-link" data-sort="updated">Show</button>` : ""}` : "No edition date"
+			subHtml: cut ? `Since ${escapeHtml(shortDate(cut))}${recent ? `${LIB_SEP}<button type="button" class="metric-link" data-sort="updated">Show</button>` : ""}` : "No edition date"
 		},
 		stale.length ? {
 			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Editions",
@@ -20605,25 +24470,25 @@ function suiteHero(s, d) {
 			const [num, ...rest] = c.title.replace(/^Part\s+/, "").split(" — ");
 			return `<a href="${partHref(c.part)}"><span class="suite-part-num">${escapeHtml(num)}</span>${escapeHtml(rest.join(" — "))}</a>`;
 		}).join("")}</div>` : ""}
-        <div class="suite-meta">${joinSep([
+        <div class="suite-meta">${libJoinSep([
 			t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : "",
 			fmtSections(t.installed ? t.installed.section_count : t.sections),
 			t.size_mb ? fmtMB(t.size_mb) : "",
 			t.installed && t.installed.bytes ? `${fmtBytes(t.installed.bytes)} on disk` : ""
 		].map((x) => x && `<span>${x}</span>`).filter(Boolean))}</div>
       </div>
-      ${renderStatusPill(t, { bare: true })}
+      ${t.installed || t.reserved ? renderStatusPill(t, { bare: true }) : ""}
     </li>`;
 	}).join("");
 	const action = st.label ? canManage() ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon("download")}${escapeHtml(st.label)}</button>` : "" : st.busy.length ? "" : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ""}/">Open in reader</a>`;
 	return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
     <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
     <p class="suite-dek">${escapeHtml(s.summary)}</p>
     <ul class="suite-rows">${rows}</ul>
     ${(s.usc_titles || []).length ? `<div class="story-links suite-usc"><span class="story-links-lbl">Also installs the statutes</span>${uscChipsHtml((s.usc_titles || []).map((n) => lib.usc?.titles.find((u) => u.title === n)).filter((u) => Boolean(u)))}</div>` : ""}
     <div class="suite-foot">
-      <span class="suite-telemetry">${joinSep([
+      <span class="suite-telemetry">${libJoinSep([
 		plural(st.total, "title"),
 		fmtSections(s.sections),
 		s.size_mb ? `${fmtMB(s.size_mb)} of text` : ""
@@ -20650,7 +24515,7 @@ function libWire(d) {
 		const c = byTitle.get(t.title);
 		const summary = !lib.wire ? wireSummary(null) : failed || !c || c.amended !== t.amended ? "" : wireSummary(c);
 		return `<li class="wire-entry"><a href="${libHref(t.title)}">
-          <span class="wire-entry-head"><span class="wire-entry-title">Title ${t.title}${(t.agencies || [])[0] ? `${SEP}${escapeHtml(t.agencies[0])}` : ""}</span>
+          <span class="wire-entry-head"><span class="wire-entry-title">Title ${t.title}${(t.agencies || [])[0] ? `${LIB_SEP}${escapeHtml(t.agencies[0])}` : ""}</span>
             <time class="wire-entry-date" datetime="${escapeHtml(t.amended || "")}">${escapeHtml(shortDate(t.amended))}</time></span>
           <span class="wire-entry-name">${escapeHtml(t.name || "")}</span>
           ${summary ? `<span class="wire-entry-summary">${summary}</span>` : ""}
@@ -20730,7 +24595,7 @@ function libTabsHtml(d, cat, tab) {
 				abbr: "Desk",
 				href: LIB_TAB_HREF.overview,
 				countLabel: `${total} installed`,
-				sub: [bytes ? `${fmtBytes(bytes)} on disk` : "Nothing installed yet", due ? `${due} ${due === 1 ? "update" : "updates"} due` : ""].filter(Boolean).join(" · "),
+				sub: [bytes ? `${fmtBytes(bytes)} on disk` : "Nothing installed yet", due ? `${due} ${due === 1 ? "update" : "updates"} due` : ""].filter(Boolean).join(" — "),
 				alert: due > 0
 			},
 			{
@@ -20818,14 +24683,14 @@ function bundleCard(s, d, cat) {
 	const action = (st.label || uNeeds.length) && canManage() ? actBtn("download-suite", `${icon("download")}${onlyUpdates ? "Update bundle" : "Download bundle"}`, `data-suite="${escapeHtml(s.id)}"`, "is-primary") : "";
 	const cfrInst = installedCfrSet();
 	return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
+    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
     <h3 class="story-name">${escapeHtml(s.name)}</h3>
     <p class="story-dek">${escapeHtml(s.summary)}</p>
     <div class="lib-bundle-chain">
       ${us.length ? `<div class="story-links"><span class="story-links-lbl">Statutes</span>${uscChipsHtml(us)}</div>` : ""}
       <div class="story-links"><span class="story-links-lbl">Regulations</span>${cfrChipsHtml(s.titles, cfrInst)}</div>
     </div>
-    <div class="story-foot"><span class="story-date">${joinSep([
+    <div class="story-foot"><span class="story-date">${libJoinSep([
 		us.length ? plural(us.length, "statute title") : "",
 		plural(s.titles.length, "CFR title"),
 		s.size_mb ? `${fmtMB(s.size_mb)} of CFR text` : ""
@@ -20836,36 +24701,42 @@ function overviewHtml(d, cat) {
 	const live = cfrLive(d);
 	const inst = live.filter((t) => t.installed);
 	const u = uscStats(cat);
-	const constOn = Boolean(lib.constitution?.installed);
-	const plawOn = Boolean(lib.plaw?.installed);
-	const plawLaws = lib.plaw?.law_count || 0;
-	const cfrSections = inst.reduce((a, t) => a + (t.installed?.section_count || 0), 0);
-	const cfrBytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
+	const summary = installedCorpusSummary({
+		catalog: d,
+		usc: state.installedUscTitles,
+		constitution: lib.constitution,
+		plaw: lib.plaw
+	});
+	const constOn = summary.constitution.installed;
+	const plawOn = summary.plaw.installed;
+	const plawLaws = summary.plaw.laws;
+	const cfrSections = summary.cfr.sections;
 	const due = live.filter(isStale).length + u.stale.length;
 	const updating = anyUpdating();
 	const cells = [
 		{
 			labelHtml: "Installed",
-			valueHtml: `${inst.length + u.inst.length} titles`,
-			subHtml: joinSep([
+			valueHtml: `${summary.totals.titles} ${summary.totals.titles === 1 ? "corpus" : "corpora"}`,
+			subHtml: [
 				`${u.inst.length} U.S.C.`,
 				`${inst.length} CFR`,
 				constOn ? "Constitution" : "",
-				plawOn ? `${fmt(plawLaws)} public laws` : ""
-			])
+				plawOn ? `${fmt(plawLaws)} laws` : ""
+			].filter(Boolean).join(", ")
 		},
 		{
 			labelHtml: "Sections",
-			valueHtml: escapeHtml(fmt(cfrSections + u.sections)),
-			subHtml: joinSep([
+			valueHtml: escapeHtml(fmt(cfrSections + u.sections + summary.constitution.units)),
+			subHtml: libJoinSep([
 				`${fmt(u.sections)} statutory`,
 				`${fmt(cfrSections)} regulatory`,
+				`${fmt(summary.constitution.units)} constitutional`,
 				plawOn ? `${fmt(plawLaws)} laws` : ""
 			])
 		},
 		{
 			labelHtml: "On disk",
-			valueHtml: escapeHtml(fmtBytes(cfrBytes + u.bytes) || "0 B"),
+			valueHtml: escapeHtml(fmtBytes(summary.totals.bytes) || "0 B"),
 			subHtml: "Local SQLite, readable offline"
 		},
 		due ? {
@@ -20921,18 +24792,23 @@ function cfrTabHtml(d) {
 }
 function libFrontHtml(d, cat = lib.usc, tab = lib.view?.tab || "overview") {
 	const live = cfrLive(d);
-	const inst = live.filter((t) => t.installed);
 	const u = uscStats(cat);
 	const due = live.filter(isStale).length + u.stale.length;
 	const { newest } = amendedWeek(d);
+	const summary = installedCorpusSummary({
+		catalog: d,
+		usc: state.installedUscTitles,
+		constitution: lib.constitution,
+		plaw: lib.plaw
+	});
 	return `<div class="lib lib-front pg" data-lib-tab="${tab}">
     ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Library</span>`,
-		folioRightHtml: joinSep([cat?.release ? `OLRC release ${escapeHtml(cat.release.release_point)}` : "OLRC release not checked", newest ? `eCFR edition ${escapeHtml(shortDate(newest))}` : ""]),
+		folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<span>Library</span>`,
+		folioRightHtml: libJoinSep([cat?.release ? `OLRC release ${escapeHtml(cat.release.release_point)}` : "OLRC release not checked", newest ? `eCFR edition ${escapeHtml(shortDate(newest))}` : ""]),
 		title: "Library",
-		subHtml: joinSep([
+		subHtml: libJoinSep([
 			"Federal statutes and regulations on this computer",
-			plural(inst.length + u.inst.length, "title") + " installed",
+			`${plural(summary.totals.titles, "corpus")} installed`,
 			due ? `${plural(due, "update")} due` : ""
 		]),
 		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update CFR &amp; U.S.C.</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
@@ -20946,12 +24822,12 @@ function renderFront(fresh) {
 	const tab = lib.view?.tab || "overview";
 	const tabTitle = {
 		overview: "",
-		constitution: "Constitution · ",
-		usc: "U.S. Code · ",
-		plaw: "Public Laws · ",
-		cfr: "CFR · "
+		constitution: "Constitution — ",
+		usc: "U.S. Code — ",
+		plaw: "Public Laws — ",
+		cfr: "CFR — "
 	}[tab];
-	document.title = `${tabTitle}Library · FRAMEWORK`;
+	document.title = `${tabTitle}Library — FRAMEWORK`;
 	const scrollTop = dom.main.scrollTop;
 	const keepTabFocus = lib.focusTab || Boolean(document.activeElement?.closest("#lib-tabs"));
 	const html = libFrontHtml(d, lib.usc, tab);
@@ -20981,6 +24857,7 @@ function renderFront(fresh) {
 		lib.focusTab = false;
 		document.getElementById(`lib-tab-${tab}`)?.focus();
 	}
+	ensureFollows();
 }
 function renderUscDetail(fresh) {
 	const title = lib.view?.title || 0;
@@ -20994,12 +24871,12 @@ function renderUscDetail(fresh) {
 		});
 		return;
 	}
-	document.title = `${uscCite(title)} · Library · FRAMEWORK`;
+	document.title = `${uscCite(title)} — Library — FRAMEWORK`;
 	const scrollTop = dom.main.scrollTop;
 	const html = `<div class="lib lib-usc-title pg" data-lib-view="usc|${title}">
     ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${SEP}<a href="#/library">Library</a>${SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
-		folioRightHtml: `<span>${escapeHtml(uscCite(title))}</span>${SEP}${uscStatusPill(t, true)}`,
+		folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<a href="#/library">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
+		folioRightHtml: `<span>${escapeHtml(uscCite(title))}</span>${LIB_SEP}${uscStatusPill(t, true)}`,
 		title: `Title ${uscTitleLabel(title)} — ${t.name}`,
 		subHtml: uscDetailSub(t),
 		actionsHtml: uscDetailActions(t, tree)
@@ -21037,11 +24914,11 @@ function renderLibrary(fresh) {
 	let crumbs, heading, sub, head, body, placeholder;
 	if (!part) {
 		const d = lib.data;
-		document.title = `Title ${title} · Library · FRAMEWORK`;
+		document.title = `Title ${title} — Library — FRAMEWORK`;
 		const inst = d.installed;
 		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a>`;
 		heading = `Title ${title} — ${d.name || ""}`;
-		sub = inst ? inst.whole ? `Installed · ${fmtDate$1(inst.edition)} · ${fmt(inst.section_count)} sections` : `Partly installed · ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed · eCFR edition ${fmtDate$1(d.latest)}`;
+		sub = inst ? inst.whole ? `Installed — ${fmtDate$2(inst.edition)} — ${fmt(inst.section_count)} sections` : `Partly installed — ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed — eCFR edition ${fmtDate$2(d.latest)}`;
 		placeholder = "Filter parts";
 		const j = jobFor(title, "title");
 		head = d.reserved ? "" : j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : inst && inst.whole ? `<a class="btn" href="#/title/${title}/">Open in reader</a>` : canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}">${icon("download")} Download whole title</button>` : "";
@@ -21051,7 +24928,7 @@ function renderLibrary(fresh) {
 			const pj = jobFor(title, "part", p.id);
 			if (p.r || !p.leaves) return libRow({
 				num: p.l.replace(/^Parts?\s+/, ""),
-				name: p.d || "Reserved",
+				name: rowName(p.l.replace(/^Parts?\s+/, ""), p.d || "Reserved"),
 				status: "Reserved",
 				dim: true
 			});
@@ -21063,7 +24940,7 @@ function renderLibrary(fresh) {
 			return libRow({
 				href: libHref(title, p.id),
 				num: p.id,
-				name: p.d || p.l,
+				name: rowName(p.id, p.d || p.l),
 				status: pj ? jobStatus(pj) : status,
 				actions: pj ? "" : acts,
 				key: `p${p.id}`
@@ -21071,11 +24948,11 @@ function renderLibrary(fresh) {
 		}).join("")}`).join("");
 	} else {
 		const d = lib.data;
-		document.title = `Part ${part} · Library · FRAMEWORK`;
+		document.title = `Part ${part} — Library — FRAMEWORK`;
 		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a><span class="sep" aria-hidden="true">›</span><a href="${libHref(title)}">Title ${title}</a>`;
 		heading = `${d.l} — ${d.d || ""}`;
 		const countText = fmtSections(d.groups.reduce((a, g) => a + g.sections.filter((s) => !s.r).length, 0)) || "0 sections";
-		sub = d.installed === "all" ? `Installed · ${countText}` : d.installed === "some" ? `Partly installed · ${countText}` : countText;
+		sub = d.installed === "all" ? `Installed — ${countText}` : d.installed === "some" ? `Partly installed — ${countText}` : countText;
 		placeholder = "Filter sections";
 		const j = jobFor(title, "part", part);
 		head = j ? `<span class="lib-head-status">${jobStatus(j)}</span>` : d.installed === "all" ? `<a class="btn" href="#/title/${title}/part/${encodeURIComponent(part)}">Open in reader</a>` : canManage() ? `<button type="button" class="btn" data-act="download" data-title="${title}" data-part="${escapeHtml(part)}">${icon("download")} Download part</button>` : "";
@@ -21086,7 +24963,7 @@ function renderLibrary(fresh) {
 			const name = s.t === "appendix" ? s.d && s.d !== s.l ? s.d.replace(s.l, "").replace(/^\s*[—–-]\s*/, "") : "" : s.d || "";
 			if (s.r) return libRow({
 				num,
-				name: name || "Reserved",
+				name: rowName(num, name || "Reserved"),
 				status: "Reserved",
 				dim: true
 			});
@@ -21131,6 +25008,7 @@ function renderLibrary(fresh) {
 	applyLibraryFilter();
 	if (fresh) enterView();
 	else dom.main.scrollTop = scrollTop;
+	ensureFollows();
 }
 function applyLibraryFilter() {
 	const words = lib.filter.toLowerCase().split(/\s+/).filter(Boolean);
@@ -21367,11 +25245,11 @@ function clipCurrentInspection() {
 }
 function citationStatusText(v) {
 	const bits = [];
-	if (v.contest_date) bits.push(`Contested ${fmtDate$1(v.contest_date)}`);
-	if (v.final_order_date) bits.push(`Final ${fmtDate$1(v.final_order_date)}`);
+	if (v.contest_date) bits.push(`Contested ${fmtDate$2(v.contest_date)}`);
+	if (v.final_order_date) bits.push(`Final ${fmtDate$2(v.final_order_date)}`);
 	if (v.abate_complete === "X" || v.abate_complete === "3" || v.abate_complete === "Y") bits.push("Abated");
-	else if (v.abate_date) bits.push(`Abate due ${fmtDate$1(v.abate_date)}`);
-	return bits.join(" · ") || "Issued";
+	else if (v.abate_date) bits.push(`Abate due ${fmtDate$2(v.abate_date)}`);
+	return bits.join(" — ") || "Issued";
 }
 function violationStandardHtml(v) {
 	if (v.section_id) {
@@ -21432,7 +25310,7 @@ function inspectionViolationsHtml(data) {
 		const modEv = [...v.citation_id && eventsByCit.get(v.citation_id) || []].reverse().find((e) => e.event_label && e.event_label !== "Issued");
 		const penChanged = v.initial_penalty != null && v.current_penalty != null && v.initial_penalty !== v.current_penalty;
 		const deltaUsd = penChanged ? v.current_penalty - v.initial_penalty : 0;
-		const expBits = [v.nr_instances ? plural(v.nr_instances, "inst") : "", v.nr_exposed ? `${v.nr_exposed} exp` : ""].filter(Boolean).join(" · ");
+		const expBits = [v.nr_instances ? plural(v.nr_instances, "inst") : "", v.nr_exposed ? `${v.nr_exposed} exp` : ""].filter(Boolean).join(" — ");
 		return `
               <tr>
                 <td class="ins-cit-id">${escapeHtml(v.citation_id || "—")}</td>
@@ -21486,7 +25364,7 @@ function inspectionRelatedHtml(data) {
 			"Source of this inspection",
 			...scopes,
 			"no separate case file"
-		].join(" · "))}</span>
+		].join(" — "))}</span>
                 </div>
               </div>`;
 		const metaBits = [
@@ -21500,7 +25378,7 @@ function inspectionRelatedHtml(data) {
             <a class="ins-related-row" href="#/news/inspection/${r.rel_act_nr}">
               <div class="ins-related-main">
                 <span class="ins-related-nr">Inspection #${r.rel_act_nr}</span>
-                <span class="ins-related-meta">${escapeHtml(metaBits.join(" · "))}</span>
+                <span class="ins-related-meta">${escapeHtml(metaBits.join(" — "))}</span>
               </div>
               <span class="ins-related-arrow">${icon("chevronRight")}</span>
             </a>`;
@@ -21523,14 +25401,14 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	const naicsCode = d.naics_code || art.naics;
 	const subLine = joinSep([
 		escapeHtml(docType),
-		addrParts.length ? escapeHtml(addrParts.join(" · ")) : "",
+		addrParts.length ? escapeHtml(addrParts.join(" — ")) : "",
 		naicsCode ? `<a class="citation-link" href="#/news?cat=enforcement&naics=${encodeURIComponent(naicsCode)}">NAICS ${escapeHtml(naicsCode)}</a>` : ""
 	]);
 	const curPen = d.current_penalty_usd ?? art.penalty_usd ?? 0;
 	const initPen = d.initial_penalty_usd ?? curPen;
 	const deltaUsd = curPen - initPen;
 	const deltaPct = initPen > 0 && curPen !== initPen ? Math.round(deltaUsd / initPen * 100) : 0;
-	const penSub = deltaPct ? `Initial ${fmtMoney(initPen)} · ${deltaUsd < 0 ? "-" : "+"}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? "+" : ""}${deltaPct}%)` : initPen ? `Initial ${fmtMoney(initPen)}` : "No penalty assessed";
+	const penSub = deltaPct ? `Initial ${fmtMoney(initPen)} — ${deltaUsd < 0 ? "-" : "+"}${fmtMoney(Math.abs(deltaUsd))} (${deltaPct > 0 ? "+" : ""}${deltaPct}%)` : initPen ? `Initial ${fmtMoney(initPen)}` : "No penalty assessed";
 	const violCount = (data.violations || []).length || d.citation_count || 0;
 	const vCounts = (data.violations || []).reduce((m, v) => {
 		const k = v.viol_label || v.viol_type;
@@ -21550,7 +25428,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 		["Union status", d.union_status_label],
 		["Advance notice", d.adv_notice === "Y" ? "Yes" : d.adv_notice === "N" ? "No" : null],
 		["Employees at site", d.nr_in_estab != null ? fmt(d.nr_in_estab) : null],
-		["SIC / NAICS", [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(" · ") || null],
+		["SIC / NAICS", [d.sic_code && `SIC ${d.sic_code}`, (d.naics_code || art.naics) && `NAICS ${d.naics_code || art.naics}`].filter(Boolean).join(" — ") || null],
 		["Reporting ID", d.reporting_id]
 	].filter((entry) => Boolean(entry[1]));
 	const gdcList = data.gdc || [];
@@ -21558,7 +25436,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	const events = data.events || [];
 	const takeaways = art.takeaways || [];
 	const statusPill = enriching ? statPill("busy", "Loading DOL case details…") : enrichError ? statPill("stale", enrichError) : data.enriched_at ? statPill("synced", `DOL synced ${timeAgo(Date.parse(data.enriched_at))}`) : "";
-	document.title = `${company} · Inspection #${actNr} · FRAMEWORK`;
+	document.title = `${company} — Inspection #${actNr} — FRAMEWORK`;
 	dom.view.innerHTML = `
     <div class="news-front ins-front">
       <div class="ins-top-nav">
@@ -21583,7 +25461,7 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
         ${metricCardHtml({
 		label: "Current penalty",
 		value: curPen ? escapeHtml(fmtMoney(curPen)) : "$0",
-		sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ""].filter(Boolean).join(" · "))
+		sub: escapeHtml([penSub, d.fta_total_usd ? `FTA ${fmtMoney(d.fta_total_usd)}` : ""].filter(Boolean).join(" — "))
 	})}
         ${metricCardHtml({
 		label: "Citations",
@@ -21592,13 +25470,13 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
 	})}
         ${metricCardHtml({
 		label: "Case dates",
-		value: art.published_at ? escapeHtml(fmtDate$1(art.published_at)) : "—",
-		sub: escapeHtml([openDt && `Opened ${fmtDate$1(openDt)}`, closeDt ? `Closed ${fmtDate$1(closeDt)}` : modDt ? `Modified ${fmtDate$1(modDt)}` : "Open"].filter(Boolean).join(" · "))
+		value: art.published_at ? escapeHtml(fmtDate$2(art.published_at)) : "—",
+		sub: escapeHtml([openDt && `Opened ${fmtDate$2(openDt)}`, closeDt ? `Closed ${fmtDate$2(closeDt)}` : modDt ? `Modified ${fmtDate$2(modDt)}` : "Open"].filter(Boolean).join(" — "))
 	})}
         ${metricCardHtml({
 		label: "Exposure",
 		value: d.max_exposed ? escapeHtml(`${fmt(d.max_exposed)} exposed`) : d.nr_in_estab ? escapeHtml(`${fmt(d.nr_in_estab)} at site`) : "—",
-		sub: escapeHtml([d.total_instances ? plural(d.total_instances, "instance") : "", d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ""].filter(Boolean).join(" · ") || "Site exposure data")
+		sub: escapeHtml([d.total_instances ? plural(d.total_instances, "instance") : "", d.nr_in_estab && d.max_exposed ? `${fmt(d.nr_in_estab)} at site` : ""].filter(Boolean).join(" — ") || "Site exposure data")
 	})}
       </section>
 
@@ -21641,10 +25519,10 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
           ${accidents.map((ac) => `
             <div class="ins-narrative">
               <div class="ins-narrative-kicker">${escapeHtml([
-		ac.event_date && fmtDate$1(ac.event_date),
+		ac.event_date && fmtDate$2(ac.event_date),
 		ac.fatality ? "Fatality" : "",
 		ac.event_desc
-	].filter(Boolean).join(" · "))}</div>
+	].filter(Boolean).join(" — "))}</div>
               ${ac.abstract ? `<p>${escapeHtml(ac.abstract)}</p>` : ""}
               ${ac.injuries?.length ? `<ul class="ins-injuries" aria-label="People injured">${ac.injuries.map((inj) => `<li>${escapeHtml(accidentInjuryLine(inj))}</li>`).join("")}</ul>` : ""}
               ${ac.keywords ? `<div class="ins-keywords">${escapeHtml(ac.keywords)}</div>` : ""}
@@ -21666,10 +25544,10 @@ function renderInspectionCase(data, { enter = true, enriching = false, enrichErr
               <ol class="ins-events">
                 ${events.map((ev) => `
                   <li>
-                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$1(ev.date) : "—")}</span>
+                    <span class="ins-ev-date">${escapeHtml(ev.date ? fmtDate$2(ev.date) : "—")}</span>
                     <span class="ins-ev-body">
-                      <strong>${escapeHtml(ev.event_label)}</strong> · Cit. ${escapeHtml(ev.citation_id)}
-                      ${ev.penalty != null ? ` · ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
+                      <strong>${escapeHtml(ev.event_label)}</strong> — Cit. ${escapeHtml(ev.citation_id)}
+                      ${ev.penalty != null ? ` — ${escapeHtml(fmtMoney(ev.penalty))}` : ""}
                     </span>
                   </li>`).join("")}
               </ol>
@@ -21699,7 +25577,7 @@ async function loadInspection(activityNr) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = `Inspection #${activityNr} · FRAMEWORK`;
+	document.title = `Inspection #${activityNr} — FRAMEWORK`;
 	dom.view.innerHTML = skeletonHtml("cards", `Loading inspection #${activityNr}…`);
 	enterView();
 	let data;
@@ -21908,7 +25786,7 @@ async function loadNews(params) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = "News · FRAMEWORK";
+	document.title = "News — FRAMEWORK";
 	const view = newsViewFromParams(params);
 	const firstPaint = !dom.view.querySelector(".news-front");
 	const cacheable = isDefaultNewsView(view);
@@ -22012,7 +25890,7 @@ async function loadNews(params) {
 }
 function markNewsOffline(cachedAt) {
 	const slot = document.getElementById("news-head-status");
-	if (slot) slot.innerHTML = statPill("stale", `Offline · showing saved news from ${fmtDate$1(new Date(cachedAt).toISOString().slice(0, 10))}`);
+	if (slot) slot.innerHTML = statPill("stale", `Offline — showing saved news from ${fmtDate$2(new Date(cachedAt).toISOString().slice(0, 10))}`);
 }
 function watchNewsSync(seq, view) {
 	const token = ++newsState.watchToken;
@@ -22099,7 +25977,7 @@ function newsBreakingHtml(articles) {
 	const ext = pi && href ? " target=\"_blank\" rel=\"noopener\"" : "";
 	if (!href) return "";
 	return `<a class="news-breaking" href="${escapeHtml(href)}"${ext}>
-    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate$1(hit.published_at))}</span>
+    <span class="news-breaking-tag">${icon("activity")} ${escapeHtml(tag)} — ${escapeHtml(fmtDate$2(hit.published_at))}</span>
     <span class="news-breaking-text">${escapeHtml(hit.title)}</span>${icon("chevronRight")}</a>`;
 }
 function newsChipsHtml(a) {
@@ -22162,7 +26040,7 @@ function newsCardHtml(a, { hero = false } = {}) {
 }
 function newsTabsHtml(view, status) {
 	const counts = status?.counts || {};
-	return `<div class="seg lib-seg news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
+	return `<div class="news-tabs" role="tablist" aria-label="News categories">${NEWS_CATEGORIES.map((c) => {
 		const on = view.cat === c.key;
 		const n = counts[c.key];
 		return `<button type="button" role="tab" aria-selected="${on}" tabindex="${on ? 0 : -1}" aria-pressed="${on}" data-news-cat="${c.key}">${escapeHtml(c.label)}${n ? ` <span class="news-tab-count">${n}</span>` : ""}</button>`;
@@ -22280,10 +26158,10 @@ function enforcementSummaryHtml(view) {
 		label: "Tracked penalties",
 		value: escapeHtml(fmtMoney(s.total_penalty_usd || 0)),
 		sub: escapeHtml([
-			`${plural(s.total_cases, "case")} · avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
+			`${plural(s.total_cases, "case")} — avg ${fmtMoney(s.avg_penalty_usd || 0)}`,
 			s.contested_cases ? `${s.contested_cases} contested` : "",
 			s.fta_cases ? `${s.fta_cases} FTA` : ""
-		].filter(Boolean).join(" · "))
+		].filter(Boolean).join(" — "))
 	})}
       ${metricCardHtml({
 		label: "High gravity",
@@ -22303,7 +26181,7 @@ function enforcementSummaryHtml(view) {
       ${topState ? metricCardHtml({
 		label: "Top state",
 		value: escapeHtml(stateName(topState.code)),
-		sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} · ${plural(topState.count, "case")} ${icon("chevronRight")}</button>`
+		sub: `<button type="button" class="metric-link" data-news-quick-state="${escapeHtml(topState.code)}">${escapeHtml(fmtMoney(topState.total_penalty_usd))} — ${plural(topState.count, "case")} ${icon("chevronRight")}</button>`
 	}) : metricCardHtml({
 		label: "Top state",
 		value: "—",
@@ -22319,13 +26197,13 @@ function naicsBenchmarkHtml(view) {
 	return `
     <section class="ins-panel ins-naics-bench" aria-label="NAICS industry benchmark">
       <div class="ins-panel-head">
-        <h2 class="ins-panel-title">Industry Benchmark · NAICS ${escapeHtml(n.naics)}</h2>
+        <h2 class="ins-panel-title">Industry Benchmark — NAICS ${escapeHtml(n.naics)}</h2>
         <span class="ins-panel-meta">${escapeHtml([
 		plural(n.case_count, "case"),
 		fmtMoney(n.total_penalty_usd),
 		n.gdc_count ? `${n.gdc_count} GDC` : "",
 		n.fatality_count ? `${n.fatality_count} fatality` : ""
-	].filter(Boolean).join(" · "))}</span>
+	].filter(Boolean).join(" — "))}</span>
       </div>
       ${secs.length ? `<div class="news-chips">${secs.map((s) => `<a class="citation-chip" href="${newsSectionHref(scope.title, s.section_id)}">§ ${escapeHtml(s.section_id)} (${s.count})</a>`).join("")}</div>` : "<p class=\"ins-muted\">No Federal 29 CFR sections mapped yet for this NAICS.</p>"}
     </section>`;
@@ -22342,7 +26220,7 @@ function dolArchiveHtml(view, status) {
 		const rows = d.data.results || [];
 		if (!rows.length) bodyHtml = `<p class="ins-muted">No live DOL inspections matched “${escapeHtml(d.data.query)}”.</p>`;
 		else bodyHtml = `
-        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? "result" : "results"}`)}${d.data.cached ? " · cached" : ""}</div>
+        <div class="dol-archive-meta">${escapeHtml(`${rows.length} live ${rows.length === 1 ? "result" : "results"}`)}${d.data.cached ? " — cached" : ""}</div>
         <div class="dol-archive-list">
           ${rows.map((r) => {
 			const loc = [r.site_city, r.site_state].filter(Boolean).join(", ");
@@ -22350,11 +26228,11 @@ function dolArchiveHtml(view, status) {
 				r.insp_type_label || "OSHA inspection",
 				loc,
 				r.naics_code ? `NAICS ${r.naics_code}` : "",
-				r.open_date ? fmtDate$1(r.open_date) : "",
+				r.open_date ? fmtDate$2(r.open_date) : "",
 				r.matched_standard || "",
 				r.current_penalty ? fmtMoney(r.current_penalty) : "",
 				(r.hazsubs || []).length ? r.hazsubs.join(", ") : ""
-			].filter(Boolean).join(" · ");
+			].filter(Boolean).join(" — ");
 			return `
               <a class="ins-related-row" href="#/news/inspection/${r.activity_nr}">
                 <div class="ins-related-main">
@@ -22371,7 +26249,7 @@ function dolArchiveHtml(view, status) {
     <section class="ins-panel dol-archive-panel" aria-label="Search full DOL archive">
       <div class="ins-panel-head">
         <h2 class="ins-panel-title">Search Full DOL Archive</h2>
-        <span class="ins-panel-meta">Explicit submit only · cached 10m</span>
+        <span class="ins-panel-meta">Explicit submit only — cached 10m</span>
       </div>
       <form class="dol-archive-form" data-dol-search>
         <select name="mode" aria-label="DOL search mode">
@@ -22474,16 +26352,18 @@ function renderNews(view, data, status, opts = {}) {
     <div class="news-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom — ${escapeHtml(scope.agency)}</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
-        <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        <div class="news-head-tools">
+          <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
+            placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
+          <div class="news-head-status" id="news-head-status" aria-live="polite">${newsHeadStatusHtml(status)}</div>
+        </div>
       </div>
       ${newsBreakingHtml(articles)}
       <div class="news-bar">
         ${newsTabsHtml(view, status)}
-        <input type="search" class="news-q" id="news-q" value="${escapeHtml(view.q)}"
-          placeholder="Filter news, company, or § ${escapeHtml(scope.exampleSection)}…" aria-label="Search news" autocomplete="off" spellcheck="false">
       </div>
       ${newsFilterChipsHtml(view)}
       ${newsFacetsHtml(view, status)}
@@ -22739,19 +26619,22 @@ function renderFrDocument(data) {
 	const art = data.article;
 	const docNum = data.document_number;
 	const title = art?.title || `Federal Register Document ${docNum}`;
-	document.title = `${title} · Federal Register · FRAMEWORK`;
-	const kicker = art ? newsKicker(art) : `FEDERAL REGISTER · ${docNum}`;
+	document.title = `${title} — Federal Register — FRAMEWORK`;
+	const kicker = art ? newsKicker(art) : `Federal Register — ${docNum}`;
 	const link = safeHttpUrl(art?.link);
 	const pdf = safeHttpUrl(art?.pdf_url || "");
 	const metaBits = [];
-	if (art?.published_at) metaBits.push(`Published ${fmtDate$1(art.published_at)}`);
+	if (art?.published_at) metaBits.push(`Published ${fmtDate$2(art.published_at)}`);
 	if (art?.effective_on) {
 		if (art.effective_status === "Delayed") metaBits.push("Effective date delayed");
-		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate$1(art.effective_on)}`);
+		else metaBits.push(`${art.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${fmtDate$2(art.effective_on)}`);
 	}
-	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate$1(art.comments_close_on)}`);
-	if (art?.docket_ids?.length) metaBits.push(`Docket ${art.docket_ids[0]}`);
-	if (art?.agency) metaBits.push(art.agency.replace(/-/g, " "));
+	if (art?.comments_close_on) metaBits.push(`Comments close ${fmtDate$2(art.comments_close_on)}`);
+	if (art?.docket_ids?.length) {
+		const docket = String(art.docket_ids[0] || "").trim();
+		if (docket) metaBits.push(/^docket/i.test(docket) ? docket : `Docket ${docket}`);
+	}
+	if (art?.agency) metaBits.push(agencyLabel(art.agency));
 	const actionsHtml = [
 		`<a class="btn btn-sm" href="#/news">${icon("chevronLeft")} All news</a>`,
 		link ? `<a class="btn btn-sm" target="_blank" rel="noopener noreferrer" href="${escapeHtml(link)}">${icon("external")} Federal Register</a>` : "",
@@ -22780,7 +26663,7 @@ async function loadFrDocument(documentNumber) {
 	clearTreeSelection();
 	updateChatContext();
 	setViewHead("");
-	document.title = `Federal Register ${documentNumber} · FRAMEWORK`;
+	document.title = `Federal Register ${documentNumber} — FRAMEWORK`;
 	dom.view.innerHTML = skeletonHtml("doc", `Loading ${documentNumber}…`);
 	dom.main.scrollTop = 0;
 	try {
@@ -22863,7 +26746,7 @@ function frontHtml(view, body) {
     <div class="news-front agenda-front">
       <div class="news-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Newsroom · reginfo.gov</div>
+          <div class="doc-kicker">FRAMEWORK Newsroom — reginfo.gov</div>
           <h1 class="doc-title">Regulatory News</h1>
         </div>
         <div class="news-head-status" id="agenda-head-status" aria-live="polite">${headActionsHtml(ag.status)}</div>
@@ -22906,12 +26789,12 @@ function filtersHtml(view, f, st) {
     </div>`;
 }
 function rowHtml(r) {
-	const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ""].filter(Boolean).join(" · ");
+	const who = [r.parent_acronym, r.agency_acronym && r.agency_acronym !== r.parent_acronym ? r.agency_acronym : ""].filter(Boolean).join(" — ");
 	return `<a class="agenda-row has-tier-bar" data-ref-tier="fr" data-stage="${escapeHtml(stageKey(r.stage))}" href="${agendaHref(r.rin, r.edition)}">
       <span class="agenda-rin">${escapeHtml(r.rin)}</span>
       <span class="agenda-main">
         <span class="agenda-title">${escapeHtml(r.title)}</span>
-        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(" · "))}</span>
+        <span class="agenda-meta">${escapeHtml([who, r.priority].filter(Boolean).join(" — "))}</span>
       </span>
       <span class="agenda-tags">${/^yes/i.test(r.major || "") ? "<span class=\"agenda-major\">Major</span>" : ""}<span class="agenda-stage">${escapeHtml(stageShort(r.stage))}</span></span>
     </a>`;
@@ -22920,7 +26803,7 @@ function listBodyHtml(view) {
 	const st = ag.status;
 	const list = ag.list;
 	const rows = list?.results || [];
-	const label = `${editionLabel(list?.edition)} edition · ${fmt(list?.total || 0)} planned ${list?.total === 1 ? "rule" : "rules"}`;
+	const label = `${editionLabel(list?.edition)} edition — ${fmt(list?.total || 0)} planned ${list?.total === 1 ? "rule" : "rules"}`;
 	const more = list && list.total > rows.length ? `<div class="news-more"><button type="button" class="btn" data-agenda-act="more">Load more (${fmt(list.total - rows.length)} left)</button></div>` : "";
 	const none = view.q ? `No planned rule matches “${escapeHtml(view.q)}”. Try other words or a RIN such as 1218-AD39.` : "No planned rules match these filters.";
 	return `${filtersHtml(view, ag.facets, st)}
@@ -22954,7 +26837,7 @@ function resetPage() {
 async function loadAgendaTab(params) {
 	const seq = state.routeSeq;
 	resetPage();
-	document.title = "Unified Agenda · News · FRAMEWORK";
+	document.title = "Unified Agenda — News — FRAMEWORK";
 	const view = viewFromParams(params);
 	newsState.view = newsViewFromParams(params);
 	const firstPaint = !dom.view.querySelector(".agenda-front");
@@ -23043,17 +26926,17 @@ function frDocsHtml(e) {
           <span class="agenda-frdoc-kicker">${escapeHtml(joinPlain([
 		d.type,
 		d.citation,
-		d.publication_date ? fmtDate$1(d.publication_date) : ""
+		d.publication_date ? fmtDate$2(d.publication_date) : ""
 	]))}</span>
-          <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings → Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
+          <span class="agenda-frdoc-title">${escapeHtml(d.title || d.document_number)}</span></a>`).join("")}</div>` : `<p class="dr-note">None in your Federal Register archive yet. ${e.timetable.some((t) => t.fr_citation) ? "The timetable cites Federal Register pages that aren’t downloaded; the archive is set up under Settings — Data sources." : "This rule hasn’t been published in the Federal Register."}</p>`;
 	return `<section class="agenda-sec" aria-labelledby="agenda-fr-h">
       <h2 class="agenda-sec-head" id="agenda-fr-h">In the Federal Register <span class="usc-notes-count">${docs.length}</span></h2>
       ${body}
     </section>`;
 }
-var joinPlain = (xs) => xs.filter(Boolean).join(" · ");
+var joinPlain = (xs) => xs.filter(Boolean).join(" — ");
 function renderEntry(e) {
-	document.title = `${e.rin} ${e.title} · Unified Agenda · FRAMEWORK`;
+	document.title = `${e.rin} ${e.title} — Unified Agenda — FRAMEWORK`;
 	const reginfo = safeHttpUrl(reginfoHref(e.rin, e.edition));
 	const comment = safeHttpUrl(e.comment_url || "");
 	const facts = [
@@ -23065,12 +26948,12 @@ function renderEntry(e) {
 		["Status", escapeHtml(e.rin_status || "—")]
 	];
 	const history = e.history.length > 1 ? `<section class="agenda-sec" aria-labelledby="agenda-hist-h"><h2 class="agenda-sec-head" id="agenda-hist-h">Earlier editions</h2>
-        <ul class="agenda-hist">${e.history.map((h) => `<li>${h.edition === e.edition ? `<strong>${escapeHtml(editionLabel(h.edition))}</strong>` : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} · ${escapeHtml(stageShort(h.stage))}</li>`).join("")}</ul></section>` : "";
+        <ul class="agenda-hist">${e.history.map((h) => `<li>${h.edition === e.edition ? `<strong>${escapeHtml(editionLabel(h.edition))}</strong>` : `<a href="${agendaHref(e.rin, h.edition)}">${escapeHtml(editionLabel(h.edition))}</a>`} — ${escapeHtml(stageShort(h.stage))}</li>`).join("")}</ul></section>` : "";
 	const related = e.related.length ? `<section class="agenda-sec"><h2 class="agenda-sec-head">Related rules</h2><div class="story-links">${e.related.map((r) => `<a class="citation-chip" data-ref-tier="fr" href="${agendaHref(r)}">${escapeHtml(r)}</a>`).join("")}</div></section>` : "";
 	dom.view.innerHTML = `
     <article class="agenda-rule">
       <div class="doc-kicker" data-ref-tier="fr">
-        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a><span class="sep" aria-hidden="true">·</span><span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">·</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || "")}">${escapeHtml(e.parent_acronym)}</a>` : ""}
+        <a href="${AGENDA_TAB_HREF}">Unified Agenda</a><span class="sep" aria-hidden="true">—</span><span>${escapeHtml(editionLabel(e.edition))} edition</span>${e.parent_acronym ? `<span class="sep" aria-hidden="true">—</span><a href="${AGENDA_TAB_HREF}&agency=${encodeURIComponent(e.parent_code || "")}">${escapeHtml(e.parent_acronym)}</a>` : ""}
       </div>
       <h1 class="doc-title">${escapeHtml(e.title)}</h1>
       <div class="doc-actions">
@@ -23106,7 +26989,7 @@ async function loadAgendaRule(rin, params) {
 	} catch (err) {
 		if (seq !== state.routeSeq) return;
 		const msg = err instanceof Error ? err.message : String(err);
-		document.title = "Unified Agenda · FRAMEWORK";
+		document.title = "Unified Agenda — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: /No such RIN/i.test(msg) ? `${rin} isn’t in your Unified Agenda` : "Couldn’t open this planned rule",
 			body: /No such RIN/i.test(msg) ? "Download the Unified Agenda, or a newer edition, from the Newsroom’s Unified Agenda tab." : escapeHtml(msg),
@@ -23364,18 +27247,18 @@ async function loadSection(sectionId, params, view) {
 		const current = unitIdx >= 0 ? outline[unitIdx] : null;
 		const heading = cleanInlineLabel(data.section_title || data.title_label || "");
 		const label = cleanInlineLabel(data.label);
-		document.title = `${label}${current ? " " + unitShort(current) : ""} · Title ${state.currentTitle}`;
+		document.title = `${label}${current ? " " + unitShort(current) : ""} — Title ${state.currentTitle}`;
 		setViewHead((reading === "units" ? unitStepHtml(data) : docStepHtml(data.part || "", data.prev, data.next)) + railHtml(data, reading));
 		const partLink = data.part ? `<a href="#/part/${encodeURIComponent(data.part)}">Part ${escapeHtml(data.part)}</a>` : "";
 		let unitBannerHtml = "";
-		if (current) unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(current.group && current.kind === "chapter" ? `${current.group_label} · ${current.group_title || ""}` : `${current.label ? `Clause ${current.label}` : current.title || ""}`)}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
+		if (current) unitBannerHtml = `<div class="unit-context"><span>${escapeHtml(current.group && current.kind === "chapter" ? `${current.group_label} — ${current.group_title || ""}` : `${current.label ? `Clause ${current.label}` : current.title || ""}`)}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>`;
 		const fullPart = data.part ? `<a class="btn" href="#/part/${encodeURIComponent(data.part)}/full?from=${encodeURIComponent(data.id)}">${icon("list")} See full part</a>` : "";
 		const toggle = data.mode !== "units" ? "" : full ? `<a class="btn" href="${sectionHref(data.id)}" data-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${sectionHref(data.id, "full")}" data-mode-pref="full">${icon("expand")} See full section</a>`;
 		const ecfrHref = safeHttpUrl(data.ecfr_url);
 		const unknownNames = data.unknown_tags ? Object.keys(data.unknown_tags) : [];
 		const unknownNote = unknownNames.length ? `<div class="unknown-tags-note" role="note">Unrecognized markup (${unknownNames.map(escapeHtml).join(", ")}) — affected passages render as plain text.</div>` : "";
 		dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` · downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} · unofficial eCFR text</span>` : ""}</div>
+      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` — downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ""} — unofficial eCFR text</span>` : ""}</div>
       <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
 
       <div class="doc-actions">
@@ -23481,9 +27364,9 @@ async function loadPart(partId) {
 			isSplit: false
 		});
 		const viewMode = getTocViewMode();
-		document.title = `Part ${partId} · Title ${state.currentTitle}`;
+		document.title = `Part ${partId} — Title ${state.currentTitle}`;
 		setViewHead(docStepHtml(partId, null, firstSectionOf(partId)));
-		const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+		const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 		const toolsHtml = toc.sectionCount >= 2 ? `<div class="part-toc-tools">
           ${toc.sectionCount >= 6 ? `<input type="search" id="part-toc-filter" class="ui-input part-toc-filter" placeholder="Filter ${plural(toc.sectionCount, "section")} in Part ${escapeHtml(partId)}…" aria-label="Filter sections in part" autocomplete="off" spellcheck="false">` : "<span class=\"toc-tools-label\">Sections index</span>"}
           <span class="toc-filter-meta" id="part-toc-matches" aria-live="polite"></span>
@@ -23600,11 +27483,11 @@ async function loadPartFull(partId, params) {
         ${body}
       </article>`;
 		}).join("");
-		document.title = `Part ${partId} (full) · Title ${state.currentTitle}`;
+		document.title = `Part ${partId} (full) — Title ${state.currentTitle}`;
 		const [prevPart, nextPart] = partNeighbors(partId);
 		const partBtn = (node, dir) => node ? docStepBtn("part", dir, `#/part/${encodeURIComponent(String(node.id || ""))}/full`, `Part ${node.id || ""}`, node.d, `<span class="step-word">Part </span>${escapeHtml(node.id)}`) : "";
 		setViewHead(prevPart || nextPart ? `<nav class="doc-step" aria-label="Previous and next part">${partBtn(prevPart, -1)}<span class="spacer"></span>${partBtn(nextPart, 1)}</nav>` : "");
-		const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+		const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 		dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
         <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, "section")}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
@@ -23632,7 +27515,7 @@ async function loadPartFull(partId, params) {
 			title: state.currentTitle,
 			partId,
 			full: true,
-			label: `${state.currentTitle} CFR Part ${partId} · Full`,
+			label: `${state.currentTitle} CFR Part ${partId} — Full`,
 			heading: partNode.d || partNode.l || "",
 			href: window.location.hash || `#/title/${state.currentTitle}/part/${encodeURIComponent(partId)}/full`
 		});
@@ -23876,7 +27759,7 @@ async function ensureUscTitleData(titleNum, signal) {
 }
 function renderUscTitleStart(titleNum, meta, tree) {
 	setViewHead("");
-	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} — FRAMEWORK`;
 	const top = tree?.c || [];
 	const firstActive = tree ? nodeStats(tree).first : null;
 	const installedCfr = new Set(state.installedTitles.map((t) => t.title));
@@ -23903,12 +27786,12 @@ function renderUscTitleStart(titleNum, meta, tree) {
 	dom.view.innerHTML = `<div class="ts-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="usc">U.S.C. · TITLE ${escapeHtml(uscTitleLabel(titleNum).toUpperCase())}${isUscAppendix(titleNum) ? " APPENDIX" : ""}</span>
+        <span class="ref-badge" data-ref-tier="usc">U.S.C. — ${escapeHtml(uscTitleLabel(titleNum))}${isUscAppendix(titleNum) ? " appendix" : ""}</span>
         ${meta?.positive_law ? "<span class=\"ts-kicker-tag\">Positive law</span>" : ""}
         ${statPill("synced", "Installed")}
       </div>
       <h1 class="ts-title">${escapeHtml(meta?.title_name || `Title ${titleNum}`)}</h1>
-      <p class="ts-sub">${escapeHtml(subParts.join(" · ") || "United States Code")}</p>
+      <p class="ts-sub">${escapeHtml(subParts.join(" — ") || "United States Code")}</p>
       <div class="ts-actions">
         ${firstActive ? `<a class="btn btn-accent" href="${uscSectionHref(titleNum, firstActive)}">${icon("book")}<span>Start reading</span></a>` : ""}
         <a class="btn" href="${uscLibHref(titleNum)}">${icon("grid")}<span>Title in Library</span></a>
@@ -23935,7 +27818,7 @@ function renderUscNode(titleNum, _meta, tree, nodeId) {
 		return;
 	}
 	const { node, ancestors, siblings, index } = hit;
-	document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? " " + node.d : ""} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${nodeDisplayLabel(node)}${node.d ? " " + node.d : ""} — FRAMEWORK`;
 	const prevSib = index > 0 ? siblings[index - 1] : null;
 	const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
 	setViewHead(prevSib || nextSib ? `<div class="doc-step">${prevSib ? docStepBtn("part", -1, uscNodeHref(titleNum, prevSib.id), nodeDisplayLabel(prevSib), prevSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}<span class="doc-step-cur">${escapeHtml(nodeDisplayLabel(node))}</span>${nextSib ? docStepBtn("part", 1, uscNodeHref(titleNum, nextSib.id), nodeDisplayLabel(nextSib), nextSib.d || "") : "<span class=\"doc-step-spacer\"></span>"}</div>` : "");
@@ -23952,7 +27835,7 @@ function renderUscNode(titleNum, _meta, tree, nodeId) {
       <span class="lib-status">${status}</span>
     </a>`;
 	}).join("");
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const counts = nodeStats(node);
 	dom.view.innerHTML = `<div class="usc-node-page">
     <div class="doc-kicker" data-ref-tier="usc">
@@ -24002,15 +27885,15 @@ function renderUscSection(titleNum, meta, d, full) {
 	const chapterLabel = chapter ? [chapter.l, chapter.d].filter(Boolean).join(" — ").trim() : "";
 	const chapterLink = chapter && chapterLabel ? chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterLabel)}</a>` : escapeHtml(chapterLabel) : "";
 	const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, "");
-	document.title = `${uscCite(titleNum)} ${label}${current ? " " + unitShort(current) : ""} · FRAMEWORK`;
+	document.title = `${uscCite(titleNum)} ${label}${current ? " " + unitShort(current) : ""} — FRAMEWORK`;
 	const toggle = d.mode !== "units" ? "" : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${uscUnitHref(titleNum, d.id, "full")}">${icon("expand")} See full section</a>`;
-	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">·</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
+	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
 	const notes = d.notes || [];
 	const notesHtml = uscNotesHtml(notes, "usc-notes", "Notes");
 	dom.view.innerHTML = `
     <div class="doc-kicker" data-ref-tier="usc">
       <a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}</a> ${chapterLink}
-      ${meta?.release_point ? `<span class="sep" aria-hidden="true">·</span><span>Release ${escapeHtml(meta.release_point)}</span>` : ""}
+      ${meta?.release_point ? `<span class="sep" aria-hidden="true"> — </span><span>Release ${escapeHtml(meta.release_point)}</span>` : ""}
     </div>
     <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(d.heading)}</h1>
 
@@ -24123,7 +28006,7 @@ function openUscLaws(btn, rows) {
 			l.title || "",
 			l.approved_date ? shortDate(l.approved_date) : "",
 			how
-		].filter(Boolean).join(" · "));
+		].filter(Boolean).join(" — "));
 	}).join("");
 	citePop.open(btn, `
     <div class="pop-head-row">
@@ -24147,7 +28030,7 @@ function openUscCitedBy(btn, d) {
 	const group = (tier, label, rows) => rows.length ? `<div class="refs-ledger-group" data-ref-tier="${tier}"><div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(label)}</span><span class="refs-ledger-count">${rows.length}</span></div>${rows.slice(0, 60).join("")}</div>` : "";
 	const html = `<div class="refs-ledger-wrap">${[
 		group("cfr", "Regulations written under it (Authority)", d.authority.map((a) => citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, "Authority line cites this section"))),
-		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` · cites ${c.paragraphs.join(", ")}` : "")))),
+		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` — cites ${c.paragraphs.join(", ")}` : "")))),
 		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading)))
 	].join("")}</div>`;
 	citePop.open(btn, `
@@ -24174,7 +28057,7 @@ function renderUscDrawerHtml(titleNum) {
 		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
 		const active = curNode === n.id || curSection && n.t === "section" && curSection === n.id;
 		const label = nodeDisplayLabel(n);
-		const title = n.d ? ` · ${n.d}` : "";
+		const title = n.d ? ` — ${n.d}` : "";
 		return `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label + title)}">
       <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${n.d ? ` — ${escapeHtml(n.d)}` : ""}</span>
@@ -24327,8 +28210,8 @@ function setConstActiveCorpus(c) {
 function bodyHtml(u) {
 	const cite = constCitation(u.label);
 	return splitClauses(u.text).map((c) => {
-		if (/^\s*\*[\s*]+\*?$/.test(c.text)) return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
-		const text = escapeHtml(c.text).replace(/(?:\s*\*){2,}/g, (m) => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+		if (/^\s*\*[\s*]+\*?$/.test(c.text)) return "<p class=\"reg-stars\" aria-hidden=\"true\">…</p>";
+		const text = markAsteriskElisions(escapeHtml(c.text));
 		return c.n == null ? `<p class="const-p">${text}</p>` : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${text}</p>`;
 	}).join("");
 }
@@ -24349,7 +28232,7 @@ function groupLabel(u) {
 		href: CONST_START_HREF
 	};
 	if (u.article) return {
-		text: `Article ${toRoman(u.article)} · ${articleName(u.article)}`,
+		text: `Article ${toRoman(u.article)} — ${articleName(u.article)}`,
 		href: CONST_START_HREF
 	};
 	return {
@@ -24359,13 +28242,13 @@ function groupLabel(u) {
 }
 function renderStart(c) {
 	setViewHead("");
-	document.title = "U.S. Constitution · FRAMEWORK";
+	document.title = "U.S. Constitution — FRAMEWORK";
 	const g = constGroups(c.outline);
 	const first = c.outline[0];
 	dom.view.innerHTML = `<div class="ts-front const-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="const">CONST. · U.S. CONSTITUTION</span>
+        <span class="ref-badge" data-ref-tier="const">U.S. Constitution</span>
         ${statPill("synced", "Installed")}
       </div>
       <h1 class="ts-title">The Constitution of the United States</h1>
@@ -24374,7 +28257,7 @@ function renderStart(c) {
 		`${g.articles.length} articles`,
 		`${g.amendments.length} amendments`,
 		`${c.note_count.toLocaleString()} annotations`
-	].filter(Boolean).join(" · "))}</p>
+	].filter(Boolean).join(" — "))}</p>
       <div class="ts-actions">
         ${first ? `<a class="btn btn-accent" href="${constHref(first.id)}">${icon("book")}<span>Start reading</span></a>` : ""}
         <a class="btn" href="${CONST_LIB_HREF}">${icon("grid")}<span>Constitution in Library</span></a>
@@ -24398,8 +28281,8 @@ function renderUnit(u, c) {
 	const name = constUnitName(u);
 	const cite = constCitation(u.label);
 	const grp = groupLabel(u);
-	document.title = `${cite} · FRAMEWORK`;
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	document.title = `${cite} — FRAMEWORK`;
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const notes = u.notes || [];
 	const notesHtml = notes.length ? `<section class="usc-notes const-notes" id="const-notes" aria-label="Annotations">
       <h2 class="usc-notes-head">Annotations <span class="usc-notes-count">${notes.length}</span></h2>
@@ -24433,7 +28316,7 @@ function renderUnit(u, c) {
 function renderConstDrawerHtml(c) {
 	const cur = state.currentConstUnit?.id || null;
 	const g = constGroups(c?.outline || []);
-	const row = (href, label, name, active) => `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(`${label}${name ? ` · ${name}` : ""}`)}">
+	const row = (href, label, name, active) => `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(`${label}${name ? ` — ${name}` : ""}`)}">
       <span class="tier-pip" data-ref-tier="const" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${name ? ` — ${escapeHtml(name)}` : ""}</span>
     </a>`;
@@ -24476,7 +28359,7 @@ async function loadConstitutionRoute(unitId) {
 	if (seq !== state.routeSeq) return;
 	if (!c?.installed) {
 		setViewHead("");
-		document.title = "U.S. Constitution · FRAMEWORK";
+		document.title = "U.S. Constitution — FRAMEWORK";
 		dom.view.innerHTML = emptyStateHtml({
 			title: "The Constitution isn’t installed",
 			body: "Download it from the Constitution tab in the Library (it takes a few seconds), then come back here.",
@@ -24623,8 +28506,8 @@ function renderLaw(law, t, full) {
 	}, reading, (key) => unitHref(law.id, key)));
 	const short = lawShort(law);
 	const cite = lawCitation(law);
-	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} · FRAMEWORK`;
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">·</span>";
+	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} — FRAMEWORK`;
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const toggle = t.mode !== "units" ? "" : full ? `<a class="btn" href="${lawHref(law.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${lawHref(law.id, "full")}">${icon("expand")} See full law</a>`;
 	const banner = cur ? `<div class="unit-context"><span>${escapeHtml(cur.group_label || short)}</span>${sep}<span class="unit-pos">Section ${idx + 1} of ${outline.length}</span></div>` : "";
 	const head = cur && cur.key !== "preamble" && cur.label ? `<h2 class="plaw-sec-head">${escapeHtml(cur.label)}${cur.title ? ` <span class="plaw-sec-title">${escapeHtml(cur.title)}</span>` : ""}</h2>` : "";
@@ -24653,7 +28536,7 @@ function renderLaw(law, t, full) {
     ${banner}
     <div class="reg-body usc-body plaw-body" id="reg-body">${head}${t.html}</div>
     ${plawUscPanelHtml(links)}
-    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} · SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
+    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} — SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
 	enhanceDomAnchors(dom.view);
 	enterView();
 	bindRail();
@@ -24702,7 +28585,7 @@ async function loadLawRoute(id, view) {
 		setViewHead("");
 		const msg = err instanceof Error ? err.message : String(err);
 		if (/isn't installed|No such law/i.test(msg)) {
-			document.title = "Public Law · FRAMEWORK";
+			document.title = "Public Law — FRAMEWORK";
 			dom.view.innerHTML = emptyStateHtml({
 				title: "This law isn’t in your library",
 				body: "Public Laws download by Congress from the Library’s Public Laws tab.",
@@ -24738,7 +28621,7 @@ function renderResultRow(r, showTitleInPart) {
       <a class="result-title" href="${cfrSectionHref(rTitle, r.id)}">
         <span class="result-num">${escapeHtml(r.label)}</span>
         <span class="result-name">${escapeHtml(r.title_label || r.title)}</span>
-        <span class="result-part">${showTitleInPart ? `Title ${rTitle} · ` : ""}Part ${escapeHtml(r.part || "")}</span>
+        <span class="result-part">${showTitleInPart ? `Title ${rTitle} — ` : ""}Part ${escapeHtml(r.part || "")}</span>
       </a>
       ${snippet ? `<div class="result-snippet">…${snippet}…</div>` : ""}
     </div>
@@ -24866,13 +28749,13 @@ function searchCoverageHtml(cov) {
 		});
 		if (names.length) parts.push(`CFR ${names.join(", ")}`);
 	} else parts.push(COVERAGE_LABELS[key] || key);
-	const scope = parts.length ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(" · "))}</span>` : "<span class=\"search-coverage-scope\">Nothing installed to search.</span>";
+	const scope = parts.length ? `<span class="search-coverage-scope">Searched: ${escapeHtml(parts.join(", "))}</span>` : "<span class=\"search-coverage-scope\">Nothing installed to search.</span>";
 	const notes = (cov.notes || []).length ? `<span class="search-coverage-notes">${cov.notes.map((n) => escapeHtml(n)).join(" ")}</span>` : "";
 	const sources = (cov.official_sources || []).map((s) => {
 		const url = safeHttpUrl(s.url);
 		return url ? `<a href="${escapeHtml(url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(s.label)}</a>` : "";
 	}).filter(Boolean);
-	return `${scope}${notes}${sources.length ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(" · ")}</span>` : ""}`;
+	return `${scope}${notes}${sources.length ? `<span class="search-coverage-sources">Outside the local copy: ${sources.join(", ")}</span>` : ""}`;
 }
 /** One framework's block: every row it returned, or a preview with "Show all" on the All view. */
 function frameworkSectionHtml(key, tier, total, rowsHtml, preview) {
@@ -24979,7 +28862,7 @@ function patchSearchDynamicSlots() {
 	}
 	if (!rawResults.length) {
 		if (filtersBox) filtersBox.hidden = true;
-		if (countSlot) countSlot.textContent = `0 results · ${data.ms} ms`;
+		if (countSlot) countSlot.textContent = "0 results";
 		bodySlot.innerHTML = emptyStateHtml({
 			title: "No results",
 			body: `Nothing in ${allTitles ? "the installed titles" : "Title " + state.currentTitle} matches “${escapeHtml(query)}”. Try fewer or different words.`
@@ -24988,7 +28871,7 @@ function patchSearchDynamicSlots() {
 	}
 	const { filtered, hasActiveFilter, sortedTitleFacets, sortedPartFacets, hasAppendices } = buildFacetData(rawResults, filters);
 	const countText = view === "grouped" && hasActiveFilter ? `${filtered.length.toLocaleString()} of ${rawResults.length.toLocaleString()} shown (${total.toLocaleString()} total)` : `${total.toLocaleString()} ${total === 1 ? "result" : "results"}`;
-	if (countSlot) countSlot.textContent = `${countText} · ${data.ms} ms`;
+	if (countSlot) countSlot.textContent = countText;
 	if (filtersBox) filtersBox.hidden = view !== "grouped";
 	if (view === "grouped") {
 		if (kindSlot) kindSlot.innerHTML = hasAppendices ? `
@@ -25136,7 +29019,7 @@ async function loadSearchPage(query, scope, framework) {
 	state.currentPart = null;
 	clearTreeSelection();
 	updateChatContext();
-	document.title = "Search · FRAMEWORK";
+	document.title = "Search — FRAMEWORK";
 	setViewHead("");
 	if (!query.trim()) {
 		state.searchState = null;
@@ -25196,7 +29079,7 @@ function profileSummary(p, names) {
 		const name = names[g.title] ? ` ${escapeHtml(names[g.title])}` : "";
 		const parts = partsText(g.parts);
 		return `<span class="welcome-item"><span class="welcome-item-num">${g.title}</span>${name}${parts ? `, ${parts}` : ""}</span>`;
-	}).join("<span class=\"sep\" aria-hidden=\"true\">·</span>");
+	}).join("<span class=\"sep\" aria-hidden=\"true\">, </span>");
 }
 function welcomeProgressHtml() {
 	const j = state.jobs.current;
@@ -25232,7 +29115,7 @@ async function renderWelcome() {
 	state.currentPart = null;
 	clearTreeSelection();
 	updateChatContext();
-	document.title = "Welcome · FRAMEWORK";
+	document.title = "Welcome — FRAMEWORK";
 	setViewHead("");
 	if (!canManage()) {
 		dom.view.innerHTML = emptyStateHtml({
@@ -25410,6 +29293,23 @@ async function handleRoute() {
 			applyNav();
 			return;
 		}
+		if (path === "/" || path === "") {
+			history.replaceState(null, "", isHostedAdmin() ? "#/admin" : "#/chat");
+			await handleRoute();
+			return;
+		}
+		if (path === "/chat" || path === "/chat/") {
+			hideMainTabs();
+			await renderChatHome();
+			applyNav();
+			return;
+		}
+		if (path === "/feed" || path === "/feed/") {
+			hideMainTabs();
+			await renderFeed();
+			applyNav();
+			return;
+		}
 		if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
 			history.replaceState(null, "", "#/settings");
 			state.activeRoute = "/settings";
@@ -25419,7 +29319,7 @@ async function handleRoute() {
 			return;
 		}
 	}
-	const crossFramework = /^\/(library|news|projects|settings|help|corpus|usc|constitution|law)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
+	const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat|feed)(\/|$)/.test(path) || otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path);
 	if (state.noTitles && !crossFramework) {
 		emit("route:changed", { path });
 		await renderWelcome();
@@ -25608,10 +29508,19 @@ async function handleRoute() {
 		else if (cfr) await loadLibrary("cfr", cfr[1] ? parseInt(cfr[1], 10) : null, cfr[2] ? decode(cfr[2]) : null);
 		else if (/^\/library\/?$/.test(checkPath)) await loadLibrary("overview", null, null);
 		else renderNotFound();
+	} else if (!titleMatch && (checkPath === "/chat" || checkPath === "/chat/")) {
+		hideMainTabs();
+		await renderChatHome();
+	} else if (!titleMatch && (checkPath === "/feed" || checkPath === "/feed/")) {
+		hideMainTabs();
+		await renderFeed();
 	} else if (!titleMatch && (checkPath === "/projects" || checkPath.startsWith("/projects/"))) {
 		hideMainTabs();
 		const id = checkPath.slice(10);
 		renderProjects(id ? decodeURIComponent(id) : null);
+	} else if (!titleMatch && (checkPath === "/calendar" || checkPath === "/calendar/")) {
+		hideMainTabs();
+		await renderCalendar(params);
 	} else if (!titleMatch && (checkPath === "/news" || checkPath === "/news/")) {
 		hideMainTabs();
 		if (params?.get("cat") === "agenda") await loadAgendaTab(params);
@@ -25657,12 +29566,12 @@ on$1("route:refresh", () => {
 function commandList() {
 	const mod = isMac ? "⌘" : "Ctrl ";
 	const uscCommands = allSystemFrameworks().filter((c) => c.tier === "federal-statute").slice(0, 4).map((c) => [
-		`Open ${c.code} · ${c.name}`,
+		`Open ${c.code} — ${c.name}`,
 		corpusHashFor(c),
 		""
 	]);
 	const cfrCommands = state.installedTitles.map((t) => [
-		`Open ${t.title} CFR · ${t.name}`,
+		`Open ${t.title} CFR — ${t.name}`,
 		`#/title/${t.title}/`,
 		""
 	]);
@@ -25754,7 +29663,7 @@ function commandItemsHtml(q) {
 		const cmd = to.startsWith("cmd:") ? to.slice(4) : "";
 		return `<a class="sd-item sd-cmd" href="${cmd ? "#" : escapeHtml(to)}"${cmd ? ` data-cmd="${cmd}"` : ""}>
       <span class="sd-cmd-label">${escapeHtml(label)}</span>${keys ? `<span class="sd-cmd-keys">${keys.split(" ").map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join("")}</span>` : ""}</a>`;
-	}).join("") + "<div class=\"sd-footer\">Commands · <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>";
+	}).join("") + "<div class=\"sd-footer\">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>";
 }
 function runCommand(cmd) {
 	if (cmd === "drawer") toggleDrawer();
@@ -25778,8 +29687,8 @@ function resolveHintHtml(res, q) {
 	if (!res) return "";
 	if (res.outcome === "resolved" && res.route) {
 		const citation = res.citation || q;
-		const edition = res.edition ? ` · ${escapeHtml(String(res.edition))}` : "";
-		const local = res.fetched_at ? ` · local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ""}` : "";
+		const edition = res.edition ? ` — ${escapeHtml(String(res.edition))}` : "";
+		const local = res.fetched_at ? ` — local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ""}` : "";
 		return `<a class="sd-item sd-resolved" href="${escapeHtml(res.route)}">
         <div class="sd-item-top">
           <span class="sd-label">Resolved</span>
@@ -26095,7 +30004,7 @@ function renderHistoryPanel() {
 		const label = day !== lastDay ? `<div class="dr-day">${day}</div>` : "";
 		lastDay = day;
 		return `${label}<a class="dr-item" href="#/title/${r.title}/section/${encodeURIComponent(r.id)}">
-      <span class="dr-item-top"><span class="dr-item-kicker">${escapeHtml(r.l || "§ " + r.id)}<span class="sep" aria-hidden="true">·</span>Title ${r.title}</span><span class="dr-time">${escapeHtml(timeAgo(r.t || 0))}</span></span>
+      <span class="dr-item-top"><span class="dr-item-kicker">${escapeHtml(r.l || "§ " + r.id)}<span class="sep" aria-hidden="true"> — </span>Title ${r.title}</span><span class="dr-time">${escapeHtml(timeAgo(r.t || 0))}</span></span>
       <span class="dr-item-name">${escapeHtml(r.h || "")}</span></a>`;
 	}).join("");
 	const pins = loadProjects().flatMap((p) => p.sections.map((s) => ({
@@ -26105,7 +30014,7 @@ function renderHistoryPanel() {
 	setPanel("history", `
     <section class="dr-sec">${drLabel("Recently read")}${list || drEmpty("Nothing read yet", "Sections you open appear here, newest first.")}</section>
     ${pins.length ? `<section class="dr-sec">${drLabel("Recent pins")}${pins.map((s) => `<a class="dr-item" href="#/title/${s.title}/section/${encodeURIComponent(s.id)}">
-        <span class="dr-item-top"><span class="dr-item-kicker">§ ${escapeHtml(s.id)}<span class="sep" aria-hidden="true">·</span>${escapeHtml(s.project.name)}</span></span>
+        <span class="dr-item-top"><span class="dr-item-kicker">§ ${escapeHtml(s.id)}<span class="sep" aria-hidden="true"> — </span>${escapeHtml(s.project.name)}</span></span>
         <span class="dr-item-name">${escapeHtml(s.heading || "")}</span></a>`).join("")}</section>` : ""}`);
 }
 registerDrawerPanel("history", renderHistoryPanel);
@@ -26502,7 +30411,7 @@ async function openSectionHrefPeek(trigger, root, parsed, rootTitle, { interacti
 	if (!data && interactive) citePop.open(trigger, `
       <div class="pop-head-row">
         <div class="pop-kicker">${parsed.title} CFR § ${escapeHtml(parsed.section)}${parsed.para ? " " + escapeHtml(parsed.para) : ""}</div>
-        <span class="peek-badge">${isCross ? `CROSS-TITLE · ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
+        <span class="peek-badge">${isCross ? `CROSS-TITLE — ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
         <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon("close")}</button>
       </div>
       <div class="peek-foot is-compact">
@@ -26555,7 +30464,7 @@ async function openSectionHrefPeek(trigger, root, parsed, rootTitle, { interacti
 	citePop.open(trigger, `
     <div class="pop-head-row">
       <div class="pop-kicker">${parsed.title} CFR ${escapeHtml(label)}${parsed.para ? " " + escapeHtml(parsed.para) : ""}</div>
-      <span class="peek-badge">${isCross ? `CROSS-TITLE · ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
+      <span class="peek-badge">${isCross ? `CROSS-TITLE — ${parsed.title} CFR` : `${parsed.title} CFR`}</span>
       ${interactive ? `<button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon("close")}</button>` : ""}
     </div>
     ${titleText ? `<div class="peek-title">${escapeHtml(titleText)}</div>` : ""}
@@ -26598,7 +30507,7 @@ function openPartHrefPeek(trigger, root, parsed, rootTitle, { interactive = fals
 	citePop.open(trigger, `
     <div class="pop-head-row">
       <div class="pop-kicker">${parsed.title} CFR Part ${escapeHtml(parsed.part)}</div>
-      <span class="peek-badge">${isCross ? `CROSS-TITLE · PART` : `PART ${escapeHtml(parsed.part)}`}</span>
+      <span class="peek-badge">${isCross ? `CROSS-TITLE — PART` : `PART ${escapeHtml(parsed.part)}`}</span>
       ${interactive ? `<button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference actions">${icon("close")}</button>` : ""}
     </div>
     <p class="peek-text">Open Part ${escapeHtml(parsed.part)} of Title ${parsed.title} CFR side-by-side or in a reader tab.</p>
@@ -26640,7 +30549,7 @@ function renderIbrPeek(trigger, root) {
 	return `
     <div class="pop-head-row">
       <div class="pop-kicker">${escapeHtml(item.code)}</div>
-      <span class="peek-badge">IBR · ${escapeHtml(item.org)}</span>
+      <span class="peek-badge">IBR — ${escapeHtml(item.org)}</span>
     </div>
     ${item.org_name ? `<div class="peek-title">${escapeHtml(item.org_name)}</div>` : ""}
     ${app ? `<p class="peek-text"><strong>${item.ambiguous ? "Approved in multiple parts — check edition" : item.exact ? "IBR approved" : "Closest approved edition"} in ${escapeHtml(app.label)}${escapeHtml(app.para || "")}:</strong> ${escapeHtml(app.excerpt)}</p>` : `<p class="peek-text">Consensus technical standard published by ${escapeHtml(item.org_name || item.org)}.</p>`}
@@ -26953,6 +30862,7 @@ async function init() {
 		fillTitleSelect();
 		updateRailHome();
 		updateRailBadge();
+		loadCalendarSummary();
 		if (state.noTitles) {
 			setReaderEnabled(false);
 			setSearchEnabled(otherFrameworkInstalled(state.installedFrameworks));

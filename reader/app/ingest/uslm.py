@@ -23,6 +23,8 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from typing import Callable
 
+from .. import safe_xml
+
 NS = "http://xml.house.gov/schemas/uslm/1.0"
 LEVELS = ("title", "subtitle", "chapter", "subchapter", "part", "subpart", "division",
           "subdivision", "article",
@@ -157,7 +159,7 @@ def parse_title(
     root_node: dict | None = None
 
     with open(xml_path, "rb") as fh:
-        for event, el in ET.iterparse(fh, events=("start", "end")):
+        for event, el in safe_xml.iterparse(fh, events=("start", "end")):
             tag = local(el.tag)
             if event == "start":
                 stack.append(el)

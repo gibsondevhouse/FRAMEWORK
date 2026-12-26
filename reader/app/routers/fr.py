@@ -75,11 +75,11 @@ def fetch_document_body(document_number: str = Path(..., pattern=_DOC_NUM)) -> d
     try:
         return fr_build.fetch_body(document_number)
     except LookupError:
-        raise HTTPException(404, f"Federal Register document {document_number} is not in the local corpus.")
+        raise HTTPException(404, f"Federal Register document {document_number} is not in the local corpus.") from None
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
     except fr_client.SourceUnavailable as exc:
-        raise HTTPException(503, f"The Federal Register didn't answer: {exc}")
+        raise HTTPException(503, f"The Federal Register didn't answer: {exc}") from None
 
 
 def _by_cfr(title: int, part: str, section: str | None, limit: int, offset: int) -> dict:

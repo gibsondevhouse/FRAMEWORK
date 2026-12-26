@@ -11,6 +11,7 @@
 @import url("04_sidebar.css");
 @import url("05a_page_system.css");
 @import url("05_home_overview_lib.css");
+@import url("05b_split_flap.css");
 @import url("06_panels_proj.css");
 @import url("07_reader.css");
 @import url("08_chat.css");
@@ -18,3 +19,11 @@
 @import url("10_news.css");
 @import url("11_settings_help.css");
 @import url("12_hosted.css");
+@import url("13_calendar.css");
+@import url("14_chat_home.css");
+@import url("15_feed.css");
+@import url("16_cards.css");
+@import url("17_external_web.css");
+
+/* Global focus ring lives at the manifest root so every surface inherits it (Gate 26). */
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

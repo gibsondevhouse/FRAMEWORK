@@ -53,7 +53,7 @@ export async function loadHelp(): Promise<void> {
   clearTreeSelection();
   updateChatContext();
   setViewHead('');
-  document.title = 'Connections & API Keys · FRAMEWORK';
+  document.title = 'Connections & keys — FRAMEWORK';
   if (!state.navEnvStatus) {
     dom.view.innerHTML = skeletonHtml('cards', 'Loading setup guide…');
     enterView();
@@ -111,7 +111,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
       title: 'DOL Enforcement Data',
       pill: dol.configured ? statPill('synced', `On (${dol.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
       body: `
-        <p><strong>What this key allows:</strong> Unlocks the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
+        <p><strong>What this key allows:</strong> Shows the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
         <p>You’ll see cited companies, city/state locations, violation severity (Willful, Repeat, Serious), cited 29 CFR standards, and current penalty totals directly from <code>apiprod.dol.gov/v4</code>.</p>`,
       actions: `
         <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon('key')} ${dol.configured ? 'Update DOL key' : 'Add DOL key'}</button>
@@ -186,9 +186,9 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     <div class="help-front">
       <header class="help-head">
         <div>
-          <div class="doc-kicker">FRAMEWORK Settings · Help</div>
-          <h1 class="doc-title">Connections &amp; API Keys</h1>
-          <p class="help-lead">Reading and search work offline out of the box. The optional keys below unlock more—each is saved locally and applies instantly, with no restart.</p>
+          <div class="doc-kicker">FRAMEWORK Help</div>
+          <h1 class="doc-title">Connections &amp; keys</h1>
+          <p class="help-lead">Reading and search work offline. The optional keys below add live enforcement data and the AI assistant — each is saved locally and applies instantly, with no restart.</p>
         </div>
         <div class="help-head-actions">
           <button type="button" class="btn" data-open-env="">${icon('key')} Edit API keys</button>
@@ -200,7 +200,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
         ${optionalCards.map(cardHtml).join('')}
       </section>
       <section class="help-group" aria-labelledby="help-group-included">
-        <h2 class="help-group-label" id="help-group-included">Included · already running</h2>
+        <h2 class="help-group-label" id="help-group-included">Included with FRAMEWORK</h2>
         ${includedCards.map(cardHtml).join('')}
       </section>
       <footer class="help-footnote">

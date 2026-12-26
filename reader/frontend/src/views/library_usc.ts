@@ -1,11 +1,16 @@
 import { state } from '../state';
 import type { TransferJob } from '../state';
 import { escapeHtml, icon } from '../dom';
+import { followButtonHtml } from '../core/follows';
 import { fmt } from '../usage';
 import { plural } from '../components/sidebar';
-import { SEP, fmtBytes, fmtSections, joinSep, statPill, StatPillState } from '../components/ui';
+import { fmtBytes, fmtSections, statPill, StatPillState } from '../components/ui';
 import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
+
+// Gate 63: Library metadata joins use an editorial dash, never `·` chains.
+const LIB_SEP = '<span class="sep" aria-hidden="true"> — </span>';
+const libJoinSep = (xs: Array<string | false | null | undefined>): string => xs.filter(Boolean).join(LIB_SEP);
 import { canManage } from '../core/hosted';
 
 // --- The U.S. Code side of the Library (#/library/usc, #/library/usc/{n}) ---
@@ -88,6 +93,7 @@ export function uscActions(t: UscCatalogTitle): string {
   if (t.reserved || uscJobFor(t.title)) return '';
   if (!t.installed) return uscAct('usc-download', `${icon('download')}Download`, t.title, 'is-primary');
   return `<a class="lib-act" href="${uscLibHref(t.title)}">Open</a>`
+    + followButtonHtml('usc', String(t.title), 'lib-act fd-follow-btn')
     + (t.installed.stale ? uscAct('usc-update', 'Update', t.title) : '')
     + uscAct('usc-remove', 'Remove', t.title, 'is-danger');
 }
@@ -110,19 +116,18 @@ export function authorizedBy(cfrTitle: number, cat: UscCatalog | null): UscCatal
 
 export function uscStory(t: UscCatalogTitle, installedCfr: Set<number>): string {
   const inst = t.installed;
-  const kicker = `${uscCite(t.title)}${t.positive_law ? `${SEP}Positive law` : ''}`;
+  const kicker = `${uscCite(t.title)}${t.positive_law ? `${LIB_SEP}Positive law` : ''}`;
   const name = escapeHtml(t.name);
   const headline = t.reserved ? name : `<a href="${uscLibHref(t.title)}">${name}</a>`;
-  const dateline = joinSep([
+  const dateline = libJoinSep([
     inst?.release_point ? `Release ${escapeHtml(inst.release_point)}` : '',
     inst ? fmtSections(inst.section_count) : '',
     inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : '',
-    !inst && !t.reserved ? 'Installs the whole title' : '',
   ]);
   const acts = uscActions(t);
   const hay = `${isUscAppendix(t.title) ? `${uscCite(t.title)} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? 'positive law' : ''} ${t.cfr.map(n => `${n} cfr`).join(' ')}`.toLowerCase();
   return `<article class="lib-story has-tier-bar${t.reserved ? ' is-dim' : ''}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${uscStatusPill(t, !inst)}</div>
+    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : ''}</div>
     <h3 class="story-name">${headline}</h3>
     ${t.cfr.length ? `<div class="story-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(t.cfr, installedCfr)}</div>` : ''}
     <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ''}</div>
@@ -191,7 +196,7 @@ export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr:
     ${kpiStripHtml([
       { labelHtml: 'Installed', valueHtml: `${s.inst.length} <span class="pg-kpi-of">of ${s.main.length}</span>`, subHtml: s.bytes ? `${escapeHtml(fmtBytes(s.bytes))} on disk` : 'No titles yet' },
       { labelHtml: 'Sections', valueHtml: escapeHtml(fmt(s.sections)), subHtml: s.sections ? `${escapeHtml(fmt(s.notes))} notes kept apart` : 'Install a title to read it' },
-      { labelHtml: 'Positive law', valueHtml: `${s.inst.filter(t => t.positive_law).length} installed`, subHtml: `${s.live.filter(t => t.positive_law).length} titles are legal evidence of the law` },
+      { labelHtml: 'Positive law', valueHtml: `${s.inst.filter(t => t.positive_law).length} <span class="pg-kpi-of">of ${s.live.filter(t => t.positive_law).length}</span>`, subHtml: 'Positive-law titles installed' },
       s.stale.length
         ? { labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Release point', valueHtml: `${s.stale.length} behind`, subHtml: escapeHtml(cat.release?.release_point || ''), alert: true }
         : { labelHtml: 'Release point', valueHtml: escapeHtml(cat.release?.release_point || 'Not checked'), subHtml: s.inst.length ? (cat.release ? 'Every installed title is current' : 'Use Check for updates') : 'Nothing installed yet' },
@@ -257,8 +262,8 @@ export function uscDetailBodyHtml(t: UscCatalogTitle, tree: UscTreeNode | null, 
 
 export function uscDetailSub(t: UscCatalogTitle): string {
   const inst = t.installed;
-  if (!inst) return joinSep(['Not installed', t.positive_law ? 'Positive law' : '', escapeHtml(t.desk)]);
-  return joinSep([
+  if (!inst) return libJoinSep(['Not installed', t.positive_law ? 'Positive law' : '', escapeHtml(t.desk)]);
+  return libJoinSep([
     inst.stale ? 'Update available' : 'Installed',
     inst.release_point ? `Release ${escapeHtml(inst.release_point)}` : '',
     fmtSections(inst.section_count),

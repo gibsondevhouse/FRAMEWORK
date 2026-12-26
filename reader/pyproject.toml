@@ -11,7 +11,6 @@ extend-exclude = ["frontend", "static", "tests/snapshots"]
 select = ["E4", "E7", "E9", "F", "W", "B"]
 ignore = [
     "B008",  # FastAPI's Body(...)/Query(...) defaults are the framework idiom
-    "B904",  # raise ... from ... : ratchet this on once the existing raises are annotated
 ]
 
 [tool.ruff.lint.per-file-ignores]
@@ -25,6 +24,7 @@ files = ["app"]
 ignore_missing_imports = true
 warn_unused_ignores = true
 warn_redundant_casts = true
+check_untyped_defs = true
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -5,6 +5,7 @@ import { isStale } from '../core/library_meta';
 import { fmtMoney, inspectionActivityNr, newsKicker, newsPartHref, newsSectionHref } from '../core/news_format';
 import { loadProjects, projDot } from '../core/projects_store';
 import { onView } from '../core/view_dispatch';
+import { ensureFollows, followButtonHtml } from '../core/follows';
 import { HOME_CONTENT, HomeStarterCard } from '../data/home_content';
 import { updateChatContext } from '../components/chat';
 import { jurisdictionStackForTitle, tierMetaFor } from '../components/corpora';
@@ -17,7 +18,7 @@ import { cleanInlineLabel, enterView, escapeHtml, findPartInTree, icon, skeleton
 import { openPanel } from '../nav';
 import { dom } from '../state_init';
 import { fmt, loadUsage, timeAgo, titleHref, visitedCountFor } from '../usage';
-import { joinSep, shortDate, statPill } from '../components/ui';
+import { shortDate, statPill } from '../components/ui';
 import { AlmanacReferencesResponse, refUi, updateRefHubDom } from './ref_almanac';
 
 export { HOME_CONTENT };
@@ -250,7 +251,7 @@ function mainBroadsheetHtml(titleNum: number, beat: string): string {
   const flagHtml = beatInfo
     ? `
       <div class="ts-sec-flag">
-        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` · ${escapeHtml(beatInfo.name)}` : ''}</span>
+        <span class="ts-flag-label">${escapeHtml(beatInfo.code)} Beat${beatInfo.name ? ` — ${escapeHtml(beatInfo.name)}` : ''}</span>
         <span class="ts-flag-acts">
           <button type="button" class="hm-inline-link" data-ts-open-agency="${beatK}">Open in Contents ${icon('chevronRight')}</button>
           <button type="button" class="hm-inline-link" data-ts-beat="front">All beats</button>
@@ -288,7 +289,7 @@ function mainBroadsheetHtml(titleNum: number, beat: string): string {
         return `
           <article class="ts-brief">
             <div class="ts-brief-top">
-              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} · Part ${escapeHtml(c.part)}</span>
+              <span class="ts-brief-kicker">${escapeHtml(c.kicker)} — Part ${escapeHtml(c.part)}</span>
               ${cCount ? `<span class="ts-brief-count">${fmt(cCount)} §</span>` : ''}
             </div>
             <h3 class="ts-brief-title"><a href="${pHref}">${escapeHtml(c.title)}</a></h3>
@@ -307,7 +308,7 @@ function mainBroadsheetHtml(titleNum: number, beat: string): string {
       <article class="ts-lead has-tier-bar" data-ref-tier="cfr">
         <div class="ts-lead-top">
           <span class="ts-lead-kicker"><span class="ref-badge">Lead beat</span> — ${escapeHtml(lead.kicker)} — Part ${escapeHtml(lead.part)}</span>
-          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? 'section' : 'sections'}${subCount ? ` · ${plural(subCount, 'subpart')}` : ''}</span>` : ''}
+          ${leadSecCount ? `<span class="ts-lead-stat">${fmt(leadSecCount)} ${leadSecCount === 1 ? 'section' : 'sections'}${subCount ? ` — ${plural(subCount, 'subpart')}` : ''}</span>` : ''}
         </div>
         <h2 class="ts-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h2>
         <p class="ts-lead-dek">${escapeHtml(lead.desc)}</p>
@@ -458,7 +459,7 @@ function renderMostCitedHtml(data: TitleRefsExtended, titleNum: number): string 
   return `
     <div class="ts-rail-head">
       <span class="hm-kicker">Most-cited in Title ${titleNum}</span>
-      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} hubs</span>
+      <span class="ts-rail-count">${fmt(data.most_cited_total || list.length)} sections</span>
     </div>
     <ol class="ts-cited-list">
       ${list.slice(0, 5).map((s, idx) => `
@@ -503,7 +504,7 @@ function departmentsDirectoryHtml(): string {
     <section class="ts-depts" id="ts-depts" aria-label="Departments and agencies">
       <div class="ts-sec-flag">
         <span class="ts-flag-label">Departments &amp; Agencies</span>
-        <span class="ts-flag-meta">${plural(beats.length, 'chapter')} · Select a beat to focus the front page</span>
+        <span class="ts-flag-meta">${plural(beats.length, 'chapter')} — Select a beat to focus the front page</span>
       </div>
       <div class="ts-dept-grid">
         ${beats.map(b => {
@@ -516,7 +517,7 @@ function departmentsDirectoryHtml(): string {
                   ${b.info.range ? `<span class="ts-dept-range">Parts ${escapeHtml(b.info.range)}</span>` : ''}
                 </span>
                 <span class="ts-dept-name">${escapeHtml(b.info.name)}</span>
-                <span class="ts-dept-meta">${plural(b.node!.partCount || 0, 'part')} · ${fmt(b.node!.n)} sections</span>
+                <span class="ts-dept-meta">${plural(b.node!.partCount || 0, 'part')} — ${fmt(b.node!.n)} sections</span>
               </button>
               <button type="button" class="ts-dept-drawer" data-ts-open-agency="${b.k}" title="Browse ${escapeHtml(b.info.code)} in Contents" aria-label="Browse ${escapeHtml(b.info.code)} in Contents">Contents ${icon('chevronRight')}</button>
             </div>`;
@@ -591,7 +592,7 @@ export async function renderHome(): Promise<void> {
     refUi.expanded = false;
   }
 
-  document.title = `Title ${titleNum} · FRAMEWORK`;
+  document.title = `Title ${titleNum} — FRAMEWORK`;
   setViewHead('');
 
   const snapRow = state.homeSnapshot?.titles?.find(x => x.title === titleNum);
@@ -604,18 +605,18 @@ export async function renderHome(): Promise<void> {
   const readCount = visitedCountFor(titleNum);
   const edLabel = state.metaInfo.edition ? `Edition ${shortDate(state.metaInfo.edition) || state.metaInfo.edition}` : '';
   const incomplete = incompleteTitleNotice(state.metaInfo);
-  const folioMeta = joinSep([
+  const folioMeta = [
     edLabel,
     count ? `${fmt(count)} sections` : '',
     readCount ? `${fmt(readCount)} read` : '',
-  ]);
+  ].filter(Boolean).join(' — ');
 
   dom.view.innerHTML = `
     <div class="ts-front">
       <header class="home-hero ts-masthead">
         <div class="ts-folio">
           <div class="doc-kicker" data-ref-tier="cfr">
-            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">·</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ''}</span>
+            <span class="ref-badge">CFR</span><span class="sep" aria-hidden="true">—</span><a href="#/">Home</a><span class="sep" aria-hidden="true">/</span><span>${titleNum} CFR${snapRow?.desk ? ` — ${escapeHtml(snapRow.desk)}` : ''}</span>
           </div>
           <div class="ts-folio-right">
             ${folioMeta ? `<span class="ts-folio-meta">${folioMeta}</span>` : ''}
@@ -628,6 +629,7 @@ export async function renderHome(): Promise<void> {
             <p>${escapeHtml(tagline)}</p>
           </div>
           <div class="home-hero-acts">
+            ${followButtonHtml('cfr', String(titleNum), 'btn btn-sm fd-follow-btn')}
             <button type="button" class="btn btn-sm" id="home-open-contents">${icon('book')} Browse contents</button>
             <a class="btn btn-sm" href="#/library/${titleNum}">Manage in Library</a>
           </div>
@@ -647,7 +649,7 @@ export async function renderHome(): Promise<void> {
 
       <section class="ref-hub ts-almanac" id="ts-almanac" aria-label="References and authorities">
         <div class="ts-sec-flag">
-          <span class="ts-flag-label">Almanac · References &amp; Authorities</span>
+          <span class="ts-flag-label">Almanac — References &amp; Authorities</span>
           <span class="ref-total-pill" id="ref-total-count">Indexing…</span>
         </div>
         <p class="ref-hub-sub">Standards organizations, incorporated consensus standards, federal portals, and external authorities cited across Title ${titleNum}.</p>
@@ -660,6 +662,7 @@ export async function renderHome(): Promise<void> {
     </div>`;
 
   enterView();
+  void ensureFollows();
 
   const signal = state.routeAbort?.signal;
   hydrateTitleWire(titleNum, seq, signal);
@@ -686,7 +689,7 @@ export async function renderHome(): Promise<void> {
       const pEl = dom.view.querySelector('.ts-title-copy > p');
       if (!content && row.summary && pEl) pEl.textContent = row.summary;
       const crumbSpan = dom.view.querySelector('.ts-folio .doc-kicker > span:last-child');
-      if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR · ${row.desk}`;
+      if (row.desk && crumbSpan) crumbSpan.textContent = `${titleNum} CFR — ${row.desk}`;
     }).catch(() => {});
   }
 

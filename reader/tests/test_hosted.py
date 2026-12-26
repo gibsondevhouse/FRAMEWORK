@@ -444,12 +444,14 @@ class DoctorTests(HermeticTestCase):
         os.environ["BACKUP_RCLONE_REMOTE"] = "b2:test-remote"
         os.environ["ALERT_WEBHOOK_URL"] = "https://hooks.test/hook"
         os.environ["HEARTBEAT_URL"] = "https://hb.test/ping"
+        from cryptography.fernet import Fernet
+        os.environ["BYOK_ENCRYPTION_KEY"] = Fernet.generate_key().decode()
         buf = io.StringIO()
         with redirect_stdout(buf):
             code = accounts.main(["doctor"])
         self.assertEqual(code, 0)
         out = buf.getvalue()
-        self.assertEqual(out.count("[ok]"), 8)
+        self.assertEqual(out.count("[ok]"), 9)
         for value in ("test-stripe-secret-value", "test-webhook-secret-value", "b2:test-remote"):
             self.assertNotIn(value, out)
 
@@ -885,7 +887,8 @@ class UsageTests(HostedCase):
         uid = member.get("/api/auth/session").json()["user"]["id"]
         calls: list[dict] = []
 
-        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None):
+        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local",
+                              provider=None, api_key=None, key_source="platform"):
             calls.append({"messages": messages, "model": model})
             if on_usage:
                 on_usage(40, 20)
@@ -981,7 +984,8 @@ class UsageTests(HostedCase):
         os.environ["ANTHROPIC_API_KEY"] = "test-key-1234567890"
         captured: dict = {}
 
-        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None):
+        async def fake_stream(messages, section_id, model, title=None, open_item=None, on_usage=None, owner="local",
+                              provider=None, api_key=None, key_source="platform"):
             captured["on_usage"] = on_usage
             yield 'data: {"type": "done", "usage": {}}\n\n'
 

@@ -32,7 +32,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, migrate
+from . import config, gov_http, migrate, safe_xml
 
 BULK_JSON = "https://www.govinfo.gov/bulkdata/json/HMAN"
 NS = "{http://xml.house.gov/schemas/uslm/1.0}"
@@ -63,7 +63,7 @@ def db_path() -> Path:
 
 
 def exists() -> bool:
-    return db_path().exists()
+    return migrate.readable_store(db_path())
 
 
 def now_iso() -> str:
@@ -126,7 +126,7 @@ def _num(el: ET.Element) -> str:
 
 def parse(xml_bytes: bytes) -> list[dict]:
     """[{id, ord, kind, article, amendment, section, label, text, notes[]}] in reading order."""
-    root = ET.fromstring(xml_bytes)
+    root = safe_xml.fromstring(xml_bytes)
     units: list[dict] = []
 
     def add(uid, kind, label, el, article=None, amendment=None, section=None):
@@ -187,7 +187,8 @@ def latest_edition(c) -> dict:
 # Build (atomic)
 # ---------------------------------------------------------------------------
 
-def build(force: bool = False, progress=None, keep_source: bool = False) -> dict:
+def build(force: bool = False, progress=None, keep_source: bool = False,
+          record_changes: bool = True) -> dict:
     report = progress or (lambda *a, **k: None)
     if exists() and not force:
         return {"cached": True, **status()}
@@ -206,18 +207,7 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
             member = next((n for n in zf.namelist() if n.lower().endswith("-constitution.xml")), None)
             if member is None:
                 raise ValueError("The House Manual zip has no Constitution file")
-            # Cap the decompressed bytes as they stream out; the ZIP header's `file_size` is
-            # untrusted and a forged one would bypass a header-only check.
-            buf = bytearray()
-            with zf.open(member) as src:
-                while True:
-                    chunk = src.read(1024 * 1024)
-                    if not chunk:
-                        break
-                    buf += chunk
-                    if len(buf) > MAX_XML_BYTES:
-                        raise ValueError("The Constitution file is unexpectedly large")
-            raw = bytes(buf)
+            raw = safe_xml.read_zip_member(zf, member, max_bytes=MAX_XML_BYTES)
         report("Parsing", None, None)
         units = parse(raw)
         db_tmp.unlink(missing_ok=True)
@@ -256,6 +246,12 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
         (d / "constitution.zip.tmp.download").unlink(missing_ok=True)
     res = {**status(), "elapsed_sec": round(time.perf_counter() - started, 2)}
     log(f"built from {res['meta'].get('edition')}: {res['unit_count']} units, {res['note_count']} annotations")
+    if record_changes:
+        from . import changes
+        try:
+            changes.record_target("constitution", None, str(res["meta"].get("edition") or ""))
+        except Exception as exc:
+            log(f"[changes] could not record the Constitution: {exc}")
     return res
 
 
@@ -266,7 +262,7 @@ def build(force: bool = False, progress=None, keep_source: bool = False) -> dict
 @contextmanager
 def read_con() -> Iterator[sqlite3.Connection | None]:
     p = db_path()
-    if not p.exists():
+    if not migrate.readable_store(p):
         yield None
         return
     con = None
@@ -291,7 +287,8 @@ def status() -> dict:
             return {"installed": False, "unit_count": 0, "note_count": 0, "meta": {}}
         meta = {r["key"]: r["value"] for r in con.execute("SELECT key, value FROM meta")}
     return {"installed": True, "unit_count": int(meta.get("unit_count") or 0),
-            "note_count": int(meta.get("note_count") or 0), "meta": meta}
+            "note_count": int(meta.get("note_count") or 0), "meta": meta,
+            "bytes": db_path().stat().st_size}
 
 
 def outline() -> list[dict]:

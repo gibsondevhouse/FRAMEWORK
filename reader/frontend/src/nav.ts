@@ -1,4 +1,6 @@
 import { CorpusSummary, state } from './state';
+import type { CalendarSummary } from './state';
+import { getJSON } from './api/client';
 import { emit, on } from './core/events';
 import { isStale } from './core/library_meta';
 import { loadProjects } from './core/projects_store';
@@ -9,7 +11,7 @@ import { escapeHtml, icon, lsGet, lsSet, plural } from './dom';
 import { dom } from './state_init';
 
 export type NavPanelKey = 'reader' | 'corpus' | 'projects' | 'library' | 'settings' | 'history';
-export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin';
+export type NavTarget = 'overview' | 'home' | 'reader' | 'corpus' | 'projects' | 'calendar' | 'news' | 'library' | 'settings' | 'help' | 'search' | 'account' | 'admin' | 'chat' | 'feed';
 export type NavMode = 'pinned' | 'flyout';
 
 export const NAV_PANELS: Record<NavPanelKey, string> = {
@@ -112,6 +114,9 @@ export const drawerShown = (): boolean => {
 export function routeTarget(path = state.activeRoute): NavTarget {
   const p = (path || '/').split('?')[0] || '/';
   if (p === '/') return 'overview';
+  if (p === '/chat' || p.startsWith('/chat/')) return 'chat';
+  if (p === '/feed' || p.startsWith('/feed/')) return 'feed';
+  if (p.startsWith('/calendar')) return 'calendar';
   if (p.startsWith('/corpus/')) return 'corpus';
   if (/^\/usc\/\d+/.test(p)) return 'corpus';
   if (/^\/constitution(?:\/|$)/.test(p)) return 'corpus';
@@ -319,6 +324,9 @@ export function toggleDrawer(focus = true): void {
 export function goTarget(t: NavTarget): void {
   if (t === 'overview') window.location.hash = '#/';
   else if (t === 'projects') window.location.hash = '#/projects';
+  else if (t === 'chat') window.location.hash = '#/chat';
+  else if (t === 'feed') window.location.hash = '#/feed';
+  else if (t === 'calendar') window.location.hash = '#/calendar';
   else if (t === 'library') window.location.hash = '#/library';
   else if (t === 'settings') window.location.hash = '#/settings';
   else if (t === 'help') window.location.hash = '#/help';
@@ -353,6 +361,7 @@ export function syncNavToRoute(path: string): void {
     }
   }
   state.navRetracted = !inFw;
+  if (t === 'calendar') void loadCalendarSummary();
   if (inFw) {
     navState.panel = t === 'corpus' ? 'corpus' : 'reader';
     saveNav();
@@ -378,12 +387,28 @@ export function updateRailHome(): void {
   renderSidebarFrameworks();
 }
 
+const navCalendar: { loading: Promise<void> | null } = { loading: null };
+
+/** `GET /api/calendar/summary` once at boot and on every route change into the calendar. */
+export function loadCalendarSummary(): Promise<void> {
+  if (navCalendar.loading) return navCalendar.loading;
+  navCalendar.loading = getJSON<CalendarSummary>('/api/calendar/summary').then((data) => {
+    state.calendarSummary = data;
+    updateRailBadge();
+    emit('calendar:summary');
+  }).catch(() => {
+    // The count is a courtesy: a failure leaves the previous payload, or nothing, in place.
+  }).finally(() => { navCalendar.loading = null; });
+  return navCalendar.loading;
+}
+
 export function updateRailBadge(): void {
   if (!HAS_DOC) return;
   const badge = document.getElementById('ar-library-badge');
   const libPill = document.getElementById('ar-library-pill');
   const projPill = document.getElementById('ar-projects-count');
   const newsPill = document.getElementById('ar-news-pill');
+  const calPill = document.getElementById('ar-calendar-pill');
 
   const busy = Boolean(state.jobs.current || state.jobs.queued.length);
   const libData = state.navLibData;
@@ -393,7 +418,7 @@ export function updateRailBadge(): void {
     badge.hidden = !busy && !stale;
     badge.className = `ar-badge${busy ? ' is-busy' : stale ? ' is-stale' : ''}`;
     const btn = badge.closest<HTMLElement>('.ar-btn');
-    if (btn) btn.dataset.tip = busy ? 'Library · downloading' : stale ? `Library · ${plural(stale, 'update')}` : 'Library';
+    if (btn) btn.dataset.tip = busy ? 'Library — downloading' : stale ? `Library — ${plural(stale, 'update')}` : 'Library';
   }
   if (libPill) {
     if (busy) {
@@ -417,6 +442,18 @@ export function updateRailBadge(): void {
     const frCount = Number(state.navNewsStatus?.articles || 0);
     newsPill.hidden = frCount === 0;
     newsPill.textContent = frCount ? String(frCount) : '';
+  }
+  if (calPill) {
+    const soon = Number(state.calendarSummary?.closing_7d || 0);
+    calPill.hidden = soon === 0;
+    calPill.textContent = soon ? String(soon) : '';
+    calPill.className = 'ar-pill is-warn';
+    const btn = calPill.closest<HTMLElement>('.ar-btn');
+    if (btn) {
+      btn.setAttribute('aria-label', soon
+        ? `Calendar — ${soon} ${plural(soon, 'deadline')} closing in 7 days`
+        : 'Calendar');
+    }
   }
   renderSidebarFrameworks();
 }
@@ -557,7 +594,7 @@ export function renderCorpusDrawer(corpus: CorpusSummary | null = state.activeCo
       <h3 class="dr-label"><span>Other ${escapeHtml(meta.short)} Frameworks</span></h3>
       ${peerFrameworks.map(p => `<a class="dr-row" href="${escapeHtml(corpusHashFor(p))}">
         <span class="tier-pip${p.installed === false ? ' is-hollow' : ''}" data-ref-tier="${refTier}" aria-hidden="true"></span>
-        <span class="dr-name">${escapeHtml(p.code)} · ${escapeHtml(p.name)}</span>
+        <span class="dr-name">${escapeHtml(p.code)} — ${escapeHtml(p.name)}</span>
       </a>`).join('')}
     </section>` : '';
 
@@ -629,7 +666,7 @@ for (const mq of [mqMobile, mqNarrow]) mq.addEventListener?.('change', () => app
 state.goPending = 0;
 
 export const GO_KEYS: Record<string, NavTarget> = {
-  h: 'overview', o: 'overview', t: 'home', c: 'reader', p: 'projects', n: 'news', l: 'library', s: 'settings',
+  h: 'overview', o: 'overview', t: 'home', c: 'reader', p: 'projects', d: 'calendar', n: 'news', l: 'library', s: 'settings', a: 'chat',
 };
 
 if (HAS_DOC) document.addEventListener('keydown', (e) => {

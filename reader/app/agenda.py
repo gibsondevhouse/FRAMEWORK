@@ -32,7 +32,7 @@ from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Iterator
 
-from . import config, gov_http, migrate
+from . import config, gov_http, migrate, safe_xml
 
 LIST_URL = "https://www.reginfo.gov/public/do/eAgendaXmlReport"
 FILE_URL = "https://www.reginfo.gov/public/do/XMLViewFileAction?f={name}"
@@ -98,7 +98,7 @@ def tmp_path() -> Path:
 
 
 def exists() -> bool:
-    return db_path().exists()
+    return migrate.readable_store(db_path())
 
 
 def now_iso() -> str:
@@ -203,7 +203,7 @@ def _ingest_edition(con, c, ed: dict, filters: dict, work: Path) -> int:
         con.execute("DELETE FROM entries_fts WHERE edition = ?", (ed["edition"],))
         con.execute("DELETE FROM entries WHERE edition = ?", (ed["edition"],))
         n, title, run_date = 0, None, None
-        for ev, e in ET.iterparse(xml_tmp, events=("start", "end")):
+        for ev, e in safe_xml.iterparse(xml_tmp, events=("start", "end")):
             if ev == "start":
                 if e.tag == "REGINFO_RIN_DATA":
                     run_date = e.get("RUN_DATE")
@@ -264,8 +264,17 @@ def pending_build() -> dict | None:
         return None
 
 
+def _record_changes() -> None:
+    """Best-effort: route newly ingested Unified Agenda entries into the change log."""
+    from . import changes
+    try:
+        changes.record_target("agenda")
+    except Exception as exc:
+        log(f"[changes] could not route Unified Agenda entries: {exc}")
+
+
 def build(years: int = 2, agencies=None, stages=None, force: bool = False, progress=None,
-          today: date | None = None) -> dict:
+          today: date | None = None, record_changes: bool = True) -> dict:
     report = progress or (lambda *a, **k: None)
     started = time.perf_counter()
     filters = clean_filters(agencies, stages)
@@ -299,10 +308,12 @@ def build(years: int = 2, agencies=None, stages=None, force: bool = False, progr
     _replace_with_retry(tmp_path(), db_path())
     st = status()
     log(f"built: {st['entry_count']} entries from {st['edition_count']} editions")
+    if record_changes:
+        _record_changes()
     return {**st, "elapsed_sec": round(time.perf_counter() - started, 2), "resumed": resume}
 
 
-def update(progress=None, today: date | None = None) -> dict:
+def update(progress=None, today: date | None = None, record_changes: bool = True) -> dict:
     """Add editions newer than the newest stored one (with the stored filters)."""
     report = progress or (lambda *a, **k: None)
     if not exists():
@@ -329,6 +340,8 @@ def update(progress=None, today: date | None = None) -> dict:
                 con.commit()
             _set_meta(con, {"last_ok_at": now_iso(), "fail_count": "0", "last_error": ""})
             con.commit()
+    if record_changes:
+        _record_changes()
     return {**status(), "new_editions": [e["edition"] for e in todo], "new_entries": n}
 
 
@@ -352,7 +365,7 @@ def record_failure(exc: BaseException) -> None:
 @contextmanager
 def read_con() -> Iterator[sqlite3.Connection | None]:
     p = db_path()
-    if not p.exists():
+    if not migrate.readable_store(p):
         yield None
         return
     con = None

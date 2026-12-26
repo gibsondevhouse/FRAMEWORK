@@ -23,8 +23,8 @@ export function resolveHintHtml(res: ResolveResult | null, q: string): string {
   if (!res) return '';
   if (res.outcome === 'resolved' && res.route) {
     const citation = res.citation || q;
-    const edition = res.edition ? ` · ${escapeHtml(String(res.edition))}` : '';
-    const local = res.fetched_at ? ` · local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ''}` : '';
+    const edition = res.edition ? ` — ${escapeHtml(String(res.edition))}` : '';
+    const local = res.fetched_at ? ` — local copy${res.fetched_at.length >= 10 ? ` from ${escapeHtml(res.fetched_at.slice(0, 10))}` : ''}` : '';
     return `<a class="sd-item sd-resolved" href="${escapeHtml(res.route)}">
         <div class="sd-item-top">
           <span class="sd-label">Resolved</span>

@@ -190,7 +190,7 @@ export function updateRefHubDom(data: AlmanacReferencesResponse, titleNum: numbe
     const count = Number(state.metaInfo.section_count || 0);
     hubEl.innerHTML = `
       <div class="ts-colophon">
-        Edition Colophon · Title ${titleNum}${count ? ` · ${fmt(count)} sections` : ''} · No external web portals or incorporated consensus standards cited.
+        Edition Colophon — Title ${titleNum}${count ? ` — ${fmt(count)} sections` : ''} — No external web portals or incorporated consensus standards cited.
       </div>`;
     return;
   }
@@ -199,7 +199,7 @@ export function updateRefHubDom(data: AlmanacReferencesResponse, titleNum: numbe
     const parts: string[] = [];
     if (webTotal) parts.push(plural(webTotal, data.host_total ? 'host' : 'resource'));
     if (ibrTotal) parts.push(plural(ibrTotal, 'IBR standard'));
-    countEl.textContent = parts.join(' · ');
+    countEl.textContent = parts.join(' — ');
   }
 
   if (refUi.cat === 'all' && !webTotal && ibrTotal) refUi.cat = 'ibr';

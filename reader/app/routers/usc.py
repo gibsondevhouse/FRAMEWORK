@@ -61,7 +61,7 @@ def current_release(refresh: bool = False) -> dict:
     try:
         release = usc_client.current_release(force=refresh)
     except usc_client.SourceUnavailable as exc:
-        raise HTTPException(503, f"The OLRC didn't answer: {exc}")
+        raise HTTPException(503, f"The OLRC didn't answer: {exc}") from None
     st = usc_build.status(release)
     return {"release_point": release["release_point"], "current_through": release.get("current_through"),
             "available_titles": sorted(int(k) for k in release.get("titles", {})
@@ -184,7 +184,7 @@ def download(req: DownloadRequest) -> dict:
     try:
         return {"job": usc_build.submit(req.title, "usc-title")}
     except ValueError as exc:
-        raise HTTPException(422, str(exc))
+        raise HTTPException(422, str(exc)) from exc
 
 
 @usc_router.post("/update-all")
@@ -192,7 +192,7 @@ def update_all() -> dict:
     try:
         return usc_build.update_all()
     except usc_client.SourceUnavailable as exc:
-        raise HTTPException(503, f"The OLRC didn't answer: {exc}")
+        raise HTTPException(503, f"The OLRC didn't answer: {exc}") from None
 
 
 @usc_router.delete("/{title}")

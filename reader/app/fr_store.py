@@ -142,7 +142,14 @@ def tmp_path() -> Path:
 
 
 def exists() -> bool:
-    return db_path().exists()
+    """True only when a readable corpus at the current schema version exists. A zero-byte
+    or half-written file is not a corpus, so callers (frameworks, builds, integrity) treat
+    it as absent instead of crashing on a missing table."""
+    con = connect(readonly=True)
+    if con is None:
+        return False
+    con.close()
+    return True
 
 
 def now_iso() -> str:

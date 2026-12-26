@@ -11,7 +11,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, Field
 
-from .. import accounts, billing, config, hosted, mail, workspaces_store
+from .. import accounts, billing, config, hosted, llm, mail, workspaces_store
 
 auth_router = APIRouter(prefix="/api/auth")
 account_router = APIRouter(prefix="/api/account")
@@ -51,6 +51,12 @@ class ChangePasswordRequest(BaseModel):
 
 class DeleteAccountRequest(BaseModel):
     password: str = Field(max_length=200)
+
+
+class SetAccountKeyRequest(BaseModel):
+    # No length/pattern constraints here: a Pydantic validation error would echo the submitted
+    # value. `llm.keys.validate_raw_key` rejects bad keys with a generic, secret-free message.
+    key: str = ""
 
 
 def _require_hosted() -> None:
@@ -292,6 +298,68 @@ def get_account(request: Request, response: Response) -> dict:
     response.headers.update(NO_STORE)
     user, session = _signed_in(request)
     return hosted.session_snapshot(user, str(session["csrf"]))
+
+
+def _require_encryption() -> None:
+    from ..llm import keys as llm_keys
+    if not llm_keys.encryption_configured():
+        raise HTTPException(400, "BYOK key storage is not configured on this server (BYOK_ENCRYPTION_KEY).")
+
+
+def _known_provider(provider: str) -> str:
+    try:
+        return llm.provider_spec(provider).name
+    except llm.ProviderError:
+        raise HTTPException(404, "Unknown provider.") from None
+
+
+@account_router.get("/keys")
+def list_account_keys(request: Request, response: Response) -> dict:
+    """The caller's provider key status: masked hints and platform-key availability only."""
+    _require_hosted()
+    response.headers.update(NO_STORE)
+    user, _ = _signed_in(request)
+    from ..llm import keys as llm_keys
+    return {
+        "keys": llm_keys.list_provider_status(int(user["id"])),
+        "encryption_configured": llm_keys.encryption_configured(),
+    }
+
+
+@account_router.put("/keys/{provider}")
+def save_account_key(provider: str, req: SetAccountKeyRequest, request: Request, response: Response) -> dict:
+    """Store or rotate a BYOK key for the signed-in account. The response carries only the
+    masked hint; plaintext keys are never echoed or logged."""
+    _require_hosted()
+    response.headers.update(NO_STORE)
+    user, _ = _signed_in(request)
+    name = _known_provider(provider)
+    _require_encryption()
+    from ..llm import keys as llm_keys
+    try:
+        raw = llm_keys.validate_raw_key(req.key)
+    except ValueError as exc:
+        raise HTTPException(422, str(exc)) from None
+    try:
+        ciphertext = llm_keys.encrypt_key(raw)
+    except llm_keys.KeyStorageError as exc:
+        raise HTTPException(400, str(exc)) from None
+    accounts.set_account_key(int(user["id"]), name, ciphertext, llm_keys.mask_key(raw))
+    return {"key": llm_keys.provider_key_status(int(user["id"]), name),
+            "encryption_configured": True}
+
+
+@account_router.delete("/keys/{provider}")
+def remove_account_key(provider: str, request: Request, response: Response) -> dict:
+    _require_hosted()
+    response.headers.update(NO_STORE)
+    user, _ = _signed_in(request)
+    name = _known_provider(provider)
+    from ..llm import keys as llm_keys
+    deleted = accounts.delete_account_key(int(user["id"]), name)
+    return {"key": llm_keys.provider_key_status(int(user["id"]), name),
+            "deleted": deleted,
+            "encryption_configured": llm_keys.encryption_configured()}
 
 
 @account_router.post("/delete")

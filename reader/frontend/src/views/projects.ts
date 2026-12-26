@@ -647,7 +647,7 @@ export function renderProjects(id: string | null): void {
   const sections = list.reduce((a, p) => a + p.sections.length, 0);
   const fresh = !dom.view.querySelector(`.proj-page[data-id="${id || ''}"]`);
   if (!id) {
-    document.title = 'Workspaces · FRAMEWORK';
+    document.title = 'Workspaces — FRAMEWORK';
     const cards = list.map(p => {
       const topTier = refTierForCorpus(p.sections[0]?.tier || 'federal-reg');
       const taskCount = (p.projects || []).length;
@@ -662,7 +662,6 @@ export function renderProjects(id: string | null): void {
     }).join('');
     const mod = isMac ? '⌘' : 'Ctrl ';
     dom.view.innerHTML = `<div class="lib lib-front proj-page" data-id="">
-      <div class="doc-kicker"><a href="#/">Home</a></div>
       <div class="lib-head">
         <div class="lib-head-text"><h1 class="doc-title">Workspaces</h1>
           <p class="lib-sub">${joinSep(['Subject-based workspaces of pinned sections and projects', plural(list.length, 'workspace'), plural(sections, 'section')])}</p></div>
@@ -679,7 +678,7 @@ export function renderProjects(id: string | null): void {
   }
   const p = list.find(x => x.id === id);
   if (!p) {
-    document.title = 'Workspaces · FRAMEWORK';
+    document.title = 'Workspaces — FRAMEWORK';
     dom.view.innerHTML = emptyStateHtml({
       title: 'No such workspace',
       body: 'It may have been deleted, or it lives in another browser.',
@@ -688,7 +687,7 @@ export function renderProjects(id: string | null): void {
     });
     return;
   }
-  document.title = `${p.name} · Workspaces · FRAMEWORK`;
+  document.title = `${p.name} — Workspaces — FRAMEWORK`;
   const installed = new Set(state.installedTitles.map(t => t.title));
   const installedUsc = new Set((state.installedUscTitles || []).map(t => t.title));
   const constInstalled = constCached()?.installed !== false;
@@ -750,7 +749,6 @@ export function renderProjects(id: string | null): void {
       ${activeTabCount > 0 ? `<button type="button" class="btn btn-sm" data-proj-act="tabgroup-save-active">${icon('plus')} Save active tabs (${activeTabCount})</button>` : ''}
     </div>` : '';
   dom.view.innerHTML = `<div class="lib proj-page proj-detail" data-id="${escapeHtml(p.id)}">
-    <div class="doc-kicker"><a href="#/projects">Workspaces</a></div>
     <div class="proj-head">
       <span class="proj-dot-lg" style="--hue: var(${projectHue(p)})" aria-hidden="true"></span>
       <input class="proj-name" value="${escapeHtml(p.name)}" maxlength="80" aria-label="Workspace name" spellcheck="false">
@@ -826,7 +824,7 @@ function commitProjectEdits(page: HTMLElement): void {
   if (changed) {
     const upd = page.querySelector('[data-f="updated"]');
     if (upd) upd.textContent = 'just now';
-    if (name) document.title = `${name.value.trim() || 'Untitled workspace'} · Workspaces · FRAMEWORK`;
+    if (name) document.title = `${name.value.trim() || 'Untitled workspace'} — Workspaces — FRAMEWORK`;
   }
 }
 

@@ -328,7 +328,7 @@ async function hydrateSlideExcerptNow(slide: HTMLElement, titleNum: number, sign
     const mins = totalChars > 0 ? Math.max(1, Math.round(totalChars / 1200)) : 0;
     const appGroups = new Set(outline.filter(u => u.kind === 'appendix').map(u => u.group || u.key));
     const facts: string[] = [];
-    if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? '<1 min' : `~${mins} min`}</span>`);
+    if (totalChars > 0) facts.push(`<span class="toc-fact">${totalChars < 700 ? '<1 min' : `${mins} min read`}</span>`);
     if (appGroups.size > 0) facts.push(`<span class="toc-fact is-app">+${appGroups.size} app.</span>`);
     if (refCount > 0) facts.push(`<span class="toc-fact">${refCount} ${refCount === 1 ? 'ref' : 'refs'}</span>`);
     infoEl.innerHTML = facts.join('');

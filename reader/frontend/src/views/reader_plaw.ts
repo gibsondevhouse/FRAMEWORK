@@ -85,8 +85,8 @@ function renderLaw(law: PlawLawDetail, t: PlawText, full: boolean): void {
   setViewHead(stepHtml(law, t) + railHtml({ id: law.id, outline, unit: t.unit || '' }, reading, key => unitHref(law.id, key)));
   const short = lawShort(law);
   const cite = lawCitation(law);
-  document.title = `${short}${cur ? ` ${unitShort(cur)}` : ''} · FRAMEWORK`;
-  const sep = '<span class="sep" aria-hidden="true">·</span>';
+  document.title = `${short}${cur ? ` ${unitShort(cur)}` : ''} — FRAMEWORK`;
+  const sep = '<span class="sep" aria-hidden="true">—</span>';
   const toggle = t.mode !== 'units' ? ''
     : full ? `<a class="btn" href="${lawHref(law.id)}">${icon('stack')} Read in parts</a>`
       : `<a class="btn" href="${lawHref(law.id, 'full')}">${icon('expand')} See full law</a>`;
@@ -120,7 +120,7 @@ function renderLaw(law: PlawLawDetail, t: PlawText, full: boolean): void {
     ${banner}
     <div class="reg-body usc-body plaw-body" id="reg-body">${head}${t.html}</div>
     ${plawUscPanelHtml(links)}
-    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split('#')[0] || 'bulk data')} · SHA-256 ${escapeHtml((law.provenance?.sha256 || '').slice(0, 12))}…</p>`;
+    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split('#')[0] || 'bulk data')} — SHA-256 ${escapeHtml((law.provenance?.sha256 || '').slice(0, 12))}…</p>`;
   enhanceDomAnchors(dom.view);
   enterView();
   bindRail();
@@ -175,7 +175,7 @@ export async function loadLawRoute(id: string, view: string | null): Promise<voi
     setViewHead('');
     const msg = err instanceof Error ? err.message : String(err);
     if (/isn't installed|No such law/i.test(msg)) {
-      document.title = 'Public Law · FRAMEWORK';
+      document.title = 'Public Law — FRAMEWORK';
       dom.view.innerHTML = emptyStateHtml({
         title: 'This law isn’t in your library',
         body: 'Public Laws download by Congress from the Library’s Public Laws tab.',

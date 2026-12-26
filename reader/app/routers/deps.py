@@ -35,11 +35,14 @@ class ChatRequest(BaseModel):
     section_id: str | None = Field(default=None, max_length=200)
     open: OpenItem | None = None
     model: str = Field(min_length=1, max_length=120)
+    thread_id: str | None = Field(default=None, max_length=64)
+    provider: str | None = Field(default=None, max_length=32)
 
 
 def require_key() -> None:
-    if not config.anthropic_key():
-        raise HTTPException(400, "No ANTHROPIC_API_KEY configured. Add it to reader/.env and restart.")
+    if not config.any_provider_key():
+        raise HTTPException(400, "No assistant provider is configured. Set OLLAMA_API_KEY, "
+                            "OPENROUTER_API_KEY or ANTHROPIC_API_KEY in reader/.env and restart.")
 
 
 def valid_installed_title(title: int = Path(ge=1, le=50)) -> int:

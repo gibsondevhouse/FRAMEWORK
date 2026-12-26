@@ -1,0 +1,62 @@
+/* Result cards shown under assistant replies (both the reader sidebar and the chat-first
+   home): canonical deep links into the reader, one card per tool result. */
+
+.rc-host { margin-top: 8px; }
+
+.rc-list {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+  margin-top: 8px;
+  container-type: inline-size;
+}
+
+.rc-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 11px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--card);
+  color: inherit;
+  text-decoration: none;
+  transition: border-color var(--t-snap) var(--ease), background var(--t-snap) var(--ease);
+}
+
+a.rc-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--card-hover); }
+.rc-card.is-static { opacity: .92; }
+
+.rc-kicker {
+  font-size: 10px;
+  font-weight: 650;
+  letter-spacing: .07em;
+  text-transform: uppercase;
+  color: var(--accent);
+}
+
+.rc-title {
+  font-size: 13px;
+  font-weight: 600;
+  line-height: 1.35;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.rc-sub { font-size: 11.5px; line-height: 1.4; color: var(--fg-3); }
+
+.rc-excerpt {
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--fg-2);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.rc-cite { font-size: 11px; color: var(--fg-3); }
+
+@container (min-width: 420px) {
+  .rc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}

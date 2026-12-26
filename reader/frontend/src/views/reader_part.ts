@@ -60,9 +60,9 @@ export async function loadPart(partId: string): Promise<void> {
       isSplit: false,
     });
     const viewMode = getTocViewMode();
-    document.title = `Part ${partId} · Title ${state.currentTitle}`;
+    document.title = `Part ${partId} — Title ${state.currentTitle}`;
     setViewHead(docStepHtml(partId, null, firstSectionOf(partId)));
-    const sep = '<span class="sep" aria-hidden="true">·</span>';
+    const sep = '<span class="sep" aria-hidden="true">—</span>';
     const toolsHtml = toc.sectionCount >= 2
       ? `<div class="part-toc-tools">
           ${toc.sectionCount >= 6
@@ -176,7 +176,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
       </article>`;
     }).join('');
 
-    document.title = `Part ${partId} (full) · Title ${state.currentTitle}`;
+    document.title = `Part ${partId} (full) — Title ${state.currentTitle}`;
     const [prevPart, nextPart] = partNeighbors(partId);
     const partBtn = (node: TreeNode | null, dir: number) => node
       ? docStepBtn('part', dir, `#/part/${encodeURIComponent(String(node.id || ''))}/full`, `Part ${node.id || ''}`, node.d,
@@ -187,7 +187,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
       : '';
     setViewHead(headRow);
 
-    const sep = '<span class="sep" aria-hidden="true">·</span>';
+    const sep = '<span class="sep" aria-hidden="true">—</span>';
     dom.view.innerHTML = `
       <div class="doc-kicker" data-ref-tier="cfr">
         <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, 'section')}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
@@ -215,7 +215,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
       title: state.currentTitle,
       partId,
       full: true,
-      label: `${state.currentTitle} CFR Part ${partId} · Full`,
+      label: `${state.currentTitle} CFR Part ${partId} — Full`,
       heading: partNode.d || partNode.l || '',
       href: window.location.hash || `#/title/${state.currentTitle}/part/${encodeURIComponent(partId)}/full`,
     });

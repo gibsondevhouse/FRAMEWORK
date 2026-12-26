@@ -42,9 +42,8 @@ def _norm_multi(f: dict, value, default):
             continue
         if isinstance(v, str) and v.strip().isdigit() and any(isinstance(a, int) for a in allowed):
             v = int(v.strip())
-        if v in allowed or (f.get("allow_custom") and isinstance(v, str) and _SLUG_RE.fullmatch(v)):
-            if v not in out:
-                out.append(v)
+        if (v in allowed or (f.get("allow_custom") and isinstance(v, str) and _SLUG_RE.fullmatch(v))) and v not in out:
+            out.append(v)
     if not out and f.get("id") == "congresses":
         return default                 # a Public Laws scope with no congresses is invalid -> "all"
     return sorted(out) if all(isinstance(v, int) for v in out) else out

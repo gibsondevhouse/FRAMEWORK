@@ -88,6 +88,11 @@
               <span class="ar-label">Workspaces</span>
               <span class="ar-pill" id="ar-projects-count" hidden></span>
             </a>
+            <a class="ar-btn" data-target="calendar" href="#/calendar" aria-label="Calendar" data-tip="Calendar" data-keys="G D">
+              <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2"/></svg>
+              <span class="ar-label">Calendar</span>
+              <span class="ar-pill" id="ar-calendar-pill" hidden></span>
+            </a>
             <a class="ar-btn" data-target="news" href="#/news" aria-label="Newsroom" data-tip="Newsroom" data-keys="G N">
               <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5H11V12a1.5 1.5 0 0 1-1.5 1.5H4A1.5 1.5 0 0 1 2.5 12Z"/><path d="M11 6.5h1.5a1 1 0 0 1 1 1V12a1.5 1.5 0 0 1-1.5 1.5"/><path d="M4.5 7h4.5M4.5 9.25h4.5M4.5 11.5h3"/></svg>
               <span class="ar-label">Newsroom</span>
@@ -175,7 +180,7 @@
         </section>
         <section class="drawer-panel" data-panel="corpus" id="panel-corpus" aria-label="Framework outline" hidden></section>
       </div>
-      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize drawer" aria-valuemin="220" aria-valuemax="560" aria-valuenow="288" tabindex="0" title="Drag to resize · double-click to reset"></div>
+      <div class="sidebar-resizer" id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize drawer" aria-valuemin="220" aria-valuemax="560" aria-valuenow="288" tabindex="0" title="Drag to resize — double-click to reset"></div>
     </aside>
     <div class="nav-backdrop" id="nav-backdrop"></div>
 
@@ -191,7 +196,8 @@
     <aside class="chat" id="chat" aria-label="Ask Claude" hidden>
       <div class="chat-head">
         <strong>Ask Claude</strong>
-        <select id="model-select" title="Claude model" aria-label="Claude model" hidden></select>
+        <select id="model-select" title="Assistant model" aria-label="Assistant model" hidden></select>
+        <span id="model-source-badge" class="chat-model-badge" hidden></span>
         <button type="button" class="icon-btn" id="chat-new" title="New conversation" aria-label="New conversation">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8.75V12a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 12V5a1.5 1.5 0 0 1 1.5-1.5h3.25"/><path d="M11.55 2.7a1.24 1.24 0 0 1 1.75 1.75L8.6 9.15l-2.3.55.55-2.3Z"/></svg>
         </button>

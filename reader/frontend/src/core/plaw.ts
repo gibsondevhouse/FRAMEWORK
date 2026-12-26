@@ -19,6 +19,7 @@ export interface PlawStatus {
   installed: boolean;
   law_count: number;
   usc_link_count: number;
+  bytes?: number;
   meta: Record<string, string>;
   congresses: PlawCongressCount[];
   first_congress: number;

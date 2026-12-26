@@ -1,7 +1,9 @@
-import { HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, state } from '../state';
+import { AccountKeyStatus, HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, ResearchStatus, state } from '../state';
 import {
   ApiError,
   createAdminInvite,
+  deleteAccountKey,
+  fetchAccountKeys,
   fetchAdminInvites,
   fetchAdminUsers,
   getJSON,
@@ -17,6 +19,8 @@ import {
   openBillingPortal,
   patchAdminUser,
   revokeAdminInvite,
+  runAdminResearch,
+  saveAccountKey,
   startCheckout,
 } from '../api/client';
 import { onView } from '../core/view_dispatch';
@@ -24,6 +28,7 @@ import { emit } from '../core/events';
 import { isHostedAdmin } from '../core/hosted';
 import { escapeHtml, icon, showToast, enterView } from '../dom';
 import { legalNoticeHtml } from '../components/legal_notice';
+import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../components/external_web';
 import { dom } from '../state_init';
 import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
@@ -51,7 +56,8 @@ function fmtDate(iso: string | null | undefined): string {
 
 function fieldVal(form: HTMLFormElement, name: string): string {
   const el = form.elements.namedItem(name);
-  return el instanceof HTMLInputElement ? el.value : '';
+  if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
+  return '';
 }
 
 function setFormMessage(form: HTMLFormElement, kind: 'error' | 'ok', message: string): void {
@@ -165,21 +171,21 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
   const legalLinks = '<a href="#/terms">Terms of Service</a><a href="#/privacy">Privacy Policy</a>';
   let html = '';
   if (clean === '/signup') {
-    document.title = 'Create account · FRAMEWORK';
+    document.title = 'Create account — FRAMEWORK';
     html = gateHtml('Create your account', 'One account for this FRAMEWORK server.',
       signupCard(Boolean(billing?.invite_required), Boolean(billing?.billing_enabled),
                  Boolean(billing?.first_user), Boolean(billing?.legal?.terms)),
       `<a href="#/login">Already have an account? Sign in</a>${legalLinks}`);
   } else if (clean === '/forgot') {
-    document.title = 'Reset password · FRAMEWORK';
+    document.title = 'Reset password — FRAMEWORK';
     html = gateHtml('Reset your password', 'We will email you a link to choose a new password.',
       forgotCard(), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/reset') {
-    document.title = 'Choose a new password · FRAMEWORK';
+    document.title = 'Choose a new password — FRAMEWORK';
     html = gateHtml('Choose a new password', 'Your new password should be at least 10 characters.',
       resetCard(params.get('token') || ''), `<a href="#/login">Back to sign in</a>${legalLinks}`);
   } else if (clean === '/verify') {
-    document.title = 'Verify email · FRAMEWORK';
+    document.title = 'Verify email — FRAMEWORK';
     const token = params.get('token') || '';
     html = gateHtml('Verify your email', 'Confirming the email address on your account.',
       verifyCard(token), legalLinks);
@@ -198,7 +204,7 @@ export function renderAuthPage(path: string, params: URLSearchParams): void {
     emit('route:changed', { path });
     return;
   } else {
-    document.title = 'Sign in · FRAMEWORK';
+    document.title = 'Sign in — FRAMEWORK';
     html = gateHtml('Sign in', 'Sign in with the email and password for your FRAMEWORK account.',
       loginCard(), `<a href="#/signup">Create an account</a><a href="#/forgot">Forgot password?</a>${legalLinks}`);
   }
@@ -235,7 +241,7 @@ function usageCard(usage: HostedUsage | null): string {
   const capped = usage.cap > 0;
   const pct = capped ? Math.min(100, Math.round((usage.total_tokens / usage.cap) * 100)) : 0;
   return `<section class="hg-card">
-    <h2 class="hg-card-label">Assistant usage · ${escapeHtml(usage.month)}</h2>
+    <h2 class="hg-card-label">Assistant usage — ${escapeHtml(usage.month)}</h2>
     <div class="hg-usage-head">
       <span class="hg-usage-total">${fmtInt(usage.total_tokens)}<span class="hg-usage-cap">${capped ? ` / ${fmtInt(usage.cap)} tokens` : ' tokens'}</span></span>
       <span class="hg-hint">${capped ? `${pct}% used` : 'Unlimited'}</span>
@@ -244,8 +250,9 @@ function usageCard(usage: HostedUsage | null): string {
       <div class="hg-usage-fill" style="width:${capped ? pct : 100}%"></div>
     </div>
     <dl class="hg-dl">
-      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in · ${fmtInt(usage.output_tokens)} out</dd>
+      <dt>Input / output</dt><dd>${fmtInt(usage.input_tokens)} in — ${fmtInt(usage.output_tokens)} out</dd>
       <dt>Assistant requests</dt><dd>${fmtInt(usage.requests)}</dd>
+      ${usage.byok_total_tokens ? `<dt>BYOK (uncapped)</dt><dd>${fmtInt(usage.byok_total_tokens)} tokens</dd>` : ''}
       <dt>Resets</dt><dd>1st of each month (UTC)</dd>
     </dl>
   </section>`;
@@ -290,6 +297,48 @@ function planCard(session: HostedSession, user: HostedUser): string {
   </section>`;
 }
 
+function keyStatusLabel(k: AccountKeyStatus): string {
+  if (k.has_key) return `BYOK · ${k.key_hint}`;
+  if (k.platform_configured) return 'Platform key available';
+  return 'No key saved';
+}
+
+function keyRowHtml(k: AccountKeyStatus, encryption: boolean): string {
+  const provider = escapeHtml(k.provider);
+  const label = escapeHtml(k.label);
+  const status = keyStatusLabel(k);
+  const statusClass = k.has_key ? 'is-byok' : (k.platform_configured ? 'is-platform' : 'is-none');
+  const disabled = encryption ? '' : ' disabled';
+  const inputName = `key-${provider}`;
+  return `<form class="hg-form hg-key-form" data-hosted-form="byok-key" data-provider="${provider}" novalidate>
+    <div class="hg-key-head">
+      <span class="hg-key-name">${label}</span>
+      <span class="hg-key-status ${statusClass}">${escapeHtml(status)}</span>
+    </div>
+    <label class="hg-field" for="${inputName}"><span>${k.has_key ? 'Replace key' : 'Paste API key'}</span>
+      <input id="${inputName}" type="password" name="key" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="Paste your ${label} API key"${disabled}></label>
+    <p class="hg-error" role="alert" hidden></p>
+    <p class="hg-ok" role="status" hidden></p>
+    <div class="hg-actions">
+      <button type="submit" class="btn btn-sm"${disabled}>${icon('key')} ${k.has_key ? 'Rotate key' : 'Save key'}</button>
+      ${k.has_key ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="byok-delete" data-provider="${provider}">${icon('close')} Remove key</button>` : ''}
+    </div>
+  </form>`;
+}
+
+function keysCard(keys: AccountKeyStatus[] | null, encryption: boolean): string {
+  const note = '<p class="hg-hint">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>';
+  if (!keys) {
+    return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
+  }
+  const warning = encryption ? '' : '<p class="hg-key-warn">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>';
+  return `<section class="hg-card" data-byok-card>
+    <h2 class="hg-card-label">API keys (BYOK)</h2>
+    ${note}${warning}
+    <div class="hg-key-list">${keys.map(k => keyRowHtml(k, encryption)).join('')}</div>
+  </section>`;
+}
+
 export async function renderHostedAccount(params?: URLSearchParams): Promise<void> {
   if (typeof document === 'undefined') return;
   hideMainTabs();
@@ -298,13 +347,22 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
   state.currentPart = null;
   state.currentUscSection = null;
   state.currentConstUnit = null;
-  document.title = 'Account · FRAMEWORK';
+  document.title = 'Account — FRAMEWORK';
   dom.view.innerHTML = '<div class="hosted-gate is-account pg"><div class="loading">Loading your account…</div></div>';
   try {
     const fresh = await getJSON<HostedSession>('/api/account');
     state.hostedSession = fresh;
   } catch {
     /* keep the session snapshot fetched at start-up */
+  }
+  let keysData: AccountKeyStatus[] | null = null;
+  let keysEncryption = true;
+  try {
+    const keysRes = await fetchAccountKeys();
+    keysData = keysRes.keys || [];
+    keysEncryption = Boolean(keysRes.encryption_configured);
+  } catch {
+    keysData = null;
   }
   if (state.activeRoute !== '/account' && state.activeRoute !== '/account/') return;
   const session = state.hostedSession;
@@ -355,7 +413,7 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
       folioLeftHtml: `<a href="#/">${escapeHtml('Home')}</a>${SEP}<span>Account</span>`,
       folioRightHtml: escapeHtml(user.email),
       title: 'Account',
-      subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> · ${escapeHtml(user.role === 'admin' ? 'Administrator' : 'Subscriber')}`,
+      subHtml: `Signed in as <strong>${escapeHtml(user.email)}</strong> — ${escapeHtml(user.role === 'admin' ? 'Administrator' : 'Subscriber')}`,
       actionsHtml: headerActions,
     })}
     ${banners.join('')}
@@ -363,6 +421,7 @@ export async function renderHostedAccount(params?: URLSearchParams): Promise<voi
     <div class="hg-grid">
       ${planCard(session, user)}
       ${usageCard(session.usage)}
+      ${keysCard(keysData, keysEncryption)}
       <section class="hg-card">
         <h2 class="hg-card-label">Change password</h2>
         <form class="hg-form" data-hosted-form="change-password" novalidate>
@@ -436,14 +495,39 @@ function adminInviteRow(invite: HostedInvite): string {
   </tr>`;
 }
 
-function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: HostedInvite[]): string {
+function adminResearchCard(status: ResearchStatus | null): string {
+  const disabled = !status || !status.enabled || !status.configured;
+  const note = disabled
+    ? '<p class="hg-key-warn">Web research is disabled on this server. Set <code>PERPLEXITY_ENABLED=1</code> and <code>PERPLEXITY_API_KEY</code> in the deployment environment.</p>'
+    : '<p class="hg-hint">Admin research is cached and does not use the subscriber daily quota.</p>';
+  return `<section class="hg-card" data-research-console>
+      <h2 class="hg-card-label">Research Console</h2>
+      <p class="hg-hint">Operator-only external web research for official URL lookup, title blurb drafts and source verification. Every result is <strong>${escapeHtml(EXTERNAL_WEB_LABEL)}</strong> and never corpus evidence.</p>
+      ${note}
+      <form class="hg-form" data-hosted-form="admin-research" novalidate>
+        <label class="hg-field"><span>Task</span>
+          <select name="task"${disabled ? ' disabled' : ''}>
+            <option value="lookup">Official URL lookup</option>
+            <option value="blurb">Title blurb draft</option>
+            <option value="verify">Source verification</option>
+          </select></label>
+        <label class="hg-field"><span>Query</span><input type="text" name="query" maxlength="1000" autocomplete="off" placeholder="e.g. 29 CFR 1910 — official eCFR title page" required${disabled ? ' disabled' : ''}></label>
+        <p class="hg-error" role="alert" hidden></p>
+        <div class="hg-actions"><button type="submit" class="btn btn-sm"${disabled ? ' disabled' : ''}>${icon('search')} Run research</button></div>
+      </form>
+      <div class="hg-research-result" data-admin-research-result hidden></div>
+    </section>`;
+}
+
+function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: HostedInvite[],
+                   researchStatus: ResearchStatus | null): string {
   const code = state.hostedInviteCode;
   return `<div class="hosted-gate is-account pg">
     ${pageMastheadHtml({
       folioLeftHtml: `<a href="#/">Home</a>${SEP}<span>Administrator</span>`,
-      folioRightHtml: `${users.count} account${users.count === 1 ? '' : 's'} · ${escapeHtml(users.month)}`,
+      folioRightHtml: `${users.count} account${users.count === 1 ? '' : 's'} — ${escapeHtml(users.month)}`,
       title: 'Subscribers',
-      subHtml: `Usage month ${escapeHtml(users.month)} · per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + ' tokens' : 'unlimited'} · billing ${users.billing_enabled ? 'on' : 'off'} · invitations ${users.invite_required ? 'required' : 'optional'}.`,
+      subHtml: `Usage month ${escapeHtml(users.month)} — per-account assistant cap ${users.cap > 0 ? fmtInt(users.cap) + ' tokens' : 'unlimited'} — billing ${users.billing_enabled ? 'on' : 'off'} — invitations ${users.invite_required ? 'required' : 'optional'}.`,
       actionsHtml: `<a class="btn" href="#/account">${icon('external')} My account</a>
         <button type="button" class="btn" data-hosted-act="refresh">${icon('refresh')} Refresh</button>`,
     })}
@@ -476,6 +560,7 @@ function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: 
         </table>
       </div>
     </section>
+    ${adminResearchCard(researchStatus)}
     <section class="hg-card">
       <h2 class="hg-card-label">Invitations</h2>
       ${invites.length ? `<div class="hg-table-wrap"><table class="hg-table">
@@ -492,12 +577,17 @@ export async function renderHostedAdmin(): Promise<void> {
   setViewHead('');
   state.currentSection = null;
   state.currentPart = null;
-  document.title = 'Subscribers · FRAMEWORK';
+  document.title = 'Subscribers — FRAMEWORK';
   dom.view.innerHTML = '<div class="hosted-gate is-account pg"><div class="loading">Loading subscribers…</div></div>';
   let usersRes: Awaited<ReturnType<typeof fetchAdminUsers>>;
   let invitesRes: { invites: HostedInvite[] };
+  let researchStatus: ResearchStatus | null = null;
   try {
-    [usersRes, invitesRes] = await Promise.all([fetchAdminUsers(), fetchAdminInvites()]);
+    [usersRes, invitesRes, researchStatus] = await Promise.all([
+      fetchAdminUsers(),
+      fetchAdminInvites(),
+      getJSON<ResearchStatus>('/api/research/status').catch(() => null),
+    ]);
   } catch (err) {
     dom.view.innerHTML = `<div class="hosted-gate is-account pg"><div class="hg-card">
       <h2 class="hg-card-label">Could not load accounts</h2>
@@ -513,7 +603,7 @@ export async function renderHostedAdmin(): Promise<void> {
     ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
          <p class="hg-error" role="alert">${legal?.terms ? '' : 'TERMS_PATH'}${!legal?.terms && !legal?.privacy ? ' and ' : ''}${legal?.privacy ? '' : 'PRIVACY_PATH'} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
        </div>` : '';
-  dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
+  dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites, researchStatus)}`;
   enterView();
   emit('route:changed', { path: '/admin' });
 }
@@ -586,6 +676,30 @@ function handleHostedSubmit(ev: Event): void {
         setFormBusy(form, false);
       }
     })();
+  } else if (kind === 'byok-key') {
+    const provider = form.dataset.provider || '';
+    const input = form.elements.namedItem('key');
+    let raw = input instanceof HTMLInputElement ? input.value.trim() : '';
+    if (input instanceof HTMLInputElement) input.value = '';
+    if (!raw) {
+      setFormMessage(form, 'error', 'Paste an API key first.');
+      return;
+    }
+    setFormBusy(form, true);
+    void (async () => {
+      try {
+        await saveAccountKey(provider, raw);
+        raw = '';
+        showToast('API key saved');
+        if (state.activeRoute === '/account' || state.activeRoute === '/account/') {
+          void renderHostedAccount(new URLSearchParams());
+        }
+      } catch (err) {
+        raw = '';
+        setFormMessage(form, 'error', errText(err));
+        setFormBusy(form, false);
+      }
+    })();
   } else if (kind === 'change-password') {
     const current = fieldVal(form, 'current_password');
     const next = fieldVal(form, 'new_password');
@@ -619,6 +733,28 @@ function handleHostedSubmit(ev: Event): void {
       } catch (err) {
         form.dataset.armed = '';
         if (btn) btn.classList.remove('is-armed');
+        setFormMessage(form, 'error', errText(err));
+        setFormBusy(form, false);
+      }
+    })();
+  } else if (kind === 'admin-research') {
+    const task = fieldVal(form, 'task') || 'lookup';
+    const query = fieldVal(form, 'query').trim();
+    if (!query) {
+      setFormMessage(form, 'error', 'Enter a research query.');
+      return;
+    }
+    setFormBusy(form, true);
+    void (async () => {
+      try {
+        const result = await runAdminResearch(query, task);
+        const box = document.querySelector<HTMLElement>('[data-admin-research-result]');
+        if (box) {
+          box.hidden = false;
+          box.innerHTML = externalWebResultHtml(result);
+        }
+        setFormBusy(form, false);
+      } catch (err) {
         setFormMessage(form, 'error', errText(err));
         setFormBusy(form, false);
       }
@@ -672,6 +808,29 @@ function handleHostedClick(ev: Event): void {
         showToast(errText(err), 5000);
       }
       el.disabled = false;
+    })();
+  } else if (act === 'byok-delete') {
+    if (btn.dataset.armed !== '1') {
+      btn.dataset.armed = '1';
+      btn.classList.add('is-armed');
+      btn.textContent = 'Click again to remove';
+      return;
+    }
+    const provider = btn.dataset.provider || '';
+    btn.setAttribute('aria-busy', 'true');
+    void (async () => {
+      try {
+        await deleteAccountKey(provider);
+        showToast('API key removed');
+        if (state.activeRoute === '/account' || state.activeRoute === '/account/') {
+          void renderHostedAccount(new URLSearchParams());
+        }
+      } catch (err) {
+        btn.removeAttribute('aria-busy');
+        btn.dataset.armed = '';
+        btn.classList.remove('is-armed');
+        showToast(errText(err), 5000);
+      }
     })();
   } else if (act === 'checkout') {
     const el = btn as HTMLButtonElement;

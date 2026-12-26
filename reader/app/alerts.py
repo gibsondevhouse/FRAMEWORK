@@ -102,6 +102,22 @@ def notify(event: str, detail: str) -> None:
         pass
 
 
+def flush(timeout_sec: float = 5.0) -> None:
+    """Wait (bounded) for already-queued alerts to finish delivering. Never raises.
+
+    Alerts are posted on a daemon thread, so a one-shot CLI (`python -m app.ingest_schedule
+    --once`) can exit before its `ingest_failed` / `ingest_ok` webhook POST completes. A
+    no-op when no webhook is configured or nothing is queued."""
+    try:
+        if not _webhook_url() or not _worker_started or not _queue.unfinished_tasks:
+            return
+        joining = threading.Thread(target=_queue.join, name="fw-alerts-flush", daemon=True)
+        joining.start()
+        joining.join(max(0.0, float(timeout_sec)))
+    except Exception:  # pragma: no cover - an alert must never break its caller
+        pass
+
+
 def _disk_mb() -> tuple[int, int]:
     """(free, total) megabytes on the data disk, or (-1, -1) when it cannot be read."""
     try:

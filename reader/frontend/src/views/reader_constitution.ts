@@ -2,7 +2,7 @@ import { ConstitutionStatus, ConstitutionUnitData, state } from '../state';
 import { getJSON } from '../api/client';
 import {
   CONST_LIB_HREF, CONST_START_HREF, constCitation, constGroups, constHref, constUnitName, fetchConstitution, toRoman,
-  articleName, splitClauses,
+  articleName, markAsteriskElisions, splitClauses,
 } from '../core/constitution';
 import { constSectionRef } from '../core/projects_store';
 import { onView } from '../core/view_dispatch';
@@ -45,10 +45,10 @@ function bodyHtml(u: ConstitutionUnitData): string {
     // GPO prints its elision markers as a bare line of asterisks; render them as the
     // reader's styled section-break stars instead of a raw "******" paragraph.
     if (/^\s*\*[\s*]+\*?$/.test(c.text)) {
-      return `<p class="reg-stars" aria-hidden="true">${escapeHtml(c.text.trim())}</p>`;
+      return '<p class="reg-stars" aria-hidden="true">…</p>';
     }
     // Mid-sentence asterisk ellipses mark omitted (superseded) text: style them quietly.
-    const text = escapeHtml(c.text).replace(/(?:\s*\*){2,}/g, m => `<span class="reg-elide" aria-hidden="true">${m}</span>`);
+    const text = markAsteriskElisions(escapeHtml(c.text));
     return c.n == null
       ? `<p class="const-p">${text}</p>`
       : `<p class="const-p const-clause" id="cl${c.n}"><button type="button" class="const-cl" data-const-cite="${escapeHtml(`${cite}, cl. ${c.n}`)}" title="Copy ${escapeHtml(`${cite}, cl. ${c.n}`)}" aria-label="Clause ${c.n}: copy citation">${c.n}</button>${text}</p>`;
@@ -69,23 +69,23 @@ function stepHtml(u: ConstitutionUnitData, c: ConstitutionStatus): string {
 
 function groupLabel(u: Pick<ConstitutionUnitData, 'kind' | 'article' | 'amendment'>): { text: string; href: string } {
   if (u.amendment) return { text: `Amendment ${toRoman(u.amendment)}`, href: CONST_START_HREF };
-  if (u.article) return { text: `Article ${toRoman(u.article)} · ${articleName(u.article)}`, href: CONST_START_HREF };
+  if (u.article) return { text: `Article ${toRoman(u.article)} — ${articleName(u.article)}`, href: CONST_START_HREF };
   return { text: 'Preamble', href: CONST_START_HREF };
 }
 
 function renderStart(c: ConstitutionStatus): void {
   setViewHead('');
-  document.title = 'U.S. Constitution · FRAMEWORK';
+  document.title = 'U.S. Constitution — FRAMEWORK';
   const g = constGroups(c.outline);
   const first = c.outline[0];
   dom.view.innerHTML = `<div class="ts-front const-front">
     <header class="ts-masthead">
       <div class="ts-kicker">
-        <span class="ref-badge" data-ref-tier="const">CONST. · U.S. CONSTITUTION</span>
+        <span class="ref-badge" data-ref-tier="const">U.S. Constitution</span>
         ${statPill('synced', 'Installed')}
       </div>
       <h1 class="ts-title">The Constitution of the United States</h1>
-      <p class="ts-sub">${escapeHtml([constEdition(c), `${g.articles.length} articles`, `${g.amendments.length} amendments`, `${c.note_count.toLocaleString()} annotations`].filter(Boolean).join(' · '))}</p>
+      <p class="ts-sub">${escapeHtml([constEdition(c), `${g.articles.length} articles`, `${g.amendments.length} amendments`, `${c.note_count.toLocaleString()} annotations`].filter(Boolean).join(' — '))}</p>
       <div class="ts-actions">
         ${first ? `<a class="btn btn-accent" href="${constHref(first.id)}">${icon('book')}<span>Start reading</span></a>` : ''}
         <a class="btn" href="${CONST_LIB_HREF}">${icon('grid')}<span>Constitution in Library</span></a>
@@ -110,8 +110,8 @@ function renderUnit(u: ConstitutionUnitData, c: ConstitutionStatus): void {
   const name = constUnitName(u);
   const cite = constCitation(u.label);
   const grp = groupLabel(u);
-  document.title = `${cite} · FRAMEWORK`;
-  const sep = '<span class="sep" aria-hidden="true">·</span>';
+  document.title = `${cite} — FRAMEWORK`;
+  const sep = '<span class="sep" aria-hidden="true">—</span>';
   const notes = u.notes || [];
   const notesHtml = notes.length ? `<section class="usc-notes const-notes" id="const-notes" aria-label="Annotations">
       <h2 class="usc-notes-head">Annotations <span class="usc-notes-count">${notes.length}</span></h2>
@@ -147,7 +147,7 @@ export function renderConstDrawerHtml(c: ConstitutionStatus | null): string {
   const cur = state.currentConstUnit?.id || null;
   const g = constGroups(c?.outline || []);
   const row = (href: string, label: string, name: string, active: boolean) =>
-    `<a class="dr-row${active ? ' is-current' : ''}" href="${href}"${active ? ' aria-current="page"' : ''} title="${escapeHtml(`${label}${name ? ` · ${name}` : ''}`)}">
+    `<a class="dr-row${active ? ' is-current' : ''}" href="${href}"${active ? ' aria-current="page"' : ''} title="${escapeHtml(`${label}${name ? ` — ${name}` : ''}`)}">
       <span class="tier-pip" data-ref-tier="const" aria-hidden="true"></span>
       <span class="dr-name">${escapeHtml(label)}${name ? ` — ${escapeHtml(name)}` : ''}</span>
     </a>`;
@@ -192,7 +192,7 @@ export async function loadConstitutionRoute(unitId: string | null): Promise<void
   if (seq !== state.routeSeq) return;
   if (!c?.installed) {
     setViewHead('');
-    document.title = 'U.S. Constitution · FRAMEWORK';
+    document.title = 'U.S. Constitution — FRAMEWORK';
     dom.view.innerHTML = emptyStateHtml({
       title: 'The Constitution isn’t installed',
       body: 'Download it from the Constitution tab in the Library (it takes a few seconds), then come back here.',

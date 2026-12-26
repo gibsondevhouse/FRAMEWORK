@@ -1,6 +1,11 @@
 import { state } from './state';
 
 // --- State ---
+// Mark the document as JS-active before first paint of any view: CSS can then scope
+// "hidden until interacted with" states under .js (Hallmark Gate 62), keeping content
+// visible by default when scripts are absent.
+if (typeof document !== 'undefined') document.documentElement.classList.add('js');
+
 state.currentTitle = 0;
 state.activeCorpusId = '';
 state.corpora = [];

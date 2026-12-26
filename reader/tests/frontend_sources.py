@@ -29,7 +29,13 @@ _SIDE_IMPORT = re.compile(r"^import '\./(.+?)';$", re.MULTILINE)
 
 def _resolve(spec: str) -> Path:
     base = FRONTEND / "src" / spec
-    for cand in (base, base.with_suffix(base.suffix + ".js"), base.with_suffix(base.suffix + ".ts")):
+    for cand in (
+        base,
+        base.with_suffix(base.suffix + ".js"),
+        base.with_suffix(base.suffix + ".ts"),
+        base / "index.js",
+        base / "index.ts",
+    ):
         if cand.is_file():
             return cand
     raise FileNotFoundError(spec)
