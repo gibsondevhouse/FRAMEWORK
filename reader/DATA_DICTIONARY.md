@@ -17,7 +17,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Unified Agenda](#unified-agenda-agendasqlite3) | `agenda.sqlite3` | 1 | `meta`, `entries`, `editions`, `build_chunks`, `entries_fts` |
 | [Source selection](#source-selection-sourcessqlite3) | `sources.sqlite3` | 1 | `settings`, `templates` |
 | [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
-| [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 3 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
+| [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 4 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events`, `account_keys` |
 | [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
 | [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 1 | `chat_threads`, `chat_messages` |
 | [Whole-title follows](#whole-title-follows-followssqlite3) | `follows.sqlite3` | 1 | `follows`, `follow_seen` |
@@ -882,11 +882,12 @@ Hosted mode (`FRAMEWORK_HOSTED=1`): subscriber accounts, password hashes, sessio
 
 - **Built by:** Created on the first account write (signup, admin CLI, invite); sessions and usage are added as accounts sign in and use the assistant.
 - **Written:** Also written between builds: a migration runs in one transaction on the live file.
-- **Schema version:** 3 (`migrate.latest("accounts")`)
+- **Schema version:** 4 (`migrate.latest("accounts")`)
 - **Migrations:**
   - Version 1: Baseline (accounts, sessions, invites, usage and billing events)
   - Version 2: accepted_terms_at on users (legal pages)
   - Version 3: stripe_event_at on users (webhook ordering)
+  - Version 4: account_keys (BYOK) and BYOK usage columns
 
 ### `users`
 
@@ -964,7 +965,7 @@ Invitation codes (SHA-256 only), optionally bound to an email, with expiry, crea
 
 ### `usage`
 
-Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens and request count.
+Assistant token usage per account per UTC month (`YYYY-MM`): platform-key input/output tokens (counted against `HOSTED_MONTHLY_TOKEN_CAP`) and request count, plus separately recorded BYOK `byok_input_tokens` / `byok_output_tokens` (uncapped).
 
 | Column | Type | Rules | Notes |
 | -- | -- | -- | -- |
@@ -974,6 +975,8 @@ Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, outpu
 | `output_tokens` | INTEGER | required, default `0` |  |
 | `requests` | INTEGER | required, default `0` |  |
 | `updated_at` | TEXT | required, default `''` |  |
+| `byok_input_tokens` | INTEGER | required, default `0` |  |
+| `byok_output_tokens` | INTEGER | required, default `0` |  |
 
 ### `billing_events`
 
@@ -984,6 +987,19 @@ Stripe webhook event ids already processed, so a retried delivery is ignored.
 | `id` | TEXT | primary key |  |
 | `type` | TEXT | required, default `''` |  |
 | `received_at` | TEXT | required |  |
+
+### `account_keys`
+
+Per-account BYOK provider keys: `provider` (`ollama` | `openrouter` | `anthropic`), Fernet `ciphertext` encrypted with `BYOK_ENCRYPTION_KEY`, masked `key_hint` (`••••last4`), timestamps. Ciphertext is never returned by the API; rows are deleted with the account.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | INTEGER | primary key, part 1 of 2, required, references `users.id` (on delete cascade) |  |
+| `provider` | TEXT | primary key, part 2 of 2, required |  |
+| `ciphertext` | TEXT | required |  |
+| `key_hint` | TEXT | required |  |
+| `created_at` | TEXT | required |  |
+| `updated_at` | TEXT | required |  |
 
 ## Section change log: `changes.sqlite3`
 

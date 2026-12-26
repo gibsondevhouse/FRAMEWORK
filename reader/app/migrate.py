@@ -194,6 +194,20 @@ def _migrate_accounts_v3(con: sqlite3.Connection) -> None:
     script(con, "ALTER TABLE users ADD COLUMN stripe_event_at TEXT NOT NULL DEFAULT ''")
 
 
+def _migrate_accounts_v4(con: sqlite3.Connection) -> None:
+    script(con, "CREATE TABLE IF NOT EXISTS account_keys (\n"
+               "    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,\n"
+               "    provider TEXT NOT NULL,\n"
+               "    ciphertext TEXT NOT NULL,\n"
+               "    key_hint TEXT NOT NULL,\n"
+               "    created_at TEXT NOT NULL,\n"
+               "    updated_at TEXT NOT NULL,\n"
+               "    PRIMARY KEY (user_id, provider)\n"
+               ")")
+    script(con, "ALTER TABLE usage ADD COLUMN byok_input_tokens INTEGER NOT NULL DEFAULT 0")
+    script(con, "ALTER TABLE usage ADD COLUMN byok_output_tokens INTEGER NOT NULL DEFAULT 0")
+
+
 def _adopt_workspaces(con: sqlite3.Connection) -> None:
     from . import workspaces_store
     script(con, workspaces_store.LEGACY_V1_SCHEMA)
@@ -255,7 +269,8 @@ MIGRATIONS: dict[str, list[Migration]] = {
     "accounts": [Migration(1, "Baseline (accounts, sessions, invites, usage and billing events)",
                            _adopt_with_schema("accounts")),
                  Migration(2, "accepted_terms_at on users (legal pages)", _migrate_accounts_v2),
-                 Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3)],
+                 Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3),
+                 Migration(4, "account_keys (BYOK) and BYOK usage columns", _migrate_accounts_v4)],
     "changes": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("changes"))],
     "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats"))],
     "follows": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("follows"))],

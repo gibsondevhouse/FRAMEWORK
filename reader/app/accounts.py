@@ -45,7 +45,7 @@ from pathlib import Path
 
 from . import config, migrate
 
-SCHEMA_VERSION = 3
+SCHEMA_VERSION = 4
 WRITE_LOCK = threading.RLock()
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS users (
@@ -106,12 +106,23 @@ CREATE TABLE IF NOT EXISTS usage (
     output_tokens INTEGER NOT NULL DEFAULT 0,
     requests INTEGER NOT NULL DEFAULT 0,
     updated_at TEXT NOT NULL DEFAULT '',
+    byok_input_tokens INTEGER NOT NULL DEFAULT 0,
+    byok_output_tokens INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY (user_id, month)
 );
 CREATE TABLE IF NOT EXISTS billing_events (
     id TEXT PRIMARY KEY,
     type TEXT NOT NULL DEFAULT '',
     received_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS account_keys (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    provider TEXT NOT NULL,
+    ciphertext TEXT NOT NULL,
+    key_hint TEXT NOT NULL,
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (user_id, provider)
 );
 """
 
@@ -374,6 +385,7 @@ def delete_user(user_id: int) -> bool:
     with WRITE_LOCK, closing(_connect()) as con:
         con.execute("DELETE FROM sessions WHERE user_id = ?", (int(user_id),))
         con.execute("DELETE FROM auth_tokens WHERE user_id = ?", (int(user_id),))
+        con.execute("DELETE FROM account_keys WHERE user_id = ?", (int(user_id),))
         con.execute("DELETE FROM usage WHERE user_id = ?", (int(user_id),))
         n = con.execute("DELETE FROM users WHERE id = ?", (int(user_id),)).rowcount
         con.commit()
@@ -385,6 +397,71 @@ def delete_user(user_id: int) -> bool:
             import logging
             logging.getLogger("framework.accounts").warning(
                 "%s cascade delete failed: %s", store_name, type(exc).__name__)
+    return n > 0
+
+
+
+# ---------------------------------------------------------------------------
+# Per-account BYOK keys (ciphertext managed by app.llm.keys; never returned by the API)
+# ---------------------------------------------------------------------------
+
+def get_account_key(user_id: int, provider: str) -> dict | None:
+    """The stored key row for one account/provider (includes ciphertext: internal callers
+    only — API responses use `list_account_keys`, which omits it)."""
+    con = _read()
+    if con is None:
+        return None
+    with closing(con):
+        try:
+            row = con.execute(
+                "SELECT user_id, provider, ciphertext, key_hint, created_at, updated_at "
+                "FROM account_keys WHERE user_id = ? AND provider = ?",
+                (int(user_id), str(provider))).fetchone()
+        except sqlite3.Error:
+            return None
+    return dict(row) if row is not None else None
+
+
+def list_account_keys(user_id: int) -> list[dict]:
+    """Key metadata for one account, without ciphertext."""
+    con = _read()
+    if con is None:
+        return []
+    with closing(con):
+        try:
+            rows = con.execute(
+                "SELECT provider, key_hint, created_at, updated_at FROM account_keys "
+                "WHERE user_id = ? ORDER BY provider ASC", (int(user_id),)).fetchall()
+        except sqlite3.Error:
+            return []
+    return [dict(r) for r in rows]
+
+
+def set_account_key(user_id: int, provider: str, ciphertext: str, key_hint: str) -> dict:
+    """Insert or rotate one BYOK key (keeps `created_at` on rotation)."""
+    now = now_iso()
+    with WRITE_LOCK, closing(_connect()) as con:
+        con.execute(
+            "INSERT INTO account_keys (user_id, provider, ciphertext, key_hint, created_at, updated_at) "
+            "VALUES (?,?,?,?,?,?) ON CONFLICT(user_id, provider) DO UPDATE SET "
+            "ciphertext = excluded.ciphertext, key_hint = excluded.key_hint, "
+            "updated_at = excluded.updated_at",
+            (int(user_id), str(provider), str(ciphertext), str(key_hint), now, now))
+        con.commit()
+        row = con.execute(
+            "SELECT provider, key_hint, created_at, updated_at FROM account_keys "
+            "WHERE user_id = ? AND provider = ?", (int(user_id), str(provider))).fetchone()
+    return dict(row) if row is not None else {"provider": str(provider), "key_hint": key_hint,
+                                              "created_at": now, "updated_at": now}
+
+
+def delete_account_key(user_id: int, provider: str) -> bool:
+    if not db_path().exists():
+        return False
+    with WRITE_LOCK, closing(_connect()) as con:
+        n = con.execute("DELETE FROM account_keys WHERE user_id = ? AND provider = ?",
+                        (int(user_id), str(provider))).rowcount
+        con.commit()
     return n > 0
 
 
@@ -604,7 +681,10 @@ def delete_billing_event(event_id: str) -> None:
 # Assistant usage ledger
 # ---------------------------------------------------------------------------
 
-def record_usage(user_id: int, input_tokens: int, output_tokens: int) -> None:
+def record_usage(user_id: int, input_tokens: int, output_tokens: int, *, byok: bool = False) -> None:
+    """Record assistant tokens for the UTC month. Platform-key usage counts toward
+    `HOSTED_MONTHLY_TOKEN_CAP` (`input_tokens` / `output_tokens`); BYOK usage is stored
+    separately in `byok_input_tokens` / `byok_output_tokens` and is never capped."""
     try:
         tin = max(0, int(input_tokens or 0))
         tout = max(0, int(output_tokens or 0))
@@ -614,24 +694,40 @@ def record_usage(user_id: int, input_tokens: int, output_tokens: int) -> None:
         return
     month = current_month()
     with WRITE_LOCK, closing(_connect()) as con:
-        con.execute(
-            "INSERT INTO usage (user_id, month, input_tokens, output_tokens, requests, updated_at) "
-            "VALUES (?,?,?,?,1,?) ON CONFLICT(user_id, month) DO UPDATE SET "
-            "input_tokens = input_tokens + excluded.input_tokens, "
-            "output_tokens = output_tokens + excluded.output_tokens, "
-            "requests = requests + 1, updated_at = excluded.updated_at",
-            (int(user_id), month, tin, tout, now_iso()),
-        )
+        if byok:
+            con.execute(
+                "INSERT INTO usage (user_id, month, byok_input_tokens, byok_output_tokens, requests, updated_at) "
+                "VALUES (?,?,?,?,1,?) ON CONFLICT(user_id, month) DO UPDATE SET "
+                "byok_input_tokens = byok_input_tokens + excluded.byok_input_tokens, "
+                "byok_output_tokens = byok_output_tokens + excluded.byok_output_tokens, "
+                "requests = requests + 1, updated_at = excluded.updated_at",
+                (int(user_id), month, tin, tout, now_iso()),
+            )
+        else:
+            con.execute(
+                "INSERT INTO usage (user_id, month, input_tokens, output_tokens, requests, updated_at) "
+                "VALUES (?,?,?,?,1,?) ON CONFLICT(user_id, month) DO UPDATE SET "
+                "input_tokens = input_tokens + excluded.input_tokens, "
+                "output_tokens = output_tokens + excluded.output_tokens, "
+                "requests = requests + 1, updated_at = excluded.updated_at",
+                (int(user_id), month, tin, tout, now_iso()),
+            )
         con.commit()
 
 
-def _usage_payload(month: str, input_tokens: int, output_tokens: int, requests: int) -> dict:
+def _usage_payload(month: str, input_tokens: int, output_tokens: int, requests: int,
+                   byok_input_tokens: int = 0, byok_output_tokens: int = 0) -> dict:
     total = int(input_tokens or 0) + int(output_tokens or 0)
+    byok_total = int(byok_input_tokens or 0) + int(byok_output_tokens or 0)
     cap = config.hosted_monthly_token_cap()
     remaining: int | None = max(0, cap - total) if cap > 0 else None
     return {
         "month": month, "input_tokens": int(input_tokens or 0), "output_tokens": int(output_tokens or 0),
         "total_tokens": total, "requests": int(requests or 0), "cap": cap, "remaining": remaining,
+        "byok_input_tokens": int(byok_input_tokens or 0),
+        "byok_output_tokens": int(byok_output_tokens or 0),
+        "byok_total_tokens": byok_total,
+        "all_total_tokens": total + byok_total,
     }
 
 
@@ -648,7 +744,10 @@ def usage_for(user_id: int, month: str | None = None) -> dict:
                 row = None
     if row is None:
         return _usage_payload(month, 0, 0, 0)
-    return _usage_payload(month, int(row["input_tokens"]), int(row["output_tokens"]), int(row["requests"]))
+    data = dict(row)
+    return _usage_payload(month, int(data.get("input_tokens") or 0), int(data.get("output_tokens") or 0),
+                          int(data.get("requests") or 0), int(data.get("byok_input_tokens") or 0),
+                          int(data.get("byok_output_tokens") or 0))
 
 
 def usage_all(month: str | None = None) -> dict[int, dict]:
@@ -659,8 +758,11 @@ def usage_all(month: str | None = None) -> dict[int, dict]:
         with closing(con):
             try:
                 for row in con.execute("SELECT * FROM usage WHERE month = ?", (month,)).fetchall():
-                    out[int(row["user_id"])] = _usage_payload(
-                        month, int(row["input_tokens"]), int(row["output_tokens"]), int(row["requests"]))
+                    data = dict(row)
+                    out[int(data["user_id"])] = _usage_payload(
+                        month, int(data.get("input_tokens") or 0), int(data.get("output_tokens") or 0),
+                        int(data.get("requests") or 0), int(data.get("byok_input_tokens") or 0),
+                        int(data.get("byok_output_tokens") or 0))
             except sqlite3.Error:
                 pass
     return out
@@ -817,6 +919,13 @@ def doctor() -> list[dict]:
         "5xxs, Stripe failures, low disk and failed backups are silent without it")
     add("Heartbeat (HEARTBEAT_URL)", bool(config.heartbeat_url()),
         "dead-man switch for the news worker")
+    try:
+        from .llm import keys as llm_keys
+        byok_ok = llm_keys.encryption_configured()
+    except Exception:
+        byok_ok = False
+    add("BYOK key encryption (BYOK_ENCRYPTION_KEY)", byok_ok,
+        "subscribers cannot store their own provider keys until a valid Fernet key is configured")
     return checks
 
 

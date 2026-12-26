@@ -196,9 +196,14 @@ TABLES: dict[str, dict[str, str]] = {
                        "and expiry.",
         "invites": "Invitation codes (SHA-256 only), optionally bound to an email, with expiry, creator, "
                    "redeemer and revoked flag.",
-        "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): input tokens, output tokens "
-                 "and request count.",
+        "usage": "Assistant token usage per account per UTC month (`YYYY-MM`): platform-key input/output "
+                 "tokens (counted against `HOSTED_MONTHLY_TOKEN_CAP`) and request count, plus separately "
+                 "recorded BYOK `byok_input_tokens` / `byok_output_tokens` (uncapped).",
         "billing_events": "Stripe webhook event ids already processed, so a retried delivery is ignored.",
+        "account_keys": "Per-account BYOK provider keys: `provider` (`ollama` | `openrouter` | `anthropic`), "
+                        "Fernet `ciphertext` encrypted with `BYOK_ENCRYPTION_KEY`, masked `key_hint` "
+                        "(`••••last4`), timestamps. Ciphertext is never returned by the API; rows are "
+                        "deleted with the account.",
     },
     "changes": {
         "corpus_baselines": "The last recorded edition per `(corpus, unit)`, with its section count and when "
