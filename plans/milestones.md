@@ -13,14 +13,13 @@
 | [M5](#m5--hallmark-zero-gate-sweep--baseline-lock) | Hallmark Zero-Gate Sweep & Baseline Lock | `done` | `009` | `sloplint --genre editorial --scope app` reaches 0 `FAIL` and clean `REFLEX`/`WARN` counts, all Playwright + CSP + unit/lint/typecheck suites pass, and visual baselines (`tests/baselines/{darwin,win32}/`) + docs are refreshed. |
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 | [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
-| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `active` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
+| [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `done` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
 
 ## Execution sequencing
 
-M1–M7 are complete (M7 closed 2026-12-25). **M8 is the current milestone**: the hosted feed
-service — automated ingest, section-level change log, whole-title follows, chat-first shell with
-corpus mini apps, multi-provider assistant and BYOK. M8 campaigns `016`–`022` land in order;
-campaign plans are written when each campaign starts.
+M1–M8 are complete (M8 closed 2026-12-26 with campaigns `016`–`022` merged): automated ingest,
+section-level change log, whole-title follows, chat-first shell with corpus mini apps,
+multi-provider assistant + BYOK, and opt-in external web research.
 
 ## M1 — Design System Foundation & Global Chrome
 
@@ -185,7 +184,7 @@ campaign plans are written when each campaign starts.
 
 ## M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell
 
-- **Status:** `active`
+- **Status:** `done`
 - **Linear milestone:** [Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-122a068d-4036-40cf-b65a-f87489f9c75b) (`122a068d-4036-40cf-b65a-f87489f9c75b`, `DEV-150`–`DEV-156`)
 - **Working toward:** One hosted server refreshes every served federal corpus on a schedule behind an integrity gate, so subscribers never download or update anything: they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on the operator's keys or their own (BYOK).
 - **Campaign map:**
@@ -208,13 +207,13 @@ campaign plans are written when each campaign starts.
   - FR, Public Laws and Unified Agenda as follow units (they route to followed titles instead).
   - A separate admin and subscriber frontend; multi-worker/horizontal scaling.
 - **Exit criteria:**
-  - [ ] A scheduled run with no manual step keeps every served corpus current; a failed or partial build never promotes and raises an alert.
-  - [ ] Updating a title records added/amended/removed rows per section; first builds emit zero change rows; a killed-and-rerun update yields exactly one set; "what changed in Title 29 since a date" is one query.
-  - [ ] A subscriber following 29 CFR sees section-level changes grouped by day/part with one-line summaries and deep links, plus FR rules citing the title; unread state is a per-follow watermark.
-  - [ ] Chat-first home: persistent per-account threads survive reload, backup and restore; suggestion chips + digest thread; citations open the corpus mini app card/reader; zero CSP violations.
-  - [ ] The assistant answers with tools on Ollama Cloud and OpenRouter through one adapter; the model picker hides non-tool-capable models; BYOK keys are encrypted, masked, never logged and uncapped; platform-key usage counts against the cap.
-  - [ ] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
-  - [ ] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
+  - [x] A scheduled run with no manual step keeps every served corpus current; a failed or partial build never promotes and raises an alert.
+  - [x] Updating a title records added/amended/removed rows per section; first builds emit zero change rows; a killed-and-rerun update yields exactly one set; "what changed in Title 29 since a date" is one query.
+  - [x] A subscriber following 29 CFR sees section-level changes grouped by day/part with one-line summaries and deep links, plus FR rules citing the title; unread state is a per-follow watermark.
+  - [x] Chat-first home: persistent per-account threads survive reload, backup and restore; suggestion chips + digest thread; citations open the corpus mini app card/reader; zero CSP violations.
+  - [x] The assistant answers with tools on Ollama Cloud and OpenRouter through one adapter; the model picker hides non-tool-capable models; BYOK keys are encrypted, masked, never logged and uncapped; platform-key usage counts against the cap.
+  - [x] Perplexity, if enabled, is opt-in, cached, quota'd and labeled outside FRAMEWORK; no web answer blends with corpus provenance.
+  - [x] `make check`, mypy, `npx tsc --noEmit`, `npm run lint`, `npm test`, build stamp, snapshots, baselines and docs (`CLAUDE.md`, `README.md`, `reader/README.md`, `reader/API.md`, `docs/operations.md`) are green/updated; `route_inventory.json` updated; no `AGENTS.md` contract violated.
 - **Campaigns:**
   - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`merged`, `DEV-150`)
   - [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`merged`, `DEV-151`)
@@ -222,4 +221,4 @@ campaign plans are written when each campaign starts.
   - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`merged`, `DEV-153`)
   - [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`merged`, `DEV-154`)
   - [021 — Multi-Provider Assistant Adapter & BYOK](merged/021-multi-provider-byok/021-plan.md) (`merged`, `DEV-155`)
-  - [022 — Perplexity Web-Research Tool & Admin Research Console](active/022-perplexity-web-research/022-plan.md) (`ready`, `DEV-156`)
+  - [022 — Perplexity Web-Research Tool & Admin Research Console](merged/022-perplexity-web-research/022-plan.md) (`merged`, `DEV-156`)

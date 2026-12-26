@@ -6,7 +6,7 @@
 - Linear issue: `DEV-156` (`[HOST-7]`)
 - Domain: full-stack
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `494e43f` (`dev`, after Campaigns `016`–`021` merged)
 - Target: `reader/app/research_store.py` *(new)*, `reader/app/web_research.py` *(new)*, `reader/app/routers/research.py` *(new)*, `reader/app/routers/admin.py`, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/config.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/base.py`, `reader/tests/snapshots/route_inventory.json`, `reader/tests/test_web_research.py` *(new)*, `reader/tests/test_secrets.py`, `reader/tests/test_hosted_browser.py`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/src/views/hosted.ts`, `reader/static/dist/`, `hosted.env.example`, `reader/.env.example`, `reader/API.md`, `docs/operations.md`, `CLAUDE.md`, `README.md`, `reader/README.md`

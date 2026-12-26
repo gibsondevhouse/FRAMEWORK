@@ -4,13 +4,12 @@
 
 ## Sequencing
 
-Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7**; M1–M7 are complete (2026-12-25).
-**M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell** is the current
-milestone; campaigns `016`–`022` run in order (plans are written when each campaign starts).
+Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8**; M1–M8 are complete
+(M8 closed 2026-12-26 with campaigns `016`–`022` merged).
 
 ## Current milestone
 
-- **M8 — Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell:** one hosted server refreshes every served corpus on a schedule behind an integrity gate; subscribers follow whole titles (one CFR title, one U.S.C. title, the Constitution), read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app — on operator keys or BYOK. First campaign: `016`.
+None — M8 closed 2026-12-26 (campaigns `016`–`022` merged).
 
 ## In progress now
 
@@ -22,7 +21,7 @@ None.
 
 ## Ready to start
 
-- [022 — Perplexity Web-Research Tool & Admin Research Console](active/022-perplexity-web-research/022-plan.md) (`M8`, `DEV-156`, depends on `021`)
+None.
 
 ## Draft campaigns
 
@@ -51,3 +50,4 @@ None.
 - [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`M8`, `DEV-152`, `merged` in `6750740`)
 - [020 — Corpus Mini-App Contract: Tool Packs, Deep Links & Result Cards](merged/020-corpus-mini-app-contract/020-plan.md) (`M8`, `DEV-154`, `merged` in `a833075`)
 - [021 — Multi-Provider Assistant Adapter & BYOK](merged/021-multi-provider-byok/021-plan.md) (`M8`, `DEV-155`, `merged` in `bca6f57`)
+- [022 — Perplexity Web-Research Tool & Admin Research Console](merged/022-perplexity-web-research/022-plan.md) (`M8`, `DEV-156`, `merged` in `6b3fe9a`)
