@@ -20,6 +20,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 3 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events` |
 | [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
 | [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 1 | `chat_threads`, `chat_messages` |
+| [Whole-title follows](#whole-title-follows-followssqlite3) | `follows.sqlite3` | 1 | `follows`, `follow_seen` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -1095,3 +1096,39 @@ One row per turn: thread id (cascade-deleted with the thread), role (`user` | `a
 | `created_at` | TEXT | required |  |
 
 - **Index** `idx_chat_messages_thread`: thread_id, id
+
+## Whole-title follows: `follows.sqlite3`
+
+Per-account whole-title follows (`cfr` / `usc` title or the Constitution) and the per-follow unread watermark over the global change log. Included in critical backups and deleted with the account.
+
+- **Built by:** Created on the first follow write; reads never create the file.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("follows")`)
+- **Migrations:**
+  - Version 1: Baseline (schema version 1)
+
+### `follows`
+
+One row per followed whole title: `user_id` (`local` or the account id), corpus (`cfr` | `usc` | `constitution`), unit (title number or `constitution`), display label and creation time.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | TEXT | primary key, part 1 of 3, required, default `'local'` |  |
+| `corpus` | TEXT | primary key, part 2 of 3, required | cfr \| usc \| constitution |
+| `unit` | TEXT | primary key, part 3 of 3, required | title number (string) or 'constitution' |
+| `label` | TEXT | required, default `''` | display label, e.g. '29 CFR' |
+| `created_at` | TEXT | required |  |
+
+- **Index** `idx_follows_user`: user_id, created_at
+
+### `follow_seen`
+
+Per-follow unread watermark: the highest `changes.id` the account has seen for that `(user_id, corpus, unit)`; a change is unread when its id is greater.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | TEXT | primary key, part 1 of 3, required, default `'local'` |  |
+| `corpus` | TEXT | primary key, part 2 of 3, required |  |
+| `unit` | TEXT | primary key, part 3 of 3, required |  |
+| `seen_change_id` | INTEGER | required, default `0` | highest changes.id marked read |
+| `updated_at` | TEXT | required |  |

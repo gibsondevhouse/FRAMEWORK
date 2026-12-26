@@ -102,6 +102,12 @@ STORES: dict[str, dict[str, str]] = {
                  "row per turn. Included in critical backups and deleted with the account.",
         "built": "Created on the first thread write; reads never create the file.",
     },
+    "follows": {
+        "about": "Per-account whole-title follows (`cfr` / `usc` title or the Constitution) and the "
+                 "per-follow unread watermark over the global change log. Included in critical backups "
+                 "and deleted with the account.",
+        "built": "Created on the first follow write; reads never create the file.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -212,6 +218,13 @@ TABLES: dict[str, dict[str, str]] = {
                          "kind (`chat` | `digest`), pinned flag, context JSON and timestamps.",
         "chat_messages": "One row per turn: thread id (cascade-deleted with the thread), role "
                          "(`user` | `assistant`), content, metadata JSON and timestamp.",
+    },
+    "follows": {
+        "follows": "One row per followed whole title: `user_id` (`local` or the account id), corpus "
+                   "(`cfr` | `usc` | `constitution`), unit (title number or `constitution`), display "
+                   "label and creation time.",
+        "follow_seen": "Per-follow unread watermark: the highest `changes.id` the account has seen for "
+                       "that `(user_id, corpus, unit)`; a change is unread when its id is greater.",
     },
 }
 

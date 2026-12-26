@@ -43,7 +43,7 @@ MANIFEST = "manifest.json"
 MAX_MANIFEST_BYTES = 8 * 1024 * 1024
 # `--only critical`: the small stores that matter most for a hosted deployment - accounts
 # (credentials can be rebuilt, subscribers cannot), workspaces, and the source selection.
-CRITICAL_KINDS = frozenset({"accounts", "workspaces", "sources", "chats"})
+CRITICAL_KINDS = frozenset({"accounts", "workspaces", "sources", "chats", "follows"})
 # Matched with fullmatch and [0-9]: `$` accepts a trailing newline and `\d` any Unicode digit.
 _HEX64 = re.compile(r"[0-9a-f]{64}")
 _TREE_FILES = re.compile(r"(?:tree|tree-[0-9]+|usc-tree-[0-9]+)\.json")
