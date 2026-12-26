@@ -235,3 +235,17 @@ class UpdateThreadRequest(BaseModel):
     title: str | None = Field(default=None, max_length=200)
     pinned: bool | None = None
     context: dict | None = None
+
+
+class FollowRequest(BaseModel):
+    """Follow a whole served title (`cfr` + title number, `usc` + title number, or
+    `constitution`)."""
+    corpus: str = Field(min_length=1, max_length=20)
+    unit: str = Field(min_length=1, max_length=32)
+
+
+class FeedSeenRequest(BaseModel):
+    """Advance the unread watermark for every follow (`all: true`/empty body) or one follow."""
+    all: bool = False
+    corpus: str | None = Field(default=None, max_length=20)
+    unit: str | None = Field(default=None, max_length=32)

@@ -30,6 +30,7 @@ from .routers import library as library_routes
 from .routers import reader as reader_routes
 from .routers import resolve as resolve_routes
 from .routers import settings as settings_routes
+from .routers import follows as follows_routes
 from .routers import sources as sources_routes
 from .routers import threads as threads_routes
 from .routers import usc as usc_routes
@@ -150,6 +151,8 @@ app.include_router(resolve_routes.router)
 app.include_router(workspaces_routes.router)
 # /api/threads is a fixed prefix: before /api/{title}, or its path would be captured as a title.
 app.include_router(threads_routes.router)
+# /api/follows + /api/feed are fixed prefixes: before /api/{title}, or 'follows'/'feed' becomes a title.
+app.include_router(follows_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)
