@@ -6,7 +6,7 @@
 - Linear issue: `DEV-152` (`[HOST-2]`)
 - Domain: full-stack
 - Lifecycle: validation
-- Status: pr-ready
+- Status: merged
 - Owner: TBD
 - Source revision: `378b7ce` (`dev`, with Campaign `016` merged at `f0d1f45` and `017` merged at `378b7ce`; `019` merged at `490b5b6` on the implementation branch base)
 - Target: `reader/app/follows_store.py` *(new)*, `reader/app/follows.py` *(new)*, `reader/app/routers/follows.py` *(new)*, `reader/app/schemas.py`, `reader/app/main.py`, `reader/app/hosted.py`, `reader/app/accounts.py`, `reader/app/backup.py`, `reader/app/migrate.py`, `reader/app/schema_doc.py`, `reader/DATA_DICTIONARY.md`, `reader/tests/store_baselines.json`, `reader/tests/test_migrate.py`, `reader/tests/test_follows.py` *(new)*, `reader/tests/test_hosted_browser.py`, `reader/tests/test_browser_parity.py`, `reader/tests/snapshots/route_inventory.json`, `reader/frontend/src/core/follows.ts` *(new)*, `reader/frontend/src/views/feed.ts` *(new)*, `reader/frontend/src/styles/15_feed.css` *(new)*, `reader/frontend/src/styles/styles.css`, `reader/frontend/src/views/chat_home.ts`, `reader/frontend/src/views/core.ts`, `reader/frontend/src/views/library.ts`, `reader/frontend/src/views/library_usc.ts`, `reader/frontend/src/views/library_constitution.ts`, `reader/frontend/src/router.ts`, `reader/frontend/src/nav.ts`, `reader/frontend/src/state.ts`, `reader/frontend/src/main.js`, `reader/static/dist/`, plus docs (`reader/API.md`, `CLAUDE.md`, `README.md`, `reader/README.md`, `docs/operations.md`)

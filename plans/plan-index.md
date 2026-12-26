@@ -14,13 +14,11 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 
 ## In progress now
 
-| Lane | Campaign | Stage | Part | Branch or PR | Files it touches | Next action |
-| --- | --- | --- | --- | --- | --- | --- |
-| follows | 018 — Whole-Title Follows, Subscriber Feed & Daily Digest (`M8`, `DEV-152`) | active | — | `feat/c018-whole-title-follows` | `reader/app/follows_store.py`, `reader/app/follows.py`, `reader/app/routers/follows.py`, `reader/app/{schemas,main,hosted,accounts,backup,migrate,schema_doc}.py`, `reader/frontend/src/{core/follows.ts,views/feed.ts,views/chat_home.ts,views/core.ts,views/library*.ts,styles/15_feed.css,router.ts,nav.ts,state.ts,main.js}`, `reader/static/dist/`, `reader/tests/{test_follows,test_hosted_browser,test_browser_parity,test_migrate}.py`, `reader/tests/snapshots/route_inventory.json`, `reader/DATA_DICTIONARY.md`, `plans/active/018-whole-title-follows/` | implement stages 001–002; then 020 (`DEV-154`) |
+None.
 
 ## Active campaigns
 
-- **018 — Whole-Title Follows, Subscriber Feed & Daily Digest** (`M8`, `DEV-152`) — `feat/c018-whole-title-follows`: `follows.sqlite3`, whole-title follows, `/api/feed` + `/api/feed/digest`, follow buttons + `#/feed`, chat-home digest slot.
+None.
 
 ## Ready to start
 
@@ -51,3 +49,4 @@ milestone; campaigns `016`–`022` run in order (plans are written when each cam
 - [016 — Automated Hosted Ingest & Integrity Gate](merged/016-automated-hosted-ingest/016-plan.md) (`M8`, `DEV-150`, `merged` in `f0d1f45`)
 - [017 — Section-Level Change Log & Upstream Routing](merged/017-section-change-log/017-plan.md) (`M8`, `DEV-151`, `merged` in `378b7ce`)
 - [019 — Chat-First Shell, Persistent Threads & Role-Aware Landing](merged/019-chat-first-shell/019-plan.md) (`M8`, `DEV-153`, `merged` in `490b5b6`)
+- [018 — Whole-Title Follows, Subscriber Feed & Daily Digest](merged/018-whole-title-follows/018-plan.md) (`M8`, `DEV-152`, `merged` in `6750740`)
