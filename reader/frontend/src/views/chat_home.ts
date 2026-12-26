@@ -1,4 +1,4 @@
-import type { ChatCard, ChatModelOption, ChatThreadMessage, ChatThreadSummary, DigestResponse } from '../state';
+import type { ChatCard, ChatModelOption, ChatThreadMessage, ChatThreadSummary, DigestResponse, ResearchResult, ResearchStatus } from '../state';
 import { state } from '../state';
 import { fetchTitleModels, getJSON } from '../api/client';
 import { streamChatTurn } from '../core/chat_stream';
@@ -8,6 +8,7 @@ import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
 import { escapeHtml, icon, renderMarkdown } from '../dom';
 import { cardsFromMeta, resultCardsHtml } from '../components/result_cards';
+import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../components/external_web';
 import { findModel, modelOptionLabel, modelSourceLabel, toolCapableModels } from '../core/models';
 import { dom } from '../state_init';
 
@@ -239,7 +240,118 @@ function paint(root: HTMLElement): void {
   paintThreads(root);
   paintHeader(root);
   paintMessages(root);
+  paintResearch(root);
   paintComposer(root);
+}
+
+function paintResearch(root: HTMLElement): void {
+  const shell = state.chatShell;
+  const panel = root.querySelector<HTMLElement>('[data-ch-web]');
+  if (!panel) return;
+  const status = shell.research;
+  if (!status || !status.enabled || !status.configured) {
+    panel.hidden = true;
+    panel.innerHTML = '';
+    return;
+  }
+  panel.hidden = false;
+  const mode = shell.researchMode;
+  const quota = status.remaining === null || status.remaining === undefined
+    ? 'Unlimited daily searches'
+    : `${status.remaining} of ${status.daily_limit} searches left today`;
+  const busy = shell.researchBusy;
+  const disabled = busy ? ' disabled' : '';
+  panel.innerHTML = `<div class="ch-web-head">
+      <span class="ch-web-title">External web research</span>
+      <span class="ch-web-quota">${escapeHtml(quota)}</span>
+      <span class="web-banner ch-web-banner">${escapeHtml(EXTERNAL_WEB_LABEL)}</span>
+    </div>
+    <div class="ch-web-modes" role="group" aria-label="Web research mode">
+      <button type="button" class="ch-web-mode${mode === 'web' ? ' is-active' : ''}" data-ch="web-mode" data-mode="web" aria-pressed="${mode === 'web'}">Search the web</button>
+      <button type="button" class="ch-web-mode${mode === 'url' ? ' is-active' : ''}" data-ch="web-mode" data-mode="url" aria-pressed="${mode === 'url'}">Summarize URL</button>
+    </div>
+    ${mode === 'web'
+      ? `<form class="ch-web-form" data-ch-form="web">
+          <input class="ch-web-input" type="text" name="query" maxlength="1000" autocomplete="off" placeholder="Search the web — opt-in, outside FRAMEWORK corpus…" aria-label="Web search query" value="${escapeHtml(shell.researchQuery)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? 'Searching…' : 'Search the web'}</button>
+        </form>`
+      : `<form class="ch-web-form" data-ch-form="url">
+          <input class="ch-web-input" type="url" name="url" maxlength="2048" autocomplete="off" placeholder="https://public.example.gov/page" aria-label="Public URL to summarize" value="${escapeHtml(shell.researchUrl)}">
+          <input class="ch-web-input ch-web-question" type="text" name="question" maxlength="500" autocomplete="off" placeholder="Optional focus question" aria-label="Focus question" value="${escapeHtml(shell.researchQuestion)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? 'Summarizing…' : 'Summarize URL'}</button>
+        </form>`}
+    <p class="ch-web-error" role="alert"${shell.researchError ? '' : ' hidden'}>${escapeHtml(shell.researchError || '')}</p>
+    <div class="ch-web-result" data-ch-web-result>${shell.researchResult ? externalWebResultHtml(shell.researchResult) : ''}</div>`;
+}
+
+async function refreshResearchStatus(root: HTMLElement): Promise<void> {
+  const seq = state.routeSeq;
+  const shell = state.chatShell;
+  try {
+    const status = await getJSON<ResearchStatus>('/api/research/status', { signal: state.routeAbort?.signal });
+    if (seq !== state.routeSeq || state.chatShell !== shell) return;
+    shell.research = status.enabled && status.configured ? status : null;
+  } catch {
+    /* keep the previous status */
+  }
+  paintResearch(root);
+}
+
+async function runWebResearch(root: HTMLElement, mode: 'web' | 'url'): Promise<void> {
+  const shell = state.chatShell;
+  if (shell.researchBusy) return;
+  const status = shell.research;
+  if (!status || !status.enabled || !status.configured) return;
+  const seq = state.routeSeq;
+  let url = '';
+  let body: Record<string, unknown>;
+  if (mode === 'web') {
+    const query = shell.researchQuery.trim();
+    if (!query) {
+      shell.researchError = 'Enter a question to search the web for.';
+      paintResearch(root);
+      return;
+    }
+    body = { query };
+  } else {
+    url = shell.researchUrl.trim();
+    if (!url) {
+      shell.researchError = 'Enter a public http(s) URL to summarize.';
+      paintResearch(root);
+      return;
+    }
+    const question = shell.researchQuestion.trim();
+    body = question ? { url, question } : { url };
+  }
+  shell.researchBusy = true;
+  shell.researchError = null;
+  paintResearch(root);
+  try {
+    const res = await fetch(`/api/research/${mode === 'web' ? 'web' : 'summarize'}`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+      signal: state.routeAbort?.signal,
+    });
+    if (!res.ok) {
+      shell.researchError = await parseError(res, 'Web research failed.');
+      shell.researchResult = null;
+    } else {
+      shell.researchResult = await res.json() as ResearchResult;
+      shell.researchError = null;
+    }
+  } catch (err) {
+    if (!(err instanceof Error && err.name === 'AbortError')) {
+      shell.researchError = err instanceof Error ? err.message : 'Web research failed.';
+      shell.researchResult = null;
+    }
+  } finally {
+    if (seq === state.routeSeq && state.chatShell === shell) {
+      shell.researchBusy = false;
+      void refreshResearchStatus(root);
+      paintResearch(root);
+    }
+  }
 }
 
 function schedulePaint(root: HTMLElement): void {
@@ -403,6 +515,21 @@ async function sendMessage(root: HTMLElement): Promise<void> {
 }
 
 function bind(root: HTMLElement): void {
+  root.addEventListener('input', (e) => {
+    const target = e.target as HTMLInputElement | null;
+    const form = target?.closest<HTMLFormElement>('form[data-ch-form]');
+    if (!form || !target) return;
+    const shell = state.chatShell;
+    if (target.name === 'query') shell.researchQuery = target.value;
+    else if (target.name === 'url') shell.researchUrl = target.value;
+    else if (target.name === 'question') shell.researchQuestion = target.value;
+  });
+  root.addEventListener('submit', (e) => {
+    const form = (e.target as Element | null)?.closest<HTMLFormElement>('form[data-ch-form]');
+    if (!form) return;
+    e.preventDefault();
+    void runWebResearch(root, form.dataset.chForm === 'url' ? 'url' : 'web');
+  });
   root.addEventListener('change', (e) => {
     const sel = e.target as HTMLSelectElement | null;
     if (!sel || !sel.matches('.ch-model')) return;
@@ -417,7 +544,11 @@ function bind(root: HTMLElement): void {
     if (!btn || !root.contains(btn)) return;
     const act = btn.dataset.ch;
     const shell = state.chatShell;
-    if (act === 'new') {
+    if (act === 'web-mode') {
+      shell.researchMode = btn.dataset.mode === 'url' ? 'url' : 'web';
+      shell.researchError = null;
+      paintResearch(root);
+    } else if (act === 'new') {
       if (shell.streaming) shell.abort?.abort();
       shell.activeId = null;
       shell.messages = [];
@@ -582,6 +713,10 @@ export async function renderChatHome(): Promise<void> {
   const shell = state.chatShell;
   shell.error = null;
   shell.notice = null;
+  shell.research = null;
+  shell.researchBusy = false;
+  shell.researchError = null;
+  shell.researchResult = null;
 
   dom.view.innerHTML = `<div class="ch-shell">
     <aside class="ch-rail">
@@ -604,6 +739,7 @@ export async function renderChatHome(): Promise<void> {
         </div>
       </header>
       <div class="ch-messages" aria-live="polite"><div class="loading">Loading…</div></div>
+      <section class="ch-web" data-ch-web aria-label="External web research" hidden></section>
       <p class="ch-config-note" hidden>The assistant is not configured on this server yet, so threads cannot generate answers. You can still browse your saved threads.</p>
       <p class="ch-notice" role="status" hidden></p>
       <p class="ch-error" role="alert" hidden></p>
@@ -623,11 +759,14 @@ export async function renderChatHome(): Promise<void> {
   void refreshDigest(root);
 
   try {
-    const [list, cfg] = await Promise.all([
+    const [list, cfg, researchStatus] = await Promise.all([
       getJSON<ThreadListResponse>('/api/threads', { signal: state.routeAbort?.signal }),
       fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null),
+      getJSON<ResearchStatus>('/api/research/status', { signal: state.routeAbort?.signal }).catch(() => null),
     ]);
     if (seq !== state.routeSeq) return;
+    shell.research = researchStatus && researchStatus.enabled && researchStatus.configured
+      ? researchStatus : null;
     shell.threads = list.threads || [];
     shell.models = toolCapableModels(cfg?.models || []);
     shell.configured = Boolean(cfg?.configured);

@@ -15,6 +15,7 @@ import type {
   NewsArticle,
   ProfileInfo,
   ReferencesResponse,
+  ResearchResult,
   SearchResponse,
   SectionDocData,
   SectionGraphData,
@@ -437,6 +438,10 @@ export function patchAdminUser(
 
 export function fetchAdminInvites(): Promise<{ invites: HostedInvite[] }> {
   return getJSON<{ invites: HostedInvite[] }>('/api/admin/invites');
+}
+
+export function runAdminResearch(query: string, task: string): Promise<ResearchResult> {
+  return postBody<ResearchResult>('/api/admin/research', { query, task });
 }
 
 export function createAdminInvite(body: { email?: string; note?: string; days?: number }): Promise<{ invite: HostedInvite; code: string }> {

@@ -1,4 +1,4 @@
-import { AccountKeyStatus, HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, state } from '../state';
+import { AccountKeyStatus, HostedAdminUser, HostedInvite, HostedSession, HostedUsage, HostedUser, ResearchStatus, state } from '../state';
 import {
   ApiError,
   createAdminInvite,
@@ -19,6 +19,7 @@ import {
   openBillingPortal,
   patchAdminUser,
   revokeAdminInvite,
+  runAdminResearch,
   saveAccountKey,
   startCheckout,
 } from '../api/client';
@@ -27,6 +28,7 @@ import { emit } from '../core/events';
 import { isHostedAdmin } from '../core/hosted';
 import { escapeHtml, icon, showToast, enterView } from '../dom';
 import { legalNoticeHtml } from '../components/legal_notice';
+import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../components/external_web';
 import { dom } from '../state_init';
 import { hideMainTabs } from '../components/reader_tabs';
 import { setViewHead } from '../components/view_head';
@@ -54,7 +56,8 @@ function fmtDate(iso: string | null | undefined): string {
 
 function fieldVal(form: HTMLFormElement, name: string): string {
   const el = form.elements.namedItem(name);
-  return el instanceof HTMLInputElement ? el.value : '';
+  if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
+  return '';
 }
 
 function setFormMessage(form: HTMLFormElement, kind: 'error' | 'ok', message: string): void {
@@ -492,7 +495,32 @@ function adminInviteRow(invite: HostedInvite): string {
   </tr>`;
 }
 
-function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: HostedInvite[]): string {
+function adminResearchCard(status: ResearchStatus | null): string {
+  const disabled = !status || !status.enabled || !status.configured;
+  const note = disabled
+    ? '<p class="hg-key-warn">Web research is disabled on this server. Set <code>PERPLEXITY_ENABLED=1</code> and <code>PERPLEXITY_API_KEY</code> in the deployment environment.</p>'
+    : '<p class="hg-hint">Admin research is cached and does not use the subscriber daily quota.</p>';
+  return `<section class="hg-card" data-research-console>
+      <h2 class="hg-card-label">Research Console</h2>
+      <p class="hg-hint">Operator-only external web research for official URL lookup, title blurb drafts and source verification. Every result is <strong>${escapeHtml(EXTERNAL_WEB_LABEL)}</strong> and never corpus evidence.</p>
+      ${note}
+      <form class="hg-form" data-hosted-form="admin-research" novalidate>
+        <label class="hg-field"><span>Task</span>
+          <select name="task"${disabled ? ' disabled' : ''}>
+            <option value="lookup">Official URL lookup</option>
+            <option value="blurb">Title blurb draft</option>
+            <option value="verify">Source verification</option>
+          </select></label>
+        <label class="hg-field"><span>Query</span><input type="text" name="query" maxlength="1000" autocomplete="off" placeholder="e.g. 29 CFR 1910 — official eCFR title page" required${disabled ? ' disabled' : ''}></label>
+        <p class="hg-error" role="alert" hidden></p>
+        <div class="hg-actions"><button type="submit" class="btn btn-sm"${disabled ? ' disabled' : ''}>${icon('search')} Run research</button></div>
+      </form>
+      <div class="hg-research-result" data-admin-research-result hidden></div>
+    </section>`;
+}
+
+function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: HostedInvite[],
+                   researchStatus: ResearchStatus | null): string {
   const code = state.hostedInviteCode;
   return `<div class="hosted-gate is-account pg">
     ${pageMastheadHtml({
@@ -532,6 +560,7 @@ function adminHtml(users: Awaited<ReturnType<typeof fetchAdminUsers>>, invites: 
         </table>
       </div>
     </section>
+    ${adminResearchCard(researchStatus)}
     <section class="hg-card">
       <h2 class="hg-card-label">Invitations</h2>
       ${invites.length ? `<div class="hg-table-wrap"><table class="hg-table">
@@ -552,8 +581,13 @@ export async function renderHostedAdmin(): Promise<void> {
   dom.view.innerHTML = '<div class="hosted-gate is-account pg"><div class="loading">Loading subscribers…</div></div>';
   let usersRes: Awaited<ReturnType<typeof fetchAdminUsers>>;
   let invitesRes: { invites: HostedInvite[] };
+  let researchStatus: ResearchStatus | null = null;
   try {
-    [usersRes, invitesRes] = await Promise.all([fetchAdminUsers(), fetchAdminInvites()]);
+    [usersRes, invitesRes, researchStatus] = await Promise.all([
+      fetchAdminUsers(),
+      fetchAdminInvites(),
+      getJSON<ResearchStatus>('/api/research/status').catch(() => null),
+    ]);
   } catch (err) {
     dom.view.innerHTML = `<div class="hosted-gate is-account pg"><div class="hg-card">
       <h2 class="hg-card-label">Could not load accounts</h2>
@@ -569,7 +603,7 @@ export async function renderHostedAdmin(): Promise<void> {
     ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
          <p class="hg-error" role="alert">${legal?.terms ? '' : 'TERMS_PATH'}${!legal?.terms && !legal?.privacy ? ' and ' : ''}${legal?.privacy ? '' : 'PRIVACY_PATH'} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
        </div>` : '';
-  dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
+  dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites, researchStatus)}`;
   enterView();
   emit('route:changed', { path: '/admin' });
 }
@@ -699,6 +733,28 @@ function handleHostedSubmit(ev: Event): void {
       } catch (err) {
         form.dataset.armed = '';
         if (btn) btn.classList.remove('is-armed');
+        setFormMessage(form, 'error', errText(err));
+        setFormBusy(form, false);
+      }
+    })();
+  } else if (kind === 'admin-research') {
+    const task = fieldVal(form, 'task') || 'lookup';
+    const query = fieldVal(form, 'query').trim();
+    if (!query) {
+      setFormMessage(form, 'error', 'Enter a research query.');
+      return;
+    }
+    setFormBusy(form, true);
+    void (async () => {
+      try {
+        const result = await runAdminResearch(query, task);
+        const box = document.querySelector<HTMLElement>('[data-admin-research-result]');
+        if (box) {
+          box.hidden = false;
+          box.innerHTML = externalWebResultHtml(result);
+        }
+        setFormBusy(form, false);
+      } catch (err) {
         setFormMessage(form, 'error', errText(err));
         setFormBusy(form, false);
       }

@@ -6749,5 +6749,93 @@ a.rc-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line
   .rc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
+/* ==========================================================================
+   External web research (Campaign 022) — opt-in Perplexity results that are
+   explicitly OUTSIDE the FRAMEWORK corpus. Visually separate from corpus result
+   cards (dashed border, banner), tokens only, no inline styles.
+   ========================================================================== */
+
+.ch-web {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0 var(--space-4) var(--space-2);
+  padding: var(--space-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-10);
+  background: var(--panel);
+}
+.ch-web[hidden] { display: none; }
+.ch-web-head { display: flex; align-items: center; gap: var(--space-2); flex-wrap: wrap; }
+.ch-web-title { font: var(--w-semibold) 12px/1.2 var(--sans); color: var(--fg-strong); letter-spacing: .02em; }
+.ch-web-quota { font: 11px/1.2 var(--mono); color: var(--fg-3); }
+.ch-web-banner { margin-left: auto; }
+.ch-web-modes { display: flex; gap: var(--space-1); }
+.ch-web-mode {
+  padding: 4px 8px;
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: transparent;
+  color: var(--fg-3);
+  font: var(--w-medium) 11px/1.2 var(--sans);
+  cursor: pointer;
+}
+.ch-web-mode.is-active { color: var(--fg-strong); border-color: var(--accent); }
+.ch-web-form { display: flex; gap: var(--space-2); flex-wrap: wrap; align-items: center; }
+.ch-web-input {
+  flex: 1 1 220px;
+  min-width: 0;
+  height: 30px;
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: var(--r-6);
+  background: var(--bg);
+  color: var(--fg);
+  font: 13px/1.3 var(--sans);
+}
+.ch-web-question { flex: 1 1 150px; }
+.ch-web-error { margin: 0; font-size: 12px; color: var(--accent); }
+.ch-web-result:empty { display: none; }
+
+.web-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px dashed var(--line-strong);
+  border-radius: var(--r-10);
+  background: var(--panel);
+}
+.web-card-kicker {
+  font: var(--w-medium) 10px/1.2 var(--sans);
+  letter-spacing: .08em;
+  text-transform: uppercase;
+  color: var(--fg-3);
+}
+.web-banner {
+  padding: var(--space-1) var(--space-2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r-6);
+  font: var(--w-medium) 11px/1.35 var(--mono);
+  color: var(--accent);
+}
+.web-query { font: 12px/1.4 var(--mono); color: var(--fg-3); overflow-wrap: anywhere; }
+.web-answer { white-space: pre-wrap; color: var(--fg-2); font: 14px/1.6 var(--sans); overflow-wrap: anywhere; }
+.web-cites { display: flex; flex-direction: column; gap: var(--space-1); }
+.web-cites-label { font: var(--w-medium) 10px/1.2 var(--sans); letter-spacing: .06em; text-transform: uppercase; color: var(--fg-3); display: flex; gap: var(--space-2); align-items: center; }
+.web-cite-list { margin: 0; padding-left: 18px; display: flex; flex-direction: column; gap: 3px; }
+.web-cite-list li { font-size: 12.5px; line-height: 1.45; color: var(--fg-2); }
+.web-cite-link { color: var(--fg); text-decoration: underline; overflow-wrap: anywhere; }
+.web-cite-static { color: var(--fg-3); }
+.web-cached { padding: 1px 5px; border: 1px solid var(--line); border-radius: var(--r-pill); font-size: 10px; color: var(--fg-3); }
+.hg-research-result { margin-top: var(--space-3); }
+.hg-research-result[hidden] { display: none; }
+
+@container (max-width: 680px) {
+  .ch-web { margin: 0 var(--space-3) var(--space-2); }
+  .ch-web-banner { margin-left: 0; }
+}
+
 /* Global focus ring lives at the manifest root so every surface inherits it (Gate 26). */
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }

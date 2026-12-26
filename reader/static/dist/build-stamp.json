@@ -1,5 +1,5 @@
 {
-  "sha256": "ba7983c524ad9c9e7f5412dfa7cd3d79c48c8a1ebe60a23cc02e037d946ce55d",
+  "sha256": "1617badbb6f56d8bd78ba781749284b65072a47b715560326de77a3e28a93360",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -10,6 +10,7 @@
     "src/components/chat.ts",
     "src/components/corpora.ts",
     "src/components/env_modal.ts",
+    "src/components/external_web.ts",
     "src/components/home_hero.ts",
     "src/components/legal_notice.ts",
     "src/components/news_activity.ts",
@@ -84,6 +85,7 @@
     "src/styles/14_chat_home.css",
     "src/styles/15_feed.css",
     "src/styles/16_cards.css",
+    "src/styles/17_external_web.css",
     "src/styles/styles.css",
     "src/usage.ts",
     "src/views/calendar.ts",

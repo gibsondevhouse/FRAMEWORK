@@ -56,6 +56,14 @@ var state = {
 		models: [],
 		model: null,
 		provider: null,
+		research: null,
+		researchMode: "web",
+		researchQuery: "",
+		researchUrl: "",
+		researchQuestion: "",
+		researchBusy: false,
+		researchResult: null,
+		researchError: null,
 		draft: "",
 		frame: 0,
 		abort: null,
@@ -505,6 +513,12 @@ function patchAdminUser(id, patch) {
 }
 function fetchAdminInvites() {
 	return getJSON("/api/admin/invites");
+}
+function runAdminResearch(query, task) {
+	return postBody("/api/admin/research", {
+		query,
+		task
+	});
 }
 function createAdminInvite(body) {
 	return postBody("/api/admin/invites", body);
@@ -14801,6 +14815,37 @@ onView("change", (ev) => {
 		paintCalendar({ focusFilter: field });
 	}
 });
+// src/components/external_web.ts
+/** Opt-in external-web research results (Campaign 022). Deliberately separate from
+*  `components/result_cards.ts` (corpus cards): a dashed "outside FRAMEWORK corpus" banner,
+*  escaped plain-text answer, and `safeHttpUrl`-filtered web citations only. */
+var EXTERNAL_WEB_LABEL = "External web — outside FRAMEWORK corpus";
+function externalWebCitationsHtml(citations) {
+	if (!Array.isArray(citations)) return "";
+	const rows = [];
+	for (const raw of citations) {
+		if (!raw || typeof raw !== "object") continue;
+		const c = raw;
+		const title = escapeHtml(typeof c.title === "string" && c.title ? c.title : String(c.url || "Source"));
+		const href = safeHttpUrl(c.url);
+		rows.push(href ? `<li><a class="web-cite-link" href="${escapeHtml(href)}" target="_blank" rel="noopener noreferrer">${title}</a></li>` : `<li class="web-cite-static">${title}</li>`);
+	}
+	return rows.length ? `<ul class="web-cite-list">${rows.join("")}</ul>` : "";
+}
+function externalWebResultHtml(result) {
+	if (!result || typeof result.answer !== "string") return "";
+	const label = escapeHtml(result.provenance_label || "External web — outside FRAMEWORK corpus");
+	const query = result.query ? `<div class="web-query">${escapeHtml(result.query)}</div>` : "";
+	const cached = result.cached ? "<span class=\"web-cached\">Cached</span>" : "";
+	const citations = externalWebCitationsHtml(result.citations);
+	return `<article class="web-card" data-provenance="external_web">
+    <span class="web-card-kicker">External web · not a corpus source</span>
+    <div class="web-banner" role="note">${label}</div>
+    ${query}
+    <div class="web-answer">${escapeHtml(result.answer)}</div>
+    ${citations ? `<div class="web-cites"><div class="web-cites-label">Web citations ${cached}</div>${citations}</div>` : cached ? `<div class="web-cites-label">${cached}</div>` : ""}
+  </article>`;
+}
 // src/views/hosted.ts
 function errText(err) {
 	return err instanceof Error ? err.message : "Something went wrong.";
@@ -14820,7 +14865,8 @@ function fmtDate$1(iso) {
 }
 function fieldVal(form, name) {
 	const el = form.elements.namedItem(name);
-	return el instanceof HTMLInputElement ? el.value : "";
+	if (el instanceof HTMLInputElement || el instanceof HTMLSelectElement || el instanceof HTMLTextAreaElement) return el.value;
+	return "";
 }
 function setFormMessage(form, kind, message) {
 	const slot = form.querySelector(kind === "error" ? ".hg-error" : ".hg-ok");
@@ -15184,7 +15230,28 @@ function adminInviteRow(invite) {
     <td>${active ? `<button type="button" class="btn btn-sm is-danger" data-hosted-act="admin-revoke" data-invite-id="${escapeHtml(invite.id)}">Revoke</button>` : ""}</td>
   </tr>`;
 }
-function adminHtml(users, invites) {
+function adminResearchCard(status) {
+	const disabled = !status || !status.enabled || !status.configured;
+	const note = disabled ? "<p class=\"hg-key-warn\">Web research is disabled on this server. Set <code>PERPLEXITY_ENABLED=1</code> and <code>PERPLEXITY_API_KEY</code> in the deployment environment.</p>" : "<p class=\"hg-hint\">Admin research is cached and does not use the subscriber daily quota.</p>";
+	return `<section class="hg-card" data-research-console>
+      <h2 class="hg-card-label">Research Console</h2>
+      <p class="hg-hint">Operator-only external web research for official URL lookup, title blurb drafts and source verification. Every result is <strong>${escapeHtml(EXTERNAL_WEB_LABEL)}</strong> and never corpus evidence.</p>
+      ${note}
+      <form class="hg-form" data-hosted-form="admin-research" novalidate>
+        <label class="hg-field"><span>Task</span>
+          <select name="task"${disabled ? " disabled" : ""}>
+            <option value="lookup">Official URL lookup</option>
+            <option value="blurb">Title blurb draft</option>
+            <option value="verify">Source verification</option>
+          </select></label>
+        <label class="hg-field"><span>Query</span><input type="text" name="query" maxlength="1000" autocomplete="off" placeholder="e.g. 29 CFR 1910 — official eCFR title page" required${disabled ? " disabled" : ""}></label>
+        <p class="hg-error" role="alert" hidden></p>
+        <div class="hg-actions"><button type="submit" class="btn btn-sm"${disabled ? " disabled" : ""}>${icon("search")} Run research</button></div>
+      </form>
+      <div class="hg-research-result" data-admin-research-result hidden></div>
+    </section>`;
+}
+function adminHtml(users, invites, researchStatus) {
 	const code = state.hostedInviteCode;
 	return `<div class="hosted-gate is-account pg">
     ${pageMastheadHtml({
@@ -15224,6 +15291,7 @@ function adminHtml(users, invites) {
         </table>
       </div>
     </section>
+    ${adminResearchCard(researchStatus)}
     <section class="hg-card">
       <h2 class="hg-card-label">Invitations</h2>
       ${invites.length ? `<div class="hg-table-wrap"><table class="hg-table">
@@ -15243,8 +15311,13 @@ async function renderHostedAdmin() {
 	dom.view.innerHTML = "<div class=\"hosted-gate is-account pg\"><div class=\"loading\">Loading subscribers…</div></div>";
 	let usersRes;
 	let invitesRes;
+	let researchStatus = null;
 	try {
-		[usersRes, invitesRes] = await Promise.all([fetchAdminUsers(), fetchAdminInvites()]);
+		[usersRes, invitesRes, researchStatus] = await Promise.all([
+			fetchAdminUsers(),
+			fetchAdminInvites(),
+			getJSON("/api/research/status").catch(() => null)
+		]);
 	} catch (err) {
 		dom.view.innerHTML = `<div class="hosted-gate is-account pg"><div class="hg-card">
       <h2 class="hg-card-label">Could not load accounts</h2>
@@ -15258,7 +15331,7 @@ async function renderHostedAdmin() {
 	const legalWarning = !legal?.terms || !legal?.privacy ? `<div class="hg-card"><h2 class="hg-card-label">Legal pages</h2>
          <p class="hg-error" role="alert">${legal?.terms ? "" : "TERMS_PATH"}${!legal?.terms && !legal?.privacy ? " and " : ""}${legal?.privacy ? "" : "PRIVACY_PATH"} point at no readable Markdown file. The signup pages link to #/terms and #/privacy, which answer 404 until you supply counsel-reviewed documents (see hosted/legal/*.example.md).</p>
        </div>` : "";
-	dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites)}`;
+	dom.view.innerHTML = `${legalWarning}${adminHtml(usersRes, invitesRes.invites, researchStatus)}`;
 	enterView();
 	emit("route:changed", { path: "/admin" });
 }
@@ -15383,6 +15456,28 @@ function handleHostedSubmit(ev) {
 			} catch (err) {
 				form.dataset.armed = "";
 				if (btn) btn.classList.remove("is-armed");
+				setFormMessage(form, "error", errText(err));
+				setFormBusy(form, false);
+			}
+		})();
+	} else if (kind === "admin-research") {
+		const task = fieldVal(form, "task") || "lookup";
+		const query = fieldVal(form, "query").trim();
+		if (!query) {
+			setFormMessage(form, "error", "Enter a research query.");
+			return;
+		}
+		setFormBusy(form, true);
+		(async () => {
+			try {
+				const result = await runAdminResearch(query, task);
+				const box = document.querySelector("[data-admin-research-result]");
+				if (box) {
+					box.hidden = false;
+					box.innerHTML = externalWebResultHtml(result);
+				}
+				setFormBusy(form, false);
+			} catch (err) {
 				setFormMessage(form, "error", errText(err));
 				setFormBusy(form, false);
 			}
@@ -22845,7 +22940,112 @@ function paint(root) {
 	paintThreads(root);
 	paintHeader(root);
 	paintMessages(root);
+	paintResearch(root);
 	paintComposer(root);
+}
+function paintResearch(root) {
+	const shell = state.chatShell;
+	const panel = root.querySelector("[data-ch-web]");
+	if (!panel) return;
+	const status = shell.research;
+	if (!status || !status.enabled || !status.configured) {
+		panel.hidden = true;
+		panel.innerHTML = "";
+		return;
+	}
+	panel.hidden = false;
+	const mode = shell.researchMode;
+	const quota = status.remaining === null || status.remaining === void 0 ? "Unlimited daily searches" : `${status.remaining} of ${status.daily_limit} searches left today`;
+	const busy = shell.researchBusy;
+	const disabled = busy ? " disabled" : "";
+	panel.innerHTML = `<div class="ch-web-head">
+      <span class="ch-web-title">External web research</span>
+      <span class="ch-web-quota">${escapeHtml(quota)}</span>
+      <span class="web-banner ch-web-banner">${escapeHtml(EXTERNAL_WEB_LABEL)}</span>
+    </div>
+    <div class="ch-web-modes" role="group" aria-label="Web research mode">
+      <button type="button" class="ch-web-mode${mode === "web" ? " is-active" : ""}" data-ch="web-mode" data-mode="web" aria-pressed="${mode === "web"}">Search the web</button>
+      <button type="button" class="ch-web-mode${mode === "url" ? " is-active" : ""}" data-ch="web-mode" data-mode="url" aria-pressed="${mode === "url"}">Summarize URL</button>
+    </div>
+    ${mode === "web" ? `<form class="ch-web-form" data-ch-form="web">
+          <input class="ch-web-input" type="text" name="query" maxlength="1000" autocomplete="off" placeholder="Search the web — opt-in, outside FRAMEWORK corpus…" aria-label="Web search query" value="${escapeHtml(shell.researchQuery)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? "Searching…" : "Search the web"}</button>
+        </form>` : `<form class="ch-web-form" data-ch-form="url">
+          <input class="ch-web-input" type="url" name="url" maxlength="2048" autocomplete="off" placeholder="https://public.example.gov/page" aria-label="Public URL to summarize" value="${escapeHtml(shell.researchUrl)}">
+          <input class="ch-web-input ch-web-question" type="text" name="question" maxlength="500" autocomplete="off" placeholder="Optional focus question" aria-label="Focus question" value="${escapeHtml(shell.researchQuestion)}">
+          <button type="submit" class="btn btn-sm ch-web-submit"${disabled}>${busy ? "Summarizing…" : "Summarize URL"}</button>
+        </form>`}
+    <p class="ch-web-error" role="alert"${shell.researchError ? "" : " hidden"}>${escapeHtml(shell.researchError || "")}</p>
+    <div class="ch-web-result" data-ch-web-result>${shell.researchResult ? externalWebResultHtml(shell.researchResult) : ""}</div>`;
+}
+async function refreshResearchStatus(root) {
+	const seq = state.routeSeq;
+	const shell = state.chatShell;
+	try {
+		const status = await getJSON("/api/research/status", { signal: state.routeAbort?.signal });
+		if (seq !== state.routeSeq || state.chatShell !== shell) return;
+		shell.research = status.enabled && status.configured ? status : null;
+	} catch {}
+	paintResearch(root);
+}
+async function runWebResearch(root, mode) {
+	const shell = state.chatShell;
+	if (shell.researchBusy) return;
+	const status = shell.research;
+	if (!status || !status.enabled || !status.configured) return;
+	const seq = state.routeSeq;
+	let url = "";
+	let body;
+	if (mode === "web") {
+		const query = shell.researchQuery.trim();
+		if (!query) {
+			shell.researchError = "Enter a question to search the web for.";
+			paintResearch(root);
+			return;
+		}
+		body = { query };
+	} else {
+		url = shell.researchUrl.trim();
+		if (!url) {
+			shell.researchError = "Enter a public http(s) URL to summarize.";
+			paintResearch(root);
+			return;
+		}
+		const question = shell.researchQuestion.trim();
+		body = question ? {
+			url,
+			question
+		} : { url };
+	}
+	shell.researchBusy = true;
+	shell.researchError = null;
+	paintResearch(root);
+	try {
+		const res = await fetch(`/api/research/${mode === "web" ? "web" : "summarize"}`, {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(body),
+			signal: state.routeAbort?.signal
+		});
+		if (!res.ok) {
+			shell.researchError = await parseError(res, "Web research failed.");
+			shell.researchResult = null;
+		} else {
+			shell.researchResult = await res.json();
+			shell.researchError = null;
+		}
+	} catch (err) {
+		if (!(err instanceof Error && err.name === "AbortError")) {
+			shell.researchError = err instanceof Error ? err.message : "Web research failed.";
+			shell.researchResult = null;
+		}
+	} finally {
+		if (seq === state.routeSeq && state.chatShell === shell) {
+			shell.researchBusy = false;
+			refreshResearchStatus(root);
+			paintResearch(root);
+		}
+	}
 }
 function schedulePaint(root) {
 	const shell = state.chatShell;
@@ -23015,6 +23215,20 @@ async function sendMessage(root) {
 	}
 }
 function bind(root) {
+	root.addEventListener("input", (e) => {
+		const target = e.target;
+		if (!target?.closest("form[data-ch-form]") || !target) return;
+		const shell = state.chatShell;
+		if (target.name === "query") shell.researchQuery = target.value;
+		else if (target.name === "url") shell.researchUrl = target.value;
+		else if (target.name === "question") shell.researchQuestion = target.value;
+	});
+	root.addEventListener("submit", (e) => {
+		const form = e.target?.closest("form[data-ch-form]");
+		if (!form) return;
+		e.preventDefault();
+		runWebResearch(root, form.dataset.chForm === "url" ? "url" : "web");
+	});
 	root.addEventListener("change", (e) => {
 		const sel = e.target;
 		if (!sel || !sel.matches(".ch-model")) return;
@@ -23029,7 +23243,11 @@ function bind(root) {
 		if (!btn || !root.contains(btn)) return;
 		const act = btn.dataset.ch;
 		const shell = state.chatShell;
-		if (act === "new") {
+		if (act === "web-mode") {
+			shell.researchMode = btn.dataset.mode === "url" ? "url" : "web";
+			shell.researchError = null;
+			paintResearch(root);
+		} else if (act === "new") {
 			if (shell.streaming) shell.abort?.abort();
 			shell.activeId = null;
 			shell.messages = [];
@@ -23173,6 +23391,10 @@ async function renderChatHome() {
 	const shell = state.chatShell;
 	shell.error = null;
 	shell.notice = null;
+	shell.research = null;
+	shell.researchBusy = false;
+	shell.researchError = null;
+	shell.researchResult = null;
 	dom.view.innerHTML = `<div class="ch-shell">
     <aside class="ch-rail">
       <div class="ch-rail-head">
@@ -23194,6 +23416,7 @@ async function renderChatHome() {
         </div>
       </header>
       <div class="ch-messages" aria-live="polite"><div class="loading">Loading…</div></div>
+      <section class="ch-web" data-ch-web aria-label="External web research" hidden></section>
       <p class="ch-config-note" hidden>The assistant is not configured on this server yet, so threads cannot generate answers. You can still browse your saved threads.</p>
       <p class="ch-notice" role="status" hidden></p>
       <p class="ch-error" role="alert" hidden></p>
@@ -23211,8 +23434,13 @@ async function renderChatHome() {
 	paintDigest(root);
 	refreshDigest(root);
 	try {
-		const [list, cfg] = await Promise.all([getJSON("/api/threads", { signal: state.routeAbort?.signal }), fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null)]);
+		const [list, cfg, researchStatus] = await Promise.all([
+			getJSON("/api/threads", { signal: state.routeAbort?.signal }),
+			fetchTitleModels(chatTitle(), { signal: state.routeAbort?.signal }).catch(() => null),
+			getJSON("/api/research/status", { signal: state.routeAbort?.signal }).catch(() => null)
+		]);
 		if (seq !== state.routeSeq) return;
+		shell.research = researchStatus && researchStatus.enabled && researchStatus.configured ? researchStatus : null;
 		shell.threads = list.threads || [];
 		shell.models = toolCapableModels(cfg?.models || []);
 		shell.configured = Boolean(cfg?.configured);

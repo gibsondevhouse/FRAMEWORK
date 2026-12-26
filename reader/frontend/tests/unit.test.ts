@@ -28,6 +28,7 @@ import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolve
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
 import { findModel, modelOptionLabel, modelSourceLabel, selectedModel, toolCapableModels } from '../src/core/models';
+import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../src/components/external_web';
 import {
   allSystemFrameworks, authorityForCorpus, corpusHashFor,
   FOUNDATIONAL_ADMIN_STATUTES, parseCorpusPath, refTierForCorpus,
@@ -1261,4 +1262,33 @@ test('model picker filters non-tool models and labels provider + BYOK/Platform b
   assert.equal(findModel(usable, 'nope'), null);
   assert.equal(selectedModel(usable, 'missing')?.id, 'gpt-oss:120b');
   assert.equal(selectedModel([], 'missing'), null);
+});
+
+test('external web results carry the non-corpus banner and only safe http citations', () => {
+  const html = externalWebResultHtml({
+    provenance: 'external_web',
+    provenance_label: EXTERNAL_WEB_LABEL,
+    kind: 'web',
+    query: 'state law <respirator>',
+    answer: '<script>alert(1)</script> external answer',
+    citations: [
+      { title: 'OSHA', url: 'https://www.osha.gov/laws-regs' },
+      { title: 'Bad', url: 'javascript:alert(1)' },
+      { title: 'Data', url: 'data:text/html,<h1>x</h1>' },
+    ],
+    cached: true,
+  });
+  assert.ok(html.includes('data-provenance="external_web"'));
+  assert.ok(html.includes('External web — outside FRAMEWORK corpus'));
+  assert.ok(html.includes('class="web-card"'));
+  assert.ok(!html.includes('rc-card'));
+  assert.ok(html.includes('href="https://www.osha.gov/laws-regs"'));
+  assert.ok(html.includes('target="_blank"'));
+  assert.ok(!html.includes('javascript:'));
+  assert.ok(!html.includes('data:text/html'));
+  assert.ok(!html.includes('<script>'));
+  assert.ok(html.includes('&lt;script&gt;alert(1)&lt;/script&gt;'));
+  assert.ok(html.includes('Cached'));
+  assert.ok(html.includes('state law &lt;respirator&gt;'));
+  assert.equal(externalWebResultHtml(null), '');
 });

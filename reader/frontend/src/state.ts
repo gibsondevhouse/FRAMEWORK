@@ -212,6 +212,37 @@ export interface AccountKeysResponse {
   encryption_configured: boolean;
 }
 
+export interface ResearchCitation {
+  title: string;
+  url: string;
+}
+
+export interface ResearchStatus {
+  enabled: boolean;
+  configured: boolean;
+  available: boolean;
+  daily_limit: number;
+  used: number;
+  remaining: number | null;
+  day: string;
+  cache_ttl_sec: number;
+  provenance: string;
+  provenance_label: string;
+}
+
+export interface ResearchResult {
+  provenance: string;
+  provenance_label: string;
+  kind: string;
+  query: string;
+  answer: string;
+  citations: ResearchCitation[];
+  cached: boolean;
+  model?: string;
+  url?: string;
+  task?: string;
+}
+
 export interface ChatConfig {
   configured: boolean;
   models: ChatModelOption[];
@@ -270,6 +301,14 @@ export interface ChatShellState {
   models: ChatModelOption[];
   model: string | null;
   provider: string | null;
+  research: ResearchStatus | null;
+  researchMode: 'web' | 'url';
+  researchQuery: string;
+  researchUrl: string;
+  researchQuestion: string;
+  researchBusy: boolean;
+  researchResult: ResearchResult | null;
+  researchError: string | null;
   draft: string;
   frame: number;
   abort: AbortController | null;
@@ -980,7 +1019,9 @@ export const state: AppState = {
   chatShell: {
     loaded: false, threads: [], activeId: null, messages: [], streaming: false,
     error: null, notice: null, configured: false, defaultModel: null,
-    models: [], model: null, provider: null, draft: '', frame: 0, abort: null, digest: null,
+    models: [], model: null, provider: null, research: null, researchMode: 'web', researchQuery: '',
+    researchUrl: '', researchQuestion: '', researchBusy: false, researchResult: null, researchError: null,
+    draft: '', frame: 0, abort: null, digest: null,
   },
   follows: null,
   feed: { data: null, loading: false, error: null, unreadOnly: false, days: 30 },
