@@ -309,6 +309,70 @@ class LibraryApiGuardTests(HermeticTestCase):
         self.assertEqual(res.json(), {"reloaded": [29, 40]})
         rel.assert_called_once()
 
+    def test_store_connection_pool_is_bounded_and_preserves_active_queries(self):
+        import concurrent.futures
+        import sqlite3
+        import threading
+
+        titles = list(range(81, 89))
+        tmp = Path(tempfile.mkdtemp())
+        self.addCleanup(shutil.rmtree, tmp, ignore_errors=True)
+        for t in titles:
+            self.addCleanup(store.release_title, t)
+            db_file = tmp / f"title-{t}.sqlite3"
+            con = sqlite3.connect(db_file)
+            try:
+                con.execute("CREATE TABLE sections (id TEXT PRIMARY KEY, val INTEGER)")
+                con.execute("INSERT INTO sections VALUES (?, ?)", (f"{t}.1", t))
+                con.commit()
+            finally:
+                con.close()
+
+        orig_thread_max = store._MAX_THREAD_CONS
+        orig_total_max = store._MAX_TOTAL_CONS
+        store._MAX_THREAD_CONS = 2
+        store._MAX_TOTAL_CONS = 4
+        self.addCleanup(setattr, store, "_MAX_THREAD_CONS", orig_thread_max)
+        self.addCleanup(setattr, store, "_MAX_TOTAL_CONS", orig_total_max)
+
+        def query_all(_worker: int) -> list[int]:
+            vals: list[int] = []
+            for t in titles:
+                with store.read_db(t) as con:
+                    vals.append(con.execute("SELECT val FROM sections").fetchone()[0])
+            return vals
+
+        with mock.patch.object(config, "DATA_DIR", tmp):
+            with concurrent.futures.ThreadPoolExecutor(max_workers=4) as pool:
+                results = list(pool.map(query_all, range(4)))
+            for vals in results:
+                self.assertEqual(vals, titles)
+            self.assertLessEqual(len(store._registry), 4)
+            self.assertLessEqual(len(store._con_locks), 4)
+
+            # An active connection held inside `read_db` must never be evicted mid-query.
+            with store.read_db(81) as held:
+                err: list[BaseException] = []
+
+                def churn() -> None:
+                    try:
+                        for t in titles[1:]:
+                            with store.read_db(t) as con:
+                                self.assertEqual(con.execute("SELECT val FROM sections").fetchone()[0], t)
+                    except BaseException as exc:  # pragma: no cover - surfaced below
+                        err.append(exc)
+
+                th = threading.Thread(target=churn)
+                th.start()
+                th.join(timeout=5)
+                self.assertFalse(th.is_alive())
+                self.assertEqual(err, [])
+                self.assertEqual(held.execute("SELECT 1").fetchone()[0], 1)
+
+            for t in titles:
+                store.release_title(t)
+            self.assertFalse(any(t in titles for t, _c, _l in store._registry))
+
 
 if __name__ == "__main__":
     unittest.main()

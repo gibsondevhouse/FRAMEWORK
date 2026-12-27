@@ -19,6 +19,10 @@ logger = logging.getLogger(__name__)
 _local = threading.local()
 # Every open connection, across threads, paired with its own RLock so release_title() can
 # close handles cleanly on Windows without closing a connection mid-query on another thread.
+# Bounded per thread and process-wide so installing all 50 CFR titles cannot exhaust the
+# OS file-descriptor limit (macOS defaults to 256 soft limit).
+_MAX_THREAD_CONS = 6
+_MAX_TOTAL_CONS = 24
 _registry_lock = threading.Lock()
 _registry: list[tuple[int, sqlite3.Connection, threading.RLock]] = []
 _con_locks: dict[int, threading.RLock] = {}
@@ -40,17 +44,70 @@ _UNIT_HTML_MAX = 1024
 _SECTION_UNKNOWN_MAX = 512
 
 
+def _close_evicted(to_close: list[tuple[sqlite3.Connection, threading.RLock]]) -> None:
+    """Close evicted connections whose locks were acquired non-blocking under `_registry_lock`."""
+    for con, lock in to_close:
+        try:
+            con.close()
+        except Exception:
+            pass
+        finally:
+            lock.release()
+
+
+def _evict_registry_locked(
+    keep_id: int,
+    preferred_ids: set[int] | None = None,
+) -> list[tuple[sqlite3.Connection, threading.RLock]]:
+    """Evict idle connections from `_registry` (caller holds `_registry_lock`)."""
+    to_close: list[tuple[sqlite3.Connection, threading.RLock]] = []
+    if preferred_ids:
+        keep: list[tuple[int, sqlite3.Connection, threading.RLock]] = []
+        for entry in _registry:
+            _t, con, lock = entry
+            cid = id(con)
+            if cid in preferred_ids and cid != keep_id and lock.acquire(blocking=False):
+                _con_locks.pop(cid, None)
+                to_close.append((con, lock))
+            else:
+                keep.append(entry)
+        _registry[:] = keep
+    while len(_registry) > _MAX_TOTAL_CONS:
+        evicted_idx: int | None = None
+        for idx, (_t, con, lock) in enumerate(_registry):
+            cid = id(con)
+            if cid == keep_id:
+                continue
+            if lock.acquire(blocking=False):
+                _con_locks.pop(cid, None)
+                to_close.append((con, lock))
+                evicted_idx = idx
+                break
+        if evicted_idx is None:
+            break
+        _registry.pop(evicted_idx)
+    return to_close
+
+
 def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
     """Return a thread-local SQLite connection for the specified CFR title."""
-    cons = getattr(_local, "cons", None)
+    cons: OrderedDict[int, tuple[sqlite3.Connection, int]] | None = getattr(_local, "cons", None)
     if cons is None:
-        cons = {}
+        cons = OrderedDict()
         _local.cons = cons
+    entry = cons.get(title)
     with _registry_lock:
         gen = _generation.get(title, 0)
-    entry = cons.get(title)
-    if entry is not None and entry[1] == gen:
-        return entry[0]
+        if entry is not None and entry[1] == gen and id(entry[0]) in _con_locks:
+            cid = id(entry[0])
+            cons.move_to_end(title)
+            for idx, reg_entry in enumerate(_registry):
+                if id(reg_entry[1]) == cid:
+                    _registry.append(_registry.pop(idx))
+                    break
+            return entry[0]
+    if entry is not None:
+        cons.pop(title, None)
     path = config.db_path(title)
     con = None
     for _ in range(2):
@@ -69,6 +126,7 @@ def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
             con = None
             continue
         lock = threading.RLock()
+        to_close: list[tuple[sqlite3.Connection, threading.RLock]] = []
         with _registry_lock:
             if gen != _generation.get(title, 0) or title in _swapping:
                 con.close()
@@ -77,7 +135,15 @@ def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
                 continue
             _registry.append((title, con, lock))
             _con_locks[id(con)] = lock
-        cons[title] = (con, gen)
+            cons[title] = (con, gen)
+            cons.move_to_end(title)
+            preferred_ids: set[int] = set()
+            while len(cons) > _MAX_THREAD_CONS:
+                _old_title, (old_con, _old_gen) = cons.popitem(last=False)
+                preferred_ids.add(id(old_con))
+            to_close = _evict_registry_locked(id(con), preferred_ids)
+        if to_close:
+            _close_evicted(to_close)
         return con
     raise FileNotFoundError(f"Title {title} is not readable (no database at {path})")
 
@@ -85,9 +151,9 @@ def db(title: int = config.DEFAULT_TITLE) -> sqlite3.Connection:
 @contextmanager
 def read_db(title: int = config.DEFAULT_TITLE) -> Iterator[sqlite3.Connection]:
     """Acquire the title's connection and hold its per-connection lock while querying.
-    A concurrent `release_title()` can close the connection between `db()` and the lock
-    lookup; in that case reopen once instead of yielding a closed handle."""
-    for _ in range(2):
+    A concurrent `release_title()` or LRU eviction can close the connection between `db()`
+    and the lock lookup; in that case reopen instead of yielding a closed handle."""
+    for _ in range(4):
         con = db(title)
         with _registry_lock:
             lock = _con_locks.get(id(con))
