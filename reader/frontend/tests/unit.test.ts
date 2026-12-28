@@ -331,7 +331,31 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
   assert.equal(paragraphPathFrom(paras, 9), '');
 });
 
-import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
+import { CONST_FULL_HREF } from '../src/core/constitution';
+import {
+  CONST_AMENDMENT_ERAS, CONST_CHARTER_PARTS, CONST_LANDMARK_CLAUSES, CONST_PREAMBLE_TEXT,
+  CONST_SINGLE_ARTICLES_SUMMARY,
+  amendmentName, constAmendmentStatusNote, constArticleSummary, constCitation, constGroups,
+  constSectionShortName, constUnitClauses, constUnitName, markAsteriskElisions, splitClauses, toRoman,
+} from '../src/core/constitution_text';
+import { constContentsHtml } from '../src/views/library_constitution';
+import {
+  USC_LANDMARK_STATUTES, uscDeskSummary, uscLandmarkHref, uscTitleSummary,
+} from '../src/core/usc_text';
+import {
+  PLAW_LANDMARK_LAWS, groupCongressLawsByPeriod, plawLandmarkHref, plawPopularName, validPlawDate,
+} from '../src/core/plaw_text';
+import { plawTabHtml } from '../src/views/library_plaw';
+import { uscTabHtml } from '../src/views/library_usc';
+import {
+  CFR_LANDMARK_REGULATIONS,
+  cfrDeskSummary,
+  cfrLandmarkHref,
+  cfrTitleSearchTerms,
+} from '../src/core/cfr_text';
+import { libFrontHtml } from '../src/views/library';
+import { frameworkLandingHtml } from '../src/components/framework_landing';
+import { cfrLandingHtml, plawLandingHtml, uscLandingHtml } from '../src/views/framework_landings';
 import { installedCorpusSummary, rowName } from '../src/core/library_meta';
 import { mergedRecentProvisions } from '../src/usage';
 import { binActivityByDay } from '../src/components/home_hero';
@@ -1511,7 +1535,7 @@ test('transfer dock offers Open downloads link instead of Cancel, and downloads 
   assert.ok(!html.includes('data-dock="cancel"'));
 
   assert.equal(jobFrameworkLabel(job), 'Code of Federal Regulations');
-  assert.equal(jobOperationLabel(job), 'Full collection');
+  assert.equal(jobOperationLabel(job), 'Full framework');
   assert.equal(jobOpenHref(job), '#/title/5/');
 
   assert.equal(jobFrameworkLabel({ kind: 'usc-update', title: 1029 }), 'U.S. Code');
@@ -1637,4 +1661,330 @@ test('mergedRecentProvisions combines cross-framework history newest-first and h
   });
   assert.deepEqual(merged.map(m => m.key), ['cfr:29:1910.1200', 'const:art1-s8', 'usc:42:6921', 'fr:2026-100', 'cfr:40:261.3']);
   assert.equal(merged[0]!.heading, 'Hazard communication');
+});
+
+test('multi-section Constitution amendments have distinct section headings while keeping amendment names', () => {
+  assert.equal(amendmentName(14), 'Citizenship, due process and equal protection');
+  const s1 = constUnitName({ id: 'amdt14-s1', kind: 'amendment', article: null, amendment: 14 });
+  const s2 = constUnitName({ id: 'amdt14-s2', kind: 'amendment', article: null, amendment: 14 });
+  const s5 = constUnitName({ id: 'amdt14-s5', kind: 'amendment', article: null, amendment: 14 });
+  assert.ok(s1.toLowerCase().includes('due process'));
+  assert.notEqual(s1, s2);
+  assert.notEqual(s2, s5);
+  assert.notEqual(s1, s5);
+  assert.notEqual(
+    constUnitName({ id: 'amdt25-s1', kind: 'amendment', article: null, amendment: 25 }),
+    constUnitName({ id: 'amdt25-s4', kind: 'amendment', article: null, amendment: 25 }),
+  );
+});
+
+test('Constitution landing metadata covers Preamble + 7 Articles and all 27 Amendments without gaps, and frameworkLandingHtml escapes safely', () => {
+  assert.equal(CONST_CHARTER_PARTS.length, 8);
+  assert.equal(CONST_CHARTER_PARTS[0]!.key, 'preamble');
+  assert.deepEqual(
+    CONST_CHARTER_PARTS.slice(1).map(p => p.article),
+    [1, 2, 3, 4, 5, 6, 7],
+  );
+  const eraNums = CONST_AMENDMENT_ERAS.flatMap(e => [...e.numbers]);
+  assert.deepEqual(eraNums, Array.from({ length: 27 }, (_, i) => i + 1));
+
+  const html = frameworkLandingHtml({
+    id: 'test-landing',
+    refTier: 'const',
+    kickerLeftHtml: '<span>U.S. Constitution</span>',
+    title: 'Title <script>',
+    historyText: 'History & <b>notes</b>',
+    actionsHtml: '<a class="btn" href="#/library/constitution">Open</a>',
+    briefColumns: [
+      { heading: 'Who relies on it', items: [{ lead: 'Courts', body: 'Interpret <text>.' }] },
+      { heading: 'How it is structured', items: [{ lead: 'Articles', body: 'Seven.' }] },
+      { heading: 'How to read & cite it', items: [{ lead: 'Bluebook', body: 'Standard.' }] },
+    ],
+    bodyHtml: '<section>Body</section>',
+  });
+  assert.ok(html.includes('id="test-landing"'));
+  assert.ok(html.includes('Title &lt;script&gt;'));
+  assert.ok(html.includes('History &amp; &lt;b&gt;notes&lt;/b&gt;'));
+  assert.ok(html.includes('Interpret &lt;text&gt;.'));
+  assert.equal((html.match(/class="fw-brief-col"/g) || []).length, 3);
+});
+
+test('U.S. Code, Public Laws, and CFR landing builders render safely for empty and populated data', () => {
+  for (const [id, html] of [
+    ['usc-landing', uscLandingHtml(null)],
+    ['plaw-landing', plawLandingHtml(null)],
+    ['cfr-landing', cfrLandingHtml(null)],
+  ] as const) {
+    assert.ok(html.includes(`id="${id}"`), `missing id ${id}`);
+    assert.equal((html.match(/class="fw-brief-col"/g) || []).length, 3);
+    assert.ok(html.includes('fw-history'));
+  }
+
+  const uscPop = uscLandingHtml({
+    release: { release_point: '119-162', current_through: 'December 17, 2026' },
+    desks: ['Labor'],
+    titles: [
+      { title: 29, name: 'Labor', reserved: false, positive_law: false, desk: 'Labor', cfr: [29], installed: { release_point: '119-162', section_count: 100, note_count: 10, bytes: 1000, stale: false } },
+    ],
+  });
+  assert.ok(uscPop.includes('Current through December 17, 2026'));
+  assert.ok(uscPop.includes('href="#/usc/29/"'));
+
+  const plawPop = plawLandingHtml({
+    installed: true,
+    law_count: 10,
+    usc_link_count: 5,
+    meta: {},
+    congresses: [{ congress: 119, law_type: 'public', laws: 10 }],
+    first_congress: 113,
+    current_congress: 119,
+  });
+  assert.ok(plawPop.includes('10 laws installed'));
+  assert.ok(plawPop.includes('href="#/library/plaw/119"'));
+
+  const cfrPop = cfrLandingHtml({
+    titles: [
+      { title: 29, name: 'Labor', latest: '2026-12-22', reserved: false, installed: { whole: true, edition: '2026-12-22', section_count: 7000, bytes: 99_000_000 } },
+      { title: 35, name: 'Reserved', reserved: true },
+    ],
+    desks: ['Workplace & Labor'],
+    suites: [],
+  });
+  assert.ok(cfrPop.includes('href="#/title/29/"'));
+  assert.ok(cfrPop.includes('class="fw-amdt-chip is-static" title="Title 35 CFR — Reserved"'));
+});
+
+test('Constitution Preamble, landmark clauses, clause aliases, section short labels, and repealed status', () => {
+  assert.equal(CONST_FULL_HREF, '#/constitution/full');
+  assert.ok(CONST_PREAMBLE_TEXT.startsWith('We the People of the United States'));
+  assert.ok(CONST_LANDMARK_CLAUSES.some(c => c.label === 'Commerce Clause' && c.unitId === 'art1-s8' && c.clause === 3));
+  for (const lm of CONST_LANDMARK_CLAUSES) {
+    assert.ok(lm.why.trim().length > 0, `missing why for ${lm.label}`);
+    assert.ok(lm.cite.trim().length > 0, `missing cite for ${lm.label}`);
+    assert.ok(lm.unitId.trim().length > 0, `missing unitId for ${lm.label}`);
+  }
+  assert.ok(constUnitClauses('art1-s8').includes('Commerce'));
+  assert.ok(constUnitClauses('art6').includes('Supremacy'));
+  assert.equal(constSectionShortName({ id: 'amdt14-s1', kind: 'amendment', article: null, amendment: 14 }), 'Citizenship, due process & equal protection');
+  assert.equal(constAmendmentStatusNote(18), 'Repealed by Amdt. XXI');
+  assert.equal(constAmendmentStatusNote(14), '');
+
+  const s8 = splitClauses('The Congress shall have Power 1 To lay taxes; 2 To borrow money: 3 To regulate Commerce;—And 4 To make all Laws.');
+  assert.deepEqual(s8.map(c => c.n), [null, 1, 2, 3, 4]);
+  assert.equal(s8[0]!.text, 'The Congress shall have Power');
+  assert.equal(s8[3]!.text, 'To regulate Commerce;—And');
+  assert.equal(s8[4]!.text, 'To make all Laws.');
+});
+
+test('Editorial Constitution chapters render aligned kickers, summaries, de-duplicated § labels, and jump pills', () => {
+  assert.ok(constArticleSummary(1).includes('bicameral Congress'));
+  assert.equal(constArticleSummary(99), '');
+  assert.ok(CONST_SINGLE_ARTICLES_SUMMARY.includes('Art. V'));
+
+  const html = constContentsHtml({
+    installed: true,
+    unit_count: 5,
+    note_count: 3,
+    meta: {},
+    outline: [
+      { id: 'preamble', kind: 'preamble', article: null, amendment: null, section: null, label: 'Preamble', chars: 100, note_count: 1 },
+      { id: 'art1-s1', kind: 'section', article: 1, amendment: null, section: 1, label: 'Art. I, § 1', chars: 100, note_count: 0 },
+      { id: 'art1-s2', kind: 'section', article: 1, amendment: null, section: 2, label: 'Art. I, § 2', chars: 100, note_count: 1 },
+      { id: 'art5', kind: 'article', article: 5, amendment: null, section: null, label: 'Art. V', chars: 100, note_count: 1 },
+      { id: 'amdt1', kind: 'amendment', article: null, amendment: 1, section: null, label: 'Amdt. I', chars: 100, note_count: 0 },
+    ],
+  });
+  assert.ok(html.includes('lib-desk is-chapter'));
+  assert.ok(html.includes('<span class="const-ch-kicker">Article I</span>'));
+  assert.ok(html.includes('<h3 class="lib-desk-name const-ch-title">The Legislative Branch</h3>'));
+  assert.ok(html.includes('<span class="lib-num">§ 1</span>'));
+  assert.ok(html.includes('<span class="lib-num">§ 2</span>'));
+  assert.ok(html.includes('data-hay="art. i, § 2'));
+  assert.ok(html.includes('data-const-jump="#/constitution/art1-s2"'));
+  assert.ok(html.includes('lib-desk-panel'));
+  assert.ok(html.includes('const-ch-summary'));
+});
+
+test('U.S. Code landmarks, domain summaries, title blurbs (no CFR substring), and tab rendering', () => {
+  assert.equal(USC_LANDMARK_STATUTES.length, 12);
+  for (const lm of USC_LANDMARK_STATUTES) {
+    assert.ok(lm.why.trim().length > 0, `missing why for ${lm.label}`);
+    assert.ok(lm.cite.trim().length > 0, `missing cite for ${lm.label}`);
+    assert.ok(lm.label.length <= 26, `label too long for ${lm.label}`);
+  }
+  const apa = USC_LANDMARK_STATUTES[0]!;
+  assert.equal(uscLandmarkHref(apa, new Set([5])), '#/usc/5/section/553');
+  assert.equal(uscLandmarkHref(apa, new Set()), '#/library/usc/5');
+
+  for (let t = 1; t <= 54; t++) {
+    const s = uscTitleSummary(t);
+    assert.ok(s.length > 0, `missing summary for Title ${t}`);
+    assert.equal(s.toLowerCase().includes('cfr'), false, `Title ${t} blurb must not contain CFR`);
+  }
+  for (const app of [105, 111, 118, 128, 150]) {
+    const s = uscTitleSummary(app);
+    assert.ok(s.length > 0, `missing summary for Appendix ${app}`);
+    assert.equal(s.toLowerCase().includes('cfr'), false, `Appendix ${app} blurb must not contain CFR`);
+  }
+  for (const desk of [
+    'Labor, Health & Safety',
+    'Environment, Energy & Land',
+    'Transportation & Space',
+    'Commerce, Finance & Trade',
+    'Government & Administration',
+    'Defense & Security',
+    'Agriculture, Education & People',
+    'Appendices',
+    'Reserved',
+  ]) {
+    assert.ok(uscDeskSummary(desk).length > 0, `missing desk summary for ${desk}`);
+  }
+
+  const catalog = {
+    release: { release_point: '119-162', current_through: 'December 17, 2026' },
+    desks: ['Government & Administration'],
+    titles: [
+      { title: 5, name: 'Government Organization and Employees', reserved: false, positive_law: true, desk: 'Government & Administration', cfr: [5], installed: { release_point: '119-162', section_count: 100, note_count: 10, bytes: 1000, stale: false } },
+      { title: 1, name: 'General Provisions', reserved: false, positive_law: true, desk: 'Government & Administration', cfr: [], installed: null },
+      { title: 105, name: 'Government Organization — Appendix', reserved: false, positive_law: false, desk: 'Government & Administration', cfr: [5], installed: null },
+    ],
+  };
+  const allHtml = uscTabHtml(catalog, '', new Set([5]), 'desk', new Set(), false);
+  assert.ok(allHtml.includes('id="usc-landmarks"'));
+  assert.ok(allHtml.includes('lib-desk is-chapter'));
+  assert.ok(allHtml.includes('aria-label="Appendices"'));
+  assert.ok(allHtml.includes('FOIA'));
+  assert.ok(allHtml.includes('data-usc-filter="installed"'));
+  assert.ok(allHtml.includes('href="#/usc/5/">Read</a>'));
+  assert.ok(allHtml.includes('data-const-jump="#/usc/5/"'));
+
+  const onlyInstHtml = uscTabHtml(catalog, '', new Set([5]), 'desk', new Set(), true);
+  assert.ok(onlyInstHtml.includes('5 U.S.C.'));
+  assert.equal(onlyInstHtml.includes('Dictionary Act'), false);
+});
+
+test('Public Laws landmarks, popular names, date guards, session grouping, and tab rendering', () => {
+  assert.equal(PLAW_LANDMARK_LAWS.length, 12);
+  for (const lm of PLAW_LANDMARK_LAWS) {
+    assert.ok(lm.why.trim().length > 0, `missing why for ${lm.label}`);
+    assert.ok(lm.cite.trim().length > 0, `missing cite for ${lm.label}`);
+    assert.ok(lm.label.length <= 26, `label too long for ${lm.label}`);
+  }
+  const ira = PLAW_LANDMARK_LAWS.find(l => l.lawId === '117-169')!;
+  assert.equal(plawLandmarkHref(ira, new Set([117])), '#/law/117-169');
+  assert.equal(plawLandmarkHref(ira, new Set([118])), '#/library/plaw/117');
+  assert.equal(plawPopularName('117-169'), 'Inflation Reduction Act of 2022');
+  assert.equal(validPlawDate('0001-01-01'), '');
+  assert.equal(validPlawDate('2024-12-20'), '2024-12-20');
+
+  const groups118 = groupCongressLawsByPeriod(118, [
+    { id: '118-274', congress: 118, number: 274, approved_date: '2025-01-04' },
+    { id: '118-200', congress: 118, number: 200, approved_date: '2024-12-10' },
+    { id: '118-199', congress: 118, number: 199, approved_date: '0001-01-01' },
+    { id: '118-50', congress: 118, number: 50, approved_date: '2024-04-24' },
+    { id: '118-20', congress: 118, number: 20, approved_date: '2023-10-15' },
+    { id: '118-5', congress: 118, number: 5, approved_date: '2023-06-03' },
+  ]);
+  assert.deepEqual(groups118.map(g => g.title), ['Jul 2024 – Jan 2025', 'Jan–Jun 2024', 'Jul–Dec 2023', 'Jan–Jun 2023']);
+  assert.deepEqual(groups118[0]!.laws.map(l => l.id), ['118-274', '118-200', '118-199']);
+
+  // Synthetic out-of-term fixture dates keep their real calendar half-year label.
+  const synth = groupCongressLawsByPeriod(114, [
+    { id: '114-2', congress: 114, number: 2, approved_date: '2023-03-02' },
+    { id: '114-1', congress: 114, number: 1, approved_date: '2023-03-01' },
+  ]);
+  assert.equal(synth.length, 1);
+  assert.equal(synth[0]!.title, 'Jan–Jun 2023');
+
+  const tabHtml = plawTabHtml(
+    {
+      installed: true,
+      law_count: 2,
+      usc_link_count: 1,
+      meta: {},
+      congresses: [{ congress: 117, law_type: 'public', laws: 2 }],
+      first_congress: 113,
+      current_congress: 119,
+    },
+    117,
+    [
+      { id: '117-169', congress: 117, law_type: 'public', number: 169, citation: 'Public Law 117-169', statute: '136 Stat. 1818', title: 'To provide for reconciliation.', approved_date: '2022-08-16', bill: 'H.R. 5376' },
+    ],
+    '',
+  );
+  assert.ok(tabHtml.includes('id="plaw-landmarks"'));
+  assert.ok(tabHtml.includes('class="plaw-cong-years"'));
+  assert.ok(tabHtml.includes('lib-desk is-chapter'));
+  assert.ok(tabHtml.includes('Inflation Reduction Act of 2022'));
+  assert.ok(tabHtml.includes('data-const-fold-all'));
+  assert.ok(tabHtml.includes('id="plaw-fts-box"'));
+});
+
+test('CFR landmarks, desk summaries, search aliases, and tab rendering', () => {
+  assert.equal(CFR_LANDMARK_REGULATIONS.length, 12);
+  for (const lm of CFR_LANDMARK_REGULATIONS) {
+    assert.ok(lm.why.trim().length > 0, `missing why for ${lm.label}`);
+    assert.ok(lm.cite.trim().length > 0, `missing cite for ${lm.label}`);
+    assert.ok(lm.label.length <= 26, `label too long for ${lm.label}`);
+  }
+  const osha = CFR_LANDMARK_REGULATIONS.find(l => l.cfrTitle === 29)!;
+  assert.equal(cfrLandmarkHref(osha, new Set([29])), '#/title/29/part/1910');
+  assert.equal(cfrLandmarkHref(osha, new Set()), '#/library/cfr/29/part/1910');
+
+  for (const desk of [
+    'Workplace & Labor',
+    'Environment & Energy',
+    'Transportation',
+    'Health, Education & Welfare',
+    'Agriculture & Natural Resources',
+    'Business, Finance & Trade',
+    'Security & Foreign Affairs',
+    'Government & Law',
+    'Reserved',
+  ]) {
+    assert.ok(cfrDeskSummary(desk).length > 0, `missing desk summary for ${desk}`);
+  }
+  assert.ok(cfrTitleSearchTerms(40).includes('rcra'));
+  assert.ok(cfrTitleSearchTerms(34).includes('ferpa'));
+  assert.equal(cfrTitleSearchTerms(999), '');
+
+  const html = libFrontHtml(
+    {
+      desks: ['Workplace & Labor', 'Environment & Energy'],
+      suites: [],
+      titles: [
+        {
+          title: 29,
+          name: 'Labor',
+          summary: 'OSHA workplace safety.',
+          agencies: ['OSHA'],
+          desk: 'Workplace & Labor',
+          reserved: false,
+          latest: '2026-12-22',
+          installed: { whole: true, edition: '2026-12-22', section_count: 7000, bytes: 99_000_000 },
+        },
+        {
+          title: 40,
+          name: 'Protection of Environment',
+          summary: 'EPA rules.',
+          agencies: ['EPA'],
+          desk: 'Environment & Energy',
+          reserved: false,
+          latest: '2026-12-22',
+          installed: null,
+        },
+        { title: 35, name: 'Reserved', reserved: true },
+      ],
+    },
+    null,
+    'cfr',
+  );
+  assert.ok(html.includes('id="cfr-landmarks"'));
+  assert.ok(html.includes('id="lib-list" data-ref-tier="cfr"'));
+  assert.ok(html.includes('lib-desk is-chapter'));
+  assert.ok(html.includes('data-const-fold-all'));
+  assert.ok(html.includes('data-cfr-filter="installed"'));
+  assert.ok(html.includes('href="#/title/29/">Read</a>'));
+  assert.ok(html.includes('rcra'));
+  assert.ok(html.includes('data-const-jump="#/title/29/"'));
 });

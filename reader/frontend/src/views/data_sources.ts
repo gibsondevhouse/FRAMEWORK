@@ -192,7 +192,7 @@ function presetsStageHtml(): string {
   const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon('key')} Needs a free key for ${escapeHtml(cur.needs_keys.join(', '))}</span>` : '';
   const saved = ds.templates.filter(t => !t.builtin);
   return `<div class="pref-stage-head">
-      <span class="pref-label-wrap"><h2 class="pref-stage-title">Presets &amp; backup</h2>${helpTipBtn('Presets & backup', 'Presets fill in collection switches and filters in one click. Nothing downloads until you review and apply the plan.')}</span>
+      <span class="pref-label-wrap"><h2 class="pref-stage-title">Presets &amp; backup</h2>${helpTipBtn('Presets & backup', 'Presets fill in framework switches and filters in one click. Nothing downloads until you review and apply the plan.')}</span>
       <p class="pref-stage-desc">Start from a ready-made setup, save your own combination, or move custom presets between computers.</p>
     </div>
     <div class="pref-list" id="ds-templates">
@@ -429,7 +429,7 @@ function storageStageHtml(): string {
     return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
         <div class="pref-stage-head">
           <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
-          <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+          <p class="pref-stage-desc">Space used by your downloaded federal frameworks and temporary download files.</p>
         </div>
         <p class="dr-note">Measuring disk usage…</p>
       </div>`;
@@ -445,7 +445,7 @@ function storageStageHtml(): string {
   return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
       <div class="pref-stage-head">
         <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
-        <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+        <p class="pref-stage-desc">Space used by your downloaded federal frameworks and temporary download files.</p>
       </div>
       ${storageMeterHtml(breakdown, expanded)}
       <div class="pref-list">
@@ -462,7 +462,7 @@ function storageStageHtml(): string {
 }
 
 export function dataSourcesHtml(): string {
-  if (!ds.data || !ds.draft) return skeletonHtml('list', 'Loading library collections…');
+  if (!ds.data || !ds.draft) return skeletonHtml('list', 'Loading library frameworks…');
   const groups = partitionSources(ds.data.sources);
   const sec: SourcesSection = DS_CATEGORIES.some(c => c.id === state.sourcesSection)
     ? state.sourcesSection
@@ -474,7 +474,7 @@ export function dataSourcesHtml(): string {
         <h2 class="pref-stage-title">Statutes &amp; codes</h2>
         <p class="pref-stage-desc">Choose which permanent federal laws and agency regulations stay available offline on this computer.</p>
       </div>
-      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">Following what is already downloaded on this computer. Toggle any collection below, then review and apply.</p>' : ''}
+      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">Following what is already downloaded on this computer. Toggle any framework below, then review and apply.</p>' : ''}
       <div class="pref-list ds-list">${groups.laws.map(sourceRowHtml).join('')}</div>`;
   } else if (sec === 'rulemaking') {
     stageHtml = `<div class="pref-stage-head">

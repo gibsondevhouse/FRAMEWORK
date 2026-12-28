@@ -9,8 +9,10 @@ import { upsertExtraCorpus } from '../components/corpora';
 
 export const CONST_JOB_KEY = 2000;
 export const CONST_START_HREF = '#/constitution/';
+export const CONST_FULL_HREF = '#/constitution/full';
 export const CONST_LIB_HREF = '#/library/constitution';
-export const constHref = (id: string): string => `#/constitution/${encodeURIComponent(id)}`;
+export const constHref = (id: string, clause?: number | null): string =>
+  `#/constitution/${encodeURIComponent(id)}${clause ? `?cl=${clause}` : ''}`;
 
 export * from './constitution_text';
 

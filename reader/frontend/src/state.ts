@@ -883,6 +883,17 @@ export interface ConstitutionUnitData extends Omit<ConstitutionOutlineItem, 'cha
   next: string | null;
 }
 
+/** One row of `GET /api/constitution?full=true`'s `units` array. */
+export interface ConstitutionFullUnit extends Omit<ConstitutionOutlineItem, 'chars'> {
+  ord: number;
+  text: string;
+  notes: string[];
+}
+
+export interface ConstitutionFullStatus extends ConstitutionStatus {
+  units: ConstitutionFullUnit[];
+}
+
 export interface UscCitedBy {
   title: number;
   section_id: string;

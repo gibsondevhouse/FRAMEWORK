@@ -165,10 +165,10 @@ function overviewStageHtml(
   const when = report.checked_at ? new Date(report.checked_at).toLocaleString() : '';
 
   const headline = repairs.length > 0
-    ? `${plural(repairs.length, 'collection')} need repair`
+    ? `${plural(repairs.length, 'framework')} need repair`
     : updates.length > 0
       ? `${plural(updates.length, 'update')} available`
-      : 'All local collections verified';
+      : 'All local frameworks verified';
 
   const summaryParts = [
     `${healthyCount} of ${allAssessments.length} ${allAssessments.length === 1 ? 'edition' : 'editions'} verified`,
@@ -225,7 +225,7 @@ function overviewStageHtml(
 
   return `<div class="pref-stage-head">
       <h2 class="pref-stage-title">${escapeHtml(headline)}</h2>
-      <p class="int-lead">Confirms every downloaded collection is complete, readable, and matches its recorded federal edition. ${report.online ? 'This run also compared editions with the official sources.' : 'This run stayed offline.'}</p>
+      <p class="int-lead">Confirms every downloaded framework is complete, readable, and matches its recorded federal edition. ${report.online ? 'This run also compared editions with the official sources.' : 'This run stayed offline.'}</p>
     </div>
     <div class="int-acts">
       <button type="button" class="btn btn-sm" data-int-act="offline"${busy}>Verify local copies</button>
@@ -345,7 +345,7 @@ export function integrityHtml(): string {
   if (state.integrityError) {
     return `<div id="integrity-root">
         <div class="int-bar">
-          <p class="int-lead">Checks that every downloaded collection is complete, readable, and matches its recorded federal edition.</p>
+          <p class="int-lead">Checks that every downloaded framework is complete, readable, and matches its recorded federal edition.</p>
           <div class="int-acts">
             <button type="button" class="btn btn-sm" data-int-act="offline">Try again</button>
           </div>
@@ -451,7 +451,7 @@ async function verifySingleCorpus(corpus: string, online: boolean): Promise<void
     );
     state.integrityReport = mergeCorpusIntegrityReport(state.integrityReport, partial, corpus);
   } catch (err) {
-    showToast(err instanceof Error ? err.message : 'Could not verify this collection.', 5000);
+    showToast(err instanceof Error ? err.message : 'Could not verify this framework.', 5000);
   } finally {
     state.integrityVerifyingCorpus = null;
     rerenderIntegrity();

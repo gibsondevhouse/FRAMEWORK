@@ -25,7 +25,7 @@ export function jobOperationLabel(j: Pick<TransferJob, 'kind'>): string {
   if (j.kind === 'update' || j.kind.endsWith('-update')) return 'Edition update';
   if (j.kind === 'part') return 'Part download';
   if (j.kind === 'section') return 'Section download';
-  return 'Full collection';
+  return 'Full framework';
 }
 
 export function jobOpenHref(j: Pick<TransferJob, 'kind' | 'title' | 'target'>): string {
@@ -54,7 +54,7 @@ function recentStateLabel(s: TransferJob['state']): { cls: string; text: string 
 
 function queueRowsHtml(queued: TransferJob[]): string {
   if (!queued.length) {
-    return '<p class="dr-note dl-empty">No downloads waiting in the queue. Choose titles in <a class="dr-inline-link" href="#/library">Library</a> or collections in <a class="dr-inline-link" href="#/settings/sources">Library &amp; storage</a>.</p>';
+    return '<p class="dr-note dl-empty">No downloads waiting in the queue. Choose titles in <a class="dr-inline-link" href="#/library">Library</a> or frameworks in <a class="dr-inline-link" href="#/settings/sources">Library &amp; storage</a>.</p>';
   }
   const q = state.downloadsFilter.trim().toLowerCase();
   const indexed = queued.map((job, i) => ({ job, pos: i + 1 }));

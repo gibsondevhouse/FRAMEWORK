@@ -666,7 +666,7 @@ A standalone HTML page for one section: the href of local U.S.C. citation links 
 
 `data/constitution.sqlite3`, built from the Constitution file of the House Rules and Manual in GovInfo bulk data (`bulkdata/HMAN/{congress}/HMAN-{congress}.zip`, newest edition; official GPO USLM, no key). `python -m app.constitution [--force] [--status] [--keep-source]`. The House Parliamentarian's annotations are kept as separate `notes`, never in the text. Unit ids: `preamble`, `art1-s2`, `art5` (an article without sections), `amdt1`, `amdt14-s1`. Every response is `no-store`; GETs never touch the network.
 
-- `GET /api/constitution` → `{installed, unit_count, note_count, meta{edition, source_url, zip_sha256, xml_sha256, fetched_at, built_at, …}, outline[{id, kind, article, amendment, section, label, chars, note_count}]}`
+- `GET /api/constitution[?full=true]` → `{installed, unit_count, note_count, meta{edition, source_url, zip_sha256, xml_sha256, fetched_at, built_at, …}, outline[{id, kind, article, amendment, section, label, chars, note_count}]}`; pass `?full=true` to also include `units[{id, ord, kind, article, amendment, section, label, text, note_count, notes[]}]` in reading order for the continuous full-charter reader.
 - `GET /api/constitution/unit/{id}` → `{id, ord, kind, article, amendment, section, label, text, note_count, notes[], prev, next}` (404 unknown/not installed)
 - `GET /api/constitution/search?q=&notes=false&limit=20` → `{installed, total, results[{id, label, snippet, kind: text|annotation}]}` (`\x02`/`\x03` snippet sentinels)
 - `POST /api/constitution/build` → `{job}` (queue key 2000; the scheduled `constitution-update` job rebuilds only when GovInfo lists a newer Manual)

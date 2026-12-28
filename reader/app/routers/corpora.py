@@ -23,8 +23,11 @@ corpora_router = APIRouter(dependencies=[Depends(_no_store)])
 # --- Constitution ------------------------------------------------------------
 
 @corpora_router.get("/api/constitution")
-def constitution_status() -> dict:
-    return {**constitution.status(), "outline": constitution.outline()}
+def constitution_status(full: bool = False) -> dict:
+    out = {**constitution.status(), "outline": constitution.outline()}
+    if full:
+        out["units"] = constitution.all_units()
+    return out
 
 
 @corpora_router.get("/api/constitution/search")

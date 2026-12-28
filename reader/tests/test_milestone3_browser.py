@@ -818,6 +818,13 @@ class Milestone3BrowserTests(HermeticTestCase):
         self.addCleanup(constitution.remove)
         page = self._new_page()
 
+        # Before install, the landing page (#/constitution/) still explains the charter and links to Library.
+        page.goto(f"{self.base_url}/#/constitution/", wait_until="networkidle")
+        page.wait_for_selector("#const-landing.fw-landing", timeout=10000)
+        self.assertIn("Drafted in Philadelphia in 1787", page.locator("#const-landing .fw-history").inner_text())
+        self.assertEqual(page.locator("#const-landing .fw-brief-col").count(), 3)
+        self.assertIn("Download in Library", page.locator("#const-landing a[href='#/library/constitution']").inner_text())
+
         # Not installed: the tab explains it and offers one Download button; Home's card says so.
         page.goto(f"{self.base_url}/#/library/constitution", wait_until="networkidle")
         page.wait_for_selector("#lib-tab-constitution[aria-selected='true']", timeout=10000)
@@ -830,13 +837,100 @@ class Milestone3BrowserTests(HermeticTestCase):
             page.locator("[data-act='const-download']").click()
             page.wait_for_selector("#lib-list a.lib-row[href='#/constitution/art1-s2']", timeout=15000)
         self.assertIn("2 amendments", page.locator("#lib-tab-constitution").inner_text())
+        # Header icon buttons match 28×28px; Read opens the full-document reader.
+        update_box = page.locator("[data-act='const-update']").bounding_box()
+        more_box = page.locator(".lib-more-btn").bounding_box()
+        self.assertIsNotNone(update_box)
+        self.assertIsNotNone(more_box)
+        self.assertAlmostEqual(update_box["height"], 28, delta=1.0)
+        self.assertAlmostEqual(update_box["width"], 28, delta=1.0)
+        self.assertAlmostEqual(more_box["height"], 28, delta=1.0)
+        self.assertAlmostEqual(more_box["width"], 28, delta=1.0)
+        self.assertEqual(page.locator("[data-act='const-update']").inner_text().strip(), "")
+
+        # Landmark Clauses carousel: 3:2 landscape cards, lead card 1.2× larger, manual next step.
+        lead_before = page.locator(".const-lm-card.is-lead .const-lm-name").inner_text()
+        lead_box = page.locator(".const-lm-card.is-lead").bounding_box()
+        next_box = page.locator(".const-lm-card:not(.is-lead)").first.bounding_box()
+        self.assertIsNotNone(lead_box)
+        self.assertIsNotNone(next_box)
+        self.assertAlmostEqual(lead_box["width"], 198, delta=2.0)
+        self.assertAlmostEqual(lead_box["height"], 132, delta=2.0)
+        self.assertAlmostEqual(next_box["width"], 165, delta=2.0)
+        self.assertAlmostEqual(next_box["height"], 110, delta=2.0)
+        page.locator("[data-lm-step='next']").click()
+        page.wait_for_function(
+            "prev => document.querySelector('.const-lm-card.is-lead .const-lm-name')?.textContent !== prev",
+            arg=lead_before,
+            timeout=3000,
+        )
+
+        # Read button opens the continuous full-Constitution reader with notes toggle.
+        page.locator("a.btn-accent[href='#/constitution/full']").click()
+        page.wait_for_selector(".const-full-body", timeout=10000)
+        self.assertIn("We the People", page.locator(".const-full-preamble").inner_text())
+        self.assertIn("Amendments to the Constitution", page.locator(".const-full-body").inner_text())
+        self.assertFalse(page.locator(".const-full-notes").first.is_visible())
+        page.locator("#const-toggle-full-notes").click()
+        self.assertTrue(page.locator("#reg-body.show-notes").is_visible())
+        self.assertTrue(page.locator(".const-full-notes").first.is_visible())
+
+        # Return to Library Constitution tab to test filtering.
+        page.goto(f"{self.base_url}/#/library/constitution", wait_until="networkidle")
+        page.wait_for_selector("#lib-list a.lib-row[href='#/constitution/art1-s2']", timeout=10000)
+
+        # Preamble renders as a direct editorial epigraph (no "1 item" accordion).
+        self.assertIn("We the People", page.locator("#lib-list .const-epigraph").inner_text())
+        self.assertEqual(page.locator("#lib-list .lib-desk[aria-label='Preamble']").count(), 0)
+        # De-duplicated section numbers inside multi-section articles, while search still matches Art. I.
+        self.assertEqual(page.locator("#lib-list a.lib-row[href='#/constitution/art1-s2'] .lib-num").inner_text().strip(), "§ 2")
+        # Collapse all -> chapter overview with visible summaries, jump pills, and collapsed panels.
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Expand all")
+        page.wait_for_function(
+            """() => {
+                const desks = [...document.querySelectorAll('#lib-list > .lib-desk.is-chapter')];
+                if (!desks.length || !desks.every(d => d.classList.contains('is-collapsed'))) return false;
+                return desks.every(d => d.querySelector('.lib-desk-panel').getBoundingClientRect().height <= 1);
+            }""",
+            timeout=3000,
+        )
+        self.assertTrue(page.locator(".lib-desk[aria-label^='Article I'] .const-ch-summary").is_visible())
+        self.assertTrue(page.locator(".const-ch-pill[data-const-jump='#/constitution/art1-s2']").is_visible())
+        # Clicking a quick-jump pill navigates straight to that section even while collapsed.
+        page.locator(".const-ch-pill[data-const-jump='#/constitution/art1-s2']").click()
+        page.wait_for_selector("h1.doc-title:has-text('Art. I, § 2')", timeout=10000)
+        # Return and expand all chapters before testing filters.
+        page.goto(f"{self.base_url}/#/library/constitution", wait_until="networkidle")
+        page.wait_for_selector("[data-const-fold-all]", timeout=10000)
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
+        # Clause-concept filtering matches metadata aliases (e.g. "establishment" -> Amdt. I).
+        page.locator("#lib-filter").fill("establishment")
+        page.wait_for_function("() => document.querySelector(\"#lib-list a[href='#/constitution/art1-s2']\").hidden", timeout=3000)
+        self.assertTrue(page.locator("#lib-list a[href='#/constitution/amdt1']").is_visible())
+        # Full-text & annotation fallback search hits text that lives only inside annotations.
+        page.locator("#lib-filter").fill("inquiries")
+        page.wait_for_selector("#const-fts-box .const-fts-row mark", timeout=5000)
+        self.assertIn("inquiries", page.locator("#const-fts-box").inner_text().lower())
         page.locator("#lib-filter").fill("due process")
         page.wait_for_function("() => document.querySelector(\"#lib-list a[href='#/constitution/art1-s2']\").hidden", timeout=3000)
         self.assertTrue(page.locator("#lib-list a[href='#/constitution/amdt14-s1']").is_visible())
 
-        # The reader: numbered clauses that copy their citation, annotations below, prev/next.
-        page.goto(f"{self.base_url}/#/constitution/art1-s2", wait_until="networkidle")
-        page.wait_for_selector(".const-body #cl2", timeout=10000)
+        # After install, the landing page (#/constitution/) shows clickable charter & era links and searchable contents.
+        page.goto(f"{self.base_url}/#/constitution/", wait_until="networkidle")
+        page.wait_for_selector("#const-landing.fw-landing", timeout=10000)
+        self.assertEqual(page.locator("#const-landing .fw-brief-col").count(), 3)
+        self.assertTrue(page.locator("#const-landing a.fw-charter-row[href='#/constitution/art1-s1']").is_visible())
+        self.assertTrue(page.locator("#const-landing a.fw-amdt-chip[href='#/constitution/amdt14-s1']").is_visible())
+        page.locator("#const-filter").fill("due process")
+        page.wait_for_function("() => document.querySelector(\"#const-list a[href='#/constitution/art1-s2']\").hidden", timeout=3000)
+        self.assertTrue(page.locator("#const-list a[href='#/constitution/amdt14-s1']").is_visible())
+
+        # The reader: numbered clauses that copy their citation, ?cl= deep-link highlight, annotations below, prev/next.
+        page.goto(f"{self.base_url}/#/constitution/art1-s2?cl=2", wait_until="networkidle")
+        page.wait_for_selector(".const-body #cl2.is-target", timeout=10000)
         self.assertEqual(page.locator("h1.doc-title").inner_text().strip(), "Art. I, § 2 The House of Representatives")
         self.assertEqual(page.locator("#cl2 .const-cl").get_attribute("data-const-cite"), "U.S. Const. art. I, § 2, cl. 2")
         self.assertEqual(page.locator("#const-btn-cite").get_attribute("data-const-cite"), "U.S. Const. art. I, § 2")
@@ -887,11 +981,43 @@ class Milestone3BrowserTests(HermeticTestCase):
             page.locator("[data-act='plaw-download'][data-congresses='all']").click()
             page.wait_for_selector("#lib-list a.lib-row[href='#/law/114-1']", timeout=15000)
         self.assertIn("4 laws", page.locator("#lib-tab-plaw").inner_text())
+        # Landmark Enactments carousel (198x132 lead vs 165x110 upcoming) and 2-line Congress tiles with years.
+        pl_lead = page.locator("#plaw-landmarks .const-lm-card.is-lead").bounding_box()
+        pl_next = page.locator("#plaw-landmarks .const-lm-card:not(.is-lead)").first.bounding_box()
+        self.assertIsNotNone(pl_lead)
+        self.assertIsNotNone(pl_next)
+        self.assertAlmostEqual(pl_lead["width"], 198, delta=2.0)
+        self.assertAlmostEqual(pl_lead["height"], 132, delta=2.0)
+        self.assertAlmostEqual(pl_next["width"], 165, delta=2.0)
+        self.assertAlmostEqual(pl_next["height"], 110, delta=2.0)
+        self.assertIn("2015–2016", page.locator(".plaw-cong[href='#/library/plaw/114']").inner_text())
+        # Collapse all -> session chapters fold to <= 1px with visible summary and jump pills.
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Expand all")
+        page.wait_for_function(
+            """() => {
+                const desks = [...document.querySelectorAll('#lib-list > .lib-desk.is-chapter')];
+                if (!desks.length || !desks.every(d => d.classList.contains('is-collapsed'))) return false;
+                return desks.every(d => d.querySelector('.lib-desk-panel').getBoundingClientRect().height <= 1);
+            }""",
+            timeout=3000,
+        )
+        self.assertTrue(page.locator("#lib-list .const-ch-summary").first.is_visible())
+        self.assertTrue(page.locator(".const-ch-pill[data-const-jump='#/law/114-1']").is_visible())
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
+        # Local filter and cross-Congress FTS fallback.
         page.locator("#lib-filter").fill("silica")
         page.wait_for_function("() => document.querySelector(\"#lib-list a[href='#/law/114-1']\").hidden", timeout=3000)
         self.assertTrue(page.locator("#lib-list a[href='#/law/114-2']").is_visible())
+        page.locator("#lib-filter").fill("First law")
+        page.wait_for_selector("#plaw-fts-box a[href='#/law/113-1']", timeout=5000)
+        self.assertIn("113th Congress", page.locator("#plaw-fts-box").inner_text())
+        page.locator("#lib-filter").fill("")
         page.locator(".plaw-cong[href='#/library/plaw/113']").click()
         page.wait_for_selector("#lib-list a.lib-row[href='#/law/113-1']", timeout=5000)
+        self.assertIn("113th Congress", page.locator(".lib-tools-meta").inner_text())
         self.assertIn("Not downloaded", page.locator(".plaw-cong[href='#/library/plaw/115']").inner_text())
 
         # The law reader: heading, citation, and where it went in the U.S. Code.
@@ -904,16 +1030,52 @@ class Milestone3BrowserTests(HermeticTestCase):
         self.assertIn("42 U.S.C. § 6921", usc)
         self.assertTrue(page.evaluate("() => document.documentElement.classList.contains('in-framework')"))
 
-        # The U.S. Code tab lists the appendix titles in their own group.
+        # The U.S. Code tab: Landmark Statutes carousel, editorial domain accordions, act blurb search, and Appendices.
         page.goto(f"{self.base_url}/#/library/usc", wait_until="networkidle")
         page.wait_for_selector(".lib-desk[aria-label='Appendices'] .lib-story", timeout=10000)
         self.assertEqual(page.locator(".lib-desk[aria-label='Appendices'] .lib-story").count(), 4)
         self.assertIn("Bankruptcy — Appendix", page.locator(".lib-desk[aria-label='Appendices']").inner_text())
+        lm_lead = page.locator("#usc-landmarks .const-lm-card.is-lead").bounding_box()
+        lm_next = page.locator("#usc-landmarks .const-lm-card:not(.is-lead)").first.bounding_box()
+        self.assertIsNotNone(lm_lead)
+        self.assertIsNotNone(lm_next)
+        self.assertAlmostEqual(lm_lead["width"], 198, delta=2.0)
+        self.assertAlmostEqual(lm_lead["height"], 132, delta=2.0)
+        self.assertAlmostEqual(lm_next["width"], 165, delta=2.0)
+        self.assertAlmostEqual(lm_next["height"], 110, delta=2.0)
+        # Plain-English act blurb search ("foia" -> 5 U.S.C.)
+        page.locator("#lib-filter").fill("foia")
+        self.assertEqual(page.locator("#lib-list .lib-story:not([hidden])").count(), 1)
+        self.assertIn("5 U.S.C.", page.locator("#lib-list .lib-story:not([hidden])").inner_text())
+        page.locator("#lib-filter").fill("")
+        # Collapse all -> smooth grid-row collapse with visible domain summaries & jump pills.
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Expand all")
+        page.wait_for_function(
+            """() => {
+                const desks = [...document.querySelectorAll('#lib-list > .lib-desk.is-chapter')];
+                if (!desks.length || !desks.every(d => d.classList.contains('is-collapsed'))) return false;
+                return desks.every(d => d.querySelector('.lib-desk-panel').getBoundingClientRect().height <= 1);
+            }""",
+            timeout=3000,
+        )
+        self.assertTrue(page.locator(".lib-desk[aria-label='Government & Administration'] .const-ch-summary").is_visible())
+        self.assertTrue(page.locator(".const-ch-pill[data-const-jump='#/library/usc/5']").is_visible())
+        page.locator("[data-const-fold-all]").click()
+        self.assertEqual(page.locator("[data-const-fold-all]").inner_text().strip(), "Collapse all")
 
         # A U.S. Code section lists the laws that enacted or amended it.
         usc_client.clear_cache()
         with FakeOLRC().patch(), mock.patch.object(usc_build, "log", lambda msg: None):
             usc_build.build(4, force=True)
+        # Installed filter narrows #/library/usc to the installed title (Title 4).
+        page.reload(wait_until="networkidle")
+        page.wait_for_selector("[data-usc-filter='installed']", timeout=10000)
+        page.locator("[data-usc-filter='installed']").click()
+        self.assertEqual(page.locator("#lib-list .lib-story").count(), 1)
+        self.assertIn("4 U.S.C.", page.locator("#lib-list .lib-story").inner_text())
+        page.locator("[data-usc-filter='all']").click()
         page.goto(f"{self.base_url}/#/usc/4/section/1", wait_until="networkidle")
         page.wait_for_selector("#usc-btn-laws:not([hidden])", timeout=10000)
         # The fixture's margin note is "4 USC 1 note." — a statutory note, not a codification.

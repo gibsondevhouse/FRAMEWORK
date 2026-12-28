@@ -104,9 +104,9 @@ export function splitLawTypes<T extends Pick<PlawLawRow, 'law_type'>>(rows: T[])
   return { public: rows.filter(r => r.law_type !== 'private'), private: rows.filter(r => r.law_type === 'private') };
 }
 
-export async function fetchPlawStatus(): Promise<PlawStatus | null> {
+export async function fetchPlawStatus(signal?: AbortSignal): Promise<PlawStatus | null> {
   try {
-    const d = await getJSON<{ status: PlawStatus }>('/api/plaw?limit=1');
+    const d = await getJSON<{ status: PlawStatus }>('/api/plaw?limit=1', signal ? { signal } : undefined);
     return d.status;
   } catch {
     return null;

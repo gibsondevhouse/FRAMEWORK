@@ -28,6 +28,7 @@ import { loadPart, loadPartFull } from './views/reader_part';
 import { loadUscRoute } from './views/reader_usc';
 import { loadConstitutionRoute } from './views/reader_constitution';
 import { loadLawRoute } from './views/reader_plaw';
+import { loadCfrFrameworkLanding, loadPlawFrameworkLanding, loadUscFrameworkLanding } from './views/framework_landings';
 import { loadSearchPage } from './views/search';
 import { renderWelcome } from './views/welcome';
 import { otherFrameworkInstalled } from './core/search_frameworks';
@@ -157,11 +158,47 @@ export async function handleRoute(): Promise<void> {
   // No CFR title: cross-framework pages always open. With another framework installed, Home
   // and search do too, and only the CFR reader routes show the profile picker; with nothing
   // installed at all, Home is the picker.
-  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|chat|feed)(\/|$)/.test(path)
+  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|cfr|chat|feed)(\/|$)/.test(path)
     || (otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path));
   if (state.noTitles && !crossFramework) {
     emit('route:changed', { path });
     await renderWelcome();
+    return;
+  }
+
+  if (/^\/usc\/?$/.test(path)) {
+    hideMainTabs();
+    clearTreeSelection();
+    setViewHead('');
+    state.currentUscTitle = null;
+    state.currentUscNode = null;
+    state.currentUscSection = null;
+    state.activeCorpus = null;
+    await loadUscFrameworkLanding();
+    applyNav();
+    emit('route:changed', { path });
+    return;
+  }
+
+  if (/^\/law\/?$/.test(path)) {
+    hideMainTabs();
+    clearTreeSelection();
+    setViewHead('');
+    state.activeCorpus = null;
+    await loadPlawFrameworkLanding();
+    applyNav();
+    emit('route:changed', { path });
+    return;
+  }
+
+  if (/^\/cfr\/?$/.test(path)) {
+    hideMainTabs();
+    clearTreeSelection();
+    setViewHead('');
+    state.activeCorpus = null;
+    await loadCfrFrameworkLanding();
+    applyNav();
+    emit('route:changed', { path });
     return;
   }
 
@@ -195,7 +232,7 @@ export async function handleRoute(): Promise<void> {
     clearTreeSelection();
     let unitId: string | null;
     try { unitId = constMatch[1] ? decodeURIComponent(constMatch[1]) : null; } catch { unitId = constMatch[1] || null; }
-    await loadConstitutionRoute(unitId);
+    await loadConstitutionRoute(unitId, params.get('cl'));
     applyNav();
     emit('route:changed', { path });
     return;

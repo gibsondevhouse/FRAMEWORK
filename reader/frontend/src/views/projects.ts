@@ -531,7 +531,7 @@ async function loadWorkspaceFrPulse(p: WorkspaceRecord, container: HTMLElement, 
     return;
   }
   if (valid.every(r => !r!.installed)) {
-    container.innerHTML = '<div class="proj-empty is-inline"><p>Federal Register corpus isn’t installed yet. <a href="#/news">Open Newsroom</a> to build it for live rulemaking updates on pinned parts.</p></div>';
+    container.innerHTML = '<div class="proj-empty is-inline"><p>Federal Register isn’t installed yet. <a href="#/news">Open Newsroom</a> to build it for live rulemaking updates on pinned parts.</p></div>';
     return;
   }
   const byDoc = new Map<string, FrPartDocSummary>();

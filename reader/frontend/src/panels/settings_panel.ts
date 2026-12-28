@@ -84,7 +84,7 @@ function settingsTabsHtml(active: SettingsTab): string {
     { id: 'general', label: 'Preferences', abbr: 'Prefs', sub: 'Reading comfort, assistant defaults, calendar, notifications, and keyboard shortcuts', href: '#/settings' },
     { id: 'keys', label: 'Connections', abbr: 'Links', sub: 'Research services, external web lookup, enforcement records, and Newsroom updates', href: '#/settings/keys' },
     { id: 'usage', label: 'Usage', abbr: 'Usage', sub: 'Monthly activity chart, model breakdown, and token limits', href: '#/settings/usage' },
-    { id: 'sources', label: 'Library & storage', abbr: 'Library', sub: 'Offline federal collections, update schedules, and disk space', href: '#/settings/sources' },
+    { id: 'sources', label: 'Library & storage', abbr: 'Library', sub: 'Offline federal frameworks, update schedules, and disk space', href: '#/settings/sources' },
     { id: 'downloads', label: 'Downloads', abbr: 'Queue', sub: 'Active transfers, waiting download queue, and recent installs', href: '#/settings/downloads', countLabel: activeDownloadCountLabel() },
     { id: 'integrity', label: 'Verification', abbr: 'Verify', sub: 'Official edition provenance and completeness checks', href: '#/settings/integrity' },
   ];
@@ -163,7 +163,7 @@ function paintSettingsShell(tab: SettingsTab, bodyHtml: string, opts: { enter?: 
       ${pageMastheadHtml({
         folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
         title: 'Settings',
-        subHtml: 'Reading comfort, deadline alerts, research services, and offline federal collections.',
+        subHtml: 'Reading comfort, deadline alerts, research services, and offline federal frameworks.',
         actionsHtml: '',
         tabsHtml: settingsTabsHtml(tab),
       })}
