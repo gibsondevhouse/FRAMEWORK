@@ -2,25 +2,40 @@ import { CorpusSummary, state } from '../state';
 import { on } from '../core/events';
 import { closeAllPopovers, registerPopoverCloser } from './popover';
 import {
-  allSystemFrameworks, authorityForCorpus, corpusHashFor, deskLabel, refTierForCorpus, syncCorporaState, TIER_META, TIER_ORDER,
+  allSystemFrameworks, authorityForCorpus, refTierForCorpus, syncCorporaState, TIER_META,
 } from './corpora';
 import { clearTreeSelection, switchTitle } from '../components/sidebar';
 import { setViewHead } from '../components/view_head';
-import { enterView, escapeHtml, icon, safeHttpUrl } from '../dom';
+import { enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, safeHttpUrl } from '../dom';
 import { dom } from '../state_init';
 import { uscCite } from '../core/usc_label';
 import { shortDate } from './ui';
 import { anyFrameworkInstalled, otherFrameworkInstalled } from '../core/search_frameworks';
+import {
+  activeFrameworkKey, buildSwitcherGroups, pushRecentFramework, RECENT_FW_STORAGE_KEY,
+} from '../core/framework_switcher';
 
 // --- Federal Framework Switcher (top bar) ---
-let switcherDeskFilter = 'all';
+const savedRecents = lsGetJSON<unknown>(RECENT_FW_STORAGE_KEY, []);
+state.recentFrameworks = Array.isArray(savedRecents)
+  ? savedRecents.filter((v): v is string => typeof v === 'string' && v.length > 0).slice(0, 4)
+  : [];
 
-function activeRouteKind(): 'cfr' | 'usc' | 'fr' | 'corpus' | 'platform' {
+function currentQueryString(): string {
+  if (typeof window === 'undefined') return '';
+  const hash = window.location.hash || '';
+  const idx = hash.indexOf('?');
+  return idx >= 0 ? hash.slice(idx + 1) : '';
+}
+
+function activeRouteKind(): 'cfr' | 'usc' | 'const' | 'plaw' | 'agenda' | 'fr' | 'corpus' | 'platform' {
   const p = (state.activeRoute || '/').split('?')[0] || '/';
+  const params = new URLSearchParams(currentQueryString());
+  if (/^\/constitution(?:\/|$)/.test(p)) return 'const';
+  if (/^\/law\/[^/]+/.test(p) || /^\/library\/plaw(?:\/|$)/.test(p)) return 'plaw';
+  if (/^\/news\/agenda(?:\/|$)/.test(p) || (p.startsWith('/news') && params.get('cat') === 'agenda')) return 'agenda';
   if (p.startsWith('/news')) return 'fr';
   if (/^\/usc\/\d+(?:\/|$)/.test(p)) return 'usc';
-  if (/^\/constitution(?:\/|$)/.test(p)) return 'corpus';
-  if (/^\/law\/[^/]+/.test(p)) return 'corpus';
   if (p.startsWith('/corpus/')) {
     return state.activeCorpus?.tier === 'federal-register' ? 'fr' : 'corpus';
   }
@@ -28,17 +43,31 @@ function activeRouteKind(): 'cfr' | 'usc' | 'fr' | 'corpus' | 'platform' {
   return 'platform';
 }
 
+function currentActiveKey(): string | null {
+  return activeFrameworkKey({
+    route: state.activeRoute || '/',
+    query: currentQueryString(),
+    currentTitle: state.currentTitle,
+    currentUscTitle: state.currentUscTitle,
+    activeCorpus: state.activeCorpus,
+    noTitles: state.noTitles,
+  });
+}
+
+function recordActiveFramework(): void {
+  const key = currentActiveKey();
+  if (!key) return;
+  const next = pushRecentFramework(state.recentFrameworks, key);
+  if (next.join('|') === state.recentFrameworks.join('|')) return;
+  state.recentFrameworks = next;
+  lsSetJSON(RECENT_FW_STORAGE_KEY, next);
+}
+
 /** The search box works when any framework is installed, not only a CFR title. */
 const searchOn = (): boolean => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
 
-export function searchPlaceholderFor(on: boolean): string {
-  if (!on) return 'Install a federal code or browse Federal Register…';
-  if (window.matchMedia('(max-width: 600px)').matches) return 'Search…';
-  const kind = activeRouteKind();
-  if (kind === 'cfr') return `Search ${state.currentTitle} CFR or jump to a section…`;
-  if (kind === 'usc' && state.currentUscTitle) return `Search ${state.currentUscTitle} U.S.C. or federal codes…`;
-  if (kind === 'fr') return 'Search federal codes, § sections, or > commands…';
-  return 'Search federal codes, § sections, or > commands…';
+export function searchPlaceholderFor(_on: boolean): string {
+  return 'Search';
 }
 
 /** The topbar search box alone: on whenever some framework can be searched. */
@@ -63,11 +92,13 @@ window.matchMedia('(max-width: 600px)').addEventListener?.('change', () => {
 });
 
 on('title:switched', () => {
+  recordActiveFramework();
   fillTitleSelect();
   if (dom.search) dom.search.placeholder = searchPlaceholderFor(true);
 });
 
 on('route:changed', () => {
+  recordActiveFramework();
   fillTitleSelect();
   if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
@@ -78,63 +109,86 @@ on('titles:refreshed', ({ hadNone, list }) => {
   else if (!list.length) setReaderEnabled(false);
 });
 
-function switcherGroupsHtml(query = '', desk = switcherDeskFilter): string {
+function switcherGroupsHtml(query = ''): string {
   syncCorporaState();
-  const corpora = allSystemFrameworks();
-  const q = query.trim().toLowerCase();
-  const filtered = corpora.filter(c => {
-    if (desk !== 'all' && c.desk !== desk && c.desk !== 'all') return false;
-    if (!q) return true;
-    const hay = `${c.code} ${c.name} ${(c.agencies || []).join(' ')} ${deskLabel(c.desk || 'ehs')}`.toLowerCase();
-    return hay.includes(q);
+  const groups = buildSwitcherGroups({
+    corpora: allSystemFrameworks(),
+    installedFrameworks: state.installedFrameworks,
+    installedUscCount: state.installedUscTitles.length,
+    activeKey: currentActiveKey(),
+    recentKeys: state.recentFrameworks,
+    expandedMap: state.switcherExpandedGroups,
+    query,
   });
 
-  if (!filtered.length) {
+  if (!groups.length) {
     return '<div class="tm-empty">No matching federal frameworks found.</div>';
   }
 
-  const kind = activeRouteKind();
-  return TIER_ORDER.map(tier => {
-    const items = filtered.filter(c => c.tier === tier);
-    if (!items.length) return '';
-    const meta = TIER_META[tier];
-    if (!meta) return '';
+  return groups.map(g => {
+    const headHtml = g.collapsible
+      ? `<button type="button" class="tm-group-head" data-tm-toggle="${escapeHtml(g.id)}" aria-expanded="${g.expanded}">
+          <span class="tier-pip" aria-hidden="true"></span>
+          <span class="tm-group-label">${escapeHtml(g.label)}</span>
+          <span class="tm-group-count">${g.items.length}</span>
+          ${icon('chevronDown', 'tm-group-caret')}
+        </button>`
+      : `<div class="tm-group-head">
+          ${g.id === 'recent' ? '' : '<span class="tier-pip" aria-hidden="true"></span>'}
+          <span class="tm-group-label">${escapeHtml(g.label)}</span>
+        </div>`;
+
+    const rowsHtml = g.items.map(item => `
+      <button type="button" class="tm-item${item.isCurrent ? ' is-current' : ''}" role="menuitemradio" aria-checked="${item.isCurrent}" data-ref-tier="${item.refTier}" ${item.cfrTitle ? `data-title="${item.cfrTitle}"` : `data-corpus-hash="${escapeHtml(item.href)}"`} title="${escapeHtml(`${item.code} — ${item.name}`)}" tabindex="-1">
+        <span class="tm-num">${escapeHtml(item.code)}</span>
+        <span class="tm-name">${escapeHtml(item.name)}</span>
+        ${item.meta ? `<span class="tm-meta">${escapeHtml(item.meta)}</span>` : ''}
+        ${item.isCurrent ? icon('check', 'tm-check') : ''}
+      </button>`).join('');
+
     return `
-      <div class="tm-group" data-ref-tier="${meta.refTier}">
-        <div class="tm-group-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(meta.label)}</span><span class="tm-group-count">${items.length}</span></div>
-        ${items.map(c => {
-          const isCurrent = c.tier === 'federal-reg'
-            ? (kind === 'cfr' && c.title_num === state.currentTitle)
-            : c.tier === 'federal-register'
-              ? (kind === 'fr')
-              : c.tier === 'federal-statute' && kind === 'usc'
-                ? (c.title_num === state.currentUscTitle)
-                : (kind === 'corpus' && state.activeCorpus?.corpus_id === c.corpus_id);
-          const numText = c.tier === 'federal-reg' ? `${c.code} CFR` : c.code;
-          const tag = c.partial ? 'Partial' : (c.status_label || (c.agencies?.[0] || ''));
-          return `<button type="button" class="tm-item${isCurrent ? ' is-current' : ''}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === 'federal-reg' ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
-            <span class="tier-pip${c.installed === false ? ' is-hollow' : ''}" aria-hidden="true"></span>
-            <span class="tm-main">
-              <span class="tm-name">${escapeHtml(c.name)}</span>
-              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ''}</span>
-            </span>
-            ${isCurrent ? icon('check', 'tm-check') : '<span class="tm-check" aria-hidden="true"></span>'}
-          </button>`;
-        }).join('')}
-      </div>
-    `;
+      <div class="tm-group${g.expanded ? '' : ' is-collapsed'}" data-ref-tier="${g.refTier}" data-tm-group="${escapeHtml(g.id)}">
+        ${headHtml}
+        <div class="tm-group-list"${g.expanded ? '' : ' hidden'}>${rowsHtml}</div>
+      </div>`;
   }).join('');
 }
 
 export function fillTitleSelect(): void {
   if (!dom.titleSelect) return;
   syncCorporaState();
-  const corpora = allSystemFrameworks();
   const kind = activeRouteKind();
   const numEl = document.getElementById('title-select-num');
   const nameEl = document.getElementById('title-select-name');
 
-  if (kind === 'fr') {
+  if (kind === 'const') {
+    if (numEl) numEl.textContent = 'U.S. Const.';
+    if (nameEl) nameEl.textContent = 'Constitution';
+    dom.titleSelect.dataset.refTier = 'const';
+    dom.titleSelect.title = 'U.S. Constitution — switch federal framework';
+    if (dom.edition) {
+      dom.edition.textContent = '';
+      dom.edition.title = '';
+    }
+  } else if (kind === 'plaw') {
+    if (numEl) numEl.textContent = 'Pub. L.';
+    if (nameEl) nameEl.textContent = 'Public Laws';
+    dom.titleSelect.dataset.refTier = 'usc';
+    dom.titleSelect.title = 'Public Laws — switch federal framework';
+    if (dom.edition) {
+      dom.edition.textContent = '';
+      dom.edition.title = '';
+    }
+  } else if (kind === 'agenda') {
+    if (numEl) numEl.textContent = 'Agenda';
+    if (nameEl) nameEl.textContent = 'Unified Agenda';
+    dom.titleSelect.dataset.refTier = 'fr';
+    dom.titleSelect.title = 'Unified Agenda — switch federal framework';
+    if (dom.edition) {
+      dom.edition.textContent = '';
+      dom.edition.title = '';
+    }
+  } else if (kind === 'fr') {
     if (numEl) numEl.textContent = 'FR';
     if (nameEl) nameEl.textContent = 'Federal Register';
     dom.titleSelect.dataset.refTier = 'fr';
@@ -181,7 +235,7 @@ export function fillTitleSelect(): void {
     }
   } else {
     if (numEl) numEl.textContent = 'Federal';
-    if (nameEl) nameEl.textContent = state.noTitles ? 'Frameworks' : 'All Frameworks';
+    if (nameEl) nameEl.textContent = anyFrameworkInstalled(state.installedFrameworks) ? 'Switch framework' : 'Browse library';
     dom.titleSelect.dataset.refTier = 'local';
     dom.titleSelect.title = 'Switch federal framework (U.S.C., CFR, Federal Register)';
     if (dom.edition) {
@@ -190,26 +244,23 @@ export function fillTitleSelect(): void {
     }
   }
 
-  const desks = [...new Set(corpora.map(c => c.desk).filter((d): d is NonNullable<typeof d> => Boolean(d) && d !== 'all'))];
-  const showDesks = corpora.length > 6 || desks.length > 1;
-  const showSearch = corpora.length >= 3;
-  const deskPillsHtml = showDesks ? `
-    <div class="tm-desks" role="group" aria-label="Filter frameworks by topic">
-      <button type="button" class="tm-desk-pill${switcherDeskFilter === 'all' ? ' is-on' : ''}" data-tm-desk="all">All</button>
-      ${desks.map(d => `<button type="button" class="tm-desk-pill${switcherDeskFilter === d ? ' is-on' : ''}" data-tm-desk="${escapeHtml(d)}">${escapeHtml(deskLabel(d).split(' ')[0])}</button>`).join('')}
-    </div>` : '';
+  const prevQ = !dom.titlePop.hidden
+    ? ((document.getElementById('title-pop-q') as HTMLInputElement | null)?.value || '')
+    : '';
 
   dom.titlePop.innerHTML = `
     <div class="tm-head">
-      ${showSearch ? '<input type="search" class="tm-search" id="title-pop-q" placeholder="Filter federal frameworks (CFR, FR, U.S.C.)…" aria-label="Filter federal frameworks" autocomplete="off" spellcheck="false">' : ''}
-      ${deskPillsHtml}
+      ${icon('search', 'tm-head-icon')}
+      <input type="search" class="tm-search" id="title-pop-q" value="${escapeHtml(prevQ)}" placeholder="Filter by title, citation, or agency…" aria-label="Filter federal frameworks" autocomplete="off" spellcheck="false">
     </div>
-    <div id="tm-groups">${switcherGroupsHtml()}</div>
-    <div class="tm-sep" role="separator"></div>
-    <a class="tm-item tm-download" role="menuitem" href="#/library" tabindex="-1">${icon('download')}<span class="tm-name">Browse Federal Library &amp; Downloads…</span></a>`;
+    <div class="tm-scroll" id="tm-groups">${switcherGroupsHtml(prevQ)}</div>
+    <div class="tm-foot">
+      <a class="tm-item tm-download" role="menuitem" href="#/library" tabindex="-1">${icon('download')}<span class="tm-name">Open Library &amp; downloads…</span></a>
+    </div>`;
 }
 
-export const titleMenuItems = (): HTMLElement[] => [...dom.titlePop.querySelectorAll<HTMLElement>('.tm-item')];
+export const titleMenuItems = (): HTMLElement[] =>
+  [...dom.titlePop.querySelectorAll<HTMLElement>('.tm-item')].filter(el => !el.closest('[hidden]'));
 
 export function openTitleMenu(focusWhich: 'first' | 'last' | 'current' = 'current'): void {
   if (!dom.titlePop.hidden) return;
@@ -257,7 +308,7 @@ dom.titlePop.addEventListener('input', (e) => {
   const target = e.target as HTMLInputElement | null;
   if (!target || target.id !== 'title-pop-q') return;
   const groups = document.getElementById('tm-groups');
-  if (groups) groups.innerHTML = switcherGroupsHtml(target.value, switcherDeskFilter);
+  if (groups) groups.innerHTML = switcherGroupsHtml(target.value);
 });
 
 dom.titlePop.addEventListener('keydown', (e) => {
@@ -291,13 +342,18 @@ dom.titlePop.addEventListener('keydown', (e) => {
 
 dom.titlePop.addEventListener('click', async (e) => {
   const t = e.target as Element | null;
-  const deskBtn = t?.closest<HTMLElement>('[data-tm-desk]');
-  if (deskBtn) {
-    switcherDeskFilter = deskBtn.dataset.tmDesk || 'all';
-    dom.titlePop.querySelectorAll('[data-tm-desk]').forEach(b => b.classList.toggle('is-on', b === deskBtn));
+  const toggleBtn = t?.closest<HTMLElement>('[data-tm-toggle]');
+  if (toggleBtn) {
+    const id = toggleBtn.dataset.tmToggle || '';
+    if (!id) return;
+    const next = toggleBtn.getAttribute('aria-expanded') !== 'true';
+    state.switcherExpandedGroups[id] = next;
     const qVal = (document.getElementById('title-pop-q') as HTMLInputElement | null)?.value || '';
     const groups = document.getElementById('tm-groups');
-    if (groups) groups.innerHTML = switcherGroupsHtml(qVal, switcherDeskFilter);
+    if (groups) {
+      groups.innerHTML = switcherGroupsHtml(qVal);
+      groups.querySelector<HTMLElement>(`[data-tm-toggle="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+    }
     return;
   }
   const item = t?.closest<HTMLElement>('.tm-item');

@@ -11,6 +11,10 @@ var state = {
 	homeTierFilter: "all",
 	homeHistoryExpanded: false,
 	homeSyncToken: 0,
+	homeHeroMode: "search",
+	homeHeroQuery: "",
+	switcherExpandedGroups: {},
+	recentFrameworks: [],
 	corpora: [],
 	extraCorpora: [],
 	installedTitles: [],
@@ -6453,6 +6457,8 @@ if (nativeFetch) window.fetch = (input, init) => {
 };
 // src/usage.ts
 var USAGE_KEY = "usage";
+var RECENT_PROVISIONS_KEY = "fw.recentProvisions";
+var MAX_RECENT_PROVISIONS = 24;
 function loadUsage() {
 	try {
 		const u = JSON.parse(lsGet("usage") || "null");
@@ -6464,6 +6470,71 @@ function loadUsage() {
 		s: {},
 		p: {}
 	};
+}
+function loadRecentProvisions() {
+	const raw = lsGetJSON(RECENT_PROVISIONS_KEY, []);
+	if (!Array.isArray(raw)) return [];
+	return raw.filter((item) => Boolean(item && typeof item === "object" && typeof item.key === "string" && typeof item.href === "string" && typeof item.visitedAt === "number"));
+}
+function recordProvisionVisit(entry) {
+	if (!entry.key || !entry.href) return;
+	const list = loadRecentProvisions().filter((item) => item.key !== entry.key);
+	list.unshift({
+		...entry,
+		visitedAt: entry.visitedAt || Date.now()
+	});
+	list.sort((a, b) => (b.visitedAt || 0) - (a.visitedAt || 0));
+	lsSetJSON(RECENT_PROVISIONS_KEY, list.slice(0, MAX_RECENT_PROVISIONS));
+}
+function mergedRecentProvisions(opts) {
+	const isInstalled = (item) => {
+		if (item.key.startsWith("cfr:")) {
+			const n = item.cfrTitle ?? parseInt(item.key.split(":")[1] || "", 10);
+			return Number.isFinite(n) && opts.installedCfr.has(n);
+		}
+		if (item.key.startsWith("usc:")) {
+			const n = parseInt(item.key.split(":")[1] || "", 10);
+			return Number.isFinite(n) && opts.installedUsc.has(n);
+		}
+		if (item.key.startsWith("const:")) return opts.constInstalled;
+		if (item.key.startsWith("plaw:")) return opts.plawInstalled;
+		if (item.key.startsWith("fr:")) return true;
+		return false;
+	};
+	const byKey = /* @__PURE__ */ new Map();
+	for (const item of opts.recent) {
+		if (!isInstalled(item)) continue;
+		const prev = byKey.get(item.key);
+		if (!prev || item.visitedAt > prev.visitedAt) byKey.set(item.key, item);
+	}
+	for (const [k, e] of Object.entries(opts.usage.s || {})) {
+		const idx = k.indexOf("|");
+		if (idx < 0) continue;
+		const ti = parseInt(k.slice(0, idx), 10);
+		const id = k.slice(idx + 1);
+		if (!opts.installedCfr.has(ti) || !id) continue;
+		const key = `cfr:${ti}:${id}`;
+		const visitedAt = Number(e.t || 0);
+		const prev = byKey.get(key);
+		if (prev && prev.visitedAt >= visitedAt) continue;
+		const href = titleHref(ti, "section/" + encodeURIComponent(id) + (e.u ? "/" + encodeURIComponent(e.u) : ""));
+		byKey.set(key, {
+			key,
+			refTier: "cfr",
+			frameworkLabel: `${ti} CFR`,
+			parentLabel: e.p ? `Part ${e.p}` : void 0,
+			parentHref: e.p ? titleHref(ti, "part/" + encodeURIComponent(e.p)) : void 0,
+			unitLabel: e.ul || void 0,
+			label: e.l || id,
+			heading: e.h || "",
+			href,
+			visitedAt,
+			cfrTitle: ti,
+			cfrSection: id,
+			cfrUnit: e.u || void 0
+		});
+	}
+	return [...byKey.values()].sort((a, b) => (b.visitedAt || 0) - (a.visitedAt || 0));
 }
 function bumpPart(u, title, part, heading, now) {
 	if (!part) return;
@@ -6494,6 +6565,22 @@ function recordSectionVisit(data, unitInfo = null) {
 	const partNode = data.part && state.treeData ? findPartInTree(state.treeData, data.part) : null;
 	bumpPart(u, state.currentTitle, data.part, partNode && partNode.d, now);
 	lsSet(USAGE_KEY, JSON.stringify(u));
+	const unitKey = unitInfo?.key || void 0;
+	recordProvisionVisit({
+		key: `cfr:${state.currentTitle}:${data.id}`,
+		refTier: "cfr",
+		frameworkLabel: `${state.currentTitle} CFR`,
+		parentLabel: data.part ? `Part ${data.part}` : void 0,
+		parentHref: data.part ? titleHref(state.currentTitle, "part/" + encodeURIComponent(data.part)) : void 0,
+		unitLabel: unitKey ? unitInfo?.label || unitKey : void 0,
+		label: data.label || data.id,
+		heading: data.section_title || data.title_label || "",
+		href: titleHref(state.currentTitle, "section/" + encodeURIComponent(data.id) + (unitKey ? "/" + encodeURIComponent(unitKey) : "")),
+		visitedAt: now,
+		cfrTitle: state.currentTitle,
+		cfrSection: data.id,
+		cfrUnit: unitKey
+	});
 }
 function recordSectionUnit(sectionId, unitInfo = null) {
 	if (!sectionId) return;
@@ -6501,7 +6588,8 @@ function recordSectionUnit(sectionId, unitInfo = null) {
 	const key = state.currentTitle + "|" + sectionId;
 	const e = u.s[key];
 	if (!e) return;
-	e.t = Date.now();
+	const now = Date.now();
+	e.t = now;
 	if (unitInfo && unitInfo.key) {
 		e.u = unitInfo.key;
 		e.ul = unitInfo.label || unitInfo.key;
@@ -6510,6 +6598,22 @@ function recordSectionUnit(sectionId, unitInfo = null) {
 		delete e.ul;
 	}
 	lsSet(USAGE_KEY, JSON.stringify(u));
+	const unitKey = unitInfo?.key || void 0;
+	recordProvisionVisit({
+		key: `cfr:${state.currentTitle}:${sectionId}`,
+		refTier: "cfr",
+		frameworkLabel: `${state.currentTitle} CFR`,
+		parentLabel: e.p ? `Part ${e.p}` : void 0,
+		parentHref: e.p ? titleHref(state.currentTitle, "part/" + encodeURIComponent(e.p)) : void 0,
+		unitLabel: unitKey ? unitInfo?.label || unitKey : void 0,
+		label: e.l || sectionId,
+		heading: e.h || "",
+		href: titleHref(state.currentTitle, "section/" + encodeURIComponent(sectionId) + (unitKey ? "/" + encodeURIComponent(unitKey) : "")),
+		visitedAt: now,
+		cfrTitle: state.currentTitle,
+		cfrSection: sectionId,
+		cfrUnit: unitKey
+	});
 }
 function recordPartVisit(partId, heading) {
 	const u = loadUsage();
@@ -7353,11 +7457,6 @@ var TIER_ORDER = [
 	"federal-register",
 	"standard"
 ];
-var SYSTEM_TIERS = [
-	"federal-statute",
-	"federal-reg",
-	"federal-register"
-];
 var TIER_META = {
 	"federal-constitution": {
 		label: "U.S. Constitution",
@@ -7443,40 +7542,6 @@ var DESK_BY_CFR_TITLE = {
 	48: "commerce-govcon",
 	49: "transport"
 };
-var FOUNDATIONAL_ADMIN_STATUTES = [
-	{
-		code: "5 U.S.C. §§ 551–559",
-		name: "Notice-and-Comment Rulemaking",
-		act: "Administrative Procedure Act (APA)",
-		summary: "Governs informal agency rulemaking (§ 553), public notice in the Federal Register, comment dockets, effective-date delays, and formal adjudications (§ 554).",
-		href: "https://uscode.house.gov/browse/prelim@title5/part1/chapter5/subchapter2&edition=prelim",
-		scope: "All CFR & FR Rules"
-	},
-	{
-		code: "5 U.S.C. §§ 701–706",
-		name: "Judicial Review of Agency Action",
-		act: "APA Chapter 7",
-		summary: "Establishes the right of review, final agency action standards, and scope of judicial review over statutory authority and arbitrary-or-capricious rulemaking.",
-		href: "https://uscode.house.gov/browse/prelim@title5/part1/chapter7&edition=prelim",
-		scope: "Statutory Interpretation"
-	},
-	{
-		code: "5 U.S.C. §§ 601–612",
-		name: "Small Entity Impact Analysis",
-		act: "Regulatory Flexibility Act (RFA)",
-		summary: "Requires agencies to publish initial and final regulatory flexibility analyses assessing compliance burdens on small businesses and organizations.",
-		href: "https://uscode.house.gov/browse/prelim@title5/part1/chapter6&edition=prelim",
-		scope: "Proposed & Final Rules"
-	},
-	{
-		code: "44 U.S.C. §§ 3501–3521",
-		name: "Information Collection & OMB Control",
-		act: "Paperwork Reduction Act (PRA)",
-		summary: "Mandates OIRA review and OMB control numbers for reporting, recordkeeping, and disclosure requirements codified across CFR parts.",
-		href: "https://uscode.house.gov/browse/prelim@title44/chapter35/subchapter1&edition=prelim",
-		scope: "Recordkeeping & Forms"
-	}
-];
 var KNOWN_TITLE_AUTHORITIES = {
 	21: {
 		statuteCode: "21 U.S.C. §§ 301–399i",
@@ -7724,12 +7789,6 @@ function loadActiveDesk() {
 	state.activeDesk = next;
 	return next;
 }
-function setActiveDesk(desk) {
-	const next = VALID_DESKS.has(desk) ? desk : "all";
-	state.activeDesk = next;
-	lsSet(ACTIVE_DESK_KEY, next);
-	return next;
-}
 loadActiveDesk();
 function mapRawDeskToId(rawDesk, titleNum = null) {
 	const txt = String(rawDesk || "").trim().toLowerCase();
@@ -7962,22 +8021,6 @@ function jurisdictionStackForTitle(titleNum) {
 		corpus_id: corpusIdForTitle(t),
 		nodes
 	};
-}
-function deskFilterRibbonHtml(activeDesk = state.activeDesk, corpora = state.corpora) {
-	const counts = /* @__PURE__ */ new Map([["all", corpora.length]]);
-	for (const c of corpora) {
-		const d = c.desk || "ehs";
-		if (d !== "all") counts.set(d, (counts.get(d) || 0) + 1);
-	}
-	const visibleDesks = DESK_DEFS.filter((d) => d.id === "all" || (counts.get(d.id) || 0) > 0);
-	if (visibleDesks.length <= 2 && corpora.length < 2) return "";
-	return `<div class="desk-ribbon" role="group" aria-label="Filter by federal topic">${visibleDesks.map((d) => {
-		const on = activeDesk === d.id;
-		const count = counts.get(d.id) || 0;
-		return `<button type="button" class="desk-pill${on ? " is-active" : ""}" data-desk="${escapeHtml(d.id)}" aria-pressed="${on}">
-      <span>${escapeHtml(d.label)}</span>${count ? `<span class="desk-pill-count">${count}</span>` : ""}
-    </button>`;
-	}).join("")}</div>`;
 }
 // src/components/popover.ts
 var activePopovers = /* @__PURE__ */ new Set();
@@ -8244,10 +8287,6 @@ function plawCounts(st) {
 	for (const r of st?.congresses || []) m.set(r.congress, (m.get(r.congress) || 0) + r.laws);
 	return m;
 }
-/** How many installed laws are private laws (0 when none were downloaded). */
-function plawPrivateCount(st) {
-	return (st?.congresses || []).reduce((n, r) => n + (r.law_type === "private" ? r.laws : 0), 0);
-}
 /** One Congress's laws split by type, each in the order the API gave them. */
 function splitLawTypes(rows) {
 	return {
@@ -8372,6 +8411,28 @@ function frameworkGroups(data) {
 	})));
 	return out;
 }
+/** Whether a query looks like a citation the strict resolver can answer directly. */
+function looksLikeCitation(q) {
+	return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
+}
+/** Starter assistant prompts per CFR title (shared by chat welcome & Home hero). */
+var HOME_PROMPTS = {
+	29: [
+		"How do overtime exemptions work under Part 541?",
+		"What are OSHA’s main hazard communication rules?",
+		"What are employer responsibilities under FMLA?"
+	],
+	40: [
+		"What makes a waste “hazardous” under RCRA?",
+		"When does a facility need a Title V operating permit?",
+		"What has to be reported after a chemical spill, and to whom?"
+	],
+	49: [
+		"What are the placarding rules for hazmat shipments?",
+		"Who needs a CDL, and what disqualifies a driver?",
+		"Which carriers are subject to the FMCSA safety regulations?"
+	]
+};
 /** What `/api/frameworks` said, with the CFR and U.S.C. counts taken from the title lists the
 *  caller fetched itself (they are the fresher source); a failed request leaves the rest false. */
 function mergeFrameworks(fw, cfrTitles, uscTitles) {
@@ -10435,28 +10496,240 @@ function docStepHtml(partId, prevSection, nextSection) {
 	if (!left && !right) return "";
 	return `<nav class="doc-step" aria-label="Previous and next">${left}<span class="spacer"></span>${right}</nav>`;
 }
+// src/core/framework_switcher.ts
+var RECENT_FW_STORAGE_KEY = "fw.recentFrameworks";
+function pushRecentFramework(list, key, max = 4) {
+	const clean = key.trim();
+	if (!clean) return list.slice(0, max);
+	return [clean, ...list.filter((item) => item && item !== clean)].slice(0, max);
+}
+function activeFrameworkKey(opts) {
+	const p = (opts.route || "/").split("?")[0] || "/";
+	const rawQuery = opts.query !== void 0 ? opts.query : (opts.route || "").split("?")[1] || "";
+	const params = new URLSearchParams(rawQuery);
+	if (/^\/constitution(?:\/|$)/.test(p)) return "const";
+	if (/^\/law\/[^/]+/.test(p)) return "plaw";
+	if (/^\/news\/agenda(?:\/|$)/.test(p) || p.startsWith("/news") && params.get("cat") === "agenda") return "agenda";
+	if (p.startsWith("/news") || p.startsWith("/corpus/federal-register/")) return "fr";
+	const uscMatch = /^\/usc\/(\d+)(?:\/|$)/.exec(p);
+	if (uscMatch) {
+		const num = opts.currentUscTitle || parseInt(uscMatch[1], 10);
+		return num > 0 ? `usc:${num}` : null;
+	}
+	const titleMatch = /^\/title\/(\d+)(?:\/|$)/.exec(p);
+	if (titleMatch) {
+		const num = parseInt(titleMatch[1], 10);
+		return num > 0 ? `cfr:${num}` : null;
+	}
+	if (/^\/(?:part|section)\//.test(p) && !opts.noTitles && opts.currentTitle > 0) return `cfr:${opts.currentTitle}`;
+	if (p.startsWith("/corpus/") && opts.activeCorpus) {
+		if (opts.activeCorpus.tier === "federal-register") return "fr";
+		return `corpus:${opts.activeCorpus.corpus_id}`;
+	}
+	return null;
+}
+function makeHaystack(groupLabel, code, name, agencies, desk) {
+	const topic = desk && desk !== "all" ? deskLabel(desk) : "";
+	return `${groupLabel} ${code} ${name} ${agencies.join(" ")} ${topic}`.toLowerCase();
+}
+function buildSwitcherGroups(opts) {
+	const tokens = (opts.query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const baseGroups = [];
+	const constEntry = opts.corpora.find((c) => c.tier === "federal-constitution");
+	if (opts.installedFrameworks.constitution || constEntry?.installed === true) {
+		const code = "U.S. Const.";
+		const name = "Constitution of the United States";
+		const key = "const";
+		baseGroups.push({
+			id: "const",
+			label: "U.S. Constitution",
+			refTier: "const",
+			items: [{
+				key,
+				code,
+				name,
+				meta: "",
+				refTier: "const",
+				href: "#/constitution/",
+				isCurrent: opts.activeKey === key,
+				installed: true,
+				searchHay: makeHaystack("U.S. Constitution constitution supreme law", code, name, [])
+			}]
+		});
+	}
+	const allUsc = opts.corpora.filter((c) => c.tier === "federal-statute");
+	const uscSource = opts.installedUscCount > 0 || allUsc.some((c) => c.installed !== false) ? allUsc.filter((c) => c.installed !== false) : allUsc;
+	uscSource.sort((a, b) => {
+		return (a.title_num ?? (parseInt(a.code, 10) || 999)) - (b.title_num ?? (parseInt(b.code, 10) || 999));
+	});
+	if (uscSource.length) baseGroups.push({
+		id: "usc",
+		label: "U.S. Code",
+		refTier: "usc",
+		items: uscSource.map((c) => {
+			const installed = c.installed !== false;
+			const code = installed ? c.code : (c.code.split("§§")[0] ?? c.code).trim();
+			const key = installed && c.title_num ? `usc:${c.title_num}` : `corpus:${c.corpus_id}`;
+			return {
+				key,
+				code,
+				name: c.name,
+				meta: installed ? "" : "Reference",
+				refTier: "usc",
+				href: corpusHashFor(c),
+				isCurrent: opts.activeKey === key,
+				installed,
+				searchHay: makeHaystack("U.S. Code USC statute statutory", code, c.name, c.agencies || [], c.desk)
+			};
+		})
+	});
+	if (opts.installedFrameworks.plaw) {
+		const key = "plaw";
+		const code = "Pub. L.";
+		const name = "Public Laws (Statutes at Large)";
+		baseGroups.push({
+			id: "plaw",
+			label: "Public Laws",
+			refTier: "usc",
+			items: [{
+				key,
+				code,
+				name,
+				meta: "",
+				refTier: "usc",
+				href: "#/library/plaw",
+				isCurrent: opts.activeKey === key,
+				installed: true,
+				searchHay: makeHaystack("Public Laws Statutes at Large Congress", code, name, ["U.S. Congress"])
+			}]
+		});
+	}
+	const cfrSource = opts.corpora.filter((c) => c.tier === "federal-reg" && c.installed !== false).sort((a, b) => (a.title_num ?? 0) - (b.title_num ?? 0));
+	if (cfrSource.length) baseGroups.push({
+		id: "cfr",
+		label: "Code of Federal Regulations",
+		refTier: "cfr",
+		items: cfrSource.map((c) => {
+			const key = `cfr:${c.title_num ?? c.code}`;
+			const code = `${c.code} CFR`;
+			const meta = c.partial ? "Partial" : c.agencies?.[0] || "";
+			return {
+				key,
+				code,
+				name: c.name,
+				meta,
+				refTier: "cfr",
+				href: corpusHashFor(c),
+				cfrTitle: c.title_num,
+				isCurrent: opts.activeKey === key,
+				installed: true,
+				searchHay: makeHaystack("Code of Federal Regulations CFR rules", code, c.name, c.agencies || [], c.desk)
+			};
+		})
+	});
+	const frItems = [{
+		key: "fr",
+		code: "FR",
+		name: "Federal Register",
+		meta: "",
+		refTier: "fr",
+		href: "#/news",
+		isCurrent: opts.activeKey === "fr",
+		installed: true,
+		searchHay: makeHaystack("Federal Register FR rulemaking newsroom notices proposed final rules", "FR", "Federal Register", ["OFR", "Federal Agencies"])
+	}];
+	if (opts.installedFrameworks.agenda) frItems.push({
+		key: "agenda",
+		code: "Agenda",
+		name: "Unified Agenda",
+		meta: "",
+		refTier: "fr",
+		href: "#/news?cat=agenda",
+		isCurrent: opts.activeKey === "agenda",
+		installed: true,
+		searchHay: makeHaystack("Unified Agenda RIN regulatory plan reginfo", "Agenda", "Unified Agenda", ["OMB", "OIRA"])
+	});
+	baseGroups.push({
+		id: "fr",
+		label: "Federal Register",
+		refTier: "fr",
+		items: frItems
+	});
+	const filteredGroups = baseGroups.map((g) => ({
+		...g,
+		items: tokens.length ? g.items.filter((item) => tokens.every((t) => item.searchHay.includes(t))) : g.items
+	})).filter((g) => g.items.length > 0);
+	const totalItems = filteredGroups.reduce((sum, g) => sum + g.items.length, 0);
+	const result = [];
+	if (tokens.length === 0 && totalItems > 5) {
+		const installedByKey = /* @__PURE__ */ new Map();
+		for (const g of filteredGroups) for (const item of g.items) if (item.installed && !installedByKey.has(item.key)) installedByKey.set(item.key, item);
+		const candidateKeys = [];
+		for (const k of [...opts.activeKey ? [opts.activeKey] : [], ...opts.recentKeys]) if (k && !candidateKeys.includes(k)) candidateKeys.push(k);
+		const recentItems = candidateKeys.map((k) => installedByKey.get(k)).filter((item) => Boolean(item)).slice(0, 3);
+		if (recentItems.length) result.push({
+			id: "recent",
+			label: "Recent",
+			refTier: "local",
+			items: recentItems,
+			collapsible: false,
+			expanded: true
+		});
+	}
+	for (const g of filteredGroups) {
+		const collapsible = g.items.length > 1;
+		const expanded = !collapsible || tokens.length > 0 ? true : opts.expandedMap[g.id] ?? g.items.length <= 5;
+		result.push({
+			...g,
+			collapsible,
+			expanded
+		});
+	}
+	return result;
+}
 // src/components/title_switcher.ts
-var switcherDeskFilter = "all";
+var savedRecents = lsGetJSON(RECENT_FW_STORAGE_KEY, []);
+state.recentFrameworks = Array.isArray(savedRecents) ? savedRecents.filter((v) => typeof v === "string" && v.length > 0).slice(0, 4) : [];
+function currentQueryString() {
+	if (typeof window === "undefined") return "";
+	const hash = window.location.hash || "";
+	const idx = hash.indexOf("?");
+	return idx >= 0 ? hash.slice(idx + 1) : "";
+}
 function activeRouteKind() {
 	const p = (state.activeRoute || "/").split("?")[0] || "/";
+	const params = new URLSearchParams(currentQueryString());
+	if (/^\/constitution(?:\/|$)/.test(p)) return "const";
+	if (/^\/law\/[^/]+/.test(p) || /^\/library\/plaw(?:\/|$)/.test(p)) return "plaw";
+	if (/^\/news\/agenda(?:\/|$)/.test(p) || p.startsWith("/news") && params.get("cat") === "agenda") return "agenda";
 	if (p.startsWith("/news")) return "fr";
 	if (/^\/usc\/\d+(?:\/|$)/.test(p)) return "usc";
-	if (/^\/constitution(?:\/|$)/.test(p)) return "corpus";
-	if (/^\/law\/[^/]+/.test(p)) return "corpus";
 	if (p.startsWith("/corpus/")) return state.activeCorpus?.tier === "federal-register" ? "fr" : "corpus";
 	if (/^\/(?:title\/\d+(?:\/|$)|part\/|section\/)/.test(p)) return "cfr";
 	return "platform";
 }
+function currentActiveKey() {
+	return activeFrameworkKey({
+		route: state.activeRoute || "/",
+		query: currentQueryString(),
+		currentTitle: state.currentTitle,
+		currentUscTitle: state.currentUscTitle,
+		activeCorpus: state.activeCorpus,
+		noTitles: state.noTitles
+	});
+}
+function recordActiveFramework() {
+	const key = currentActiveKey();
+	if (!key) return;
+	const next = pushRecentFramework(state.recentFrameworks, key);
+	if (next.join("|") === state.recentFrameworks.join("|")) return;
+	state.recentFrameworks = next;
+	lsSetJSON(RECENT_FW_STORAGE_KEY, next);
+}
 /** The search box works when any framework is installed, not only a CFR title. */
 var searchOn = () => !state.noTitles || otherFrameworkInstalled(state.installedFrameworks);
-function searchPlaceholderFor(on) {
-	if (!on) return "Install a federal code or browse Federal Register…";
-	if (window.matchMedia("(max-width: 600px)").matches) return "Search…";
-	const kind = activeRouteKind();
-	if (kind === "cfr") return `Search ${state.currentTitle} CFR or jump to a section…`;
-	if (kind === "usc" && state.currentUscTitle) return `Search ${state.currentUscTitle} U.S.C. or federal codes…`;
-	if (kind === "fr") return "Search federal codes, § sections, or > commands…";
-	return "Search federal codes, § sections, or > commands…";
+function searchPlaceholderFor(_on) {
+	return "Search";
 }
 /** The topbar search box alone: on whenever some framework can be searched. */
 function setSearchEnabled(on) {
@@ -10477,10 +10750,12 @@ window.matchMedia("(max-width: 600px)").addEventListener?.("change", () => {
 	if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
 on$1("title:switched", () => {
+	recordActiveFramework();
 	fillTitleSelect();
 	if (dom.search) dom.search.placeholder = searchPlaceholderFor(true);
 });
 on$1("route:changed", () => {
+	recordActiveFramework();
 	fillTitleSelect();
 	if (dom.search) dom.search.placeholder = searchPlaceholderFor(searchOn());
 });
@@ -10489,50 +10764,76 @@ on$1("titles:refreshed", ({ hadNone, list }) => {
 	if (hadNone && list.length) setReaderEnabled(true);
 	else if (!list.length) setReaderEnabled(false);
 });
-function switcherGroupsHtml(query = "", desk = switcherDeskFilter) {
+function switcherGroupsHtml(query = "") {
 	syncCorporaState();
-	const corpora = allSystemFrameworks();
-	const q = query.trim().toLowerCase();
-	const filtered = corpora.filter((c) => {
-		if (desk !== "all" && c.desk !== desk && c.desk !== "all") return false;
-		if (!q) return true;
-		return `${c.code} ${c.name} ${(c.agencies || []).join(" ")} ${deskLabel(c.desk || "ehs")}`.toLowerCase().includes(q);
+	const groups = buildSwitcherGroups({
+		corpora: allSystemFrameworks(),
+		installedFrameworks: state.installedFrameworks,
+		installedUscCount: state.installedUscTitles.length,
+		activeKey: currentActiveKey(),
+		recentKeys: state.recentFrameworks,
+		expandedMap: state.switcherExpandedGroups,
+		query
 	});
-	if (!filtered.length) return "<div class=\"tm-empty\">No matching federal frameworks found.</div>";
-	const kind = activeRouteKind();
-	return TIER_ORDER.map((tier) => {
-		const items = filtered.filter((c) => c.tier === tier);
-		if (!items.length) return "";
-		const meta = TIER_META[tier];
-		if (!meta) return "";
+	if (!groups.length) return "<div class=\"tm-empty\">No matching federal frameworks found.</div>";
+	return groups.map((g) => {
+		const headHtml = g.collapsible ? `<button type="button" class="tm-group-head" data-tm-toggle="${escapeHtml(g.id)}" aria-expanded="${g.expanded}">
+          <span class="tier-pip" aria-hidden="true"></span>
+          <span class="tm-group-label">${escapeHtml(g.label)}</span>
+          <span class="tm-group-count">${g.items.length}</span>
+          ${icon("chevronDown", "tm-group-caret")}
+        </button>` : `<div class="tm-group-head">
+          ${g.id === "recent" ? "" : "<span class=\"tier-pip\" aria-hidden=\"true\"></span>"}
+          <span class="tm-group-label">${escapeHtml(g.label)}</span>
+        </div>`;
+		const rowsHtml = g.items.map((item) => `
+      <button type="button" class="tm-item${item.isCurrent ? " is-current" : ""}" role="menuitemradio" aria-checked="${item.isCurrent}" data-ref-tier="${item.refTier}" ${item.cfrTitle ? `data-title="${item.cfrTitle}"` : `data-corpus-hash="${escapeHtml(item.href)}"`} title="${escapeHtml(`${item.code} — ${item.name}`)}" tabindex="-1">
+        <span class="tm-num">${escapeHtml(item.code)}</span>
+        <span class="tm-name">${escapeHtml(item.name)}</span>
+        ${item.meta ? `<span class="tm-meta">${escapeHtml(item.meta)}</span>` : ""}
+        ${item.isCurrent ? icon("check", "tm-check") : ""}
+      </button>`).join("");
 		return `
-      <div class="tm-group" data-ref-tier="${meta.refTier}">
-        <div class="tm-group-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(meta.label)}</span><span class="tm-group-count">${items.length}</span></div>
-        ${items.map((c) => {
-			const isCurrent = c.tier === "federal-reg" ? kind === "cfr" && c.title_num === state.currentTitle : c.tier === "federal-register" ? kind === "fr" : c.tier === "federal-statute" && kind === "usc" ? c.title_num === state.currentUscTitle : kind === "corpus" && state.activeCorpus?.corpus_id === c.corpus_id;
-			const numText = c.tier === "federal-reg" ? `${c.code} CFR` : c.code;
-			const tag = c.partial ? "Partial" : c.status_label || c.agencies?.[0] || "";
-			return `<button type="button" class="tm-item${isCurrent ? " is-current" : ""}" role="menuitemradio" aria-checked="${isCurrent}" data-ref-tier="${meta.refTier}" ${c.tier === "federal-reg" ? `data-title="${c.title_num}"` : `data-corpus-hash="${escapeHtml(corpusHashFor(c))}"`} tabindex="-1">
-            <span class="tier-pip${c.installed === false ? " is-hollow" : ""}" aria-hidden="true"></span>
-            <span class="tm-main">
-              <span class="tm-name">${escapeHtml(c.name)}</span>
-              <span class="tm-sub"><span class="tm-num">${escapeHtml(numText)}</span>${tag ? `<span class="tm-meta">${escapeHtml(tag)}</span>` : ""}</span>
-            </span>
-            ${isCurrent ? icon("check", "tm-check") : "<span class=\"tm-check\" aria-hidden=\"true\"></span>"}
-          </button>`;
-		}).join("")}
-      </div>
-    `;
+      <div class="tm-group${g.expanded ? "" : " is-collapsed"}" data-ref-tier="${g.refTier}" data-tm-group="${escapeHtml(g.id)}">
+        ${headHtml}
+        <div class="tm-group-list"${g.expanded ? "" : " hidden"}>${rowsHtml}</div>
+      </div>`;
 	}).join("");
 }
 function fillTitleSelect() {
 	if (!dom.titleSelect) return;
 	syncCorporaState();
-	const corpora = allSystemFrameworks();
 	const kind = activeRouteKind();
 	const numEl = document.getElementById("title-select-num");
 	const nameEl = document.getElementById("title-select-name");
-	if (kind === "fr") {
+	if (kind === "const") {
+		if (numEl) numEl.textContent = "U.S. Const.";
+		if (nameEl) nameEl.textContent = "Constitution";
+		dom.titleSelect.dataset.refTier = "const";
+		dom.titleSelect.title = "U.S. Constitution — switch federal framework";
+		if (dom.edition) {
+			dom.edition.textContent = "";
+			dom.edition.title = "";
+		}
+	} else if (kind === "plaw") {
+		if (numEl) numEl.textContent = "Pub. L.";
+		if (nameEl) nameEl.textContent = "Public Laws";
+		dom.titleSelect.dataset.refTier = "usc";
+		dom.titleSelect.title = "Public Laws — switch federal framework";
+		if (dom.edition) {
+			dom.edition.textContent = "";
+			dom.edition.title = "";
+		}
+	} else if (kind === "agenda") {
+		if (numEl) numEl.textContent = "Agenda";
+		if (nameEl) nameEl.textContent = "Unified Agenda";
+		dom.titleSelect.dataset.refTier = "fr";
+		dom.titleSelect.title = "Unified Agenda — switch federal framework";
+		if (dom.edition) {
+			dom.edition.textContent = "";
+			dom.edition.title = "";
+		}
+	} else if (kind === "fr") {
 		if (numEl) numEl.textContent = "FR";
 		if (nameEl) nameEl.textContent = "Federal Register";
 		dom.titleSelect.dataset.refTier = "fr";
@@ -10577,7 +10878,7 @@ function fillTitleSelect() {
 		}
 	} else {
 		if (numEl) numEl.textContent = "Federal";
-		if (nameEl) nameEl.textContent = state.noTitles ? "Frameworks" : "All Frameworks";
+		if (nameEl) nameEl.textContent = anyFrameworkInstalled(state.installedFrameworks) ? "Switch framework" : "Browse library";
 		dom.titleSelect.dataset.refTier = "local";
 		dom.titleSelect.title = "Switch federal framework (U.S.C., CFR, Federal Register)";
 		if (dom.edition) {
@@ -10585,24 +10886,18 @@ function fillTitleSelect() {
 			dom.edition.title = "";
 		}
 	}
-	const desks = [...new Set(corpora.map((c) => c.desk).filter((d) => Boolean(d) && d !== "all"))];
-	const showDesks = corpora.length > 6 || desks.length > 1;
-	const showSearch = corpora.length >= 3;
-	const deskPillsHtml = showDesks ? `
-    <div class="tm-desks" role="group" aria-label="Filter frameworks by topic">
-      <button type="button" class="tm-desk-pill${switcherDeskFilter === "all" ? " is-on" : ""}" data-tm-desk="all">All</button>
-      ${desks.map((d) => `<button type="button" class="tm-desk-pill${switcherDeskFilter === d ? " is-on" : ""}" data-tm-desk="${escapeHtml(d)}">${escapeHtml(deskLabel(d).split(" ")[0])}</button>`).join("")}
-    </div>` : "";
+	const prevQ = !dom.titlePop.hidden ? document.getElementById("title-pop-q")?.value || "" : "";
 	dom.titlePop.innerHTML = `
     <div class="tm-head">
-      ${showSearch ? "<input type=\"search\" class=\"tm-search\" id=\"title-pop-q\" placeholder=\"Filter federal frameworks (CFR, FR, U.S.C.)…\" aria-label=\"Filter federal frameworks\" autocomplete=\"off\" spellcheck=\"false\">" : ""}
-      ${deskPillsHtml}
+      ${icon("search", "tm-head-icon")}
+      <input type="search" class="tm-search" id="title-pop-q" value="${escapeHtml(prevQ)}" placeholder="Filter by title, citation, or agency…" aria-label="Filter federal frameworks" autocomplete="off" spellcheck="false">
     </div>
-    <div id="tm-groups">${switcherGroupsHtml()}</div>
-    <div class="tm-sep" role="separator"></div>
-    <a class="tm-item tm-download" role="menuitem" href="#/library" tabindex="-1">${icon("download")}<span class="tm-name">Browse Federal Library &amp; Downloads…</span></a>`;
+    <div class="tm-scroll" id="tm-groups">${switcherGroupsHtml(prevQ)}</div>
+    <div class="tm-foot">
+      <a class="tm-item tm-download" role="menuitem" href="#/library" tabindex="-1">${icon("download")}<span class="tm-name">Open Library &amp; downloads…</span></a>
+    </div>`;
 }
-var titleMenuItems = () => [...dom.titlePop.querySelectorAll(".tm-item")];
+var titleMenuItems = () => [...dom.titlePop.querySelectorAll(".tm-item")].filter((el) => !el.closest("[hidden]"));
 function openTitleMenu(focusWhich = "current") {
 	if (!dom.titlePop.hidden) return;
 	closeAllPopovers(closeTitleMenu, false);
@@ -10640,7 +10935,7 @@ dom.titlePop.addEventListener("input", (e) => {
 	const target = e.target;
 	if (!target || target.id !== "title-pop-q") return;
 	const groups = document.getElementById("tm-groups");
-	if (groups) groups.innerHTML = switcherGroupsHtml(target.value, switcherDeskFilter);
+	if (groups) groups.innerHTML = switcherGroupsHtml(target.value);
 });
 dom.titlePop.addEventListener("keydown", (e) => {
 	if (e.target?.id === "title-pop-q") {
@@ -10681,13 +10976,18 @@ dom.titlePop.addEventListener("keydown", (e) => {
 });
 dom.titlePop.addEventListener("click", async (e) => {
 	const t = e.target;
-	const deskBtn = t?.closest("[data-tm-desk]");
-	if (deskBtn) {
-		switcherDeskFilter = deskBtn.dataset.tmDesk || "all";
-		dom.titlePop.querySelectorAll("[data-tm-desk]").forEach((b) => b.classList.toggle("is-on", b === deskBtn));
+	const toggleBtn = t?.closest("[data-tm-toggle]");
+	if (toggleBtn) {
+		const id = toggleBtn.dataset.tmToggle || "";
+		if (!id) return;
+		const next = toggleBtn.getAttribute("aria-expanded") !== "true";
+		state.switcherExpandedGroups[id] = next;
 		const qVal = document.getElementById("title-pop-q")?.value || "";
 		const groups = document.getElementById("tm-groups");
-		if (groups) groups.innerHTML = switcherGroupsHtml(qVal, switcherDeskFilter);
+		if (groups) {
+			groups.innerHTML = switcherGroupsHtml(qVal);
+			groups.querySelector(`[data-tm-toggle="${CSS.escape(id)}"]`)?.focus({ preventScroll: true });
+		}
 		return;
 	}
 	const item = t?.closest(".tm-item");
@@ -11696,23 +11996,6 @@ function updateChatContext() {
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 }
 on$1("route:changed", () => updateChatContext());
-var HOME_PROMPTS = {
-	29: [
-		"How do overtime exemptions work under Part 541?",
-		"What are OSHA’s main hazard communication rules?",
-		"What are employer responsibilities under FMLA?"
-	],
-	40: [
-		"What makes a waste “hazardous” under RCRA?",
-		"When does a facility need a Title V operating permit?",
-		"What has to be reported after a chemical spill, and to whom?"
-	],
-	49: [
-		"What are the placarding rules for hazmat shipments?",
-		"Who needs a CDL, and what disqualifies a driver?",
-		"Which carriers are subject to the FMCSA safety regulations?"
-	]
-};
 function launchChatPrompt(prompt, { submit = true } = {}) {
 	if (!anyFrameworkInstalled(state.installedFrameworks)) return;
 	openChat();
@@ -13197,12 +13480,12 @@ function setPanel(panel, html) {
 	if (navState.panel === panel) drawerEl.meta.textContent = panelMeta(panel);
 }
 // src/components/page_shell.ts
-function pageMastheadHtml({ folioLeftHtml, folioRightHtml = "", title, subHtml = "", actionsHtml = "", tabsHtml = "" }) {
+function pageMastheadHtml({ folioLeftHtml = "", folioRightHtml = "", title, subHtml = "", actionsHtml = "", tabsHtml = "" }) {
 	return `<header class="pg-masthead">
-      <div class="pg-folio">
-        <div class="pg-folio-left">${folioLeftHtml}</div>
+      ${folioLeftHtml || folioRightHtml ? `<div class="pg-folio">
+        ${folioLeftHtml ? `<div class="pg-folio-left">${folioLeftHtml}</div>` : "<div></div>"}
         ${folioRightHtml ? `<div class="pg-folio-right">${folioRightHtml}</div>` : ""}
-      </div>
+      </div>` : ""}
       <div class="pg-head">
         <div class="pg-title-copy">
           <h1 class="doc-title pg-display">${escapeHtml(title)}</h1>
@@ -13261,18 +13544,6 @@ function tabLeadHtml({ refTier, kickerHtml, title, subHtml = "", actionsHtml = "
       </div>
       ${actionsHtml ? `<div class="pg-lead-acts">${actionsHtml}</div>` : ""}
     </div>`;
-}
-function kpiStripHtml(cells, { label, refTier, cls = "" }) {
-	return `<section class="pg-kpi-strip${cls ? ` ${cls}` : ""}"${refTier ? ` data-ref-tier="${escapeHtml(refTier)}"` : ""} aria-label="${escapeHtml(label)}">
-      ${cells.map((c) => `<div class="pg-kpi-cell${c.alert ? " is-alert" : ""}">
-        <span class="pg-kpi-lbl">${c.labelHtml}</span>
-        <span class="pg-kpi-val">${c.valueHtml}</span>
-        ${c.subHtml ? `<span class="pg-kpi-sub">${c.subHtml}</span>` : ""}
-      </div>`).join("")}
-    </section>`;
-}
-function flagHtml(title, metaHtml = "", id = "") {
-	return `<header class="pg-flag"${id ? ` id="${escapeHtml(id)}"` : ""}><h2 class="pg-flag-title">${escapeHtml(title)}</h2>${metaHtml ? `<span class="pg-flag-meta">${metaHtml}</span>` : ""}</header>`;
 }
 // src/components/select_menu.ts
 function findSelectedLabel(opts) {
@@ -24673,611 +24944,12 @@ onView("keydown", (e) => {
 on$1("projects:changed", ({ quiet }) => {
 	if (!quiet && routeTarget() === "projects") renderProjects(projectRouteId$1());
 });
-// src/views/library_constitution.ts
-var SOURCE_LINE = "GovInfo — House Rules and Manual (official GPO XML)";
-function constEdition(c) {
-	const cong = c?.meta?.congress;
-	return cong ? `House Manual, ${ordinal(Number(cong))} Congress` : "";
-}
-function ordinal(n) {
-	const s = [
-		"th",
-		"st",
-		"nd",
-		"rd"
-	];
-	const v = n % 100;
-	return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
-}
-function constStatusPill(c) {
-	const j = constJob();
-	if (j) return statPill("busy", j.state === "running" ? j.phase || "Working…" : "Queued");
-	return c?.installed ? statPill("synced", "Installed") : statPill("uninstalled", "Not installed");
-}
-/** The switchboard tab's count and sub line. */
-function constTabCounts(c) {
-	if (!c?.installed) return {
-		countLabel: "Not installed",
-		sub: "Articles, amendments and annotations"
-	};
-	return {
-		countLabel: `${new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size} amendments`,
-		sub: constEdition(c) || "Installed"
-	};
-}
-function rowHtml$1(u) {
-	const name = constUnitName(u);
-	const status = u.note_count ? `${u.note_count} ${u.note_count === 1 ? "annotation" : "annotations"}` : "";
-	const hay = `${u.label} ${name} ${u.amendment ? `amendment ${u.amendment} ${toRoman(u.amendment)}` : ""} ${u.article ? `article ${u.article}` : ""}`;
-	return `<a class="lib-row" href="${constHref(u.id)}" data-hay="${escapeHtml(hay.toLowerCase())}">
-      <span class="lib-main"><span class="lib-num">${escapeHtml(u.label)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
-      <span class="lib-status">${escapeHtml(status)}</span>
-    </a>`;
-}
-function constContentsHtml(c) {
-	const g = constGroups(c.outline);
-	const parts = [];
-	if (g.preamble) parts.push(`<div class="lib-label">Preamble</div>${g.preamble.units.map(rowHtml$1).join("")}`);
-	for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} — ${a.name}`)}</div>${a.units.map(rowHtml$1).join("")}`);
-	if (g.amendments.length) parts.push(`<div class="lib-label">Amendments</div>${g.amendments.flatMap((a) => a.units).map(rowHtml$1).join("")}`);
-	return parts.join("");
-}
-/** What the Constitution holds, shown before it is installed (names only, no download needed). */
-function previewHtml() {
-	return `<div class="const-preview" aria-label="What the Constitution contains">
-      <section><h3 class="const-pv-head">The seven articles</h3><ul class="const-pv-list">${[
-		1,
-		2,
-		3,
-		4,
-		5,
-		6,
-		7
-	].map((n) => `<li><span class="const-pv-num">Article ${toRoman(n)}</span><span class="const-pv-name">${escapeHtml(articleName(n))}</span></li>`).join("")}</ul></section>
-      <section><h3 class="const-pv-head">The 27 amendments</h3><ul class="const-pv-list is-cols">${Array.from({ length: 27 }, (_, i) => i + 1).map((n) => `<li><span class="const-pv-num">${toRoman(n)}</span><span class="const-pv-name">${escapeHtml(amendmentName(n))}</span></li>`).join("")}</ul></section>
-    </div>`;
-}
-function constTabHtml(c, filter) {
-	const job = constJob();
-	if (!c) return `<div class="empty-state"><h2>The Constitution’s status didn’t load</h2><p>Reload the page to try again.</p></div>`;
-	const kicker = `<span class="ref-badge" data-ref-tier="const">Const. — The supreme law</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
-	if (!c.installed) return `
-      ${tabLeadHtml({
-		refTier: "const",
-		kickerHtml: kicker,
-		title: "The Constitution of the United States",
-		subHtml: "The full text of the Preamble, the seven articles and all 27 amendments, with the House Parliamentarian’s annotations kept apart from the text. It is a small download (well under 1 MB) and needs no key.",
-		actionsHtml: job ? constStatusPill(c) : canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon("download")} Download the Constitution</button>` : ""
-	})}
-      ${previewHtml()}`;
-	const g = constGroups(c.outline);
-	const latest = Math.max(0, ...c.outline.map((u) => u.amendment || 0));
-	const sections = c.outline.filter((u) => u.kind === "section" || u.kind === "article").length;
-	const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : "";
-	const checked = c.meta.checked_at ? shortDate(c.meta.checked_at.slice(0, 10)) : "";
-	const bytes = Number(c.meta.xml_bytes || 0);
-	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + followButtonHtml("constitution", "constitution", "btn") + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for a new edition</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
-	return `
-    ${tabLeadHtml({
-		refTier: "const",
-		kickerHtml: kicker,
-		title: "The Constitution of the United States",
-		subHtml: escapeHtml([
-			constEdition(c) || "Installed",
-			built ? `installed ${built}` : "",
-			checked ? `checked for updates ${checked}` : ""
-		].filter(Boolean).join(" — ")) + ".<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.",
-		actionsHtml: actions
-	})}
-    ${kpiStripHtml([
-		{
-			labelHtml: "Articles",
-			valueHtml: String(g.articles.length),
-			subHtml: `${sections} sections`
-		},
-		{
-			labelHtml: "Amendments",
-			valueHtml: String(g.amendments.length),
-			subHtml: latest ? `Latest: ${escapeHtml(amendmentName(latest))}` : ""
-		},
-		{
-			labelHtml: "Annotations",
-			valueHtml: escapeHtml(fmt(c.note_count)),
-			subHtml: "Parliamentarian’s notes"
-		},
-		{
-			labelHtml: "Edition",
-			valueHtml: escapeHtml(c.meta.edition || "—"),
-			subHtml: bytes ? `${escapeHtml(fmtBytes(bytes))} of source XML` : "GovInfo bulk data"
-		}
-	], {
-		label: "The Constitution at a glance",
-		refTier: "const"
-	})}
-    <div class="lib-tools">
-      <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter articles, amendments or topics…" aria-label="Filter the Constitution" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
-    </div>
-    <div class="lib-list" id="lib-list">${constContentsHtml(c)}</div>
-    <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches. Try a topic (“speech”, “taxes”) or a number (“14”).</div>`;
-}
-// src/core/split_flap_model.ts
-/** Characters a flap can physically print. Uppercase alphanumerics plus the
-*  punctuation the board shows. Anything else folds to a blank cell. */
-var FLAP_SAFE = /[A-Z0-9 !#$%&'()*+,./:;<=>?@[\]^_`{|}~"—-]/;
-function normalizeFlapText(raw, width, align = "left") {
-	const safe = [...String(raw ?? "")].map((ch) => {
-		const up = ch.toUpperCase();
-		return FLAP_SAFE.test(up) ? up : " ";
-	}).join("").replace(/\s+/g, " ").trim();
-	if (safe.length >= width) return safe.slice(0, width);
-	const pad = " ".repeat(width - safe.length);
-	return align === "right" ? pad + safe : safe + pad;
-}
-/** Return only the cell indices whose character actually changed, so
-*  unchanged digits stay still during a board update. */
-function diffFlapCells(prev, next, width, align = "left") {
-	const a = normalizeFlapText(prev, width, align);
-	const b = normalizeFlapText(next, width, align);
-	const cells = [];
-	for (let i = 0; i < width; i += 1) if (a[i] !== b[i]) cells.push({
-		index: i,
-		from: a[i] ?? " ",
-		to: b[i] ?? " "
-	});
-	return cells;
-}
-var NUMERIC_FLAP_RE = /^\d[\d,]*$/;
-var COMMA_FMT = new Intl.NumberFormat("en-US");
-/** Plan intermediate display strings when rolling a numeric flap board up or
-*  down to a new target. Non-numeric values fall back to a single direct swap. */
-function planFlapSteps(from, to, opts = {}) {
-	const fromTrim = String(from ?? "").trim();
-	const toTrim = String(to ?? "").trim();
-	if (fromTrim === toTrim) return {
-		steps: [],
-		direction: "none"
-	};
-	if (!NUMERIC_FLAP_RE.test(fromTrim) || !NUMERIC_FLAP_RE.test(toTrim)) return {
-		steps: [toTrim],
-		direction: "none"
-	};
-	const a = Number(fromTrim.replace(/,/g, ""));
-	const b = Number(toTrim.replace(/,/g, ""));
-	if (!Number.isFinite(a) || !Number.isFinite(b) || a === b) return {
-		steps: a === b ? [] : [toTrim],
-		direction: "none"
-	};
-	const direction = b > a ? "up" : "down";
-	const sign = b > a ? 1 : -1;
-	const delta = Math.abs(b - a);
-	const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
-	const useCommas = toTrim.includes(",") || fromTrim.includes(",");
-	const format = (n) => useCommas && n >= 1e3 ? COMMA_FMT.format(n) : String(n);
-	if (delta <= maxSteps) {
-		const steps = [];
-		for (let i = 1; i <= delta; i += 1) steps.push(format(a + sign * i));
-		return {
-			steps,
-			direction
-		};
-	}
-	const steps = [];
-	let prevVal = a;
-	for (let i = 1; i <= maxSteps; i += 1) {
-		const t = i / maxSteps;
-		const eased = 1 - Math.pow(1 - t, 2.2);
-		const val = i === maxSteps ? b : Math.round(a + sign * delta * eased);
-		if (sign > 0 && val > prevVal && val <= b || sign < 0 && val < prevVal && val >= b) {
-			steps.push(format(val));
-			prevVal = val;
-		}
-	}
-	if (steps[steps.length - 1] !== format(b)) steps.push(format(b));
-	return {
-		steps,
-		direction
-	};
-}
-function createFlapQueue(opts = {}) {
-	const settleMs = opts.settleMs ?? 600;
-	const align = opts.align ?? "left";
-	const setTimer = opts.setTimer ?? ((fn, ms) => setTimeout(fn, ms));
-	const clearTimer = opts.clearTimer ?? ((h) => clearTimeout(h));
-	let settledText = "";
-	let cellTargets = [];
-	let pendingText = null;
-	let timer = null;
-	let generation = 0;
-	const cancel = () => {
-		if (timer !== null) {
-			clearTimer(timer);
-			timer = null;
-		}
-	};
-	const settle = () => {
-		timer = null;
-		if (pendingText === null) return;
-		settledText = pendingText;
-		pendingText = null;
-	};
-	return {
-		push(text, width) {
-			const next = normalizeFlapText(text, width, align);
-			if (next === pendingText) return {
-				cells: [],
-				generation
-			};
-			const cells = [];
-			for (let i = 0; i < next.length; i += 1) {
-				const from = cellTargets[i] ?? settledText[i] ?? " ";
-				const to = next[i] ?? " ";
-				if (from !== to) cells.push({
-					index: i,
-					from,
-					to
-				});
-				cellTargets[i] = to;
-			}
-			if (cells.length === 0 && next === settledText) {
-				pendingText = null;
-				return {
-					cells,
-					generation
-				};
-			}
-			pendingText = next;
-			cancel();
-			generation += 1;
-			timer = setTimer(settle, settleMs);
-			return {
-				cells,
-				generation
-			};
-		},
-		prime(text, width) {
-			cancel();
-			const shown = normalizeFlapText(text, width, align);
-			settledText = shown;
-			cellTargets = [...shown];
-			pendingText = null;
-		},
-		settled: () => settledText,
-		pending: () => pendingText,
-		settleNow() {
-			settle();
-			return settledText;
-		},
-		destroy() {
-			cancel();
-		}
-	};
-}
-var ET_FMT = new Intl.DateTimeFormat("en-US", {
-	timeZone: "America/New_York",
-	hour: "numeric",
-	minute: "2-digit",
-	hour12: true
-});
-var WEEKDAY_FMT = new Intl.DateTimeFormat("en-US", {
-	timeZone: "America/New_York",
-	weekday: "short"
-});
-/** ET wall-clock parts of an absolute instant, from Intl parts. */
-function etParts(d) {
-	const parts = ET_FMT.formatToParts(d);
-	let hour = 0;
-	let minute = 0;
-	let dayPeriod = "AM";
-	for (const p of parts) if (p.type === "hour") hour = Number(p.value);
-	else if (p.type === "minute") minute = Number(p.value);
-	else if (p.type === "dayPeriod") dayPeriod = p.value;
-	if (dayPeriod === "PM" && hour !== 12) hour += 12;
-	if (dayPeriod === "AM" && hour === 12) hour = 0;
-	return {
-		hour,
-		minute,
-		weekday: WEEKDAY_FMT.format(d)
-	};
-}
-var isWeekend = (weekday) => weekday === "Sat" || weekday === "Sun";
-/** Milliseconds from `from` to the next 8:45 AM ET on a weekday.
-*  Probes in 30-minute steps, then backs up and forward-fills minute by
-*  minute to land exactly on 8:45 (bounded: ≤ 31 refinement steps). */
-function msToNextOpen(from) {
-	const step = 18e5;
-	const minStep = 6e4;
-	const target = 525;
-	let t = from.getTime();
-	let found = false;
-	for (let i = 0; i < 336; i += 1) {
-		const { hour, minute, weekday } = etParts(new Date(t));
-		if (!isWeekend(weekday) && hour * 60 + minute >= target) {
-			found = true;
-			break;
-		}
-		t += step;
-	}
-	if (!found) return t - from.getTime();
-	while (etParts(/* @__PURE__ */ new Date(t - minStep)).hour * 60 + etParts(/* @__PURE__ */ new Date(t - minStep)).minute >= target) t -= minStep;
-	while (etParts(new Date(t)).hour * 60 + etParts(new Date(t)).minute < target) t += minStep;
-	return t - from.getTime();
-}
-/** Offline schedule state for the 8:45 AM ET Public Inspection desk. */
-function registerScheduleState(now) {
-	const { hour, minute, weekday } = etParts(now);
-	const min = hour * 60 + minute;
-	const openMin = 525;
-	const isOpen = !isWeekend(weekday) && min >= openMin && min < 1020;
-	const clockEt = ET_FMT.format(now);
-	let statusLabel;
-	let countdownLabel;
-	if (isOpen) {
-		statusLabel = "Public Inspection desk is open";
-		countdownLabel = "open until 5:00 PM ET";
-	} else if (isWeekend(weekday)) {
-		statusLabel = "Public Inspection desk opens Monday at 8:45 AM ET";
-		const ms = msToNextOpen(now);
-		const d = Math.floor(ms / 864e5);
-		const h = Math.floor(ms % 864e5 / 36e5);
-		const m = Math.floor(ms % 36e5 / 6e4);
-		countdownLabel = `opens in ${d > 0 ? `${d}d ` : ""}${h}h ${m}m`;
-	} else if (min < openMin) {
-		statusLabel = "Public Inspection desk opens at 8:45 AM ET";
-		const ms = openMin - min;
-		const h = Math.floor(ms / 60);
-		const m = ms % 60;
-		countdownLabel = `opens in ${h > 0 ? `${h}h ${m}m` : `${m}m`}`;
-	} else {
-		statusLabel = "Public Inspection desk closed for the day";
-		countdownLabel = "opens tomorrow at 8:45 AM ET";
-	}
-	return {
-		clockEt,
-		statusLabel,
-		countdownLabel,
-		isOpen
-	};
-}
-// src/components/split_flap.ts
-/** Split-flap board component: anodized-aluminum mechanical cells driven by
-*  the pure engine in core/split_flap_model.ts.
-*
-*  - Visual layers are aria-hidden; one .sr-only node carries the readout.
-*  - Each cell has 4 layers: static top (shows `to`), static bottom (shows
-*    `from`), flap-top (folds 0 -> -90 deg showing `from`) and flap-bottom
-*    (unfolds 90 -> 0 deg showing `to` half a cycle later). Sequential
-*    hinge physics, per-cell left-to-right stagger, hinge shading.
-*  - Reduced motion (prefers-reduced-motion or html[data-motion]="less"/"none")
-*    skips the 3D rotation entirely: a 100ms opacity snap instead. */
-var motionReduced = () => typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
-function motionLevel() {
-	const attr = document.documentElement.dataset.motion;
-	if (attr === "none" || attr === "less" || attr === "full") return attr;
-	return motionReduced() ? "none" : "full";
-}
-var DEFAULT_STAGGER_MS = 26;
-function createSplitFlap(host, opts) {
-	const width = Math.max(1, Math.floor(opts.width));
-	const flipMs = Math.max(80, opts.flipMs ?? 520);
-	const staggerMs = Math.max(0, opts.staggerMs ?? DEFAULT_STAGGER_MS);
-	const mode = opts.mode ?? "direct";
-	const maxSteps = Math.max(1, Math.floor(opts.maxSteps ?? 6));
-	const stepMs = Math.max(30, opts.stepMs ?? 80);
-	let text = "";
-	let currentShown = " ".repeat(width);
-	let stepGen = 0;
-	const sr = document.createElement("span");
-	sr.className = "sr-only";
-	sr.setAttribute("aria-live", "off");
-	host.classList.add("sf-board");
-	host.style.setProperty("--sf-flip", `${flipMs}ms`);
-	host.append(sr);
-	const mkFace = (cls) => {
-		const n = document.createElement("span");
-		n.className = cls;
-		n.textContent = " ";
-		return n;
-	};
-	const mkHalf = (cls) => {
-		const n = document.createElement("span");
-		n.className = cls;
-		return n;
-	};
-	const cells = [];
-	for (let i = 0; i < width; i += 1) {
-		const el = mkHalf("sf-cell");
-		el.setAttribute("aria-hidden", "true");
-		const parts = [
-			["sf-half sf-static-top", "st"],
-			["sf-half sf-static-bottom", "sb"],
-			["sf-half sf-flap sf-flap-top", "ft"],
-			["sf-half sf-flap sf-flap-bottom", "fb"]
-		];
-		const faces = {};
-		for (const [cls, key] of parts) {
-			const half = mkHalf(cls);
-			const face = mkFace("sf-face");
-			half.append(face);
-			el.append(half);
-			faces[key] = face;
-		}
-		host.append(el);
-		cells.push({
-			el,
-			stF: faces.st,
-			sbF: faces.sb,
-			ftF: faces.ft,
-			fbF: faces.fb
-		});
-	}
-	const timers = /* @__PURE__ */ new Set();
-	const stepTimers = /* @__PURE__ */ new Set();
-	const cellTimers = /* @__PURE__ */ new Map();
-	const clearStepChain = () => {
-		stepGen += 1;
-		for (const t of stepTimers) {
-			window.clearTimeout(t);
-			timers.delete(t);
-		}
-		stepTimers.clear();
-	};
-	const clearCellTimers = (index) => {
-		const pending = cellTimers.get(index);
-		if (!pending) return;
-		for (const t of pending) {
-			window.clearTimeout(t);
-			timers.delete(t);
-		}
-		cellTimers.delete(index);
-	};
-	const paintRest = (cell, char) => {
-		cell.stF.textContent = char;
-		cell.sbF.textContent = char;
-		cell.ftF.textContent = char;
-		cell.fbF.textContent = char;
-	};
-	const flip = (index, from, to, dir = "up", customFlipMs, customStaggerMs) => {
-		const cell = cells[index];
-		if (!cell) return;
-		clearCellTimers(index);
-		const wasFlipping = cell.el.classList.contains("is-flip");
-		cell.el.classList.remove("is-flip", "is-snap");
-		if (motionLevel() !== "full") {
-			delete cell.el.dataset.sfDir;
-			cell.el.style.removeProperty("--sf-delay");
-			cell.el.style.removeProperty("--sf-flip");
-			cell.el.classList.add("is-snap");
-			paintRest(cell, to);
-			const t = window.setTimeout(() => cell.el.classList.remove("is-snap"), 100);
-			timers.add(t);
-			cellTimers.set(index, [t]);
-			return;
-		}
-		const effFlip = customFlipMs ?? flipMs;
-		const delay = index * (customStaggerMs ?? staggerMs);
-		cell.el.dataset.sfDir = dir === "down" ? "down" : "up";
-		if (customFlipMs !== void 0) cell.el.style.setProperty("--sf-flip", `${effFlip}ms`);
-		else cell.el.style.removeProperty("--sf-flip");
-		if (dir === "down") {
-			cell.stF.textContent = from;
-			cell.sbF.textContent = to;
-			cell.fbF.textContent = from;
-			cell.ftF.textContent = to;
-		} else {
-			cell.stF.textContent = to;
-			cell.sbF.textContent = from;
-			cell.ftF.textContent = from;
-			cell.fbF.textContent = to;
-		}
-		cell.el.style.setProperty("--sf-delay", `${delay}ms`);
-		if (wasFlipping) cell.el.offsetWidth;
-		cell.el.classList.add("is-flip");
-		const t = window.setTimeout(() => {
-			cell.el.classList.remove("is-flip");
-			delete cell.el.dataset.sfDir;
-			cell.el.style.removeProperty("--sf-delay");
-			cell.el.style.removeProperty("--sf-flip");
-			paintRest(cell, to);
-			timers.delete(t);
-			cellTimers.delete(index);
-		}, delay + effFlip);
-		timers.add(t);
-		cellTimers.set(index, [t]);
-	};
-	const queue = createFlapQueue({
-		settleMs: flipMs,
-		align: opts.align
-	});
-	const set = (next) => {
-		clearStepChain();
-		for (let i = 0; i < width; i += 1) {
-			clearCellTimers(i);
-			const cell = cells[i];
-			cell.el.classList.remove("is-flip", "is-snap");
-			delete cell.el.dataset.sfDir;
-			cell.el.style.removeProperty("--sf-delay");
-			cell.el.style.removeProperty("--sf-flip");
-		}
-		text = normalizeFlapText(next, width, opts.align);
-		currentShown = text;
-		for (let i = 0; i < width; i += 1) paintRest(cells[i], text[i] ?? " ");
-		sr.textContent = text.trim();
-		queue.prime(text, width);
-	};
-	const update = (next) => {
-		clearStepChain();
-		const target = normalizeFlapText(next, width, opts.align);
-		if (mode === "count" && motionLevel() === "full") {
-			const plan = planFlapSteps(currentShown.trim(), next.trim(), { maxSteps });
-			if (plan.steps.length === 0) return;
-			if (plan.steps.length === 1) {
-				const single = normalizeFlapText(plan.steps[0], width, opts.align);
-				const event = queue.push(single, width);
-				for (const c of event.cells) flip(c.index, c.from, c.to, plan.direction);
-				currentShown = single;
-				if (event.cells.length || queue.pending() !== null) sr.textContent = single.trim();
-				return;
-			}
-			const myGen = stepGen;
-			sr.textContent = target.trim();
-			const effStagger = Math.min(staggerMs, 10);
-			plan.steps.forEach((stepVal, i) => {
-				const runStep = () => {
-					if (myGen !== stepGen) return;
-					const stepTarget = normalizeFlapText(stepVal, width, opts.align);
-					const diff = diffFlapCells(currentShown, stepTarget, width, opts.align);
-					currentShown = stepTarget;
-					queue.prime(stepTarget, width);
-					const effFlip = i === plan.steps.length - 1 ? Math.min(flipMs, 180) : Math.min(flipMs, stepMs + 25);
-					for (const c of diff) flip(c.index, c.from, c.to, plan.direction, effFlip, effStagger);
-				};
-				if (i === 0) runStep();
-				else {
-					const st = window.setTimeout(() => {
-						stepTimers.delete(st);
-						timers.delete(st);
-						runStep();
-					}, i * stepMs);
-					timers.add(st);
-					stepTimers.add(st);
-				}
-			});
-			return;
-		}
-		const event = queue.push(target, width);
-		for (const c of event.cells) flip(c.index, c.from, c.to);
-		currentShown = target;
-		if (event.cells.length || queue.pending() !== null) sr.textContent = target.trim();
-	};
-	set(" ".repeat(width));
-	return {
-		update,
-		set,
-		destroy() {
-			clearStepChain();
-			for (const t of timers) window.clearTimeout(t);
-			timers.clear();
-			queue.destroy();
-			host.replaceChildren(sr);
-		}
-	};
-}
 // src/components/home_hero.ts
-/** Home hero dispatch board — M7 / Campaign 014.
+/** Home Hero — Search, Citation & Ask Research Desk.
 *
-*  The `.hm-ticker-hero` section, extracted from `views/home.ts`: numbered
-*  hairline index tabs, serif headline, a mechanical instrument cluster on
-*  the right (split-flap counter, offline D.C. ET Register clock + 8:45 AM
-*  drop plate, a 14-day activity histogram), and a keycap footer. Pure
-*  rendering: `escapeHtml`, delegated listeners, inline SVG, zero network. */
-var HH_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
-function frCategoryLabel(cat) {
-	if (cat === "public_inspection") return "Public Inspection";
-	if (cat === "rules") return "Final Rule";
-	if (cat === "rulemaking") return "Proposed Rule";
-	if (cat === "notices") return "Notice";
-	return "Filing";
-}
+*  Replaces the retired split-flap dispatch board and 01–05 sub-tabs with a
+*  calm editorial omnibox card. Pure rendering: escapeHtml, delegated listeners,
+*  inline SVG icons, zero network calls. */
 function articlePrimaryHref(a) {
 	const docNum = frDocumentNumber(a);
 	if (docNum) return `#/news/fr/${encodeURIComponent(docNum)}`;
@@ -25285,1210 +24957,73 @@ function articlePrimaryHref(a) {
 	if (actNr) return `#/news/inspection/${encodeURIComponent(actNr)}`;
 	return `#/news?cat=${encodeURIComponent(a.category || "all")}`;
 }
-function sectionLinkHref(e) {
-	return titleHref(e.ti, "section/" + encodeURIComponent(e.id) + (e.u ? "/" + encodeURIComponent(e.u) : ""));
-}
-/** Bin ISO dates into counts for the trailing `days` days; index 0 is the
-*  oldest day, index days-1 is today (local calendar days). */
-function binActivityByDay(dates, days, now = /* @__PURE__ */ new Date()) {
-	const bins = Array.from({ length: days }, () => 0);
-	const today = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-	const dayMs = 864e5;
-	for (const raw of dates) {
-		if (!raw) continue;
-		const t = Date.parse(raw);
-		if (!Number.isFinite(t)) continue;
-		const d = new Date(t);
-		const local = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
-		const idx = days - 1 - Math.round((today - local) / dayMs);
-		if (idx >= 0 && idx < days) bins[idx] = (bins[idx] ?? 0) + 1;
+function heroQuickChipsHtml(titles) {
+	if ((state.homeHeroMode || "search") !== "ask") return "";
+	const prompts = [];
+	for (const t of titles) {
+		const list = HOME_PROMPTS[t.title];
+		if (list?.length) prompts.push(list[0]);
+		if (prompts.length >= 3) break;
 	}
-	return bins;
-}
-/** Inline SVG micro-histogram bars; honest empty state when all bins are 0.
-*  Each bar carries its count and day for the hover readout and grows in on
-*  a CSS stagger (`--i`). */
-function heroHistogramSvgHtml(bins, dayLabels = [], isoDays = []) {
-	const max = Math.max(...bins, 1);
-	const w = 118;
-	const h = 26;
-	const gap = 2;
-	const bw = (w - gap * (bins.length - 1)) / bins.length;
-	return `<svg class="hm-hist-svg" viewBox="0 0 ${w} ${h}" width="${w}" height="${h}" role="group" aria-label="14-day Federal Register activity; select a day to open it in the Calendar">${bins.map((n, i) => {
-		const bh = Math.max(2, Math.round(n / max * 24));
-		const x = (i * (bw + gap)).toFixed(1);
-		const y = (h - bh).toFixed(1);
-		const day = escapeHtml(dayLabels[i] || "");
-		const iso = escapeHtml(isoDays[i] || "");
-		const interactive = n > 0 ? ` tabindex="0" role="button" aria-label="${n} ${n === 1 ? "filing" : "filings"}${day ? ` on ${day}` : ""}. Open the Calendar for this day"` : "";
-		return `<rect x="${x}" y="${y}" width="${bw.toFixed(1)}" height="${bh}" rx="1" style="--i:${i}" data-count="${n}" data-day="${day}" data-iso="${iso}" class="${n > 0 ? "has-data" : "is-empty"}"${interactive}/>`;
-	}).join("")}</svg>`;
-}
-function buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections) {
-	const cfrAttention = attention.filter((a) => a.tier === "cfr");
-	const cfrStaleCount = cfrAttention.length;
-	const frNeedsSync = attention.some((a) => a.tier === "fr");
-	const busy = Boolean(state.jobs.current || state.jobs.queued.length);
-	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement").sort((a, b) => String(b.published_at || "").localeCompare(String(a.published_at || "")));
-	const libTitles = state.navLibData?.titles || [];
-	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
-		newest: "",
-		cut: "",
-		recent: 0
-	};
-	const amendedSorted = libTitles.filter((t) => !t.reserved && t.amended).sort((a, b) => String(b.amended || "").localeCompare(String(a.amended || "")));
-	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
-	const boardStamp = frArticles.some((a) => {
-		if (!a.comments_close_on) return false;
-		const ms = Date.parse(a.comments_close_on) - Date.now();
-		return Number.isFinite(ms) && ms >= 0 && ms <= 6048e5;
-	}) ? "CLOSING" : attention.length ? "STALE" : "CURRENT";
-	const histBins = binActivityByDay([...frArticles.map((a) => a.published_at), ...frArticles.map((a) => a.comments_close_on)], 14);
-	const histDays = Array.from({ length: 14 }, (_, i) => {
-		const d = /* @__PURE__ */ new Date();
-		d.setDate(d.getDate() - (13 - i));
-		return `${d.getMonth() + 1}/${d.getDate()}`;
-	});
-	const histIsoDays = Array.from({ length: 14 }, (_, i) => {
-		const d = /* @__PURE__ */ new Date();
-		d.setDate(d.getDate() - (13 - i));
-		const m = String(d.getMonth() + 1).padStart(2, "0");
-		const day = String(d.getDate()).padStart(2, "0");
-		return `${d.getFullYear()}-${m}-${day}`;
-	});
-	const c = constCached();
-	const cJob = constJob();
-	const cInstalled = Boolean(c?.installed);
-	const cAmend = cInstalled ? new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size : 0;
-	const cArticles = cInstalled ? constGroups(c.outline).articles.length : 0;
-	const cNotes = cInstalled ? c.note_count : 0;
-	const constHref = cInstalled ? CONST_START_HREF : CONST_LIB_HREF;
-	const slides = [{
-		key: "const",
-		tab: "overview",
-		refTier: "const",
-		label: "Constitution",
-		statusHtml: cJob ? statPill("busy", cJob.state === "running" ? "Downloading" : "Queued", { bare: true }) : cInstalled ? statPill("synced", "Installed", { bare: true }) : `<span class="hm-sys-note">${c ? "Not installed" : "Checking…"}</span>`,
-		headline: cInstalled ? "U.S. Constitution" : "The supreme law",
-		rows: cInstalled ? [
-			{
-				tag: "Articles",
-				text: "Preamble and constitutional articles",
-				meta: `${cArticles} articles`,
-				href: constHref
-			},
-			{
-				tag: "Amendments",
-				text: "Bill of Rights through the 27th Amendment",
-				meta: `${cAmend} total`,
-				href: constHref
-			},
-			{
-				tag: "Annotations",
-				text: "House Parliamentarian’s notes kept beside the text",
-				meta: `${fmt(cNotes)} notes`,
-				href: constHref
-			}
-		] : [
-			{
-				tag: "Source",
-				text: "GovInfo official bulk data, no API key needed",
-				meta: "Ready",
-				href: constHref
-			},
-			{
-				tag: "Format",
-				text: "Preamble, articles, amendments and annotations",
-				meta: "Offline",
-				href: constHref
-			},
-			{
-				tag: "Action",
-				text: "Install from Library to read locally",
-				meta: "Library",
-				href: constHref
-			}
-		],
-		footer: cInstalled ? constEdition(c) || "Local archive" : "GovInfo bulk data",
-		actionsHtml: `
-      <a class="btn btn-sm btn-accent" href="${constHref}">${cInstalled ? "Open Constitution" : "Download"}</a>
-      <a class="hm-inline-link" href="#/library?tab=constitution">Manage in Library</a>`,
-		stats: [
-			{
-				val: cInstalled ? String(cAmend) : "—",
-				label: "Amendments"
-			},
-			{
-				val: cInstalled ? String(cArticles) : "—",
-				label: "Articles"
-			},
-			{
-				val: cInstalled ? fmt(cNotes) : "—",
-				label: "Annotations"
-			}
-		],
-		flapValue: cInstalled ? String(cArticles) : "0",
-		flapLabel: "Articles",
-		flapHref: constHref,
-		stamp: boardStamp
-	}];
-	for (const tier of SYSTEM_TIERS) {
-		const meta = TIER_META[tier];
-		const list = allFrameworks.filter((x) => x.tier === tier);
-		let headline = "";
-		let rows = [];
-		let footer = "";
-		let statusHtml = "";
-		let actionsHtml = "";
-		let stats = [];
-		let flapValue = "0";
-		let flapLabel = "Items";
-		if (tier === "federal-statute") {
-			const latestUsc = list.filter((x) => x.installed && x.edition).sort((a, b) => String(b.edition || "").localeCompare(String(a.edition || "")))[0];
-			const linkedCfrSet = new Set(list.flatMap((x) => x.linked_titles || []));
-			const linkedRules = frArticles.filter((a) => (a.category === "rules" || a.category === "rulemaking") && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
-			const latestLinked = linkedRules[0];
-			if (latestUsc) {
-				statusHtml = statPill("synced", "Current", { bare: true });
-				headline = `U.S. Code updated ${shortDate(latestUsc.edition)}`;
-				footer = "Local U.S.C. edition verified";
-			} else if (latestLinked) {
-				statusHtml = `<span class="hm-sys-note">${escapeHtml(shortDate(latestLinked.published_at))}</span>`;
-				headline = `${plural(linkedRules.length, "related rule")} in motion`;
-				footer = "USLM public-law diffing next";
-			} else {
-				statusHtml = "<span class=\"hm-sys-note\">Feed planned</span>";
-				headline = "Tracked enabling statutes";
-				footer = "USLM public-law sync planned";
-			}
-			rows = list.slice(0, 3).map((item) => {
-				const shortCode = (item.code.split("§§")[0] ?? item.code).trim();
-				const linked = (item.linked_titles || [])[0];
-				const linkedInstalled = linked ? titles.some((t) => t.title === linked) : false;
-				return {
-					tag: shortCode,
-					text: item.name,
-					meta: linked ? linkedInstalled ? `${linked} CFR installed` : `${linked} CFR` : item.installed ? "Installed" : "Tracked",
-					href: corpusHashFor(item)
-				};
-			});
-			if (!rows.length) rows = [{
-				tag: "U.S.C.",
-				text: "Install U.S. Code titles from the Library to track authority chains",
-				meta: "Library",
-				href: "#/library?tab=usc"
-			}];
-			actionsHtml = `
-        <button type="button" class="btn btn-sm" data-hm-tab="usc">Open U.S.C. desk</button>
-        <a class="hm-inline-link" href="#/library?tab=usc">Browse U.S.C. titles</a>`;
-			stats = [
-				{
-					val: String(list.length),
-					label: list.length === 1 ? "Statute" : "Statutes"
-				},
-				{
-					val: String(linkedCfrSet.size),
-					label: "Linked CFR"
-				},
-				{
-					val: String(linkedRules.length),
-					label: "Related rules"
-				}
-			];
-			flapValue = String(list.length);
-			flapLabel = "Statutes";
-			slides.push({
-				key: "usc",
-				tab: "usc",
-				refTier: "usc",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats,
-				flapValue,
-				flapLabel,
-				flapHref: "#/library/usc",
-				stamp: boardStamp
-			});
-		} else if (tier === "federal-reg") {
-			statusHtml = busy ? statPill("busy", "Updating", { bare: true }) : cfrStaleCount > 0 ? statPill("stale", `${cfrStaleCount} ${cfrStaleCount === 1 ? "update" : "updates"}`, { bare: true }) : statPill("synced", "Up to date", { bare: true });
-			if (cfrStaleCount > 0) {
-				headline = `${plural(cfrStaleCount, "edition update")} available`;
-				footer = "Newer eCFR edition ready to sync";
-				rows = cfrAttention.slice(0, 3).map((a) => ({
-					tag: a.code,
-					text: a.name,
-					meta: a.detail,
-					href: a.titleNum ? titleHref(a.titleNum) : "#/library/cfr"
-				}));
-			} else if (week.recent > 0) {
-				const recentTitles = amendedSorted.filter((t) => t.amended && t.amended >= week.cut);
-				headline = `${plural(week.recent, "title")} amended this week`;
-				footer = recentTitles[0]?.amended ? `Latest amendment ${shortDate(recentTitles[0].amended)}` : `eCFR ${shortDate(latestEdition)}`;
-				rows = recentTitles.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: shortDate(t.amended),
-					href: titles.some((x) => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`
-				}));
-			} else if (amendedSorted.length > 0) {
-				headline = "Recent CFR amendments";
-				footer = latestEdition ? `eCFR edition ${shortDate(latestEdition)}` : "Checked against eCFR";
-				rows = amendedSorted.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: shortDate(t.amended),
-					href: titles.some((x) => x.title === t.title) ? titleHref(t.title) : `#/library/cfr/${t.title}`
-				}));
-			} else if (titles.length > 0) {
-				headline = "Installed CFR titles";
-				footer = latestEdition ? `All match eCFR ${shortDate(latestEdition)}` : "Ready offline";
-				rows = titles.slice(0, 3).map((t) => ({
-					tag: `${t.title} CFR`,
-					text: t.name || `Title ${t.title}`,
-					meta: t.section_count ? `${fmt(t.section_count)} §` : "Installed",
-					href: titleHref(t.title)
-				}));
-			} else {
-				headline = "No CFR titles installed";
-				footer = "Install any title 1–50 from Library";
-				rows = [{
-					tag: "eCFR",
-					text: "Browse all 50 federal regulatory titles to build an offline archive",
-					meta: "Library",
-					href: "#/library"
-				}];
-			}
-			actionsHtml = cfrStaleCount > 0 && canManage() ? `
-          <button type="button" class="btn btn-sm btn-accent" data-hm-act="update-all-attention">Update editions</button>
-          <button type="button" class="hm-inline-link" data-hm-tab="cfr">Open CFR desk</button>` : `
-          <button type="button" class="btn btn-sm" data-hm-tab="cfr">Open CFR desk</button>
-          <a class="hm-inline-link" href="#/library">Browse CFR titles</a>`;
-			stats = [
-				{
-					val: String(titles.length),
-					label: "Installed"
-				},
-				{
-					val: totalSections ? fmt(totalSections) : "0",
-					label: "Sections"
-				},
-				{
-					val: String(week.recent),
-					label: "Amended wk"
-				}
-			];
-			flapValue = totalSections ? fmt(totalSections) : String(titles.length);
-			flapLabel = totalSections ? "Sections" : "Installed";
-			slides.push({
-				key: "cfr",
-				tab: "cfr",
-				refTier: "cfr",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats,
-				flapValue,
-				flapLabel,
-				flapHref: "#/library/cfr",
-				stamp: boardStamp
-			});
-		} else if (tier === "federal-register") {
-			const lead = frArticles[0];
-			const lastOk = status?.sources?.federal_register?.last_ok_at;
-			const frSyncing = Boolean(status?.syncing);
-			const frTotal = Number(status?.articles || frArticles.length || 0);
-			statusHtml = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frNeedsSync ? statPill("stale", "Update due", { bare: true }) : lead ? statPill("synced", lastOk ? timeAgo(Date.parse(lastOk)) : "Current", { bare: true }) : "<span class=\"hm-sys-note\">Ready</span>";
-			if (lead) {
-				headline = "Recent Federal Register updates";
-				footer = lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-				rows = frArticles.slice(0, 3).map((a) => ({
-					tag: frCategoryLabel(a.category),
-					text: a.title,
-					meta: shortDate(a.published_at),
-					href: articlePrimaryHref(a)
-				}));
-				actionsHtml = `
-          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-          <a class="hm-inline-link" href="${articlePrimaryHref(lead)}">Read latest</a>`;
-			} else {
-				headline = "No recent updates";
-				footer = lastOk ? `Checked ${timeAgo(Date.parse(lastOk))}` : "Federal Register API v1";
-				rows = [{
-					tag: "Feed",
-					text: "Final rules, proposed rules, notices, and public inspection filings appear here after sync",
-					meta: "Ready",
-					href: "#/news"
-				}];
-				actionsHtml = `
-          <button type="button" class="btn btn-sm" data-hm-tab="fr">Open FR desk</button>
-          ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
-          <a class="hm-inline-link" href="#/news">Open Newsroom</a>`;
-			}
-			stats = [
-				{
-					val: frTotal ? fmt(frTotal) : "0",
-					label: frTotal === 1 ? "Filing" : "Filings"
-				},
-				{
-					val: lead ? shortDate(lead.published_at) : "—",
-					label: "Latest"
-				},
-				{
-					val: lastOk ? timeAgo(Date.parse(lastOk)) : "—",
-					label: "Synced"
-				}
-			];
-			flapValue = frTotal ? fmt(frTotal) : "0";
-			flapLabel = frTotal === 1 ? "Filing" : "Filings";
-			slides.push({
-				key: "fr",
-				tab: "fr",
-				refTier: "fr",
-				label: meta.short,
-				statusHtml,
-				headline,
-				rows,
-				footer,
-				actionsHtml,
-				stats,
-				flapValue,
-				flapLabel,
-				flapHref: "#/news",
-				stamp: boardStamp
-			});
-		}
+	if (prompts.length < 3) for (const f of [
+		"Summarize recent rulemaking across my installed titles.",
+		"Compare statutory authority with implementing CFR rules.",
+		"What deadlines should I watch this month?"
+	]) {
+		if (!prompts.includes(f)) prompts.push(f);
+		if (prompts.length >= 3) break;
 	}
-	const frRules = frArticles.filter((a) => a.category === "rules").length;
-	const frProposed = frArticles.filter((a) => a.category === "rulemaking").length;
-	const frNotices = frArticles.filter((a) => a.category === "notices").length;
-	const deadlineItem = frArticles.find((a) => a.comments_close_on);
-	const pulseLastOk = status?.sources?.federal_register?.last_ok_at;
-	const pulseSyncing = Boolean(status?.syncing);
-	const pulseLead = frArticles[0];
-	const pulseRows = [];
-	if (deadlineItem) pulseRows.push({
-		tag: "Deadline",
-		text: deadlineItem.title,
-		meta: `Closes ${shortDate(deadlineItem.comments_close_on)}`,
-		href: articlePrimaryHref(deadlineItem)
-	});
-	for (const a of frArticles) {
-		if (pulseRows.length >= 3) break;
-		if (deadlineItem && a === deadlineItem) continue;
-		pulseRows.push({
-			tag: frCategoryLabel(a.category),
-			text: a.title,
-			meta: shortDate(a.published_at),
-			href: articlePrimaryHref(a)
-		});
-	}
-	if (!pulseRows.length) pulseRows.push({
-		tag: "Pulse",
-		text: "Sync the feed to see recent rules, proposed rules, and comment deadlines",
-		meta: "Quiet",
-		href: "#/news"
-	});
-	slides.push({
-		key: "pulse",
-		tab: "pulse",
-		refTier: "pulse",
-		label: "Pulse",
-		statusHtml: pulseSyncing ? statPill("busy", "Syncing…", { bare: true }) : frArticles.length ? statPill("synced", "Live feed", { bare: true }) : "<span class=\"hm-sys-note\">Quiet</span>",
-		headline: frArticles.length ? "Latest rulemaking pulse" : "Pulse is quiet",
-		rows: pulseRows,
-		footer: pulseLastOk ? `Updated ${timeAgo(Date.parse(pulseLastOk))}` : "Federal Register Pulse",
-		actionsHtml: `
-      <a class="btn btn-sm" href="#/news">Open Newsroom</a>
-      ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="sync-fr"${pulseSyncing ? " disabled" : ""}>Sync feed</button>` : ""}
-      ${pulseLead ? `<a class="hm-inline-link" href="${articlePrimaryHref(pulseLead)}">Latest filing</a>` : ""}`,
-		stats: [
-			{
-				val: String(frRules),
-				label: frRules === 1 ? "Final rule" : "Final rules"
-			},
-			{
-				val: String(frProposed),
-				label: "Proposed"
-			},
-			{
-				val: String(frNotices),
-				label: frNotices === 1 ? "Notice" : "Notices"
-			}
-		],
-		flapValue: String(frArticles.length),
-		flapLabel: "Items",
-		flapHref: "#/news",
-		stamp: boardStamp
-	});
-	return {
-		slides,
-		bins: histBins,
-		days: histDays,
-		isoDays: histIsoDays
-	};
+	return prompts.map((p) => `<button type="button" class="hm-hero-chip is-prompt" data-hm-prompt="${escapeHtml(p)}">${icon("sparkle")}<span>${escapeHtml(p)}</span></button>`).join("");
 }
-var TICKER_SLIDE_KEYS = [
-	"const",
-	"usc",
-	"cfr",
-	"fr",
-	"pulse"
-];
-function tickerActiveSlideIndex(tab, slideIdx) {
-	if (tab === "usc") return 1;
-	if (tab === "cfr") return 2;
-	if (tab === "fr") return 3;
-	if (tab === "pulse") return 4;
-	return (slideIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
+function heroPlaceholderFor(mode) {
+	return mode === "ask" ? "Ask a question in plain English…" : "Search a topic, or enter a section like 29 CFR 1910.1200…";
 }
-var slideGen = 0;
-var slideTimerA = null;
-var slideTimerB = null;
-function transitionTickerSlide(nextIdx) {
-	const stage = document.getElementById("hm-tk-stage");
-	if (!stage) return;
-	const deck = stage.querySelector("#hm-tk-deck");
-	if (!deck) return;
-	const safeIdx = (nextIdx % TICKER_SLIDE_KEYS.length + TICKER_SLIDE_KEYS.length) % TICKER_SLIDE_KEYS.length;
-	const slides = Array.from(deck.querySelectorAll(".hm-tk-slide"));
-	const prevIdx = slides.findIndex((el) => el.classList.contains("is-active"));
-	const gen = ++slideGen;
-	if (prevIdx >= 0 && prevIdx !== safeIdx) stage.dataset.dir = safeIdx > prevIdx ? "next" : "prev";
-	if (slideTimerA !== null) {
-		window.clearTimeout(slideTimerA);
-		slideTimerA = null;
-	}
-	if (slideTimerB !== null) {
-		window.clearTimeout(slideTimerB);
-		slideTimerB = null;
-	}
-	slides.forEach((el, idx) => {
-		if (idx === safeIdx) {
-			el.classList.remove("is-leaving");
-			if (!el.classList.contains("is-active")) {
-				el.classList.add("is-active", "is-entering");
-				slideTimerA = window.setTimeout(() => {
-					if (gen === slideGen) el.classList.remove("is-entering");
-				}, 420);
-				el.setAttribute("aria-hidden", "false");
-			}
-		} else if (el.classList.contains("is-active")) {
-			el.classList.remove("is-active", "is-entering");
-			el.classList.add("is-leaving");
-			el.setAttribute("aria-hidden", "true");
-			slideTimerB = window.setTimeout(() => {
-				if (gen === slideGen) el.classList.remove("is-leaving");
-			}, 220);
-		} else {
-			el.classList.remove("is-leaving", "is-entering");
-			el.setAttribute("aria-hidden", "true");
-		}
-	});
-	const root = document.getElementById("hm-updates");
-	if (root) root.dataset.slideKey = TICKER_SLIDE_KEYS[safeIdx] || "const";
-	applyConsole(TICKER_SLIDE_KEYS[safeIdx] || "const");
-}
-var heroModel = null;
-var consoleCounter = null;
-var consoleCounterNode = null;
-var consoleCounterWidth = 0;
-var consoleStamp = null;
-var consoleStampNode = null;
-var consoleStampWidth = 0;
-var consoleClock = null;
-var consoleClockNode = null;
-var heroClockTimer = null;
-var heroLiveTimer = null;
-var heroLiveRemaining = 7500;
-var heroLiveStartedAt = 0;
-var heroLivePaused = false;
-var heroAbort = null;
-var heroInkObserver = null;
-var heroHistBooted = false;
-var lastClockText = "";
-var CLOCK_FLAP_WIDTH = 8;
-var LIVE_CYCLE_MS = 7500;
-function heroClockNow() {
-	const s = registerScheduleState(/* @__PURE__ */ new Date());
-	return {
-		time: s.clockEt,
-		drop: s.countdownLabel,
-		sub: s.statusLabel
-	};
-}
-function consoleEls(root) {
-	const c = root.querySelector(".hm-tk-console");
-	return {
-		counter: c?.querySelector("[data-hm-flap]") ?? null,
-		counterLink: c?.querySelector("[data-hm-flap-link]") ?? null,
-		stamp: c?.querySelector("[data-hm-stamp]") ?? null,
-		clockFlap: c?.querySelector("[data-hm-clock-flap]") ?? null,
-		lbl: c?.querySelector(".hm-tk-flap-lbl") ?? null,
-		drop: c?.querySelector("[data-hm-drop]") ?? null,
-		dropSub: c?.querySelector("[data-hm-drop-sub]") ?? null,
-		hist: c?.querySelector(".hm-tk-hist") ?? null,
-		histSvg: c?.querySelector(".hm-hist-svg") ?? null
-	};
-}
-function paintHeroClock() {
-	const root = document.getElementById("hm-updates");
-	if (!root) return;
-	const els = consoleEls(root);
-	const now = heroClockNow();
-	if (els.clockFlap) {
-		if (!(consoleClockNode && consoleClockNode.isConnected && consoleClockNode === els.clockFlap)) {
-			consoleClock?.destroy();
-			consoleClock = createSplitFlap(els.clockFlap, {
-				width: CLOCK_FLAP_WIDTH,
-				flipMs: 440,
-				align: "right",
-				staggerMs: 18
-			});
-			consoleClockNode = els.clockFlap;
-			consoleClock.set(lastClockText);
-		}
-		consoleClock?.update(now.time);
-		lastClockText = now.time;
-	}
-	if (els.drop) els.drop.textContent = now.drop;
-	if (els.dropSub) els.dropSub.textContent = now.sub;
-}
-/** Roll the single persistent console to the values of `key`. */
-function applyConsole(key) {
-	const root = document.getElementById("hm-updates");
-	if (!root || !heroModel) return;
-	const slide = heroModel.slides.find((s) => s.key === key) ?? heroModel.slides[0];
-	if (!slide) return;
-	const els = consoleEls(root);
-	if (els.counter) {
-		if (!(consoleCounterNode && consoleCounterNode.isConnected && consoleCounterNode === els.counter && consoleCounterWidth === heroModel.flapWidth)) {
-			consoleCounter?.destroy();
-			consoleCounter = createSplitFlap(els.counter, {
-				width: heroModel.flapWidth,
-				flipMs: 520,
-				align: "right",
-				mode: "count",
-				maxSteps: 6,
-				stepMs: 80
-			});
-			consoleCounterNode = els.counter;
-			consoleCounterWidth = heroModel.flapWidth;
-			consoleCounter.set(slide.flapValue);
-		} else consoleCounter?.update(slide.flapValue);
-		els.counter.dataset.hmFlap = slide.flapValue;
-	}
-	if (els.counterLink) {
-		els.counterLink.href = slide.flapHref;
-		els.counterLink.setAttribute("aria-label", `${slide.flapValue} ${slide.flapLabel} — open ${slide.label}`);
-	}
-	if (els.stamp) {
-		const width = heroModel.stampWidth;
-		if (!(consoleStampNode && consoleStampNode.isConnected && consoleStampNode === els.stamp && consoleStampWidth === width)) {
-			consoleStamp?.destroy();
-			consoleStamp = createSplitFlap(els.stamp, {
-				width,
-				flipMs: 420,
-				staggerMs: 20
-			});
-			consoleStampNode = els.stamp;
-			consoleStampWidth = width;
-			consoleStamp.set(slide.stamp);
-		} else consoleStamp?.update(slide.stamp);
-		els.stamp.dataset.hmStamp = slide.stamp;
-	}
-	if (els.lbl) els.lbl.textContent = slide.flapLabel;
-	paintHeroClock();
-}
-function positionHeroInk(animate) {
-	const root = document.getElementById("hm-updates");
-	if (!root) return;
-	const rail = root.querySelector(".hm-tk-rail");
-	const ink = rail?.querySelector(".hm-tk-ink");
-	const openBtn = root.querySelector(".hm-tk-tab.is-open");
-	if (!rail || !ink || !openBtn) return;
-	ink.classList.toggle("is-static", !animate);
-	ink.dataset.refTier = openBtn.dataset.refTier || "";
-	const rr = rail.getBoundingClientRect();
-	const br = openBtn.getBoundingClientRect();
-	const x = Math.round(br.left - rr.left);
-	const y = Math.max(0, Math.round(br.bottom - rr.top - 2));
-	ink.style.transform = `translate(${x}px, ${y}px) scaleX(${Math.max(1, Math.round(br.width))})`;
-	if (!animate) {
-		ink.offsetWidth;
-		ink.classList.remove("is-static");
-	}
-}
-function restartLiveSweep() {
-	const root = document.getElementById("hm-updates");
-	const ink = root?.querySelector(".hm-tk-ink");
-	if (!ink) return;
-	ink.classList.remove("is-sweep");
-	ink.offsetWidth;
-	if (root?.dataset.live === "1") ink.classList.add("is-sweep");
-}
-function stopLiveSweep() {
-	document.getElementById("hm-updates")?.querySelector(".hm-tk-ink")?.classList.remove("is-sweep");
-}
-function advanceLive() {
-	const root = document.getElementById("hm-updates");
-	if (!root || root.dataset.live !== "1" || heroLivePaused) return;
-	const order = [
-		"overview",
-		"usc",
-		"cfr",
-		"fr",
-		"pulse"
-	];
-	const cur = root.dataset.activeTier === "desk" ? "overview" : root.dataset.activeTier;
-	const next = order[(order.indexOf(cur) + 1) % order.length];
-	state.homeTickerTab = next;
-	syncTickerTabState(next);
-}
-function armLiveTimer() {
-	if (heroLiveTimer !== null) return;
-	heroLiveStartedAt = Date.now();
-	heroLiveTimer = window.setTimeout(() => {
-		heroLiveTimer = null;
-		if (document.getElementById("hm-updates")?.dataset.live !== "1" || heroLivePaused) return;
-		advanceLive();
-		heroLiveRemaining = LIVE_CYCLE_MS;
-		restartLiveSweep();
-		armLiveTimer();
-	}, heroLiveRemaining);
-}
-function pauseLive() {
-	if (heroLivePaused) return;
-	heroLivePaused = true;
-	if (heroLiveTimer !== null) {
-		window.clearTimeout(heroLiveTimer);
-		heroLiveTimer = null;
-		heroLiveRemaining = Math.max(200, heroLiveRemaining - (Date.now() - heroLiveStartedAt));
-	}
-}
-function resumeLive() {
-	if (!heroLivePaused) return;
-	heroLivePaused = false;
-	if (document.getElementById("hm-updates")?.dataset.live === "1") armLiveTimer();
-}
-function stopLiveCycle() {
-	if (heroLiveTimer !== null) {
-		window.clearTimeout(heroLiveTimer);
-		heroLiveTimer = null;
-	}
-	heroLiveRemaining = LIVE_CYCLE_MS;
-	heroLivePaused = false;
-	stopLiveSweep();
-}
-function mountHomeHero() {
-	const root = document.getElementById("hm-updates");
-	if (!root) return;
-	heroAbort?.abort();
-	heroAbort = new AbortController();
-	const { signal } = heroAbort;
-	const liveBtn = root.querySelector("[data-hm-live]");
-	liveBtn?.addEventListener("click", () => {
-		const on = root.dataset.live !== "1";
-		root.dataset.live = on ? "1" : "";
-		liveBtn.setAttribute("aria-pressed", String(on));
-		liveBtn.textContent = on ? "Live cycle: on" : "Live cycle";
-		if (on) {
-			heroLivePaused = false;
-			heroLiveRemaining = LIVE_CYCLE_MS;
-			armLiveTimer();
-			restartLiveSweep();
-		} else stopLiveCycle();
-	}, { signal });
-	root.addEventListener("pointerenter", pauseLive, { signal });
-	root.addEventListener("pointerleave", resumeLive, { signal });
-	root.addEventListener("focusin", pauseLive, { signal });
-	root.addEventListener("focusout", resumeLive, { signal });
-	const histLabel = () => root.querySelector(".hm-tk-console [data-hm-hist-lbl]");
-	root.addEventListener("pointerover", (ev) => {
-		const bar = ev.target?.closest?.(".hm-hist-svg rect");
-		if (!bar) return;
-		const label = histLabel();
-		if (!label) return;
-		const count = Number(bar.getAttribute("data-count") || 0);
-		const day = bar.getAttribute("data-day") || "";
-		label.textContent = `${count} ${count === 1 ? "filing" : "filings"}${day ? ` — ${day}` : ""}`;
-	}, { signal });
-	root.addEventListener("pointerout", (ev) => {
-		if (!ev.target?.closest?.(".hm-hist-svg rect")) return;
-		const label = histLabel();
-		if (label) label.textContent = "14-day activity";
-	}, { signal });
-	const histBarHref = (bar) => {
-		const iso = bar.getAttribute("data-iso") || "";
-		return /^\d{4}-\d{2}-\d{2}$/.test(iso) ? `#/calendar?date=${iso}` : "#/news";
-	};
-	root.addEventListener("click", (ev) => {
-		const t = ev.target;
-		const histBar = t?.closest(".hm-hist-svg rect.has-data");
-		if (histBar) {
-			window.location.hash = histBarHref(histBar);
-			return;
-		}
-		const stepBtn = t?.closest("[data-hm-step]");
-		if (stepBtn) {
-			stepTickerTab(stepBtn.dataset.hmStep === "prev" ? "ArrowLeft" : "ArrowRight");
-			return;
-		}
-		const stampBtn = t?.closest("[data-hm-console-act=\"stamp\"]");
-		if (stampBtn) {
-			const stamp = stampBtn.dataset.hmStamp || "CURRENT";
-			if (stamp === "CLOSING") window.location.hash = "#/news?cat=rulemaking";
-			else if (stamp === "STALE") {
-				const updateAllBtn = root.querySelector("[data-hm-act=\"update-all-attention\"]");
-				if (updateAllBtn) updateAllBtn.click();
-				else window.location.hash = "#/library";
-			} else {
-				const checkBtn = root.querySelector("[data-hm-act=\"check-updates\"]");
-				if (checkBtn) checkBtn.click();
-				else window.location.hash = "#/library";
-			}
-		}
-	}, { signal });
-	root.addEventListener("keydown", (ev) => {
-		const e = ev;
-		if (e.key !== "Enter" && e.key !== " ") return;
-		const bar = e.target?.closest?.(".hm-hist-svg rect.has-data");
-		if (!bar) return;
-		e.preventDefault();
-		window.location.hash = histBarHref(bar);
-	}, { signal });
-	const svg = consoleEls(root).histSvg;
-	if (svg) {
-		const boot = !heroHistBooted;
-		heroHistBooted = true;
-		if (boot && motionLevel() === "full") {
-			svg.classList.add("is-boot");
-			window.setTimeout(() => svg.classList.remove("is-boot"), 1200);
-		}
-	}
-	const rail = root.querySelector(".hm-tk-rail");
-	if (rail && typeof ResizeObserver !== "undefined") {
-		heroInkObserver = new ResizeObserver(() => positionHeroInk(false));
-		heroInkObserver.observe(rail);
-	}
-	if (heroClockTimer === null) heroClockTimer = window.setInterval(() => {
-		if (!document.getElementById("hm-updates")) {
-			destroyHomeHero();
-			return;
-		}
-		paintHeroClock();
-	}, 3e4);
-	syncTickerTabState(state.homeTickerTab || "overview");
-	positionHeroInk(false);
-	if (root.dataset.live === "1") {
-		armLiveTimer();
-		restartLiveSweep();
-	}
-}
-/** Stop every hero timer; the clock interval re-arms on the next mount. */
-function destroyHomeHero() {
-	if (heroClockTimer !== null) {
-		window.clearInterval(heroClockTimer);
-		heroClockTimer = null;
-	}
-	if (heroLiveTimer !== null) {
-		window.clearTimeout(heroLiveTimer);
-		heroLiveTimer = null;
-	}
-	if (slideTimerA !== null) {
-		window.clearTimeout(slideTimerA);
-		slideTimerA = null;
-	}
-	if (slideTimerB !== null) {
-		window.clearTimeout(slideTimerB);
-		slideTimerB = null;
-	}
-	consoleCounter?.destroy();
-	consoleCounter = null;
-	consoleCounterNode = null;
-	consoleCounterWidth = 0;
-	consoleStamp?.destroy();
-	consoleStamp = null;
-	consoleStampNode = null;
-	consoleStampWidth = 0;
-	consoleClock?.destroy();
-	consoleClock = null;
-	consoleClockNode = null;
-	heroAbort?.abort();
-	heroAbort = null;
-	heroInkObserver?.disconnect();
-	heroInkObserver = null;
-	heroLivePaused = false;
-	heroLiveRemaining = LIVE_CYCLE_MS;
-}
-function tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount) {
-	const checkedAt = state.navLibData?.checked_at;
-	const frSyncing = Boolean(status?.syncing);
-	const openTab = state.homeTickerTab || "overview";
-	const activeSlideIdx = tickerActiveSlideIndex(openTab, state.homeTickerSlide || 0);
-	const { slides, bins, days, isoDays } = buildSystemSlides(allFrameworks, titles, status, attention, articles, totalSections);
-	const activeSlide = slides[activeSlideIdx] ?? slides[0];
-	heroModel = {
-		slides,
-		bins,
-		days,
-		isoDays,
-		flapWidth: Math.max(1, ...slides.map((s) => s.flapValue.length)),
-		stampWidth: Math.max(4, ...slides.map((s) => s.stamp.length))
-	};
-	const uscCount = allFrameworks.filter((c) => c.tier === "federal-statute").length;
-	const cfrCount = titles.length;
-	const frCount = Number(status?.articles || 0);
-	const pulseCount = articles.filter((a) => a && a.category !== "enforcement").length;
-	const cfrAlert = attention.some((a) => a.tier === "cfr");
-	const frAlert = attention.some((a) => a.tier === "fr");
-	const tabsHtml = [
-		{
-			id: "overview",
-			abbr: "Desk",
-			fullName: "Overview",
-			sub: totalRead ? `${plural(totalRead, "section")} studied${projectsCount ? ` across ${plural(projectsCount, "workspace")}` : ""}` : "All systems, reading desk and workspaces",
-			metric: String(frameworkFamilyCount ?? allFrameworks.length),
-			metricSub: (frameworkFamilyCount ?? allFrameworks.length) === 1 ? "framework" : "frameworks",
-			alert: attention.length > 0
-		},
-		{
-			id: "usc",
-			abbr: "U.S.C.",
-			fullName: "United States Code",
-			sub: "Enabling acts & CFR delegation chains",
-			metric: String(uscCount),
-			metricSub: uscCount === 1 ? "statute" : "statutes",
-			refTier: "usc"
-		},
-		{
-			id: "cfr",
-			abbr: "CFR",
-			fullName: "Code of Federal Regulations",
-			sub: totalSections ? `${fmt(totalSections)} offline sections indexed locally` : "Codified rules & offline editions",
-			metric: String(cfrCount),
-			metricSub: cfrCount === 1 ? "title" : "titles",
-			refTier: "cfr",
-			alert: cfrAlert
-		},
-		{
-			id: "fr",
-			abbr: "FR",
-			fullName: "Federal Register",
-			sub: "Daily rules, deadlines & public dockets",
-			metric: frCount ? fmt(frCount) : "—",
-			metricSub: frCount === 1 ? "filing" : "filings",
-			refTier: "fr",
-			alert: frAlert
-		},
-		{
-			id: "pulse",
-			abbr: "Pulse",
-			fullName: "Federal Register Pulse",
-			sub: "Latest rules, proposals and deadlines",
-			metric: pulseCount ? fmt(pulseCount) : "0",
-			metricSub: pulseCount === 1 ? "item" : "items",
-			refTier: "pulse"
-		}
-	].map((t, idx) => {
-		const isOpen = openTab === t.id;
-		const tierAttr = t.refTier ? ` data-ref-tier="${t.refTier}"` : "";
-		const num = String(idx + 1).padStart(2, "0");
-		return `
-      <button
-        type="button"
-        class="hm-tk-tab${isOpen ? " is-open" : ""}${t.alert ? " has-alert" : ""}"
-        id="hm-tk-tab-${t.id}"
-        data-hm-tk-tab="${t.id}"
-        ${tierAttr}
-        role="tab"
-        aria-selected="${isOpen}"
-        aria-expanded="${isOpen}"
-      >
-        <span class="hm-tk-tab-top">
-          <span class="hm-tk-index">${num}</span>
-          <span class="hm-tk-abbr">${escapeHtml(t.abbr)}</span>
-          <span class="hm-tk-mini-num">${escapeHtml(t.metric)}<span class="hm-tk-metric-unit"> ${escapeHtml(t.metricSub)}</span></span>
-        </span>
-        <span class="hm-tk-expand" aria-hidden="${!isOpen}">
-          <span class="hm-tk-expand-inner">
-            <span class="hm-tk-fullname">${escapeHtml(t.fullName)}</span>
-            <span class="hm-tk-sub">${escapeHtml(t.sub)}</span>
-          </span>
-        </span>
-      </button>`;
-	}).join("");
-	const slidesHtml = slides.map((s, idx) => {
-		const isActive = idx === activeSlideIdx;
-		const idAttr = s.key === "const" ? " id=\"hm-sys-const\"" : "";
-		const rowsHtml = s.rows.map((r) => {
-			const inner = `
-        <span class="hm-tk-row-tag">${escapeHtml(r.tag)}</span>
-        <span class="hm-tk-row-text">${escapeHtml(r.text)}</span>
-        <span class="hm-tk-row-meta">${escapeHtml(r.meta)}</span>`;
-			if (r.href) return `<a class="hm-tk-row is-link" href="${r.href}">${inner}</a>`;
-			return `<div class="hm-tk-row">${inner}</div>`;
-		}).join("");
-		return `
-      <div class="hm-tk-slide${isActive ? " is-active" : ""}"${idAttr} data-ref-tier="${s.refTier}" data-tk-slide="${s.key}" aria-hidden="${!isActive}">
-        <div class="hm-tk-slide-main">
-          <div class="hm-tk-slide-meta">
-            <span class="hm-tk-slide-status">${s.statusHtml}</span>
-            <span class="hm-tk-slide-foot">${escapeHtml(s.footer)}</span>
-          </div>
-          <div class="hm-tk-slide-headline">${escapeHtml(s.headline)}</div>
-          <div class="hm-tk-rows">${rowsHtml}</div>
-          <div class="hm-tk-slide-acts">${s.actionsHtml}</div>
-        </div>
-      </div>`;
-	}).join("");
-	const consoleHtml = `
-    <aside class="hm-tk-console" aria-label="${escapeHtml(activeSlide.label)} instruments">
-      <button type="button" class="hm-tk-stamp hm-tk-console-btn" data-hm-stamp="${activeSlide.stamp}" data-hm-console-act="stamp" title="Check edition status or open updates" aria-label="Status: ${escapeHtml(activeSlide.stamp)}"></button>
-      <a class="hm-tk-flap-link" data-hm-flap-link href="${activeSlide.flapHref}" aria-label="${escapeHtml(activeSlide.flapValue)} ${escapeHtml(activeSlide.flapLabel)} — open ${escapeHtml(activeSlide.label)}">
-        <span class="hm-tk-flap" data-hm-flap="${escapeHtml(activeSlide.flapValue)}" aria-hidden="true"></span>
-        <span class="hm-tk-flap-lbl">${escapeHtml(activeSlide.flapLabel)}</span>
-      </a>
-      <a class="hm-tk-clock-wrap hm-tk-console-link" href="#/news?cat=public_inspection" title="Open Federal Register Public Inspection desk">
-        <span class="hm-tk-clock-lbl">D.C. Register — ET</span>
-        <span class="hm-tk-clock-flap" data-hm-clock-flap aria-hidden="true"></span>
-        <span class="hm-tk-drop" data-hm-drop></span>
-        <span class="hm-tk-drop-sub" data-hm-drop-sub></span>
-      </a>
-      <span class="hm-tk-hist">${heroHistogramSvgHtml(bins, days, isoDays)}<span class="hm-tk-hist-lbl" data-hm-hist-lbl>14-day activity</span></span>
-    </aside>`;
-	const verifiedText = checkedAt ? `Checked ${timeAgo(checkedAt * 1e3)}` : titles.length ? `${plural(titles.length, "CFR title")} & FR feed ready on this device` : "Federal Register feed ready";
-	const lastRead = recent[0];
-	const resumeLinkHtml = lastRead ? `<a class="hm-inline-link hm-tk-resume" href="${sectionLinkHref(lastRead)}">Resume ${escapeHtml(lastRead.l)}</a>` : "";
-	const statusLineHtml = attention.length ? `
-      <div class="hm-tk-base-left">
-        <span class="stat-dot is-stale" aria-hidden="true"></span>
-        <span class="hm-tk-base-title">${escapeHtml(plural(attention.length, "framework"))} need${attention.length === 1 ? "s" : ""} updating</span>
-        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
-      </div>
-      <div class="hm-tk-base-acts">
-        ${resumeLinkHtml}
-        ${canManage() && attention.length > 1 ? `<button type="button" class="hm-inline-link" data-hm-act="update-all-attention">Update all (${attention.length})</button>` : ""}
-        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Recheck</button>` : ""}
-        <a class="hm-inline-link" href="#/library">Browse library</a>
-      </div>` : `
-      <div class="hm-tk-base-left">
-        <span class="stat-dot is-synced" aria-hidden="true"></span>
-        <span class="hm-tk-base-title">All editions current</span>
-        <span class="hm-tk-base-meta">${escapeHtml(verifiedText)}</span>
-      </div>
-      <div class="hm-tk-base-acts">
-        ${resumeLinkHtml}
-        ${canManage() ? `<button type="button" class="hm-inline-link" data-hm-act="check-updates">Check for updates</button>` : ""}
-        <a class="hm-inline-link" href="#/library">Browse library</a>
-      </div>`;
-	const attentionListHtml = attention.length ? `
-      <div class="hm-tk-attn">
-        ${attention.map((item) => `
-          <div class="hm-tk-attn-row" data-ref-tier="${item.tier}">
-            <span class="tier-pip" aria-hidden="true"></span>
-            <span class="hm-upd-code">${escapeHtml(item.code)}</span>
-            <span class="hm-upd-name">${escapeHtml(item.name)}</span>
-            <span class="hm-upd-detail">${escapeHtml(item.detail)}</span>
-            ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="${item.act}"${item.titleNum ? ` data-title="${item.titleNum}"` : ""}${item.act === "sync-fr" && frSyncing ? " disabled" : ""}>${escapeHtml(item.actionLabel)}</button>` : ""}
-          </div>`).join("")}
-      </div>` : "";
-	const openTierAttr = openTab === "usc" || openTab === "cfr" || openTab === "fr" || openTab === "pulse" ? ` data-active-tier="${openTab}"` : " data-active-tier=\"desk\"";
+function homeHeroHtml(opts) {
+	const mode = state.homeHeroMode || "search";
+	const query = state.homeHeroQuery || "";
+	const isCite = mode === "search" && Boolean(query.trim()) && looksLikeCitation(query);
+	const submitLabel = mode === "ask" ? "Ask" : isCite ? "Open" : "Search";
 	return `
-    <section
-      class="hm-updates hm-ticker-hero hm-systems ${attention.length ? "is-attention" : "is-synced"} has-open-tab"
-      id="hm-updates"
-      ${openTierAttr}
-      data-slide-key="${TICKER_SLIDE_KEYS[activeSlideIdx] || "const"}"
-      aria-label="${attention.length ? "Frameworks needing updates" : "Federal framework live ticker"}"
-    >
-      <div class="hm-tk-rail" role="tablist" aria-label="Federal framework tickers">
-        ${tabsHtml}
-        <span class="hm-tk-ink" aria-hidden="true"></span>
-      </div>
-      <div class="hm-tk-stage" id="hm-tk-stage" aria-live="polite">
-        <div class="hm-tk-deck" id="hm-tk-deck">${slidesHtml}</div>
-        ${consoleHtml}
-      </div>
-      <div class="hm-tk-base">
-        <div class="hm-tk-base-status">${statusLineHtml}</div>
-        <span class="hm-tk-keycaps" aria-hidden="true">
-          <span class="hm-tk-keycap-set"><kbd>←</kbd><kbd>→</kbd> tabs</span>
-          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>G</kbd><kbd>D</kbd> calendar</span>
-          ${HH_SEP}<span class="hm-tk-keycap-set"><kbd>/</kbd> search</span>
-        </span>
-        <div class="hm-tk-step-group" role="group" aria-label="Step hero tabs">
-          <button type="button" class="icon-btn hm-tk-step" data-hm-step="prev" aria-label="Previous framework tab" title="Previous tab ([)">‹</button>
-          <button type="button" class="icon-btn hm-tk-step" data-hm-step="next" aria-label="Next framework tab" title="Next tab (])">›</button>
+    <section class="hm-hero" id="hm-hero" aria-label="Research desk">
+      <h1 class="hm-hero-title">What are you looking into?</h1>
+      <p class="hm-hero-sub">Search a topic, jump to a citation, or ask across your library.</p>
+      <form class="hm-desk-card" id="hm-desk-form" role="search" data-mode="${mode}">
+        <div class="hm-desk-input-row">
+          <span class="hm-desk-icon" id="hm-desk-icon" aria-hidden="true">${icon(mode === "ask" ? "sparkle" : "search")}</span>
+          <input
+            id="hm-hero-input"
+            class="hm-desk-input"
+            type="text"
+            value="${escapeHtml(query)}"
+            placeholder="${escapeHtml(heroPlaceholderFor(mode))}"
+            aria-label="${mode === "ask" ? "Ask the assistant a question" : "Search or enter a citation"}"
+            autocomplete="off"
+            spellcheck="${mode === "ask" ? "true" : "false"}"
+          >
+          <span class="hm-cite-hint" id="hm-cite-hint"${isCite ? "" : " hidden"}>Citation</span>
         </div>
-        <button type="button" class="hm-inline-link hm-tk-live" data-hm-live aria-pressed="false">Live cycle</button>
+        <div class="hm-desk-bar">
+          <div class="hm-mode-seg" role="group" aria-label="Research desk mode">
+            <button type="button" class="hm-mode-pill${mode === "search" ? " active" : ""}" data-hm-mode="search" aria-pressed="${mode === "search"}">Search</button>
+            <button type="button" class="hm-mode-pill${mode === "ask" ? " active" : ""}" data-hm-mode="ask" aria-pressed="${mode === "ask"}">Ask assistant</button>
+          </div>
+          <div class="hm-desk-right">
+            <button type="submit" class="btn btn-sm btn-accent hm-desk-submit" id="hm-hero-submit">
+              <span>${submitLabel}</span>${icon("arrowRight")}
+            </button>
+          </div>
+        </div>
+      </form>
+      <div class="hm-hero-chips" id="hm-hero-chips"${mode === "ask" ? "" : " hidden"}>
+        ${heroQuickChipsHtml(opts.titles)}
       </div>
-      <div class="hm-tk-attn-host" data-hm-attn>${attentionListHtml}</div>
     </section>`;
-}
-function syncTickerTabState(nextTab) {
-	const root = document.getElementById("hm-updates");
-	if (!root || !root.classList.contains("hm-ticker-hero")) return;
-	root.classList.add("has-open-tab");
-	root.dataset.activeTier = nextTab === "usc" || nextTab === "cfr" || nextTab === "fr" || nextTab === "pulse" ? nextTab : "desk";
-	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
-		const isOpen = nextTab === btn.dataset.hmTkTab;
-		btn.classList.toggle("is-open", isOpen);
-		btn.setAttribute("aria-selected", String(isOpen));
-		btn.setAttribute("aria-expanded", String(isOpen));
-		btn.tabIndex = isOpen ? 0 : -1;
-		const expand = btn.querySelector(".hm-tk-expand");
-		if (expand) expand.setAttribute("aria-hidden", String(!isOpen));
-	});
-	positionHeroInk(true);
-	transitionTickerSlide(tickerActiveSlideIndex(nextTab, state.homeTickerSlide || 0));
-}
-/** Patch the live hero in place on background refreshes: deck, tabs, status
-*  and attention list swap while the persistent console (flap instances,
-*  clock, histogram) keeps running. Returns false if the hero is absent. */
-function patchHeroInPlace(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount) {
-	const root = document.getElementById("hm-updates");
-	if (!root || !root.classList.contains("hm-ticker-hero")) return false;
-	const tpl = document.createElement("template");
-	tpl.innerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projectsCount, frameworkFamilyCount);
-	const fresh = tpl.content.querySelector("#hm-updates");
-	if (!fresh) return false;
-	root.className = fresh.className;
-	root.dataset.slideKey = fresh.dataset.slideKey || root.dataset.slideKey || "const";
-	root.setAttribute("aria-label", fresh.getAttribute("aria-label") || "");
-	const liveBtn = root.querySelector("[data-hm-live]");
-	if (liveBtn && root.dataset.live === "1") liveBtn.textContent = "Live cycle: on";
-	root.querySelectorAll("[data-hm-tk-tab]").forEach((btn) => {
-		const id = btn.dataset.hmTkTab || "";
-		const freshBtn = fresh.querySelector(`[data-hm-tk-tab="${id}"]`);
-		if (!freshBtn) return;
-		btn.classList.toggle("has-alert", freshBtn.classList.contains("has-alert"));
-		const num = btn.querySelector(".hm-tk-mini-num");
-		const freshNum = freshBtn.querySelector(".hm-tk-mini-num");
-		if (num && freshNum) num.innerHTML = freshNum.innerHTML;
-		const sub = btn.querySelector(".hm-tk-sub");
-		const freshSub = freshBtn.querySelector(".hm-tk-sub");
-		if (sub && freshSub) sub.textContent = freshSub.textContent || "";
-	});
-	const deck = root.querySelector("#hm-tk-deck");
-	const freshDeck = fresh.querySelector("#hm-tk-deck");
-	if (deck && freshDeck) deck.innerHTML = freshDeck.innerHTML;
-	const statusHost = root.querySelector(".hm-tk-base-status");
-	const freshStatus = fresh.querySelector(".hm-tk-base-status");
-	if (statusHost && freshStatus) statusHost.innerHTML = freshStatus.innerHTML;
-	const attnHost = root.querySelector("[data-hm-attn]");
-	const freshAttn = fresh.querySelector("[data-hm-attn]");
-	if (attnHost && freshAttn) attnHost.innerHTML = freshAttn.innerHTML;
-	const oldSvg = root.querySelector(".hm-tk-console .hm-hist-svg");
-	const newSvg = fresh.querySelector(".hm-tk-console .hm-hist-svg");
-	if (oldSvg && newSvg) oldSvg.replaceWith(newSvg.cloneNode(true));
-	syncTickerTabState(state.homeTickerTab || "overview");
-	return true;
-}
-var HERO_TAB_ORDER = [
-	"overview",
-	"usc",
-	"cfr",
-	"fr",
-	"pulse"
-];
-/** Keyboard stepping shared by the view-level keydown handler: arrow keys,
-*  Home/End and the `[` / `]` shortcuts move through the numbered index tabs. */
-function stepTickerTab(key) {
-	const root = document.getElementById("hm-updates");
-	if (!root) return false;
-	const cur = root.dataset.activeTier === "desk" ? "overview" : root.dataset.activeTier;
-	const idx = HERO_TAB_ORDER.indexOf(cur);
-	if (idx < 0) return false;
-	let nextIdx = -1;
-	if (key === "ArrowRight" || key === "]") nextIdx = (idx + 1) % HERO_TAB_ORDER.length;
-	else if (key === "ArrowLeft" || key === "[") nextIdx = (idx - 1 + HERO_TAB_ORDER.length) % HERO_TAB_ORDER.length;
-	else if (key === "Home") nextIdx = 0;
-	else if (key === "End") nextIdx = HERO_TAB_ORDER.length - 1;
-	if (nextIdx < 0) return false;
-	const next = HERO_TAB_ORDER[nextIdx];
-	state.homeTickerTab = next;
-	syncTickerTabState(next);
-	document.getElementById(`hm-tk-tab-${next}`)?.focus();
-	return true;
 }
 // src/views/home/shared.ts
 var HOME_NEWS_CACHE = "newsCache:v1:all";
 var HOME_STATUS_CACHE = "newsCache:v1:status";
-var HOME_TAB_ORDER = [
-	"overview",
-	"usc",
-	"cfr",
-	"fr"
-];
 var HM_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 var hmJoinSep = (xs) => xs.filter(Boolean).join(HM_SEP);
-var FEATURED_CATALOG_FALLBACK = [
-	{
-		title: 21,
-		name: "Food and Drugs",
-		agencies: ["FDA", "DEA"],
-		sections: 8404,
-		size_mb: 21.2,
-		summary: "FDA rules for food, drugs, biologics, medical devices, cosmetics and tobacco, plus controlled substances."
-	},
-	{
-		title: 26,
-		name: "Internal Revenue",
-		agencies: ["IRS"],
-		sections: 6018,
-		size_mb: 83.8,
-		summary: "Federal tax regulations: income, estate, excise and employment taxes."
-	},
-	{
-		title: 48,
-		name: "Federal Acquisition Regulations System",
-		agencies: [
-			"GSA",
-			"DOD",
-			"NASA"
-		],
-		sections: 11185,
-		size_mb: 21.3,
-		summary: "How the government buys: the Federal Acquisition Regulation and agency supplements."
-	},
-	{
-		title: 10,
-		name: "Energy",
-		agencies: ["NRC", "DOE"],
-		sections: 5330,
-		size_mb: 20.1,
-		summary: "Nuclear licensing and safety (NRC), Department of Energy programs, efficiency standards and nuclear facility oversight."
-	},
-	{
-		title: 12,
-		name: "Banks and Banking",
-		agencies: [
-			"OCC",
-			"FRS",
-			"FDIC",
-			"CFPB"
-		],
-		sections: 7193,
-		size_mb: 38,
-		summary: "Rules for banks, credit unions and lenders: capital, consumer lending, deposit insurance and the Federal Reserve."
-	},
-	{
-		title: 14,
-		name: "Aeronautics and Space",
-		agencies: ["FAA", "NASA"],
-		sections: 6382,
-		size_mb: 16.2,
-		summary: "Aviation safety: aircraft certification, pilots, airports and air carriers, plus commercial space and NASA."
-	}
-];
 function installedFallbackList() {
 	const base = state.installedTitles.length ? state.installedTitles : state.metaInfo.edition ? [{
 		title: state.currentTitle,
@@ -26513,27 +25048,6 @@ function installedFallbackList() {
 			...t
 		};
 	});
-}
-function recentSectionsFor(usage, installedSet) {
-	const split = (key) => {
-		const i = key.indexOf("|");
-		return [parseInt(key.slice(0, i), 10), key.slice(i + 1)];
-	};
-	return Object.entries(usage.s).map(([k, e]) => {
-		const [ti, id] = split(k);
-		return {
-			...e,
-			ti,
-			id
-		};
-	}).filter((e) => installedSet.has(e.ti)).sort((a, b) => (b.t || 0) - (a.t || 0));
-}
-function readCountForTitle(title, usage) {
-	const fromVisited = visitedCountFor(title);
-	const prefix = `${title}|`;
-	let fromUsage = 0;
-	for (const k of Object.keys(usage.s)) if (k.startsWith(prefix)) fromUsage += 1;
-	return Math.max(fromVisited, fromUsage);
 }
 function cachedNewsStatus() {
 	const cachedNews = lsGetJSON(HOME_NEWS_CACHE);
@@ -26632,158 +25146,11 @@ function cachedNewsArticles() {
 	const cachedNews = lsGetJSON(HOME_NEWS_CACHE);
 	return Array.isArray(cachedNews?.data?.articles) ? cachedNews.data.articles : [];
 }
-function articleDateNoteHtml(a) {
-	if (a.comments_close_on) return `<span class="hm-fr-date-badge is-deadline">Comments close ${escapeHtml(shortDate(a.comments_close_on))}</span>`;
-	if (a.effective_on) {
-		if (a.effective_status === "Delayed") return "<span class=\"hm-fr-date-badge is-delayed\">Effective date delayed</span>";
-		return `<span class="hm-fr-date-badge is-effective">${a.effective_status === "Scheduled" ? "Scheduled" : "Effective"} ${escapeHtml(shortDate(a.effective_on))}</span>`;
-	}
-	if (a.scheduled_on) return `<span class="hm-fr-date-badge">Publishes ${escapeHtml(shortDate(a.scheduled_on))}</span>`;
-	return "";
-}
-function titleLivingSignalHtml(t, recent, projects) {
-	const lastInTitle = recent.find((e) => e.ti === t.title);
-	if (lastInTitle) return `<a class="hm-signal-link" href="${sectionLinkHref(lastInTitle)}">Last read ${escapeHtml(lastInTitle.l)}${HM_SEP}${escapeHtml(timeAgo(lastInTitle.t || 0))}</a>`;
-	const ws = projects.find((p) => (p.sections || []).some((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg"));
-	if (ws) return `<a class="hm-signal-link" href="#/projects/${encodeURIComponent(ws.id)}">${projDot(ws)}In ${escapeHtml(ws.name)}</a>`;
-	if (t.news && t.news.count > 0) return `<a class="hm-signal-link" href="#/news">${escapeHtml(plural(t.news.count, "recent update"))}</a>`;
-	return `<span class="hm-signal-muted">${t.section_count ? `${fmt(t.section_count)} sections ready` : "Ready offline"}</span>`;
-}
-function titleStatusHtml(t, staleSet) {
-	if (t.unreadable) return statPill("stale", "Needs rebuild", { bare: true });
-	const j = jobFor(t.title, "title");
-	if (j) return statPill("busy", j.state === "running" ? "Updating" : "Queued", { bare: true });
-	if (staleSet.has(t.title)) return statPill("stale", "Update available", { bare: true });
-	if (t.partial) {
-		const parts = (t.scope_parts || []).length;
-		return statPill("partial", parts ? `Partial, ${plural(parts, "part")}` : "Partial", { bare: true });
-	}
-	return `<span class="hm-title-ed">${escapeHtml(shortDate(t.edition) || "Ready")}</span>`;
-}
-function titlePartsHtml(t) {
-	if (t.partial && t.scope_parts && t.scope_parts.length) return `
-      <div class="hm-title-parts">
-        ${t.scope_parts.slice(0, 3).map((p) => `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(p))}"><span class="hm-part-num">Part ${escapeHtml(p)}</span></a>`).join("")}
-        ${t.scope_parts.length > 3 ? `<span class="hm-part-more">+${t.scope_parts.length - 3} more</span>` : ""}
-      </div>`;
-	const parts = ((HOME_CONTENT[t.title] || { cards: [] }).cards || []).slice(0, 3);
-	if (parts.length) return `
-      <div class="hm-title-parts">
-        ${parts.map((c) => {
-		const label = c.title.replace(/^Part\s+\d+\s*[—–-]\s*/, "");
-		return `<a class="hm-part-chip" href="${titleHref(t.title, "part/" + encodeURIComponent(c.part))}"><span class="hm-part-num">${escapeHtml(c.part)}</span><span>${escapeHtml(label)}</span></a>`;
-	}).join("")}
-      </div>`;
+function newsSkeletonHtml(heading = "From the Federal Register") {
 	return `
-    <div class="hm-title-parts">
-      <a class="hm-part-chip" href="${titleHref(t.title)}">Browse contents</a>
-    </div>`;
-}
-function cfrCardHtml(t, staleSet, recent, projects, usage) {
-	const read = readCountForTitle(t.title, usage);
-	const count = Number(t.section_count || 0);
-	const pct = count ? Math.min(100, read / count * 100) : 0;
-	const agencies = (t.agencies || []).slice(0, 2);
-	const pinnedInTitle = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === t.title && (s.tier || "federal-reg") === "federal-reg").length, 0);
-	const isTitleStale = staleSet.has(t.title) || Boolean(t.unreadable);
-	const busy = Boolean(jobFor(t.title, "title"));
-	return `
-    <article class="hm-title-card has-tier-bar" data-ref-tier="cfr">
-      <div class="hm-title-top">
-        <span class="hm-title-kicker">${t.title} CFR${agencies.length ? `${HM_SEP}<span class="hm-title-ag">${agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
-        ${titleStatusHtml(t, staleSet)}
-      </div>
-      <h3 class="hm-title-name"><a href="${titleHref(t.title)}">${escapeHtml(t.name)}</a></h3>
-      ${t.summary ? `<p class="hm-title-desc">${escapeHtml(t.summary)}</p>` : !(state.homeSnapshot && Array.isArray(state.homeSnapshot.titles)) ? skeletonHtml("summary") : ""}
-      ${titlePartsHtml(t)}
-      <div class="hm-title-foot">
-        <div class="hm-title-signal-row">
-          ${titleLivingSignalHtml(t, recent, projects)}
-          ${isTitleStale && !busy && canManage() ? `<button type="button" class="hm-inline-link is-warn" data-hm-act="${t.unreadable ? "download-title" : "update-title"}" data-title="${t.title}">${t.unreadable ? "Rebuild" : "Update"}</button>` : t.partial ? `<a class="hm-inline-link" href="#/library/${t.title}">Add parts</a>` : `<a class="hm-inline-link" href="${titleHref(t.title)}">Open ${icon("chevronRight")}</a>`}
-        </div>
-        <div class="hm-prog-meta">
-          <span>${fmt(read)} of ${fmt(count)} read</span>
-          ${pinnedInTitle ? `<span>${plural(pinnedInTitle, "saved")}</span>` : ""}
-        </div>
-        <div class="hm-prog-track" title="${fmt(read)} of ${fmt(count)} sections read" aria-hidden="true"><span style="width:${read ? Math.max(3, Math.round(pct)) : 0}%"></span></div>
-      </div>
-    </article>`;
-}
-function extraFrameworkCardHtml(c, status) {
-	const refTier = refTierForCorpus(c);
-	const meta = TIER_META[c.tier] || TIER_META["federal-statute"];
-	const href = corpusHashFor(c);
-	const isInstalled = c.installed !== false;
-	let statusPill;
-	let chipsHtml;
-	let footLeft;
-	let footRight = `<a class="hm-inline-link" href="${escapeHtml(href)}">Open framework ${icon("chevronRight")}</a>`;
-	if (c.tier === "federal-register") {
-		const frReason = frAttentionReason(status);
-		const frSyncing = Boolean(status?.syncing);
-		const articles = Number(status?.articles || c.section_count || 0);
-		statusPill = frSyncing ? statPill("busy", "Syncing…", { bare: true }) : frReason ? statPill("stale", "Sync due", { bare: true }) : articles > 0 ? statPill("synced", "Synced", { bare: true }) : statPill("partial", "Ready", { bare: true });
-		chipsHtml = `
-      <div class="hm-title-parts">
-        <a class="hm-part-chip" href="#/news?cat=rules"><span class="hm-part-num">Final Rules</span></a>
-        <a class="hm-part-chip" href="#/news?cat=rulemaking"><span class="hm-part-num">Proposed</span></a>
-        <a class="hm-part-chip" href="#/news?cat=notices"><span class="hm-part-num">Notices</span></a>
-      </div>`;
-		footLeft = `<span class="hm-signal-muted">${escapeHtml(articles ? `${fmt(articles)} filings cached` : "Federal Register API v1")}</span>`;
-		footRight = frSyncing ? "<span class=\"hm-signal-muted\">Syncing…</span>" : frReason ? canManage() ? "<button type=\"button\" class=\"hm-inline-link is-warn\" data-hm-act=\"sync-fr\">Sync now</button>" : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>` : `<a class="hm-inline-link" href="#/news">Newsroom ${icon("chevronRight")}</a>`;
-	} else {
-		statusPill = isInstalled ? statPill("synced", "Installed", { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
-		const ext = safeHttpUrl(c.external_url);
-		const provChips = (authorityForCorpus(c)?.provisions || []).slice(0, 2).map((p) => {
-			const targetHref = titleInstalled(p.cfrTitle) ? p.cfrSection ? `#/title/${p.cfrTitle}/section/${encodeURIComponent(p.cfrSection)}` : `#/title/${p.cfrTitle}/part/${encodeURIComponent(p.cfrPart || "")}` : `#/library/${p.cfrTitle}`;
-			const label = p.cfrSection ? `${p.cfrTitle} CFR § ${p.cfrSection}` : `${p.cfrTitle} CFR Part ${p.cfrPart}`;
-			return `<a class="hm-part-chip" href="${targetHref}"><span class="hm-part-num">${escapeHtml(p.cite.replace(/^\d+\s+U\.S\.C\.\s*/, ""))}</span><span>${escapeHtml(label)}</span></a>`;
-		}).join("");
-		const linked = !provChips ? (c.linked_titles || []).filter((n) => titleInstalled(n)).slice(0, 2).map((n) => `<a class="hm-part-chip" href="#/title/${n}/"><span class="hm-part-num">${n} CFR</span><span>Implementing rules</span></a>`).join("") : "";
-		chipsHtml = `
-      <div class="hm-title-parts">
-        ${provChips || linked}
-        ${ext ? `<a class="hm-part-chip" href="${escapeHtml(ext)}" target="_blank" rel="noopener noreferrer">Official U.S.C. ${icon("external")}</a>` : ""}
-      </div>`;
-		footLeft = `<span class="hm-signal-muted">${escapeHtml(c.status_label || "Federal statutory authority")}</span>`;
-	}
-	return `
-    <article class="hm-title-card has-tier-bar" data-ref-tier="${refTier}">
-      <div class="hm-title-top">
-        <span class="hm-title-kicker">${escapeHtml(c.tier === "federal-register" ? "Federal Register" : c.tier === "federal-statute" ? c.code : `${c.code} — ${meta.short}`)}${c.tier !== "federal-statute" && c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.slice(0, 2).map(escapeHtml).join(", ")}</span>` : ""}</span>
-        ${statusPill}
-      </div>
-      <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
-      ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
-      ${chipsHtml}
-      <div class="hm-title-foot">
-        <div class="hm-title-signal-row">
-          ${footLeft}
-          ${footRight}
-        </div>
-        <div class="hm-prog-track is-tier" aria-hidden="true"><span style="width:${isInstalled ? 100 : 28}%"></span></div>
-      </div>
-    </article>`;
-}
-function pulseChipsHtml(a) {
-	const chips = [];
-	for (const r of (a.cfr_parts || []).slice(0, 2)) {
-		const ok = titleInstalled(r.title);
-		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(r.title, r.part)}">${r.title} CFR Part ${escapeHtml(String(r.part))}</a>`);
-	}
-	for (const s of (a.sections || []).slice(0, Math.max(0, 3 - chips.length))) {
-		const ok = titleInstalled(29);
-		chips.push(`<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsSectionHref(29, s)}">§ ${escapeHtml(s)}</a>`);
-	}
-	return chips.length ? `<div class="hm-news-chips">${chips.join("")}</div>` : "";
-}
-function newsSkeletonHtml(heading = "Federal Register Pulse") {
-	return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${icon("news")} ${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-      </div>
+    <div class="hm-sub-head">
+      <span class="hm-kicker">${escapeHtml(heading)}</span>
+      <a class="hm-inline-link" href="#/news">Newsroom</a>
     </div>
     <div class="hm-news-skel" aria-busy="true" aria-label="Loading Federal Register updates…">
       ${[
@@ -26795,26 +25162,12 @@ function newsSkeletonHtml(heading = "Federal Register Pulse") {
 }
 function newsDispatchCardHtml(a) {
 	const href = articlePrimaryHref(a);
-	const docNum = frDocumentNumber(a);
-	const dateBadge = articleDateNoteHtml(a);
-	const takeaway = a.takeaways?.[0]?.text || a.action || "";
+	const closeText = a.comments_close_on ? `${HM_SEP}Comments close ${escapeHtml(shortDate(a.comments_close_on))}` : "";
 	return `
     <article class="hm-news-item">
-      <div class="hm-news-top">
-        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>
-        <span class="hm-news-right">
-          ${a.penalty_usd ? `<span class="hm-news-fig">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : ""}
-          <time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>
-        </span>
-      </div>
       <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
-      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ""}
-      <div class="hm-news-foot">
-        ${pulseChipsHtml(a)}
-        <div class="hm-news-meta-row">
-          ${dateBadge}
-          <a class="hm-inline-link hm-news-open" href="${href}">${docNum ? "Read preamble" : "Open filing"} ${icon("chevronRight")}</a>
-        </div>
+      <div class="hm-news-meta-line">
+        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>${HM_SEP}<time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>${closeText}
       </div>
     </article>`;
 }
@@ -26863,221 +25216,141 @@ function updatesBannerHtml(attention, titles) {
 }
 function newsSectionHtml(data, status, opts = {}) {
 	const articles = data && data.articles || [];
-	const pill = newsStatusPillHtml(status);
 	const limit = opts.limit || 3;
-	const heading = opts.heading || "Federal Register Pulse";
+	const heading = opts.heading || "From the Federal Register";
 	if (!articles.length) {
 		const canSync = status?.sync_enabled !== false && canManage();
 		const syncing = Boolean(status?.syncing);
 		return `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">${escapeHtml(heading)}</span>
+        <a class="hm-inline-link" href="#/news">Newsroom</a>
+      </div>
       <div class="hm-news-quiet">
-        <span class="hm-news-quiet-label">${icon("news")} No Federal Register filings cached yet</span>
-        <div class="hm-panel-acts">
-          ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? " disabled" : ""}>${syncing ? "Syncing…" : "Sync now"}</button>` : ""}
-          <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-        </div>
+        <span class="hm-news-quiet-label">No Federal Register articles yet</span>
+        ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? " disabled" : ""}>${syncing ? "Syncing…" : "Sync now"}</button>` : ""}
       </div>`;
 	}
 	const items = articles.slice(0, limit).map(newsDispatchCardHtml).join("");
 	return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <span id="hm-news-pill">${pill}</span>
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-      </div>
+    <div class="hm-sub-head">
+      <span class="hm-kicker">${escapeHtml(heading)}</span>
+      <a class="hm-inline-link" href="#/news">Newsroom</a>
     </div>
-    <div class="hm-news-grid">${items}</div>`;
+    <div class="hm-news-list">${items}</div>`;
 }
 // src/views/home/overview.ts
-function workFootprintHtml(titles, usage, projects, totalRead) {
+function cleanHeading(s) {
+	return (s || "").replace(/\.\s*$/, "").trim();
+}
+function preferredCfrHref(titles, merged) {
+	if (!titles.length) return "#/library/cfr";
 	const installedSet = new Set(titles.map((t) => t.title));
-	const visitsByTitle = /* @__PURE__ */ new Map();
-	let totalVisits = 0;
-	for (const [k, e] of Object.entries(usage.s)) {
-		const ti = parseInt(k.slice(0, k.indexOf("|")), 10);
-		if (!installedSet.has(ti)) continue;
-		const n = Number(e.n || 1);
-		visitsByTitle.set(ti, (visitsByTitle.get(ti) || 0) + n);
-		totalVisits += n;
-	}
-	const partsExplored = Object.keys(usage.p).filter((k) => installedSet.has(parseInt(k.slice(0, k.indexOf("|")), 10))).length;
-	const totalPinned = projects.reduce((sum, p) => sum + (p.sections?.length || 0) + (p.cases?.length || 0), 0);
-	const openTasks = projects.reduce((sum, p) => sum + (p.projects || []).filter((t) => t.status !== "done").length, 0);
-	const slices = [...visitsByTitle.entries()].sort((a, b) => b[1] - a[1]).slice(0, 4).map(([ti, visits], idx) => ({
-		ti,
-		visits,
-		pct: totalVisits ? Math.max(4, Math.round(visits / totalVisits * 100)) : 0,
-		tone: idx === 0 ? "cfr" : idx === 1 ? "usc" : idx === 2 ? "fr" : "ibr"
-	}));
-	const distHtml = slices.length > 1 ? `
-    <div class="hm-fp-dist">
-      <div class="hm-fp-bar" role="img" aria-label="Reading activity distribution across frameworks">
-        ${slices.map((s) => `<span class="hm-fp-seg" data-ref-tier="${s.tone}" style="width:${s.pct}%" title="${s.ti} CFR: ${s.pct}% of study sessions"></span>`).join("")}
-      </div>
-      <div class="hm-fp-legend">
-        ${slices.map((s) => `<span class="hm-fp-leg-item" data-ref-tier="${s.tone}"><span class="hm-fp-swatch" aria-hidden="true"></span>${s.ti} CFR <strong>${s.pct}%</strong></span>`).join("")}
-      </div>
-    </div>` : "";
-	const stats = [
-		{
-			n: totalRead,
-			label: totalRead === 1 ? "Section read" : "Sections read"
-		},
-		{
-			n: partsExplored,
-			label: partsExplored === 1 ? "Part explored" : "Parts explored"
-		},
-		{
-			n: totalPinned,
-			label: "Saved & clipped"
-		},
-		{
-			n: openTasks,
-			label: openTasks === 1 ? "Open task" : "Open tasks"
+	const recentFw = lsGetJSON("fw.recentFrameworks") || [];
+	for (const key of recentFw) {
+		const m = /^cfr:(\d+)$/.exec(String(key));
+		if (m) {
+			const n = Number(m[1]);
+			if (installedSet.has(n)) return `#/title/${n}/`;
 		}
-	].filter((s) => s.n > 0);
-	if (!stats.length) return "";
-	return `
-    <div class="hm-footprint" aria-label="Your work across frameworks">
-      <div class="hm-fp-metrics">
-        ${stats.map((s) => `<div class="hm-fp-stat">
-          <span class="hm-fp-num">${fmt(s.n)}</span>
-          <span class="hm-fp-lbl">${escapeHtml(s.label)}</span>
-        </div>`).join("")}
-      </div>
-      ${distHtml}
-    </div>`;
+	}
+	for (const item of merged) if (item.cfrTitle && installedSet.has(item.cfrTitle)) return `#/title/${item.cfrTitle}/`;
+	if (titles.length <= 8) return `#/title/${titles[0].title}/`;
+	return "#/library/cfr";
 }
-function resumeCardHtml(recent, titles, usage, projects, totalRead) {
-	const footprint = workFootprintHtml(titles, usage, projects, totalRead);
-	if (recent.length) {
-		const last = recent[0];
-		const href = sectionLinkHref(last);
+function preferredUscHref(uscList, merged) {
+	if (!uscList.length) return "#/library/usc";
+	const installedSet = new Set(uscList.map((u) => u.title));
+	const recentFw = lsGetJSON("fw.recentFrameworks") || [];
+	for (const key of recentFw) {
+		const m = /^usc:(\d+)$/.exec(String(key));
+		if (m) {
+			const n = Number(m[1]);
+			if (installedSet.has(n)) return `#/usc/${n}/`;
+		}
+	}
+	for (const item of merged) {
+		const m = /^#\/usc\/(\d+)(?:\/|$)/.exec(item.href);
+		if (m) {
+			const n = Number(m[1]);
+			if (installedSet.has(n)) return `#/usc/${n}/`;
+		}
+	}
+	if (uscList.length <= 6) return `#/usc/${uscList[0].title}/`;
+	return "#/library/usc";
+}
+function mergedForInstalled(titles, usage) {
+	const installedCfr = new Set(titles.map((t) => t.title));
+	const installedUsc = new Set((state.installedUscTitles || []).map((u) => u.title));
+	const constInstalled = Boolean(constCached()?.installed || state.installedFrameworks.constitution);
+	const plawInstalled = Boolean(state.installedFrameworks.plaw);
+	return mergedRecentProvisions({
+		recent: loadRecentProvisions(),
+		usage,
+		installedCfr,
+		installedUsc,
+		constInstalled,
+		plawInstalled
+	});
+}
+function yourDeskPanelHtml(titles, usage, projects) {
+	const titleNameByNum = new Map(titles.map((t) => [t.title, t.name]));
+	const merged = mergedForInstalled(titles, usage);
+	let resumeBody;
+	if (merged.length) {
+		const last = merged[0];
 		const expanded = Boolean(state.homeHistoryExpanded);
-		const trail = expanded ? recent.slice(1, 13) : recent.slice(1, 4);
-		const hasMore = recent.length > 4;
-		return `
-      <section class="hm-resume" aria-label="Continue reading">
-        <div class="hm-card-top">
-          <span class="hm-kicker">Continue reading</span>
-          <span class="hm-time">${escapeHtml(timeAgo(last.t || 0))}</span>
-        </div>
-        <div class="hm-resume-loc">
-          <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
-          ${last.p ? `${HM_SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
-          ${last.ul ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
-        </div>
-        <a class="hm-resume-title" href="${href}">${escapeHtml(last.l)} ${escapeHtml(last.h || "")}</a>
-        <div class="hm-resume-acts">
-          <a class="btn btn-sm btn-accent" href="${href}">Resume reading ${icon("chevronRight")}</a>
-          ${last.p ? `<a class="hm-inline-link hm-part-link" href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Open Part ${escapeHtml(last.p)} ${icon("chevronRight")}</a>` : ""}
-          <button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.ti}" data-section="${escapeHtml(last.id)}"${last.u ? ` data-unit="${escapeHtml(last.u)}"` : ""}>${icon("stack")} Side-by-side</button>
-        </div>
-        ${footprint}
-        ${trail.length ? `
-          <div class="hm-trail">
-            <div class="hm-trail-head">
-              <span class="hm-kicker">Recently opened</span>
-              ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? "Show less" : `Show all (${recent.length - 1})`}</button>` : ""}
-            </div>
-            <div class="hm-trail-list">
-              ${trail.map((e) => `
-                <a class="hm-trail-row" href="${sectionLinkHref(e)}">
-                  <span class="hm-tag" data-ref-tier="cfr">${e.ti} CFR</span>
-                  <span class="hm-row-num">${escapeHtml(String(e.l || e.id).replace(/^§\s*/, ""))}</span>
-                  <span class="hm-row-text">${escapeHtml(e.h || "")}</span>
-                  <span class="hm-row-val">${escapeHtml(timeAgo(e.t || 0))}</span>
-                </a>`).join("")}
-            </div>
-          </div>` : ""}
-      </section>`;
-	}
-	const starters = [];
-	for (const t of titles) {
-		if (t.partial && t.scope_parts && t.scope_parts.length) for (const p of t.scope_parts.slice(0, 2)) {
-			starters.push({
-				ti: t.title,
-				part: p,
-				kicker: `${t.title} CFR`,
-				title: `Part ${p}`
-			});
-			if (starters.length >= 4) break;
-		}
-		else {
-			const c = HOME_CONTENT[t.title];
-			if (c) for (const card of c.cards.slice(0, 2)) {
-				starters.push({
-					ti: t.title,
-					part: card.part,
-					kicker: `${t.title} CFR — ${card.kicker}`,
-					title: card.title
-				});
-				if (starters.length >= 4) break;
-			}
-		}
-		if (starters.length >= 4) break;
-	}
-	return `
-    <section class="hm-resume" aria-label="Start reading">
-      <div class="hm-card-top">
-        <span class="hm-kicker">Start here</span>
+		const trail = expanded ? merged.slice(1, 9) : merged.slice(1, 3);
+		const hasMore = merged.length > 3;
+		const cfrName = last.cfrTitle ? titleNameByNum.get(last.cfrTitle) : void 0;
+		const heading = cleanHeading(last.heading);
+		const fullTitle = heading ? `${last.label} — ${heading}` : last.label;
+		resumeBody = `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Continue reading</span>
+        <span class="hm-time">${escapeHtml(timeAgo(last.visitedAt || 0))}</span>
       </div>
-      <div class="hm-resume-title is-static">Open a federal code or rulemaking feed</div>
-      <p class="hm-muted">Open a framework from the tabs above, check the Federal Register, or search across every installed framework from the top bar.</p>
-      ${starters.length ? `
-        <div class="hm-starter-grid">
-          ${starters.map((s) => `
-            <a class="hm-starter" href="${titleHref(s.ti, "part/" + encodeURIComponent(s.part))}">
-              <span class="hm-starter-kicker">${escapeHtml(s.kicker)}</span>
-              <span class="hm-starter-name">${escapeHtml(s.title)}</span>
-            </a>`).join("")}
-        </div>` : ""}
-      ${footprint}
-    </section>`;
-}
-var deadlineDaysText = (days) => {
-	if (days === 0) return "Closes today";
-	if (days === 1) return "Closes tomorrow";
-	return `Closes in ${days} days`;
-};
-/** The next comment deadlines, or nothing: the card is absent when there are none. */
-function deadlinesCardHtml() {
-	const summary = state.calendarSummary;
-	if (!summary) {
-		loadCalendarSummary();
-		return "";
-	}
-	const rows = deadlineRows(summary.upcoming);
-	if (!rows.length) return "";
-	return `
-    <section class="hm-ws hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
-      <div class="hm-panel-head">
-        <h2 class="hm-panel-title">Upcoming deadlines <span class="hm-count">${rows.length}</span></h2>
-        <a class="hm-inline-link" href="#/calendar">Open calendar ${icon("chevronRight")}</a>
+      <div class="hm-resume-loc">
+        ${cfrName ? `<span class="hm-loc-name">${escapeHtml(cfrName)}</span>${HM_SEP}` : ""}
+        <span class="hm-loc-tier" data-ref-tier="${last.refTier}">${escapeHtml(last.frameworkLabel)}</span>
+        ${last.parentLabel ? `${HM_SEP}${last.parentHref ? `<a href="${escapeHtml(last.parentHref)}">${escapeHtml(last.parentLabel)}</a>` : `<span>${escapeHtml(last.parentLabel)}</span>`}` : ""}
+        ${last.unitLabel ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.unitLabel)}</span>` : ""}
       </div>
-      <div class="hm-trail-list">
-        ${rows.map((row) => {
-		const countdown = countdownLabel(row.date, summary.reference_date);
-		const when = countdown && countdown.state !== "past" ? deadlineDaysText(countdown.days) : "";
-		const meta = hmJoinSep([escapeHtml(row.agency), when]);
-		return `
-            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
-              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
-              <span class="hm-dead-body">
-                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
-                <span class="hm-dead-meta">${meta}</span>
-              </span>
-            </a>`;
-	}).join("")}
+      <a class="hm-resume-title" href="${escapeHtml(last.href)}">${escapeHtml(fullTitle)}</a>
+      <div class="hm-resume-acts">
+        <a class="btn btn-sm btn-accent" href="${escapeHtml(last.href)}">Continue</a>
+        ${last.parentLabel && last.parentHref ? `<a class="hm-inline-link hm-part-link" href="${escapeHtml(last.parentHref)}">Browse ${escapeHtml(last.parentLabel)}</a>` : ""}
+        ${last.cfrTitle && last.cfrSection ? `<button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.cfrTitle}" data-section="${escapeHtml(last.cfrSection)}"${last.cfrUnit ? ` data-unit="${escapeHtml(last.cfrUnit)}"` : ""}>${icon("stack")} Side-by-side</button>` : ""}
       </div>
-    </section>`;
-}
-function workspacesCardHtml(projects) {
-	const sorted = [...projects].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
-	const body = sorted.length ? `
+      ${trail.length ? `
+        <div class="hm-trail">
+          <div class="hm-trail-head">
+            <span class="hm-kicker">Recently read</span>
+            ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? "Show less" : `Show all (${merged.length - 1})`}</button>` : ""}
+          </div>
+          <div class="hm-trail-list">
+            ${trail.map((e) => {
+			const rowHeading = cleanHeading(e.heading) || e.label;
+			const citeNum = String(e.label || "").replace(/^§\s*/, "");
+			const citeText = e.frameworkLabel && citeNum ? `${e.frameworkLabel} ${citeNum}` : e.frameworkLabel || e.label;
+			return `
+                <a class="hm-trail-row" href="${escapeHtml(e.href)}">
+                  <span class="hm-row-text">${escapeHtml(rowHeading)}</span>
+                  <span class="hm-row-cite">${escapeHtml(citeText)}</span>
+                  <span class="hm-row-val">${escapeHtml(timeAgo(e.visitedAt || 0))}</span>
+                </a>`;
+		}).join("")}
+          </div>
+        </div>` : ""}`;
+	} else resumeBody = `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Continue reading</span>
+      </div>
+      <p class="hm-desk-empty">Sections and notices you open will appear here so you can pick right back up.</p>`;
+	const sortedWs = [...projects].sort((a, b) => (b.updated_at || "").localeCompare(a.updated_at || "")).slice(0, 3);
+	const wsBody = sortedWs.length ? `
     <div class="hm-ws-list">
-      ${sorted.map((p) => {
+      ${sortedWs.map((p) => {
 		const chips = (p.sections || []).slice(0, 3).map((s) => {
 			const tier = s.tier || "federal-reg";
 			const label = escapeHtml(s.label || "§ " + s.id);
@@ -27100,14 +25373,10 @@ function workspacesCardHtml(projects) {
 		const extra = (p.sections || []).length - 3;
 		const tasks = p.projects || [];
 		const openTasks = tasks.filter((x) => x.status !== "done").length;
-		const cases = (p.cases || []).length;
-		const tabGroups = p.tab_groups || [];
-		const firstGroup = tabGroups[0];
+		const firstGroup = (p.tab_groups || [])[0];
 		const metaParts = [
 			plural(p.sections.length, "section"),
-			tasks.length ? `${openTasks}/${tasks.length} open tasks` : "",
-			cases ? plural(cases, "case") : "",
-			tabGroups.length ? plural(tabGroups.length, "tab group") : "",
+			tasks.length ? `${openTasks}/${tasks.length} open` : "",
 			escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now()))
 		];
 		return `
@@ -27116,688 +25385,192 @@ function workspacesCardHtml(projects) {
               <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>
               <span class="hm-ws-meta">${hmJoinSep(metaParts)}</span>
             </div>
-            ${p.description ? `<p class="hm-ws-desc">${escapeHtml(p.description)}</p>` : ""}
             ${chips || firstGroup ? `<div class="hm-ws-chips">
               ${chips}
               ${extra > 0 ? `<a class="hm-more-chip" href="#/projects/${encodeURIComponent(p.id)}">+${extra}</a>` : ""}
-              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs ${icon("chevronRight")}</button>` : ""}
+              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs</button>` : ""}
             </div>` : ""}
           </article>`;
 	}).join("")}
     </div>` : `
-    <div class="hm-empty-block">
-      <div class="hm-empty-title">Organize your federal research</div>
-      <p class="hm-muted">Pin provisions, save clips, and keep side-by-side reading sets together.</p>
-      <div class="hm-empty-acts">
-        <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} Create workspace</button>
-      </div>
+    <div class="hm-ws-empty">
+      <span class="hm-desk-empty">Group sections, notes, and side-by-side tabs by topic.</span>
+      <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} Create workspace</button>
     </div>`;
 	return `
-    <section class="hm-ws" aria-label="Workspaces">
-      <div class="hm-panel-head">
-        <h2 class="hm-panel-title">Workspaces${projects.length ? ` <span class="hm-count">${projects.length}</span>` : ""}</h2>
+    <section class="hm-panel-well hm-desk-well" aria-label="Your desk">
+      <div class="hm-well-head">
+        <h2 class="hm-panel-title">Your desk</h2>
         <div class="hm-panel-acts">
-          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">+ New</button>
-          <a class="hm-inline-link" href="#/projects">View all</a>
+          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">New workspace</button>
+          <a class="hm-inline-link" href="#/projects">All workspaces</a>
         </div>
       </div>
-      ${body}
+      <section class="hm-resume" aria-label="Continue reading">
+        ${resumeBody}
+      </section>
+      <section class="hm-ws" aria-label="Workspaces">
+        <div class="hm-sub-head">
+          <span class="hm-kicker">Workspaces${projects.length ? ` (${projects.length})` : ""}</span>
+        </div>
+        ${wsBody}
+      </section>
     </section>`;
 }
-function titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage) {
-	const staleSet = new Set((state.navLibData && state.navLibData.titles || []).filter(isStale).map((t) => t.title));
-	syncCorporaState();
-	const deskId = state.activeDesk || "all";
-	const tierFilter = state.homeTierFilter || "all";
-	const snapByTitle = new Map(titles.map((t) => [t.title, t]));
-	const filteredByTier = tierFilter === "all" ? allFrameworks : allFrameworks.filter((c) => c.tier === tierFilter);
-	const filtered = deskId === "all" ? filteredByTier : filteredByTier.filter((c) => c.tier === "federal-register" || mapRawDeskToId(c.desk, c.title_num ?? null) === deskId);
-	const shown = filtered.length ? filtered : filteredByTier;
-	const tierCounts = /* @__PURE__ */ new Map([["all", allFrameworks.length]]);
-	for (const c of allFrameworks) tierCounts.set(c.tier, (tierCounts.get(c.tier) || 0) + 1);
-	const tierTabsHtml = `
-    <div class="hm-tier-tabs" role="group" aria-label="Filter by legal framework system">
-      <button type="button" class="hm-tier-tab${tierFilter === "all" ? " is-active" : ""}" data-hm-tier="all" aria-pressed="${tierFilter === "all"}">
-        <span>All</span><span class="hm-tier-count">${tierCounts.get("all") || 0}</span>
-      </button>
-      ${SYSTEM_TIERS.map((t) => {
-		const m = TIER_META[t];
-		const cnt = tierCounts.get(t) || 0;
-		const on = tierFilter === t;
-		return `<button type="button" class="hm-tier-tab${on ? " is-active" : ""}" data-ref-tier="${m.refTier}" data-hm-tier="${escapeHtml(t)}" aria-pressed="${on}">
-          <span>${escapeHtml(m.short)}</span><span class="hm-tier-count">${cnt}</span>
-        </button>`;
-	}).join("")}
-    </div>`;
-	const ribbonHtml = deskFilterRibbonHtml(deskId, filteredByTier);
-	const orderRank = {
-		"federal-statute": 0,
-		"federal-reg": 1,
-		"federal-register": 2,
-		"standard": 3
-	};
-	const cards = [...shown].sort((a, b) => (orderRank[a.tier] ?? 9) - (orderRank[b.tier] ?? 9)).map((c) => {
-		if (c.tier === "federal-reg" && c.title_num != null) {
-			const snap = snapByTitle.get(c.title_num);
-			if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
-		}
-		return extraFrameworkCardHtml(c, status);
-	}).join("");
-	return `
-    <section class="hm-titles" id="hm-titles" aria-label="Federal frameworks">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Federal Frameworks</h2>
-          <span class="hm-sec-meta">${hmJoinSep([
-		plural(shown.length, "framework"),
-		totalSections ? `${fmt(totalSections)} offline sections` : "",
-		totalRead ? `${fmt(totalRead)} read` : ""
-	])}</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Add or update frameworks ${icon("chevronRight")}</a>
-      </div>
-      <div class="hm-filters">
-        ${tierTabsHtml}
-        ${ribbonHtml}
-      </div>
-      <div class="hm-title-grid">${cards}</div>
-    </section>`;
-}
-// src/views/home/usc_tab.ts
-function uscDossierCardHtml(c, titles, recent, projects, usage, articles) {
-	const auth = authorityForCorpus(c);
-	const href = corpusHashFor(c);
-	const ext = safeHttpUrl(c.external_url);
-	const linkedTitleNum = (c.linked_titles || [])[0];
-	const linkedTitle = linkedTitleNum ? titles.find((t) => t.title === linkedTitleNum) : null;
-	const linkedInstalled = Boolean(linkedTitle);
-	const relatedRules = linkedTitleNum ? articles.filter((a) => a && a.category !== "enforcement" && (a.cfr_parts || []).some((p) => p.title === linkedTitleNum)) : [];
-	const readInLinked = linkedTitleNum ? readCountForTitle(linkedTitleNum, usage) : 0;
-	const pinnedInLinked = linkedTitleNum ? projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => s.title === linkedTitleNum).length, 0) : 0;
-	const lastInLinked = linkedTitleNum ? recent.find((e) => e.ti === linkedTitleNum) : null;
-	const statusPill = linkedInstalled ? statPill("synced", `Linked to ${linkedTitleNum} CFR`, { bare: true }) : statPill("partial", c.status_label || "Statutory", { bare: true });
-	const chainHtml = `
-    <div class="hm-chain-bar" aria-label="Federal authority delegation chain">
-      <span class="hm-chain-node is-usc" data-ref-tier="usc"><span class="tier-pip" aria-hidden="true"></span>${escapeHtml((c.code.split("§§")[0] ?? "").trim())}</span>
-      <span class="hm-chain-arrow" aria-hidden="true"></span>
-      ${linkedTitleNum ? `<a class="hm-chain-node is-cfr" data-ref-tier="cfr" href="${linkedInstalled ? titleHref(linkedTitleNum) : `#/library/${linkedTitleNum}`}"><span class="tier-pip" aria-hidden="true"></span>${linkedTitleNum} CFR ${escapeHtml(linkedTitle?.name || "")}</a>` : "<span class=\"hm-chain-node is-cfr\" data-ref-tier=\"cfr\">Implementing CFR</span>"}
-      <span class="hm-chain-arrow" aria-hidden="true"></span>
-      <a class="hm-chain-node is-fr" data-ref-tier="fr" href="${linkedTitleNum ? `#/news?cfr_title=${linkedTitleNum}` : "#/news"}"><span class="tier-pip" aria-hidden="true"></span>${relatedRules.length ? plural(relatedRules.length, "FR filing") : "FR Rulemaking"}</a>
-    </div>`;
-	const actsHtml = auth && auth.acts.length ? `
-    <div class="hm-usc-block">
-      <div class="hm-usc-sec-lbl">Principal Enacted Acts</div>
-      <div class="hm-usc-acts">
-        ${auth.acts.map((act) => `<span class="hm-usc-act">${escapeHtml(act)}</span>`).join("")}
-      </div>
-    </div>` : "";
-	const provsHtml = auth && auth.provisions.length ? `
-    <div class="hm-usc-block">
-      <div class="hm-usc-sec-lbl">Enabling provisions</div>
-      <div class="hm-usc-provs">
-        ${auth.provisions.map((p) => {
-		const ok = titleInstalled(p.cfrTitle);
-		const cfrHref = ok ? p.cfrSection ? `#/title/${p.cfrTitle}/section/${encodeURIComponent(p.cfrSection)}` : `#/title/${p.cfrTitle}/part/${encodeURIComponent(p.cfrPart || "")}` : `#/library/${p.cfrTitle}`;
-		const cfrLabel = p.cfrSection ? `${p.cfrTitle} CFR § ${p.cfrSection}` : `${p.cfrTitle} CFR Part ${p.cfrPart}`;
-		return `
-            <div class="hm-usc-prov-row">
-              <div class="hm-usc-prov-main">
-                <span class="hm-usc-prov-cite">${escapeHtml(p.cite)}</span>
-                <span class="hm-usc-prov-title">${escapeHtml(p.title)}</span>
-              </div>
-              <a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${cfrHref}">${escapeHtml(cfrLabel)}</a>
-            </div>`;
-	}).join("")}
-      </div>
-    </div>` : "";
-	const footprintSignal = lastInLinked ? `<a class="hm-signal-link" href="${sectionLinkHref(lastInLinked)}">Studied ${escapeHtml(lastInLinked.l)} under this mandate${HM_SEP}${escapeHtml(timeAgo(lastInLinked.t || 0))}</a>` : readInLinked || pinnedInLinked ? `<span class="hm-signal-muted">${hmJoinSep([readInLinked ? `${fmt(readInLinked)} implementing sections read` : "", pinnedInLinked ? `${plural(pinnedInLinked, "provision")} saved` : ""])}</span>` : `<span class="hm-signal-muted">${escapeHtml(auth?.frNote || "Federal statutory authority")}</span>`;
-	return `
-    <article class="hm-title-card hm-usc-card has-tier-bar" data-ref-tier="usc">
-      <div class="hm-title-top">
-        <span class="hm-title-kicker">${escapeHtml(c.code)}${HM_SEP}<span class="hm-title-ag">U.S. Congress</span></span>
-        ${statusPill}
-      </div>
-      <h3 class="hm-title-name"><a href="${escapeHtml(href)}">${escapeHtml(c.name)}</a></h3>
-      ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
-      ${chainHtml}
-      ${actsHtml}
-      ${provsHtml}
-      <div class="hm-title-foot">
-        <div class="hm-title-signal-row">
-          ${footprintSignal}
-          <div class="hm-usc-foot-acts">
-            ${ext ? `<a class="hm-inline-link" href="${escapeHtml(ext)}" target="_blank" rel="noopener noreferrer">Official U.S.C. ${icon("external")}</a>` : ""}
-            <a class="hm-inline-link" href="${escapeHtml(href)}">Authority overview ${icon("chevronRight")}</a>
-          </div>
-        </div>
-      </div>
-    </article>`;
-}
-function renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles) {
-	const uscList = allFrameworks.filter((c) => c.tier === "federal-statute");
-	const deskId = state.activeDesk || "all";
-	const filtered = deskId === "all" ? uscList : uscList.filter((c) => mapRawDeskToId(c.desk, (c.linked_titles || [])[0] ?? null) === deskId);
-	const shown = filtered.length ? filtered : uscList;
-	const ribbonHtml = deskFilterRibbonHtml(deskId, uscList);
-	const linkedCfrSet = new Set(uscList.flatMap((c) => c.linked_titles || []));
-	const relatedRules = (articles || []).filter((a) => a && a.category !== "enforcement" && (a.cfr_parts || []).some((p) => linkedCfrSet.has(p.title)));
-	let totalActs = 0;
-	let totalProvs = 0;
-	for (const c of uscList) {
-		const auth = authorityForCorpus(c);
-		totalActs += auth?.acts.length || 1;
-		totalProvs += auth?.provisions.length || 0;
+var deadlineDaysText = (days) => {
+	if (days === 0) return "Closes today";
+	if (days === 1) return "Closes tomorrow";
+	return `Closes in ${days} days`;
+};
+/** The next comment deadlines, or nothing: absent when there are none. */
+function deadlinesCardHtml() {
+	const summary = state.calendarSummary;
+	if (!summary) {
+		loadCalendarSummary();
+		return "";
 	}
-	const cards = shown.map((c) => uscDossierCardHtml(c, titles, recent, projects, usage, articles)).join("");
+	const rows = deadlineRows(summary.upcoming);
+	if (!rows.length) return "";
 	return `
-    <div class="pg-lead" data-ref-tier="usc">
-      <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutory authority</span><span>Acts of Congress &amp; Regulatory Delegation</span></div>
-        <h2 class="pg-lead-title">United States Code</h2>
-        <p class="pg-lead-sub">Enabling federal statutes enacted by Congress, their major statutory mandates, and direct delegation chains into your installed CFR titles and active Federal Register rulemaking.</p>
+    <div class="hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Closing soon</span>
+        <a class="hm-inline-link" href="#/calendar">Calendar</a>
       </div>
-      <div class="pg-lead-acts">
-        <a class="btn btn-sm" href="https://uscode.house.gov/" target="_blank" rel="noopener noreferrer">Official U.S.C. Portal ${icon("external")}</a>
-        <button type="button" class="btn btn-sm btn-accent" data-hm-tab="cfr">Implementing CFR Desk ${icon("chevronRight")}</button>
-      </div>
-    </div>
-    <div class="pg-kpi-strip" data-ref-tier="usc" aria-label="United States Code telemetry">
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Tracked Statutes</span>
-        <span class="pg-kpi-val">${fmt(uscList.length)} U.S.C. titles</span>
-        <span class="pg-kpi-sub">Linked to ${plural(linkedCfrSet.size || titles.length, "CFR title")}</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Principal Enacted Acts</span>
-        <span class="pg-kpi-val">${fmt(totalActs)} organic acts</span>
-        <span class="pg-kpi-sub">OSH Act, FLSA, RCRA, CAA, CWA, HMTA</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Enabling Mandates Mapped</span>
-        <span class="pg-kpi-val">${fmt(totalProvs)} provisions</span>
-        <span class="pg-kpi-sub">Deep-linked to implementing CFR parts</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Implementing Rulemaking</span>
-        <span class="pg-kpi-val">${fmt(relatedRules.length)} FR dockets</span>
-        <span class="pg-kpi-sub">${relatedRules[0] ? `Latest ${escapeHtml(shortDate(relatedRules[0].published_at))}` : "Synced via Federal Register API"}</span>
-      </div>
-    </div>
-    <section class="hm-titles" id="hm-titles" data-snapshot-loaded="1" aria-label="United States Code statutory dossiers">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Statutory Delegation &amp; Implementing Regulations</h2>
-          <span class="hm-sec-meta">${hmJoinSep([plural(shown.length, "statutory title"), `${fmt(totalProvs)} mapped provisions`])}</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Add CFR titles to expand statutory coverage ${icon("chevronRight")}</a>
-      </div>
-      ${ribbonHtml ? `<div class="hm-filters">${ribbonHtml}</div>` : ""}
-      <div class="hm-title-grid is-usc-grid">${cards || "<p class=\"hm-muted\">No U.S.C. titles configured.</p>"}</div>
-    </section>
-    <section class="hm-usc-foundations" aria-label="Foundational federal administrative statutes">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Cross-Agency Rulemaking &amp; Administrative Law Bedrock</h2>
-          <span class="hm-sec-meta">Title 5 &amp; Title 44 U.S.C. — governing all federal agency rulemaking and enforcement</span>
-        </div>
-      </div>
-      <div class="hm-found-grid">
-        ${FOUNDATIONAL_ADMIN_STATUTES.map((st) => {
-		const safeHref = safeHttpUrl(st.href);
+      <div class="hm-trail-list">
+        ${rows.map((row) => {
+		const countdown = countdownLabel(row.date, summary.reference_date);
+		const when = countdown && countdown.state !== "past" ? deadlineDaysText(countdown.days) : "";
+		const meta = hmJoinSep([escapeHtml(row.agency), when]);
 		return `
-            <article class="hm-found-card" data-ref-tier="usc">
-              <div class="hm-found-top">
-                <span class="hm-found-code">${escapeHtml(st.code)}</span>
-                <span class="hm-found-scope">${escapeHtml(st.scope)}</span>
-              </div>
-              <h3 class="hm-found-name">${escapeHtml(st.name)}</h3>
-              <div class="hm-found-act">${escapeHtml(st.act)}</div>
-              <p class="hm-found-desc">${escapeHtml(st.summary)}</p>
-              ${safeHref ? `<a class="hm-inline-link hm-found-link" href="${escapeHtml(safeHref)}" target="_blank" rel="noopener noreferrer">Read on uscode.house.gov ${icon("external")}</a>` : ""}
-            </article>`;
+            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
+              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
+              <span class="hm-dead-body">
+                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
+                <span class="hm-dead-meta">${meta}</span>
+              </span>
+            </a>`;
 	}).join("")}
       </div>
-    </section>
-    <section class="hm-news" id="hm-news" data-news-loaded="1" aria-label="Implementing Federal Register rulemaking">
-      ${newsSectionHtml({ articles: relatedRules }, status, {
-		limit: 3,
-		heading: "Implementing Federal Register Rulemaking"
-	})}
-    </section>`;
-}
-// src/views/home/cfr_tab.ts
-function cfrCatalogDiscoveryHtml(titles) {
-	const installedSet = new Set(titles.map((t) => t.title));
-	const libRows = (state.navLibData?.titles || []).filter((r) => !r.reserved && !installedSet.has(r.title));
-	const candidates = libRows.length ? libRows.slice(0, 6).map((r) => ({
-		title: r.title,
-		name: r.name || `Title ${r.title}`,
-		agencies: (r.agencies || []).slice(0, 3),
-		sections: Number(r.sections || 0),
-		size_mb: Number(r.size_mb || 0),
-		summary: r.summary || ""
-	})) : FEATURED_CATALOG_FALLBACK.filter((f) => !installedSet.has(f.title)).slice(0, 6);
-	if (!candidates.length) return "";
-	return `
-    <section class="hm-cfr-catalog" aria-label="Available in eCFR catalog">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Available in eCFR Catalog</h2>
-          <span class="hm-sec-meta">Download full titles or individual parts for instant offline indexing</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Explore all 50 CFR titles ${icon("chevronRight")}</a>
-      </div>
-      <div class="hm-catalog-grid">
-        ${candidates.map((c) => {
-		const busy = Boolean(jobFor(c.title, "title"));
-		return `
-            <article class="hm-catalog-card" data-ref-tier="uninstalled">
-              <div class="hm-title-top">
-                <span class="hm-title-kicker">${c.title} CFR${c.agencies.length ? `${HM_SEP}<span class="hm-title-ag">${c.agencies.map(escapeHtml).join(", ")}</span>` : ""}</span>
-                ${busy ? statPill("busy", "Queued", { bare: true }) : statPill("uninstalled", "Available", { bare: true })}
-              </div>
-              <h3 class="hm-catalog-name"><a href="#/library/${c.title}">${escapeHtml(c.name)}</a></h3>
-              ${c.summary ? `<p class="hm-title-desc">${escapeHtml(c.summary)}</p>` : ""}
-              <div class="hm-catalog-foot">
-                <span class="hm-signal-muted">${hmJoinSep([c.sections ? fmtSections(c.sections) : "", c.size_mb ? fmtMB(c.size_mb) : ""])}</span>
-                <div class="hm-catalog-acts">
-                  <a class="hm-inline-link" href="#/library/${c.title}">Parts</a>
-                  ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="download-title" data-title="${c.title}"${busy ? " disabled" : ""}>${icon("download")} ${busy ? "Queued" : "Install"}</button>` : ""}
-                </div>
-              </div>
-            </article>`;
-	}).join("")}
-      </div>
-    </section>`;
-}
-function renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention) {
-	const cfrAttention = attention.filter((a) => a.tier === "cfr");
-	const staleSet = new Set((state.navLibData && state.navLibData.titles || []).filter(isStale).map((t) => t.title));
-	syncCorporaState();
-	const deskId = state.activeDesk || "all";
-	const cfrFrameworks = allSystemFrameworks(titles, titles, status).filter((c) => c.tier === "federal-reg");
-	const filtered = deskId === "all" ? titles : titles.filter((t) => {
-		return mapRawDeskToId(cfrFrameworks.find((c) => c.title_num === t.title)?.desk, t.title) === deskId;
-	});
-	const shown = filtered.length ? filtered : titles;
-	const ribbonHtml = deskFilterRibbonHtml(deskId, cfrFrameworks);
-	const installedSet = new Set(titles.map((t) => t.title));
-	const partsExplored = Object.keys(usage.p).filter((k) => installedSet.has(parseInt(k.slice(0, k.indexOf("|")), 10))).length;
-	const totalPinnedCfr = projects.reduce((sum, p) => sum + (p.sections || []).filter((s) => (s.tier || "federal-reg") === "federal-reg").length, 0);
-	const cfrWorkspaces = projects.filter((p) => (p.sections || []).some((s) => (s.tier || "federal-reg") === "federal-reg")).length;
-	const libTitles = state.navLibData?.titles || [];
-	const week = libTitles.length ? amendedWeek({ titles: libTitles }) : {
-		newest: "",
-		cut: "",
-		recent: 0
-	};
-	const latestEdition = week.newest || titles.reduce((m, t) => t.edition && t.edition > m ? t.edition : m, "") || state.metaInfo.edition || "";
-	const keyParts = [];
-	for (const t of titles) {
-		const curated = HOME_CONTENT[t.title]?.cards || [];
-		for (const c of curated.slice(0, 2)) {
-			keyParts.push({
-				ti: t.title,
-				part: c.part,
-				kicker: `${t.title} CFR — ${c.kicker}`,
-				title: c.title,
-				desc: c.desc
-			});
-			if (keyParts.length >= 6) break;
-		}
-		if (keyParts.length >= 6) break;
-	}
-	const last = recent[0];
-	const activeStudyHtml = last ? `
-    <div class="hm-cfr-study">
-      <div class="hm-card-top">
-        <span class="hm-kicker">Active CFR Provision</span>
-        <span class="hm-time">${escapeHtml(timeAgo(last.t || 0))}</span>
-      </div>
-      <div class="hm-resume-loc">
-        <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
-        ${last.p ? `${HM_SEP}<a href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ""}
-        ${last.ul ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ""}
-      </div>
-      <a class="hm-resume-title" href="${sectionLinkHref(last)}">${escapeHtml(last.l)} ${escapeHtml(last.h || "")}</a>
-      <div class="hm-resume-acts">
-        <a class="btn btn-sm btn-accent" href="${sectionLinkHref(last)}">Resume section ${icon("chevronRight")}</a>
-        ${last.p ? `<a class="btn btn-sm" href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)} Atlas</a>` : ""}
-        ${last.p ? `<a class="hm-inline-link" href="${titleHref(last.ti, "part/" + encodeURIComponent(last.p) + "/full")}">Full Part text ${icon("chevronRight")}</a>` : ""}
-        <button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.ti}" data-section="${escapeHtml(last.id)}"${last.u ? ` data-unit="${escapeHtml(last.u)}"` : ""}>${icon("stack")} Side-by-side</button>
-      </div>
-      ${recent.length > 1 ? `
-        <div class="hm-trail">
-          <div class="hm-trail-head"><span class="hm-kicker">Recent CFR trail</span></div>
-          <div class="hm-trail-list">
-            ${recent.slice(1, 5).map((e) => `
-              <a class="hm-trail-row" href="${sectionLinkHref(e)}">
-                <span class="hm-tag" data-ref-tier="cfr">${e.ti} CFR</span>
-                <span class="hm-row-num">${escapeHtml(String(e.l || e.id).replace(/^§\s*/, ""))}</span>
-                <span class="hm-row-text">${escapeHtml(e.h || "")}</span>
-                <span class="hm-row-val">${escapeHtml(timeAgo(e.t || 0))}</span>
-              </a>`).join("")}
-          </div>
-        </div>` : ""}
-    </div>` : `
-    <div class="hm-cfr-study">
-      <div class="hm-card-top"><span class="hm-kicker">CFR Reading Modes</span></div>
-      <div class="hm-resume-title is-static">Clause-by-clause, full section, or full part</div>
-      <p class="hm-muted">Open any installed title or high-frequency part to read unitized clauses with inline citation peeks, IBR consensus standards, and side-by-side comparison tabs.</p>
-      ${titles[0] ? `<div class="hm-resume-acts"><a class="btn btn-sm btn-accent" href="${titleHref(titles[0].title)}">Open ${titles[0].title} CFR Start ${icon("chevronRight")}</a></div>` : ""}
-    </div>`;
-	const keyPartsBenchHtml = keyParts.length ? `
-    <div class="hm-cfr-parts-bench">
-      <div class="hm-panel-head">
-        <h3 class="hm-panel-title">High-Frequency Regulatory Parts</h3>
-        <span class="hm-count">${plural(keyParts.length, "core part")}</span>
-      </div>
-      <div class="hm-cfr-parts-list">
-        ${keyParts.map((kp) => `
-          <div class="hm-cfr-part-row">
-            <div class="hm-cfr-part-main">
-              <span class="hm-cfr-part-kicker" data-ref-tier="cfr">${escapeHtml(kp.kicker)}</span>
-              <a class="hm-cfr-part-name" href="${titleHref(kp.ti, "part/" + encodeURIComponent(kp.part))}">${escapeHtml(kp.title)}</a>
-              <span class="hm-cfr-part-desc">${escapeHtml(kp.desc)}</span>
-            </div>
-            <div class="hm-cfr-part-acts">
-              <a class="hm-part-chip" href="${titleHref(kp.ti, "part/" + encodeURIComponent(kp.part))}"><span class="hm-part-num">Atlas</span></a>
-              <a class="hm-part-chip" href="${titleHref(kp.ti, "part/" + encodeURIComponent(kp.part) + "/full")}"><span class="hm-part-num">Full</span></a>
-            </div>
-          </div>`).join("")}
-      </div>
-    </div>` : "";
-	const cards = shown.map((t) => cfrCardHtml(t, staleSet, recent, projects, usage)).join("");
-	return `
-    ${activeTransfersHtml()}
-    ${updatesBannerHtml(cfrAttention, titles)}
-    <div class="pg-lead" data-ref-tier="cfr">
-      <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="cfr">CFR — Codified regulations</span><span>Local SQLite FTS5 &amp; Citation Graph</span></div>
-        <h2 class="pg-lead-title">Code of Federal Regulations</h2>
-        <p class="pg-lead-sub">Locally indexed eCFR editions with clause-by-clause unit reading, Part TOC Atlases, deterministic cross-reference graphs, and incorporation-by-reference (IBR) standards.</p>
-      </div>
-      <div class="pg-lead-acts">
-        ${canManage() ? `<button type="button" class="btn btn-sm" data-hm-act="check-updates">${icon("refresh")} Check eCFR</button>` : ""}
-        <a class="btn btn-sm btn-accent" href="#/library">${icon("download")} ${canManage() ? "Manage Library" : "Browse Library"} ${icon("chevronRight")}</a>
-      </div>
-    </div>
-    <div class="pg-kpi-strip" data-ref-tier="cfr" aria-label="CFR archive telemetry">
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Installed Editions</span>
-        <span class="pg-kpi-val">${plural(titles.length, "CFR title")}</span>
-        <span class="pg-kpi-sub">${fmt(totalSections)} offline sections indexed</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">eCFR Currency</span>
-        <span class="pg-kpi-val">${cfrAttention.length > 0 ? `${plural(cfrAttention.length, "update")} ready` : latestEdition ? `Edition ${escapeHtml(shortDate(latestEdition))}` : "Verified current"}</span>
-        <span class="pg-kpi-sub">${week.recent > 0 ? `${plural(week.recent, "title")} amended this week` : "Checked against eCFR Versioner"}</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Study Coverage</span>
-        <span class="pg-kpi-val">${fmt(totalRead)} sections</span>
-        <span class="pg-kpi-sub">${fmt(partsExplored)} regulatory parts explored</span>
-      </div>
-      <div class="pg-kpi-cell">
-        <span class="pg-kpi-lbl">Workspace Citations</span>
-        <span class="pg-kpi-val">${fmt(totalPinnedCfr)} pinned</span>
-        <span class="pg-kpi-sub">${cfrWorkspaces ? `Across ${plural(cfrWorkspaces, "active workspace")}` : "Pin any section with ⌘D"}</span>
-      </div>
-    </div>
-    <div class="hm-cfr-desk">
-      ${activeStudyHtml}
-      ${keyPartsBenchHtml}
-    </div>
-    <section class="hm-titles" id="hm-titles" data-snapshot-loaded="1" aria-label="Installed CFR titles">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Installed CFR Titles</h2>
-          <span class="hm-sec-meta">${hmJoinSep([
-		plural(shown.length, "title"),
-		totalSections ? `${fmt(totalSections)} offline sections` : "",
-		totalRead ? `${fmt(totalRead)} read` : ""
-	])}</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Add or update CFR titles ${icon("chevronRight")}</a>
-      </div>
-      ${ribbonHtml ? `<div class="hm-filters">${ribbonHtml}</div>` : ""}
-      ${cards ? `<div class="hm-title-grid">${cards}</div>` : "<p class=\"hm-muted\">No CFR titles installed yet. <a href=\"#/library\">Browse the Library</a> to download one.</p>"}
-    </section>
-    ${cfrCatalogDiscoveryHtml(titles)}`;
-}
-// src/views/home/fr_tab.ts
-function frLeadSpotlightHtml(filteredArticles, allFrArticles) {
-	if (!allFrArticles.length) return "";
-	const lead = filteredArticles.find((a) => a.category === "rules") || filteredArticles[0] || allFrArticles[0];
-	if (!lead) return "";
-	const leadHref = articlePrimaryHref(lead);
-	const docNum = frDocumentNumber(lead);
-	const firstPart = lead.cfr_parts?.[0];
-	const dateBadge = articleDateNoteHtml(lead);
-	const docket = lead.docket_ids?.[0] || "";
-	const takeawaysHtml = lead.takeaways && lead.takeaways.length ? `
-    <dl class="hm-fr-takeaways">
-      ${lead.takeaways.slice(0, 3).map((t) => `
-        <div class="hm-fr-takeaway-row">
-          <dt>${escapeHtml(t.label)}</dt>
-          <dd>${linkifyNewsText(t.text)}</dd>
-        </div>`).join("")}
-    </dl>` : lead.action || lead.snippet ? `
-    <p class="hm-fr-lead-dek">${linkifyNewsText(lead.action || lead.snippet || "")}</p>` : "";
-	const datedFilings = allFrArticles.filter((a) => a.effective_on || a.comments_close_on || a.scheduled_on).slice(0, 4);
-	const partMap = /* @__PURE__ */ new Map();
-	for (const a of allFrArticles) for (const p of a.cfr_parts || []) {
-		const k = `${p.title}|${p.part}`;
-		const cur = partMap.get(k);
-		if (cur) cur.count += 1;
-		else partMap.set(k, {
-			title: p.title,
-			part: p.part,
-			count: 1
-		});
-	}
-	const sectionSet = [...new Set(allFrArticles.flatMap((a) => a.sections || []))].slice(0, 5);
-	const touchedParts = [...partMap.values()].sort((a, b) => b.count - a.count).slice(0, 6);
-	return `
-    <div class="hm-fr-desk" aria-label="Lead rulemaking dispatch and deadlines watchlist">
-      <article class="hm-fr-lead" data-ref-tier="fr">
-        <div class="hm-fr-lead-top">
-          <div class="hm-fr-lead-kicker-wrap">
-            <span class="ref-badge" data-ref-tier="fr">${escapeHtml(frCategoryLabel(lead.category))}</span>
-            ${lead.citation ? `<span class="hm-fr-cite">${escapeHtml(lead.citation)}</span>` : ""}
-            ${docket ? `<span class="hm-fr-docket">${escapeHtml(docket)}</span>` : ""}
-          </div>
-          <time class="hm-news-date">${escapeHtml(shortDate(lead.published_at))}</time>
-        </div>
-        <h3 class="hm-fr-lead-title"><a href="${leadHref}">${escapeHtml(lead.title)}</a></h3>
-        ${dateBadge ? `<div class="hm-fr-lead-dates">${dateBadge}${lead.agency ? `<span class="hm-fr-agency">${escapeHtml(lead.agency)}</span>` : ""}</div>` : ""}
-        ${takeawaysHtml}
-        ${pulseChipsHtml(lead)}
-        <div class="hm-fr-lead-acts">
-          <a class="btn btn-sm btn-accent" href="${leadHref}">${docNum ? "Read in-app preamble" : "Open filing"} ${icon("chevronRight")}</a>
-          ${firstPart ? `<a class="btn btn-sm" href="${newsPartHref(firstPart.title, firstPart.part)}">Open ${firstPart.title} CFR Part ${escapeHtml(String(firstPart.part))}</a>` : ""}
-          <a class="hm-inline-link" href="#/news?cat=${encodeURIComponent(lead.category)}">All ${escapeHtml(frCategoryLabel(lead.category).toLowerCase())}s ${icon("chevronRight")}</a>
-        </div>
-      </article>
-      <aside class="hm-fr-rail" aria-label="Effective dates, comment deadlines, and affected CFR provisions">
-        <div class="hm-fr-rail-block">
-          <div class="hm-trail-head">
-            <span class="hm-kicker">Effective Dates &amp; Comment Deadlines</span>
-            <a class="hm-inline-link" href="#/news">Calendar ${icon("chevronRight")}</a>
-          </div>
-          ${datedFilings.length ? `
-            <div class="hm-fr-date-list">
-              ${datedFilings.map((a) => {
-		const isDeadline = Boolean(a.comments_close_on);
-		const dateVal = a.comments_close_on || a.effective_on || a.scheduled_on || a.published_at;
-		const kindLbl = a.comments_close_on ? "Comments close" : a.effective_status === "Delayed" ? "Effective date delayed" : a.effective_status === "Scheduled" ? "Scheduled" : a.effective_on ? "Effective" : "Publishes";
-		const isDelayed = a.effective_status === "Delayed";
-		return `
-                  <a class="hm-fr-date-row" href="${articlePrimaryHref(a)}">
-                    <span class="hm-fr-date-pill${isDelayed ? " is-delayed" : isDeadline ? " is-deadline" : " is-effective"}">${escapeHtml(kindLbl)}${isDelayed ? "" : ` ${escapeHtml(shortDate(dateVal))}`}</span>
-                    <span class="hm-fr-date-title">${escapeHtml(a.title)}</span>
-                  </a>`;
-	}).join("")}
-            </div>` : "<p class=\"hm-muted\">Effective dates and comment deadlines from synced rules appear here.</p>"}
-        </div>
-        <div class="hm-fr-rail-block">
-          <div class="hm-trail-head">
-            <span class="hm-kicker">Affected CFR Parts &amp; Sections</span>
-          </div>
-          ${touchedParts.length || sectionSet.length ? `
-            <div class="hm-news-chips">
-              ${touchedParts.map((p) => {
-		const ok = titleInstalled(p.title);
-		return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsPartHref(p.title, p.part)}">${p.title} CFR Part ${escapeHtml(String(p.part))}${p.count > 1 ? ` (${p.count})` : ""}</a>`;
-	}).join("")}
-              ${sectionSet.map((s) => {
-		const ok = titleInstalled(29);
-		return `<a class="citation-chip${ok ? "" : " is-dim"}" data-ref-tier="${ok ? "cfr" : "uninstalled"}" href="${newsSectionHref(29, s)}">§ ${escapeHtml(s)}</a>`;
-	}).join("")}
-            </div>` : "<p class=\"hm-muted\">CFR citations extracted from Federal Register dockets appear here.</p>"}
-        </div>
-      </aside>
     </div>`;
 }
-function renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews) {
-	const frAttention = attention.filter((a) => a.tier === "fr");
-	const frArticles = (articles || []).filter((a) => a && a.category !== "enforcement");
-	const activeCat = state.homeFrCat || "all";
-	const shownArticles = activeCat === "all" ? frArticles : frArticles.filter((a) => a.category === activeCat);
-	const frSyncing = Boolean(status?.syncing);
-	const lastOk = status?.sources?.federal_register?.last_ok_at;
-	const totalCached = Number(status?.articles || frArticles.length || 0);
-	const frReason = frAttentionReason(status);
-	const pill = frSyncing ? statPill("busy", "Syncing…") : frReason ? statPill("stale", "Sync due") : totalCached > 0 ? statPill("synced", lastOk ? `Synced ${timeAgo(Date.parse(lastOk))}` : "Synced") : statPill("partial", "Ready");
-	const cats = [
-		{
-			cat: "all",
-			label: "All Filings",
-			desc: "Complete daily Federal Register stream",
-			count: frArticles.length
-		},
-		{
-			cat: "rules",
-			label: "Final Rules",
-			desc: "Codified CFR amendments & effective dates",
-			count: frArticles.filter((a) => a.category === "rules").length
-		},
-		{
-			cat: "rulemaking",
-			label: "Proposed Rules",
-			desc: "Open dockets & comment deadlines",
-			count: frArticles.filter((a) => a.category === "rulemaking").length
-		},
-		{
-			cat: "notices",
-			label: "Notices",
-			desc: "Agency guidance, meetings & dockets",
-			count: frArticles.filter((a) => a.category === "notices").length
-		},
-		{
-			cat: "public_inspection",
-			label: "Public Inspection",
-			desc: "Pre-publication filings scheduled next",
-			count: frArticles.filter((a) => a.category === "public_inspection").length
-		}
-	];
-	const activeCatMeta = cats.find((c) => c.cat === activeCat) || cats[0];
-	const feedHeading = activeCat === "all" ? "Recent Federal Register Dispatches" : `${activeCatMeta.label} Dispatches`;
-	const feedHtml = hasCachedNews || frArticles.length ? newsSectionHtml({ articles: shownArticles }, status, {
-		limit: 6,
-		heading: feedHeading
-	}) : newsSkeletonHtml(feedHeading);
+/** Compact 1-row launch strip for the 6 federal frameworks. */
+function frameworksShelfHtml(titles, status, usage) {
+	const constInstalled = Boolean(constCached()?.installed || state.installedFrameworks.constitution);
+	const uscList = state.installedUscTitles || [];
+	const plawInstalled = Boolean(state.installedFrameworks.plaw);
+	const agendaInstalled = Boolean(state.installedFrameworks.agenda);
+	const frArticles = Number(status?.articles || 0);
+	const frReady = Boolean(state.installedFrameworks.fr || frArticles > 0 || status?.sources?.federal_register?.last_ok_at);
+	const merged = usage ? mergedForInstalled(titles, usage) : [];
 	return `
-    ${frAttention.length ? updatesBannerHtml(frAttention, []) : ""}
-    <div class="pg-lead" data-ref-tier="fr">
-      <div class="pg-lead-copy">
-        <div class="pg-lead-kicker"><span class="ref-badge" data-ref-tier="fr">FR — Daily rulemaking</span><span>Federal Register API v1 &amp; In-App Preamble Reader</span></div>
-        <h2 class="pg-lead-title">Federal Register</h2>
-        <p class="pg-lead-sub">Daily Final Rules, Proposed Rules, Notices, and Public Inspection filings across configured federal agencies and installed CFR titles, with sanitized in-app preamble reading.</p>
+    <nav class="hm-systems" id="hm-titles" aria-label="Federal frameworks">
+      <div class="hm-sys-strip">
+        <a class="hm-sys-card${constInstalled ? " is-installed" : ""}" id="hm-sys-const" data-ref-tier="const" data-hm-tier="federal-constitution" href="${constInstalled ? CONST_START_HREF : CONST_LIB_HREF}">
+          <span class="hm-sys-label">Constitution</span>
+          <span class="hm-sys-note">${constInstalled ? "Installed" : "Add"}</span>
+        </a>
+        <a class="hm-sys-card${uscList.length ? " is-installed" : ""}" id="hm-sys-usc" data-ref-tier="usc" data-hm-tier="federal-statute" href="${preferredUscHref(uscList, merged)}">
+          <span class="hm-sys-label">U.S. Code</span>
+          <span class="hm-sys-note">${uscList.length ? fmt(uscList.length) : "Add"}</span>
+        </a>
+        <a class="hm-sys-card${titles.length ? " is-installed" : ""}" id="hm-sys-cfr" data-ref-tier="cfr" data-hm-tier="federal-reg" href="${preferredCfrHref(titles, merged)}">
+          <span class="hm-sys-label">Regulations</span>
+          <span class="hm-sys-note">${titles.length ? fmt(titles.length) : "Add"}</span>
+        </a>
+        <a class="hm-sys-card${plawInstalled ? " is-installed" : ""}" id="hm-sys-plaw" data-ref-tier="usc" data-hm-tier="federal-plaw" href="#/library/plaw">
+          <span class="hm-sys-label">Public Laws</span>
+          <span class="hm-sys-note">${plawInstalled ? "Ready" : "Add"}</span>
+        </a>
+        <a class="hm-sys-card${frReady ? " is-installed" : ""}" id="hm-sys-fr" data-ref-tier="fr" data-hm-tier="federal-register" href="#/news">
+          <span class="hm-sys-label">Federal Register</span>
+          <span class="hm-sys-note">${frArticles > 0 ? fmt(frArticles) : "Feed"}</span>
+        </a>
+        <a class="hm-sys-card${agendaInstalled ? " is-installed" : ""}" id="hm-sys-agenda" data-ref-tier="fr" data-hm-tier="federal-agenda" href="${agendaInstalled ? "#/news?cat=agenda" : "#/settings/sources"}">
+          <span class="hm-sys-label">Unified Agenda</span>
+          <span class="hm-sys-note">${agendaInstalled ? "Ready" : "Set up"}</span>
+        </a>
       </div>
-      <div class="pg-lead-acts">
-        <span id="hm-news-pill">${pill}</span>
-        ${status?.sync_enabled !== false && canManage() ? `<button type="button" class="btn btn-sm btn-accent" data-hm-act="sync-fr"${frSyncing ? " disabled" : ""}>${icon("refresh")} ${frSyncing ? "Syncing…" : "Sync now"}</button>` : ""}
-        <a class="btn btn-sm" href="#/news">Open Newsroom ${icon("chevronRight")}</a>
-      </div>
-    </div>
-    <div class="hm-fr-cats" role="group" aria-label="Filter Federal Register categories">
-      ${cats.map((c) => {
-		const isOn = activeCat === c.cat;
-		return `
-          <button type="button" class="hm-fr-cat${isOn ? " is-active" : ""}" data-hm-fr-cat="${c.cat}" aria-pressed="${isOn}">
-            <span class="hm-fr-cat-top">
-              <span class="hm-fr-cat-label">${escapeHtml(c.label)}</span>
-              <span class="hm-fr-cat-count">${fmt(c.count)}</span>
-            </span>
-            <span class="hm-fr-cat-meta">${escapeHtml(c.desc)}</span>
-          </button>`;
-	}).join("")}
-    </div>
-    ${frLeadSpotlightHtml(shownArticles, frArticles)}
-    <section class="hm-news" id="hm-news" data-news-loaded="1" aria-label="Federal Register filings">
-      ${feedHtml}
-    </section>`;
+    </nav>`;
 }
 // src/views/home/index.ts
-function renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, hasCachedNews, frameworkCount) {
-	const tab = state.homeTab || "overview";
-	if (tab === "usc") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
-	if (tab === "cfr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention)}`;
-	if (tab === "fr") return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon("chevronLeft")} Back to Home</button></div>${renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews)}`;
+function renderHomeBody(titles, projects, totalSections, status, usage, attention, articles, hasCachedNews, frameworkCount) {
 	return `
     ${activeTransfersHtml()}
-    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount ?? homeFrameworkFamilies(status).length)}
-    <div class="hm-top">
-      ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
-      ${workspacesCardHtml(projects)}
+    <div class="hm-stage">
+      ${homeHeroHtml({
+		titles,
+		attention,
+		totalSections,
+		frameworkCount,
+		status
+	})}
+      ${frameworksShelfHtml(titles, status, usage)}
     </div>
-    ${deadlinesCardHtml()}
-    <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
-      ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
-    </section>`;
+    ${attention.length ? updatesBannerHtml(attention, titles) : ""}
+    <div class="hm-top">
+      ${yourDeskPanelHtml(titles, usage, projects)}
+      <section class="hm-panel-well hm-moving-well" aria-label="What’s moving">
+        <div class="hm-well-head">
+          <h2 class="hm-panel-title">What’s moving</h2>
+          <div class="hm-panel-acts">
+            <a class="hm-inline-link" href="#/calendar">Calendar</a>
+            <a class="hm-inline-link" href="#/news">Newsroom</a>
+          </div>
+        </div>
+        <div id="hm-deadlines-slot">${deadlinesCardHtml()}</div>
+        <section class="hm-news" id="hm-news" aria-label="From the Federal Register">
+          ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
+        </section>
+      </section>
+    </div>`;
 }
-function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles(), replaceBody = false) {
+function updateHeroInputHints() {
+	const input = document.getElementById("hm-hero-input");
+	const form = document.getElementById("hm-desk-form");
+	const hint = document.getElementById("hm-cite-hint");
+	const submitSpan = document.querySelector("#hm-hero-submit span");
+	const mode = state.homeHeroMode || "search";
+	const q = input?.value ?? state.homeHeroQuery;
+	state.homeHeroQuery = q;
+	const isCite = mode === "search" && Boolean(q.trim()) && looksLikeCitation(q);
+	if (form) form.dataset.mode = mode;
+	if (hint) hint.hidden = !isCite;
+	if (submitSpan) submitSpan.textContent = mode === "ask" ? "Ask" : isCite ? "Open" : "Search";
+}
+function patchHomeDynamicBands(titles, status, articles = cachedNewsArticles()) {
 	const usage = loadUsage();
-	const recent = recentSectionsFor(usage, new Set(titles.map((t) => t.title)));
 	const projects = loadProjects();
 	const totalSections = titles.reduce((a, t) => a + Number(t.section_count || 0), 0);
-	const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
-	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
 	const frameworkCount = homeFrameworkFamilies(status).length;
-	const folioRight = document.querySelector(".hm .pg-folio-right");
-	if (folioRight) folioRight.innerHTML = homeFolioRightHtml(status);
-	const activeTab = state.homeTab || "overview";
+	const typingInHero = document.activeElement?.id === "hm-hero-input";
 	const tabBody = document.getElementById("hm-tab-body");
-	if (tabBody && activeTab === "overview") tabBody.setAttribute("aria-label", "Home desk");
-	if (replaceBody || activeTab !== "overview" || !document.getElementById("hm-updates")) {
-		if (tabBody) {
-			const prevSnapLoaded = document.getElementById("hm-titles")?.dataset.snapshotLoaded;
-			const prevNewsLoaded = document.getElementById("hm-news")?.dataset.newsLoaded;
-			tabBody.innerHTML = renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true, frameworkCount);
-			mountHomeHero();
-			const nextTitles = document.getElementById("hm-titles");
-			if (nextTitles && prevSnapLoaded) nextTitles.dataset.snapshotLoaded = prevSnapLoaded;
-			const nextNews = document.getElementById("hm-news");
-			if (nextNews && prevNewsLoaded) nextNews.dataset.newsLoaded = prevNewsLoaded;
-		}
+	if (!tabBody) return;
+	if (!typingInHero && !document.getElementById("hm-hero")) {
+		tabBody.innerHTML = renderHomeBody(titles, projects, totalSections, status, usage, attention, articles, true, frameworkCount);
 		return;
 	}
-	const updEl = document.getElementById("hm-updates");
-	if (updEl) {
-		if (!patchHeroInPlace(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount)) {
-			updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount);
-			mountHomeHero();
-		}
+	const chipsEl = document.getElementById("hm-hero-chips");
+	if (chipsEl && !typingInHero) {
+		chipsEl.hidden = state.homeHeroMode !== "ask";
+		chipsEl.innerHTML = heroQuickChipsHtml(titles);
 	}
-	const box = document.getElementById("hm-titles");
-	if (box) {
-		const loaded = box.dataset.snapshotLoaded;
-		box.outerHTML = titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage);
-		const nextBox = document.getElementById("hm-titles");
-		if (nextBox && loaded) nextBox.dataset.snapshotLoaded = loaded;
+	const updBanner = document.querySelector("#hm-tab-body > .hm-updates.is-attention");
+	if (attention.length) {
+		const html = updatesBannerHtml(attention, titles);
+		if (updBanner) updBanner.outerHTML = html;
+		else document.querySelector(".hm-stage")?.insertAdjacentHTML("afterend", html);
+	} else if (updBanner) updBanner.remove();
+	const shelfEl = document.getElementById("hm-titles");
+	if (shelfEl) {
+		const loaded = shelfEl.dataset.snapshotLoaded;
+		shelfEl.outerHTML = frameworksShelfHtml(titles, status, usage);
+		const nextShelf = document.getElementById("hm-titles");
+		if (nextShelf && loaded) nextShelf.dataset.snapshotLoaded = loaded;
 	}
+	const deskEl = document.querySelector(".hm-desk-well");
+	if (deskEl && !deskEl.contains(document.activeElement)) deskEl.outerHTML = yourDeskPanelHtml(titles, usage, projects);
 }
 async function hydrateHome(seq) {
 	const titlesPromise = getJSON("/api/titles/snapshot").then((snap) => {
@@ -27835,7 +25608,7 @@ async function hydrateHome(seq) {
 			}
 		});
 		const box = document.getElementById("hm-news");
-		if (box && (state.homeTab || "overview") === "overview") box.innerHTML = newsSectionHtml(data, enrichedStatus);
+		if (box) box.innerHTML = newsSectionHtml(data, enrichedStatus);
 		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), enrichedStatus, freshArticles);
 		if (enrichedStatus?.syncing) watchHomeNewsSync(seq);
 	}).catch(() => {
@@ -27862,9 +25635,6 @@ async function hydrateHome(seq) {
 		constPromise
 	]);
 }
-/** Framework families the app can actually open here, used by the Home folio and the Desk
-*  tab so both show one number. The Federal Register counts once the Newsroom feed has any
-*  status or cached filings, even before the search archive is built. */
 function homeFrameworkFamilies(status) {
 	const fw = state.installedFrameworks;
 	const cached = lsGetJSON(HOME_NEWS_CACHE);
@@ -27878,10 +25648,6 @@ function homeFrameworkFamilies(status) {
 		fw.agenda ? "Agenda" : ""
 	].filter(Boolean);
 }
-function homeFolioRightHtml(status) {
-	const codes = homeFrameworkFamilies(status);
-	return `<span>${escapeHtml(plural(codes.length, "federal framework"))}</span>${HM_SEP}<span>${codes.length ? escapeHtml(codes.join(" / ")) : "Nothing installed yet"}</span>`;
-}
 function renderHomeScreen({ enter = true } = {}) {
 	state.currentSection = null;
 	state.currentPart = null;
@@ -27889,40 +25655,21 @@ function renderHomeScreen({ enter = true } = {}) {
 	updateChatContext();
 	document.title = "Home — FRAMEWORK";
 	setViewHead("");
-	destroyHomeHero();
 	const usage = loadUsage();
 	const titles = installedFallbackList();
-	const recent = recentSectionsFor(usage, new Set(titles.map((t) => t.title)));
 	const projects = loadProjects();
 	const totalSections = titles.reduce((a, t) => a + Number(t.section_count || 0), 0);
-	const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
 	const cachedNews = lsGetJSON(HOME_NEWS_CACHE);
 	const status = cachedNewsStatus();
-	const allFrameworks = allSystemFrameworks(titles, titles, status);
 	const attention = collectAttentionItems(titles, status);
-	const sub = hmJoinSep([
-		"Federal codes, statutes & daily rulemaking",
-		totalRead ? `${fmt(totalRead)} ${totalRead === 1 ? "section" : "sections"} studied` : "",
-		projects.length ? escapeHtml(plural(projects.length, "active workspace")) : ""
-	]);
 	const scrollTop = dom.main.scrollTop;
-	const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : "Local Archive";
 	const frameworkCount = homeFrameworkFamilies(status).length;
 	dom.view.innerHTML = `
     <div class="hm pg">
-      ${pageMastheadHtml({
-		folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${HM_SEP}<span>${edText}</span>`,
-		folioRightHtml: homeFolioRightHtml(status),
-		title: "Home",
-		subHtml: sub,
-		actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon("plus")} New workspace</button>
-            <a class="btn btn-sm" href="#/library">${icon("download")} Library</a>`
-	})}
-      <div id="hm-tab-body" role="tabpanel" aria-label="Home desk">
-        ${renderHomeTabBody(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, cachedNews?.data?.articles || [], Boolean(cachedNews && cachedNews.data), frameworkCount)}
+      <div id="hm-tab-body" aria-label="Home desk">
+        ${renderHomeBody(titles, projects, totalSections, status, usage, attention, cachedNews?.data?.articles || [], Boolean(cachedNews && cachedNews.data), frameworkCount)}
       </div>
     </div>`;
-	mountHomeHero();
 	if (enter) enterView();
 	else dom.main.scrollTop = scrollTop;
 	hydrateHome(state.routeSeq);
@@ -27969,7 +25716,7 @@ function watchHomeNewsSync(seq) {
 		});
 		updateRailBadge();
 		const box = document.getElementById("hm-news");
-		if (box && (state.homeTab || "overview") === "overview") box.innerHTML = newsSectionHtml(data, enrichedStatus);
+		if (box) box.innerHTML = newsSectionHtml(data, enrichedStatus);
 		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), enrichedStatus, freshArticles);
 		const errReason = Object.values(enrichedStatus.sources || {}).find((s) => s && s.enabled && s.last_error)?.last_error;
 		if (errReason) showToast(errReason, 5e3);
@@ -28017,85 +25764,70 @@ async function syncFrOnHome(force) {
 function refreshHomeIfActive() {
 	if (routeTarget() === "overview" && dom.view.querySelector(".hm")) renderHomeScreen({ enter: false });
 }
-function activateHomeTab(nextTab, focusTab = false) {
-	if (!HOME_TAB_ORDER.includes(nextTab)) return;
-	if (nextTab !== state.homeTab) {
-		state.homeTab = nextTab;
-		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus(), cachedNewsArticles(), true);
+onView("input", (e) => {
+	if (e.target?.id === "hm-hero-input") updateHeroInputHints();
+});
+onView("submit", (e) => {
+	if (!e.target?.closest("#hm-desk-form")) return;
+	e.preventDefault();
+	const input = document.getElementById("hm-hero-input");
+	const q = (input?.value || "").trim();
+	if (!q) {
+		input?.focus();
+		return;
 	}
-	if (focusTab) document.getElementById(`hm-tab-${nextTab}`)?.focus();
-}
-onView("keydown", (ev) => {
-	const e = ev;
-	if (e.target?.closest(".hm-ticker-hero [data-hm-tk-tab]")) {
-		if (e.key === "Escape" && state.homeTickerTab !== "overview") {
-			e.preventDefault();
-			state.homeTickerTab = "overview";
-			syncTickerTabState("overview");
-			return;
-		}
-		if (e.key === "ArrowRight" || e.key === "ArrowLeft" || e.key === "Home" || e.key === "End") {
-			e.preventDefault();
-			stepTickerTab(e.key);
-			return;
-		}
+	state.homeHeroQuery = q;
+	if (state.homeHeroMode === "ask") {
+		launchChatPrompt(q, { submit: true });
+		return;
 	}
-	if ((e.key === "[" || e.key === "]") && state.homeTab === "overview" && document.getElementById("hm-updates")) {
-		if (!e.target?.closest("input, textarea, select, [contenteditable=\"true\"]")) {
-			e.preventDefault();
-			stepTickerTab(e.key);
-			return;
-		}
+	if (looksLikeCitation(q)) {
+		resolveCitation(q, state.currentTitle).then((res) => {
+			if (res?.outcome === "resolved" && res.route) window.location.hash = res.route;
+			else window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+		}).catch(() => {
+			window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+		});
+		return;
 	}
-	const tabBtn = e.target?.closest("#hm-tabs [data-hm-tab]");
-	if (!tabBtn) return;
-	const cur = tabBtn.dataset.hmTab || "overview";
-	const idx = HOME_TAB_ORDER.indexOf(cur);
-	if (idx < 0) return;
-	let nextIdx = -1;
-	if (e.key === "ArrowRight") nextIdx = (idx + 1) % HOME_TAB_ORDER.length;
-	else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + HOME_TAB_ORDER.length) % HOME_TAB_ORDER.length;
-	else if (e.key === "Home") nextIdx = 0;
-	else if (e.key === "End") nextIdx = HOME_TAB_ORDER.length - 1;
-	if (nextIdx >= 0) {
-		e.preventDefault();
-		activateHomeTab(HOME_TAB_ORDER[nextIdx], true);
-	}
+	window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
 });
 onView("click", async (e) => {
 	if (!dom.view.querySelector(".hm")) return;
 	const t = e.target;
-	const tkTabBtn = t?.closest("[data-hm-tk-tab]");
-	if (tkTabBtn) {
-		const clickedTab = tkTabBtn.dataset.hmTkTab || "overview";
-		const nextTab = state.homeTickerTab === clickedTab && clickedTab !== "overview" ? "overview" : clickedTab;
-		state.homeTickerTab = nextTab;
-		syncTickerTabState(nextTab);
+	const modeBtn = t?.closest("[data-hm-mode]");
+	if (modeBtn) {
+		const nextMode = modeBtn.dataset.hmMode === "ask" ? "ask" : "search";
+		if (nextMode !== state.homeHeroMode) {
+			state.homeHeroMode = nextMode;
+			const titles = state.homeSnapshot?.titles || installedFallbackList();
+			document.querySelectorAll("[data-hm-mode]").forEach((btn) => {
+				const active = btn.dataset.hmMode === nextMode;
+				btn.classList.toggle("active", active);
+				btn.setAttribute("aria-pressed", String(active));
+			});
+			const input = document.getElementById("hm-hero-input");
+			if (input) {
+				input.placeholder = heroPlaceholderFor(nextMode);
+				input.setAttribute("aria-label", nextMode === "ask" ? "Ask the assistant a question" : "Search or enter a citation");
+				input.spellcheck = nextMode === "ask";
+			}
+			const iconSlot = document.getElementById("hm-desk-icon");
+			if (iconSlot) iconSlot.innerHTML = nextMode === "ask" ? "<svg class=\"icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M8 2.25 9.35 6.65 13.75 8 9.35 9.35 8 13.75 6.65 9.35 2.25 8 6.65 6.65Z\"/></svg>" : "<svg class=\"icon\" viewBox=\"0 0 16 16\" aria-hidden=\"true\"><circle cx=\"7\" cy=\"7\" r=\"4.25\"/><path d=\"m10.2 10.2 3.3 3.3\"/></svg>";
+			const chipsEl = document.getElementById("hm-hero-chips");
+			if (chipsEl) {
+				chipsEl.hidden = nextMode !== "ask";
+				chipsEl.innerHTML = heroQuickChipsHtml(titles);
+			}
+			updateHeroInputHints();
+			input?.focus();
+		}
 		return;
 	}
-	const tabBtn = t?.closest("[data-hm-tab]");
-	if (tabBtn) {
-		activateHomeTab(tabBtn.dataset.hmTab || "overview", false);
-		return;
-	}
-	const frCatBtn = t?.closest("[data-hm-fr-cat]");
-	if (frCatBtn) {
-		const nextCat = frCatBtn.dataset.hmFrCat || "all";
-		state.homeFrCat = state.homeFrCat === nextCat && nextCat !== "all" ? "all" : nextCat;
-		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus(), cachedNewsArticles(), true);
-		return;
-	}
-	const tierBtn = t?.closest("[data-hm-tier]");
-	if (tierBtn) {
-		const nextTier = tierBtn.dataset.hmTier || "all";
-		state.homeTierFilter = state.homeTierFilter === nextTier && nextTier !== "all" ? "all" : nextTier;
-		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus());
-		return;
-	}
-	const deskBtn = t?.closest("[data-desk]");
-	if (deskBtn) {
-		setActiveDesk(deskBtn.dataset.desk || "all");
-		patchHomeDynamicBands(state.homeSnapshot?.titles || installedFallbackList(), cachedNewsStatus());
+	const promptBtn = t?.closest("[data-hm-prompt]");
+	if (promptBtn) {
+		const prompt = promptBtn.dataset.hmPrompt || "";
+		if (prompt) launchChatPrompt(prompt, { submit: true });
 		return;
 	}
 	const actEl = t?.closest("[data-hm-act]");
@@ -28225,12 +25957,8 @@ on$1("projects:changed", ({ quiet }) => {
 on$1("env:saved", () => refreshHomeIfActive());
 on$1("calendar:summary", () => {
 	if (routeTarget() !== "overview" || !dom.view.querySelector(".hm")) return;
-	const html = deadlinesCardHtml();
-	const slot = document.getElementById("hm-deadlines");
-	if (slot) {
-		if (html) slot.outerHTML = html;
-		else slot.remove();
-	} else if (html) document.getElementById("hm-news")?.insertAdjacentHTML("beforebegin", html);
+	const slot = document.getElementById("hm-deadlines-slot");
+	if (slot) slot.innerHTML = deadlinesCardHtml();
 });
 on$1("jobs:updated", () => {
 	if (routeTarget() === "overview" && dom.view.querySelector(".hm")) {
@@ -29242,31 +26970,57 @@ function authorizedBy(cfrTitle, cat) {
 }
 function uscStory(t, installedCfr) {
 	const inst = t.installed;
-	const kicker = `${uscCite(t.title)}${t.positive_law ? `${LIB_SEP$1}Positive law` : ""}`;
+	const code = uscCite(t.title);
 	const name = escapeHtml(t.name);
 	const headline = t.reserved ? name : `<a href="${uscLibHref(t.title)}">${name}</a>`;
-	const dateline = libJoinSep$1([
-		inst?.release_point ? `Release ${escapeHtml(inst.release_point)}` : "",
-		inst ? fmtSections(inst.section_count) : "",
-		inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : ""
-	]);
+	const noteParts = [t.positive_law ? "Positive law" : "", t.cfr.length ? `Implements ${t.cfr.slice(0, 3).map((n) => `${n} CFR`).join(", ")}${t.cfr.length > 3 ? ` +${t.cfr.length - 3}` : ""}` : ""].filter(Boolean);
+	const dateline = libJoinSep$1([inst ? fmtSections(inst.section_count) : "", inst && inst.bytes ? fmtBytes(inst.bytes) : ""]);
+	const statusEl = inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : "";
 	const acts = uscActions(t);
-	const hay = `${isUscAppendix(t.title) ? `${uscCite(t.title)} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? "positive law" : ""} ${t.cfr.map((n) => `${n} cfr`).join(" ")}`.toLowerCase();
-	return `<article class="lib-story has-tier-bar${t.reserved ? " is-dim" : ""}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : ""}</div>
-    <h3 class="story-name">${headline}</h3>
-    ${t.cfr.length ? `<div class="story-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(t.cfr, installedCfr)}</div>` : ""}
-    <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ""}</div>
+	const hay = `${isUscAppendix(t.title) ? `${code} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? "positive law" : ""} ${t.cfr.map((n) => `${n} cfr`).join(" ")}`.toLowerCase();
+	return `<article class="lib-story${t.reserved ? " is-dim" : ""}${acts ? " has-actions" : ""}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
+    <span class="story-code">${escapeHtml(code)}</span>
+    <div class="story-body">
+      <h3 class="story-name">${headline}</h3>
+      ${noteParts.length ? `<p class="story-dek">${escapeHtml(noteParts.join(" — "))}</p>` : ""}
+    </div>
+    <div class="story-foot">
+      <span class="story-date">${dateline}${statusEl ? `${dateline ? LIB_SEP$1 : ""}${statusEl}` : ""}</span>
+      ${acts ? `<div class="story-actions">${acts}</div>` : ""}
+    </div>
   </article>`;
 }
-function uscTitleList(cat, installedCfr) {
+function libDeskHtml(opts) {
+	const collapsed = Boolean(opts.collapsed);
+	return `<section class="lib-desk${opts.extraClass || ""}${collapsed ? " is-collapsed" : ""}" aria-label="${escapeHtml(opts.name)}">
+      <header class="lib-desk-header">
+        <button type="button" class="lib-desk-toggle" data-desk-toggle="${escapeHtml(opts.key)}" aria-expanded="${!collapsed}">
+          <span class="lib-desk-head-left">
+            <span class="lib-desk-chev" aria-hidden="true">${icon("chevronDown")}</span>
+            <h3 class="lib-desk-name">${escapeHtml(opts.name)}</h3>
+          </span>
+          <span class="lib-desk-count">${plural(opts.count, "title")}</span>
+        </button>
+      </header>
+      <div class="lib-stories">${opts.bodyHtml}</div>
+    </section>`;
+}
+function uscTitleList(cat, installedCfr, sort = "desk", collapsedDesks = /* @__PURE__ */ new Set()) {
 	const live = cat.titles.filter((t) => !t.reserved);
 	const reserved = cat.titles.filter((t) => t.reserved);
-	const desk = (name, ts) => `<section class="lib-desk" aria-label="${escapeHtml(name)}">
-      <header class="lib-desk-header"><h3 class="lib-desk-name">${escapeHtml(name)}</h3><span class="lib-desk-count">${plural(ts.length, "title")}</span></header>
-      <div class="lib-stories">${ts.map((t) => uscStory(t, installedCfr)).join("")}</div></section>`;
+	const desk = (name, ts) => {
+		const key = `usc:${name}`;
+		return libDeskHtml({
+			key,
+			name,
+			count: ts.length,
+			bodyHtml: ts.map((t) => uscStory(t, installedCfr)).join(""),
+			collapsed: collapsedDesks.has(key)
+		});
+	};
 	const main = live.filter((t) => !isUscAppendix(t.title));
 	const appendices = live.filter((t) => isUscAppendix(t.title));
+	if (sort === "number") return desk("All titles by number", [...main].sort((a, b) => a.title - b.title)) + (appendices.length ? desk("Appendices", appendices) : "") + (reserved.length ? desk("Reserved", reserved) : "");
 	const names = [...cat.desks];
 	for (const t of main) if (!names.includes(t.desk)) names.push(t.desk);
 	return names.map((n) => {
@@ -29296,53 +27050,27 @@ function releaseLine(cat) {
 function uscCheckBusy() {
 	return state.jobs.current?.kind === "usc-update" || state.jobs.queued.some((j) => j.kind === "usc-update");
 }
-/** The U.S. Code tab: lead card, KPI strip, filter, and every title under its desk. */
-function uscTabHtml(cat, filter, installedCfr) {
+/** The U.S. Code tab: uniform lead, filter/sort toolbar, and hairline directory rows. */
+function uscTabHtml(cat, filter, installedCfr, sort = "desk", collapsedDesks = /* @__PURE__ */ new Set()) {
 	if (!cat) return `<div class="empty-state"><h2>The U.S. Code catalog didn’t load</h2><p>Reload the page to try again.</p></div>`;
 	const s = uscStats(cat);
 	const updateAll = s.stale.length && !uscCheckBusy() && canManage() ? `<button type="button" class="btn btn-accent" data-act="usc-update-all">${icon("download")} Update ${plural(s.stale.length, "title")}</button>` : "";
 	return `
     ${tabLeadHtml({
 		refTier: "usc",
-		kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
+		kickerHtml: escapeHtml([`${s.inst.filter((t) => t.title < 100).length} of ${s.main.length} titles installed`, s.bytes ? fmtBytes(s.bytes) : ""].filter(Boolean).join(" — ")),
 		title: "United States Code",
-		subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
+		subHtml: `${escapeHtml(releaseLine(cat))}. Permanent federal laws passed by Congress, with statutory notes kept separate from the text.`,
 		actionsHtml: canManage() ? `<button type="button" class="btn" data-act="usc-check">${icon("refresh")} Check for updates</button>${updateAll}` : ""
-	})}
-    ${kpiStripHtml([
-		{
-			labelHtml: "Installed",
-			valueHtml: `${s.inst.length} <span class="pg-kpi-of">of ${s.main.length}</span>`,
-			subHtml: s.bytes ? `${escapeHtml(fmtBytes(s.bytes))} on disk` : "No titles yet"
-		},
-		{
-			labelHtml: "Sections",
-			valueHtml: escapeHtml(fmt(s.sections)),
-			subHtml: s.sections ? `${escapeHtml(fmt(s.notes))} notes kept apart` : "Install a title to read it"
-		},
-		{
-			labelHtml: "Positive law",
-			valueHtml: `${s.inst.filter((t) => t.positive_law).length} <span class="pg-kpi-of">of ${s.live.filter((t) => t.positive_law).length}</span>`,
-			subHtml: "Positive-law titles installed"
-		},
-		s.stale.length ? {
-			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Release point",
-			valueHtml: `${s.stale.length} behind`,
-			subHtml: escapeHtml(cat.release?.release_point || ""),
-			alert: true
-		} : {
-			labelHtml: "Release point",
-			valueHtml: escapeHtml(cat.release?.release_point || "Not checked"),
-			subHtml: s.inst.length ? cat.release ? "Every installed title is current" : "Use Check for updates" : "Nothing installed yet"
-		}
-	], {
-		label: "U.S. Code at a glance",
-		refTier: "usc"
 	})}
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter titles, topics or CFR titles…" aria-label="Filter U.S. Code titles" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+      <div class="seg lib-seg" role="group" aria-label="Order U.S. Code titles">
+        <button type="button" data-usc-sort="desk" aria-pressed="${sort === "desk"}">By topic</button>
+        <button type="button" data-usc-sort="number" aria-pressed="${sort === "number"}">By number</button>
+      </div>
     </div>
-    <div class="lib-list" id="lib-list">${uscTitleList(cat, installedCfr)}</div>
+    <div class="lib-list" id="lib-list">${uscTitleList(cat, installedCfr, sort, collapsedDesks)}</div>
     <div class="lib-none" id="lib-none" aria-live="polite" hidden>No title matches. Try a topic (“labor”) or a CFR title (“29 cfr”).</div>`;
 }
 function leafStats(n) {
@@ -29416,6 +27144,105 @@ function uscDetailActions(t, tree) {
 	const first = tree ? leafStats(tree).first : null;
 	return `<a class="btn btn-accent" href="#/usc/${t.title}/">${icon("book")} Open in reader</a>` + (first ? `<a class="btn" href="${uscSectionHref(t.title, first)}">First section</a>` : "") + (canManage() ? (t.installed.stale ? `<button type="button" class="btn" data-act="usc-update" data-usc-title="${t.title}">Update</button>` : "") + `<button type="button" class="btn" data-act="usc-remove" data-usc-title="${t.title}">Remove</button>` : "");
 }
+// src/views/library_constitution.ts
+function constEdition(c) {
+	const cong = c?.meta?.congress;
+	return cong ? `House Manual, ${ordinal(Number(cong))} Congress` : "";
+}
+function ordinal(n) {
+	const s = [
+		"th",
+		"st",
+		"nd",
+		"rd"
+	];
+	const v = n % 100;
+	return `${n}${s[(v - 20) % 10] || s[v] || s[0]}`;
+}
+function constStatusPill(c) {
+	const j = constJob();
+	if (j) return statPill("busy", j.state === "running" ? j.phase || "Working…" : "Queued");
+	return c?.installed ? statPill("synced", "Installed") : statPill("uninstalled", "Not installed");
+}
+/** The switchboard tab's count and sub line. */
+function constTabCounts(c) {
+	if (!c?.installed) return {
+		countLabel: "Not installed",
+		sub: "Articles, amendments and annotations"
+	};
+	return {
+		countLabel: `${new Set(c.outline.filter((u) => u.amendment).map((u) => u.amendment)).size} amendments`,
+		sub: constEdition(c) || "Installed"
+	};
+}
+function rowHtml$1(u) {
+	const name = constUnitName(u);
+	const status = u.note_count ? `${u.note_count} ${u.note_count === 1 ? "annotation" : "annotations"}` : "";
+	const hay = `${u.label} ${name} ${u.amendment ? `amendment ${u.amendment} ${toRoman(u.amendment)}` : ""} ${u.article ? `article ${u.article}` : ""}`;
+	return `<a class="lib-row" href="${constHref(u.id)}" data-hay="${escapeHtml(hay.toLowerCase())}">
+      <span class="lib-main"><span class="lib-num">${escapeHtml(u.label)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
+      <span class="lib-status">${escapeHtml(status)}</span>
+    </a>`;
+}
+function constContentsHtml(c) {
+	const g = constGroups(c.outline);
+	const parts = [];
+	if (g.preamble) parts.push(`<div class="lib-label">Preamble</div>${g.preamble.units.map(rowHtml$1).join("")}`);
+	for (const a of g.articles) parts.push(`<div class="lib-label">${escapeHtml(`${a.label} — ${a.name}`)}</div>${a.units.map(rowHtml$1).join("")}`);
+	if (g.amendments.length) parts.push(`<div class="lib-label">Amendments</div>${g.amendments.flatMap((a) => a.units).map(rowHtml$1).join("")}`);
+	return parts.join("");
+}
+/** What the Constitution holds, shown before it is installed (names only, no download needed). */
+function previewHtml() {
+	return `<div class="const-preview" aria-label="What the Constitution contains">
+      <section><h3 class="const-pv-head">The seven articles</h3><ul class="const-pv-list">${[
+		1,
+		2,
+		3,
+		4,
+		5,
+		6,
+		7
+	].map((n) => `<li><span class="const-pv-num">Article ${toRoman(n)}</span><span class="const-pv-name">${escapeHtml(articleName(n))}</span></li>`).join("")}</ul></section>
+      <section><h3 class="const-pv-head">The 27 amendments</h3><ul class="const-pv-list is-cols">${Array.from({ length: 27 }, (_, i) => i + 1).map((n) => `<li><span class="const-pv-num">${toRoman(n)}</span><span class="const-pv-name">${escapeHtml(amendmentName(n))}</span></li>`).join("")}</ul></section>
+    </div>`;
+}
+function constTabHtml(c, filter) {
+	const job = constJob();
+	if (!c) return `<div class="empty-state"><h2>The Constitution’s status didn’t load</h2><p>Reload the page to try again.</p></div>`;
+	if (!c.installed) return `
+      ${tabLeadHtml({
+		refTier: "const",
+		kickerHtml: "Not installed — Under 1 MB",
+		title: "U.S. Constitution",
+		subHtml: "The Preamble, all seven articles, and the 27 amendments, with historical annotations kept separate from the text.",
+		actionsHtml: job ? constStatusPill(c) : canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon("download")} Download</button>` : ""
+	})}
+      ${previewHtml()}`;
+	const g = constGroups(c.outline);
+	const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : "";
+	const bytes = Number(c.meta.xml_bytes || 0);
+	const kicker = [
+		"Installed",
+		constEdition(c),
+		bytes ? fmtBytes(bytes) : ""
+	].filter(Boolean).join(" — ");
+	const actions = job ? constStatusPill(c) : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon("book")} Open in reader</a>` + followButtonHtml("constitution", "constitution", "btn") + (canManage() ? `<button type="button" class="btn" data-act="const-update">${icon("refresh")} Check for updates</button><button type="button" class="btn" data-act="const-remove">Remove</button>` : "");
+	return `
+    ${tabLeadHtml({
+		refTier: "const",
+		kickerHtml: escapeHtml(kicker),
+		title: "U.S. Constitution",
+		subHtml: escapeHtml([built ? `Installed ${built}` : "", "Annotations are shown below the text and never mixed into it."].filter(Boolean).join(" — ")),
+		actionsHtml: actions
+	})}
+    <div class="lib-tools">
+      <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter articles, amendments or topics…" aria-label="Filter the Constitution" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+      <span class="lib-tools-meta">${g.articles.length} articles — ${g.amendments.length} amendments</span>
+    </div>
+    <div class="lib-list" id="lib-list">${constContentsHtml(c)}</div>
+    <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches. Try a topic (“speech”, “taxes”) or a number (“14”).</div>`;
+}
 // src/views/library_plaw.ts
 var MB_PER_CONGRESS = 32;
 function jobLine() {
@@ -29464,72 +27291,46 @@ function lawListHtml(sel, laws) {
 }
 function plawTabHtml(st, congress, laws, filter) {
 	if (!st) return `<div class="empty-state"><h2>Public Laws didn’t load</h2><p>Reload the page to try again.</p></div>`;
-	const kicker = `<span class="ref-badge" data-ref-tier="usc">Pub. L. — Session laws</span><span>GovInfo bulk data — USLM XML — no key needed</span>`;
 	const job = jobLine();
 	const span = st.current_congress - st.first_congress + 1;
 	if (!st.installed) return `
       ${tabLeadHtml({
 		refTier: "usc",
-		kickerHtml: kicker,
+		kickerHtml: `Not installed — About ${MB_PER_CONGRESS} MB per Congress`,
 		title: "Public Laws",
-		subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal$1(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
-		actionsHtml: job || (canManage() ? `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal$1(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>` : "")
+		subHtml: `Individual acts of Congress as enacted, linked to the sections they amend in the U.S. Code. Available from the ${ordinal$1(st.first_congress)} Congress (2013) onward.`,
+		actionsHtml: job || (canManage() ? `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon("download")} Download the ${ordinal$1(st.current_congress)} Congress</button><button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress (about ${span * MB_PER_CONGRESS} MB)</button>` : "")
 	})}
       <div class="plaw-explain">
-        <p><strong>What you get.</strong> Every public law: its title, the bill it came from, the date it was signed, its Statutes at Large page and the full text, read a section at a time.</p>
-        <p><strong>Why it helps.</strong> The U.S. Code shows the law as it stands today. A Public Law shows what Congress actually changed and when, and each U.S. Code section you open lists the laws that enacted or amended it.</p>
+        <p><strong>What you get.</strong> Every public law with its title, originating bill, signing date, Statutes at Large citation, and full text readable section by section.</p>
+        <p><strong>How it connects.</strong> The U.S. Code shows law as it stands today. Public Laws show what each act changed and when, linking back to the sections it amended.</p>
       </div>`;
 	const counts = plawCounts(st);
 	const sel = plawSelected(st, congress);
 	const scope = plawScope(st);
 	const missing = !counts.has(sel);
-	const pvt = plawPrivateCount(st);
 	const newest = st.meta.built_at ? shortDate(st.meta.built_at.slice(0, 10)) : "";
 	const lead = tabLeadHtml({
 		refTier: "usc",
-		kickerHtml: kicker,
+		kickerHtml: escapeHtml(`${fmt(st.law_count)} laws across ${counts.size} ${counts.size === 1 ? "Congress" : "Congresses"}`),
 		title: "Public Laws",
 		subHtml: escapeHtml([
-			`${fmt(st.law_count)} laws from ${counts.size} ${counts.size === 1 ? "Congress" : "Congresses"}`,
-			scope?.follow ? "new Congresses added automatically" : "",
-			newest ? `installed ${newest}` : ""
-		].filter(Boolean).join(" — ")) + ". Open a law to read it section by section and follow its changes into the U.S. Code.",
-		actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon("refresh")} Check for new laws</button><button type="button" class="btn" data-act="plaw-remove">Remove</button>` : "")
-	});
-	const kpis = kpiStripHtml([
-		{
-			labelHtml: "Laws",
-			valueHtml: escapeHtml(fmt(st.law_count)),
-			subHtml: pvt ? `Including ${fmt(pvt)} private ${pvt === 1 ? "law" : "laws"}` : "Public laws installed"
-		},
-		{
-			labelHtml: "Congresses",
-			valueHtml: `${counts.size} <span class="pg-kpi-of">of ${span}</span>`,
-			subHtml: `${ordinal$1(st.first_congress)} to ${ordinal$1(st.current_congress)}`
-		},
-		{
-			labelHtml: "U.S. Code links",
-			valueHtml: escapeHtml(fmt(st.usc_link_count)),
-			subHtml: "Places these laws changed or cite"
-		},
-		{
-			labelHtml: "Source",
-			valueHtml: "GovInfo",
-			subHtml: "Official GPO slip laws"
-		}
-	], {
-		label: "Public Laws at a glance",
-		refTier: "usc"
+			scope?.follow ? "New Congresses added automatically" : "",
+			newest ? `Updated ${newest}` : "",
+			"Open a law to read it section by section and follow changes into the U.S. Code."
+		].filter(Boolean).join(" — ")),
+		actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon("refresh")} Check for updates</button><button type="button" class="btn" data-act="plaw-remove">Remove</button>` : "")
 	});
 	const body = missing ? `<div class="empty-state"><h2>The ${ordinal$1(sel)} Congress isn’t downloaded</h2>
-        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
+        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB).</p>
         ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon("download")} Add the ${ordinal$1(sel)} Congress</button></p>`}` : "<p>An administrator has not installed this Congress on this server.</p>"}
       </div>` : `<div class="lib-tools">
         <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter laws by title, number or bill…" aria-label="Filter laws" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+        <span class="lib-tools-meta">${escapeHtml(`${ordinal$1(sel)} Congress (${congressYears(sel)})`)}</span>
       </div>
       <div class="lib-list" id="lib-list">${laws ? lawListHtml(sel, laws) : "<p class=\"lib-none\">Loading laws…</p>"}</div>
       <div class="lib-none" id="lib-none" aria-live="polite" hidden>No law matches. Try words from its title, a number (“118-5”) or a bill (“H.R. 3746”).</div>`;
-	return `${lead}${kpis}${congressTiles(st, sel)}${body}`;
+	return `${lead}${congressTiles(st, sel)}${body}`;
 }
 /** The congresses a rebuild should hold once `add` is included (the stored scope plus it). */
 function plawScopeWith(st, add) {
@@ -29572,11 +27373,17 @@ var lib = {
 	uscTree: null,
 	filter: "",
 	sort: "desk",
+	uscSort: "desk",
+	collapsedDesks: /* @__PURE__ */ new Set(),
 	wire: null,
 	focusTab: false
 };
 var savedSort = lsGet("libSort");
 if (savedSort === "desk" || savedSort === "number" || savedSort === "updated") lib.sort = savedSort;
+var savedUscSort = lsGet("libUscSort");
+if (savedUscSort === "desk" || savedUscSort === "number") lib.uscSort = savedUscSort;
+var savedCollapsed = lsGetJSON("libCollapsedDesks");
+if (Array.isArray(savedCollapsed)) lib.collapsedDesks = new Set(savedCollapsed.filter((k) => typeof k === "string"));
 state.jobs = {
 	current: null,
 	queued: [],
@@ -29698,15 +27505,8 @@ function renderStatusPill(t, opts = {}) {
 		...opts
 	});
 }
-function relTime(ms) {
-	const s = Math.max(0, (Date.now() - ms) / 1e3);
-	if (s < 60) return "just now";
-	if (s < 3600) return `${Math.round(s / 60)} min ago`;
-	if (s < 86400) return `${Math.round(s / 3600)} h ago`;
-	return shortDate(new Date(ms).toISOString().slice(0, 10));
-}
 var LIB_SORTS = [
-	["desk", "By desk"],
+	["desk", "By topic"],
 	["number", "By number"],
 	["updated", "Recently amended"]
 ];
@@ -29719,104 +27519,26 @@ function titleActions(t) {
 function libStory(t) {
 	const inst = t.installed;
 	const agencies = (t.agencies || []).slice(0, 3);
-	const kicker = `Title ${t.title}${agencies.length ? `${LIB_SEP}<span class="story-ag">${agencies.map(escapeHtml).join(" ")}</span>` : ""}`;
 	const name = escapeHtml(t.name || "");
 	const headline = t.reserved ? name : `<a href="${libHref(t.title)}">${name}</a>`;
 	const sections = inst ? inst.section_count : t.sections;
-	const dateline = libJoinSep([
-		t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : "",
-		t.reserved ? "" : fmtSections(sections),
-		t.reserved || !t.size_mb ? "" : `<span title="Size of the title's text on eCFR">${fmtMB(t.size_mb)}</span>`
-	]);
+	const metaParts = [inst?.bytes ? fmtBytes(inst.bytes) : !t.reserved && t.size_mb ? fmtMB(t.size_mb) : "", !t.reserved && sections ? fmtSections(sections) : ""].filter(Boolean);
+	const statusEl = inst || t.reserved || jobFor(t.title, "title") ? renderStatusPill(t, { bare: !inst }) : "";
 	const acts = titleActions(t);
 	const auth = t.reserved ? [] : authorizedBy(t.title, lib.usc);
 	const hay = `${t.title} title cfr ${t.name || ""} ${t.summary || ""} ${t.desk || ""} ${(t.agencies || []).join(" ")} ${auth.map((u) => `${u.title} usc`).join(" ")}`.toLowerCase();
-	return `<article class="lib-story has-tier-bar${t.reserved ? " is-dim" : ""}" data-ref-tier="cfr" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved ? renderStatusPill(t, { bare: !inst }) : ""}</div>
-    <h3 class="story-name">${headline}</h3>
-    ${t.summary ? `<p class="story-dek">${escapeHtml(t.summary)}</p>` : ""}
-    ${auth.length ? `<div class="story-links"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(auth)}</div>` : ""}
-    <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ""}</div>
-  </article>`;
-}
-function libMetrics(d) {
-	const live = d.titles.filter((t) => !t.reserved);
-	const inst = live.filter((t) => t.installed);
-	const sections = inst.reduce((a, t) => a + (t.installed?.section_count || 0), 0);
-	const bytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
-	const stale = live.filter(isStale);
-	const { cut, recent } = amendedWeek(d);
-	const updating = [state.jobs.current, ...state.jobs.queued].some((j) => j && j.kind === "update");
-	return kpiStripHtml([
-		{
-			labelHtml: "<span class=\"stat-dot is-synced\" aria-hidden=\"true\"></span>eCFR",
-			valueHtml: "Online",
-			subHtml: d.checked_at ? `Title list checked ${escapeHtml(relTime(d.checked_at * 1e3))}` : `${live.length} titles tracked`
-		},
-		{
-			labelHtml: "Installed",
-			valueHtml: `${inst.length} <span class="pg-kpi-of">of ${live.length}</span>`,
-			subHtml: libJoinSep([fmtSections(sections) || "No sections yet", bytes ? `${fmtBytes(bytes)} on disk` : ""])
-		},
-		{
-			labelHtml: "Amended this week",
-			valueHtml: String(recent),
-			subHtml: cut ? `Since ${escapeHtml(shortDate(cut))}${recent ? `${LIB_SEP}<button type="button" class="metric-link" data-sort="updated">Show</button>` : ""}` : "No edition date"
-		},
-		stale.length ? {
-			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Editions",
-			valueHtml: `${stale.length} outdated`,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-all">Update CFR ${icon("chevronRight")}</button>` : "",
-			alert: true
-		} : {
-			labelHtml: "Editions",
-			valueHtml: inst.length ? "Current" : "—",
-			subHtml: inst.length ? "Every installed title is up to date" : "Nothing installed yet"
-		}
-	], {
-		label: "CFR at a glance",
-		refTier: "cfr",
-		cls: "lib-metrics"
-	});
-}
-function suiteHero(s, d) {
-	const st = suiteState(s, d);
-	const rows = st.ts.map((t) => {
-		const parts = (HOME_CONTENT[t.title]?.cards || []).slice(0, 3);
-		const partHref = (p) => t.installed && t.installed.whole ? `#/title/${t.title}/part/${encodeURIComponent(p)}` : libHref(t.title, p);
-		return `<li class="suite-row">
-      <span class="suite-num">${t.title}</span>
-      <div class="suite-row-body">
-        <a class="suite-name" href="${libHref(t.title)}">${escapeHtml(t.name || "")}</a>
-        <span class="suite-ag">${(t.agencies || []).slice(0, 3).map(escapeHtml).join(" ")}</span>
-        ${parts.length ? `<div class="suite-parts">${parts.map((c) => {
-			const [num, ...rest] = c.title.replace(/^Part\s+/, "").split(" — ");
-			return `<a href="${partHref(c.part)}"><span class="suite-part-num">${escapeHtml(num)}</span>${escapeHtml(rest.join(" — "))}</a>`;
-		}).join("")}</div>` : ""}
-        <div class="suite-meta">${libJoinSep([
-			t.amended ? `Amended ${escapeHtml(shortDate(t.amended))}` : "",
-			fmtSections(t.installed ? t.installed.section_count : t.sections),
-			t.size_mb ? fmtMB(t.size_mb) : "",
-			t.installed && t.installed.bytes ? `${fmtBytes(t.installed.bytes)} on disk` : ""
-		].map((x) => x && `<span>${x}</span>`).filter(Boolean))}</div>
+	return `<article class="lib-story${t.reserved ? " is-dim" : ""}${acts ? " has-actions" : ""}" data-ref-tier="cfr" data-hay="${escapeHtml(hay)}">
+    <span class="story-code">Title ${t.title}</span>
+    <div class="story-body">
+      <div class="story-head-line">
+        <h3 class="story-name">${headline}</h3>
+        ${agencies.length ? `<span class="story-ag">${agencies.map(escapeHtml).join(", ")}</span>` : ""}
       </div>
-      ${t.installed || t.reserved ? renderStatusPill(t, { bare: true }) : ""}
-    </li>`;
-	}).join("");
-	const action = st.label ? canManage() ? `<button type="button" class="btn btn-accent" data-act="download-suite" data-suite="${escapeHtml(s.id)}">${icon("download")}${escapeHtml(st.label)}</button>` : "" : st.busy.length ? "" : `<a class="btn" href="#/title/${st.ts[0] ? st.ts[0].title : ""}/">Open in reader</a>`;
-	return `<article class="suite-hero has-tier-bar" data-ref-tier="cfr" aria-labelledby="suite-${escapeHtml(s.id)}">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Featured bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ""}</span>${st.pill}</div>
-    <h2 class="suite-title" id="suite-${escapeHtml(s.id)}">${escapeHtml(s.name)}</h2>
-    <p class="suite-dek">${escapeHtml(s.summary)}</p>
-    <ul class="suite-rows">${rows}</ul>
-    ${(s.usc_titles || []).length ? `<div class="story-links suite-usc"><span class="story-links-lbl">Also installs the statutes</span>${uscChipsHtml((s.usc_titles || []).map((n) => lib.usc?.titles.find((u) => u.title === n)).filter((u) => Boolean(u)))}</div>` : ""}
-    <div class="suite-foot">
-      <span class="suite-telemetry">${libJoinSep([
-		plural(st.total, "title"),
-		fmtSections(s.sections),
-		s.size_mb ? `${fmtMB(s.size_mb)} of text` : ""
-	])}</span>
-      ${action}
+      ${t.summary ? `<p class="story-dek">${escapeHtml(t.summary)}</p>` : ""}
+    </div>
+    <div class="story-foot">
+      <span class="story-date">${libJoinSep(metaParts)}${statusEl ? `${metaParts.length ? LIB_SEP : ""}${statusEl}` : ""}</span>
+      ${acts ? `<div class="story-actions">${acts}</div>` : ""}
     </div>
   </article>`;
 }
@@ -29874,10 +27596,17 @@ async function loadWire() {
 function libTitleList(d, sort) {
 	const live = d.titles.filter((t) => !t.reserved);
 	const reserved = d.titles.filter((t) => t.reserved);
-	const grid = (ts) => `<div class="lib-stories">${ts.map(libStory).join("")}</div>`;
-	const desk = (name, ts, extra = "") => `<section class="lib-desk${extra}" aria-label="${escapeHtml(name)}">
-      <header class="lib-desk-header"><h3 class="lib-desk-name">${escapeHtml(name)}</h3><span class="lib-desk-count">${plural(ts.length, "title")}</span></header>
-      ${grid(ts)}</section>`;
+	const desk = (name, ts, extra = "") => {
+		const key = `cfr:${name}`;
+		return libDeskHtml({
+			key,
+			name,
+			count: ts.length,
+			bodyHtml: ts.map(libStory).join(""),
+			extraClass: extra,
+			collapsed: lib.collapsedDesks.has(key)
+		});
+	};
 	if (sort === "number" || sort === "updated") {
 		const ordered = sort === "number" ? live : [...live].sort((a, b) => (b.amended || "").localeCompare(a.amended || "") || a.title - b.title);
 		return desk(sort === "number" ? "All titles by number" : "All titles by last amendment", ordered, " is-flat") + (reserved.length ? desk("Reserved", reserved) : "");
@@ -29895,15 +27624,24 @@ function cfrLive(d) {
 function anyUpdating() {
 	return [state.jobs.current, ...state.jobs.queued].some((j) => j && (j.kind === "update" || j.kind === "usc-update"));
 }
+function collectionCount(d, cat) {
+	const inst = cfrLive(d).filter((t) => t.installed);
+	const u = uscStats(cat);
+	return [
+		Boolean(lib.constitution?.installed),
+		u.inst.length > 0,
+		Boolean(lib.plaw?.installed),
+		inst.length > 0
+	].filter(Boolean).length;
+}
 function libTabsHtml(d, cat, tab) {
 	const live = cfrLive(d);
 	const inst = live.filter((t) => t.installed);
 	const stale = live.filter(isStale);
 	const u = uscStats(cat);
-	const total = inst.length + u.inst.length;
-	const bytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0) + u.bytes;
 	const due = stale.length + u.stale.length;
 	const { newest } = amendedWeek(d);
+	const installedCollections = collectionCount(d, cat);
 	return switchboardHtml({
 		id: "lib-tabs",
 		idPrefix: "lib-tab",
@@ -29915,15 +27653,15 @@ function libTabsHtml(d, cat, tab) {
 			{
 				id: "overview",
 				label: "Overview",
-				abbr: "Desk",
+				abbr: "Overview",
 				href: LIB_TAB_HREF.overview,
-				countLabel: `${total} installed`,
-				sub: [bytes ? `${fmtBytes(bytes)} on disk` : "Nothing installed yet", due ? `${due} ${due === 1 ? "update" : "updates"} due` : ""].filter(Boolean).join(" — "),
+				countLabel: `${installedCollections} of 4`,
+				sub: due ? `${due} ${due === 1 ? "update" : "updates"} available` : `${inst.length + u.inst.length} titles installed`,
 				alert: due > 0
 			},
 			{
 				id: "constitution",
-				label: "U.S. Constitution",
+				label: "Constitution",
 				abbr: "Const.",
 				refTier: "const",
 				href: LIB_TAB_HREF.constitution,
@@ -29931,14 +27669,14 @@ function libTabsHtml(d, cat, tab) {
 			},
 			{
 				id: "usc",
-				label: "United States Code",
+				label: "U.S. Code",
 				abbr: "U.S.C.",
 				refTier: "usc",
 				href: LIB_TAB_HREF.usc,
-				countLabel: `${u.inst.filter((t) => t.title < 100).length} of ${u.main.length || 53} titles`,
+				countLabel: `${u.inst.filter((t) => t.title < 100).length}/${u.main.length || 53}`,
 				sub: releaseLine(cat),
 				alert: u.stale.length > 0,
-				alertTitle: "Behind the current release point"
+				alertTitle: "Updates available"
 			},
 			{
 				id: "plaw",
@@ -29950,14 +27688,14 @@ function libTabsHtml(d, cat, tab) {
 			},
 			{
 				id: "cfr",
-				label: "Code of Federal Regulations",
+				label: "Regulations",
 				abbr: "CFR",
 				refTier: "cfr",
 				href: LIB_TAB_HREF.cfr,
-				countLabel: `${inst.length} of ${live.length} titles`,
-				sub: newest ? `eCFR edition ${shortDate(newest)}` : "eCFR Versioner",
+				countLabel: `${inst.length}/${live.length}`,
+				sub: newest ? `Edition ${shortDate(newest)}` : "Federal regulations",
 				alert: stale.length > 0,
-				alertTitle: "eCFR has a newer edition"
+				alertTitle: "Updates available"
 			}
 		]
 	});
@@ -29986,126 +27724,127 @@ function updateRows(d, cat) {
 	}
 	return rows.join("");
 }
-function bundleCard(s, d, cat) {
-	const st = suiteState(s, d);
-	const us = (s.usc_titles || []).map((n) => cat?.titles.find((t) => t.title === n)).filter((t) => Boolean(t));
-	const uBusy = us.filter((t) => uscJobFor(t.title));
-	const uNeeds = us.filter((t) => !uscJobFor(t.title) && (!t.installed || t.installed.stale));
-	const cfrTs = st.ts;
-	const cfrWhole = cfrTs.filter((t) => t.installed && t.installed.whole);
-	const total = us.length + cfrTs.length;
-	const installed = us.filter((t) => t.installed).length + cfrWhole.length;
-	const stale = us.filter((t) => t.installed?.stale).length + cfrTs.filter(isStale).length;
-	let pill;
-	if (st.busy.length || uBusy.length) pill = statPill("busy", `${st.busy.length + uBusy.length} of ${total} in progress`);
-	else if (total && installed === total && !stale) pill = statPill("synced", "Installed");
-	else if (total && installed === total) pill = statPill("stale", "Update available");
-	else if (installed) pill = statPill("partial", `${installed} of ${total} installed`);
-	else pill = statPill("uninstalled", "Not installed", { bare: true });
-	const onlyUpdates = Boolean(st.label.startsWith("Update") || !st.label) && uNeeds.every((t) => t.installed);
-	const action = (st.label || uNeeds.length) && canManage() ? actBtn("download-suite", `${icon("download")}${onlyUpdates ? "Update bundle" : "Download bundle"}`, `data-suite="${escapeHtml(s.id)}"`, "is-primary") : "";
-	const cfrInst = installedCfrSet();
-	return `<article class="suite-card lib-bundle has-tier-bar" data-ref-tier="usc">
-    <div class="story-top"><span class="story-kicker"><span class="ref-badge">Bundle</span>${s.badge ? `${LIB_SEP}${escapeHtml(s.badge)}` : ""}</span>${pill}</div>
-    <h3 class="story-name">${escapeHtml(s.name)}</h3>
-    <p class="story-dek">${escapeHtml(s.summary)}</p>
-    <div class="lib-bundle-chain">
-      ${us.length ? `<div class="story-links"><span class="story-links-lbl">Statutes</span>${uscChipsHtml(us)}</div>` : ""}
-      <div class="story-links"><span class="story-links-lbl">Regulations</span>${cfrChipsHtml(s.titles, cfrInst)}</div>
+function corpusRowHtml(opts) {
+	return `<article class="lib-corpus-row" id="${escapeHtml(opts.id)}" data-ref-tier="${escapeHtml(opts.refTier)}">
+    <div class="lib-corpus-main">
+      <a class="lib-corpus-title" href="${escapeHtml(opts.href)}">${escapeHtml(opts.title)}</a>
+      <p class="lib-corpus-desc">${escapeHtml(opts.desc)}</p>
     </div>
-    <div class="story-foot"><span class="story-date">${libJoinSep([
-		us.length ? plural(us.length, "statute title") : "",
-		plural(s.titles.length, "CFR title"),
-		s.size_mb ? `${fmtMB(s.size_mb)} of CFR text` : ""
-	])}</span>${action}</div>
+    <div class="lib-corpus-side">
+      <span class="lib-corpus-status">${escapeHtml(opts.status)}</span>
+      <a class="btn btn-sm" href="${escapeHtml(opts.href)}">${escapeHtml(opts.actionLabel)}</a>
+    </div>
   </article>`;
 }
 function overviewHtml(d, cat) {
 	const live = cfrLive(d);
 	const inst = live.filter((t) => t.installed);
 	const u = uscStats(cat);
-	const summary = installedCorpusSummary({
-		catalog: d,
-		usc: state.installedUscTitles,
-		constitution: lib.constitution,
-		plaw: lib.plaw
-	});
-	const constOn = summary.constitution.installed;
-	const plawOn = summary.plaw.installed;
-	const plawLaws = summary.plaw.laws;
-	const cfrSections = summary.cfr.sections;
+	const constInstalled = Boolean(lib.constitution?.installed);
+	const constBytes = Number(lib.constitution?.meta?.xml_bytes || 0);
+	const plawInstalled = Boolean(lib.plaw?.installed);
+	const plawLaws = Number(lib.plaw?.law_count || 0);
+	const cfrBytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
 	const due = live.filter(isStale).length + u.stale.length;
-	const updating = anyUpdating();
-	const cells = [
-		{
-			labelHtml: "Installed",
-			valueHtml: `${summary.totals.titles} ${summary.totals.titles === 1 ? "corpus" : "corpora"}`,
-			subHtml: [
-				`${u.inst.length} U.S.C.`,
-				`${inst.length} CFR`,
-				constOn ? "Constitution" : "",
-				plawOn ? `${fmt(plawLaws)} laws` : ""
-			].filter(Boolean).join(", ")
-		},
-		{
-			labelHtml: "Sections",
-			valueHtml: escapeHtml(fmt(cfrSections + u.sections + summary.constitution.units)),
-			subHtml: libJoinSep([
-				`${fmt(u.sections)} statutory`,
-				`${fmt(cfrSections)} regulatory`,
-				`${fmt(summary.constitution.units)} constitutional`,
-				plawOn ? `${fmt(plawLaws)} laws` : ""
-			])
-		},
-		{
-			labelHtml: "On disk",
-			valueHtml: escapeHtml(fmtBytes(summary.totals.bytes) || "0 B"),
-			subHtml: "Local SQLite, readable offline"
-		},
-		due ? {
-			labelHtml: "<span class=\"stat-dot is-stale\" aria-hidden=\"true\"></span>Updates",
-			valueHtml: `${due} due`,
-			alert: true,
-			subHtml: updating ? statPill("busy", "Updating", { bare: true }) : canManage() ? `<button type="button" class="metric-link is-strong" data-act="update-everything">Update CFR &amp; U.S.C. ${icon("chevronRight")}</button>` : ""
-		} : {
-			labelHtml: "Updates",
-			valueHtml: inst.length + u.inst.length ? "All current" : "—",
-			subHtml: cat?.release || !u.inst.length ? "Against eCFR and the OLRC" : "U.S. Code not checked yet"
-		}
-	];
 	const rows = updateRows(d, cat);
-	const unchecked = u.inst.length && !cat?.release ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">The OLRC release point hasn’t been checked yet</span></span><span class="lib-status">${canManage() ? `<button type="button" class="lib-act" data-act="usc-check">Check now</button>` : ""}</span><span class="lib-actions"></span></div>` : "";
-	const updates = rows || unchecked ? `<section class="lib-band" aria-label="Updates due">${flagHtml("Updates due", due ? plural(due, "title") : "")}<div class="lib-list lib-updates">${rows}${unchecked}</div></section>` : "";
-	const suites = Object.values(d.suites || {});
-	const bundles = suites.length ? `<section class="lib-band" aria-label="Bundles">${flagHtml("Bundles", "Statutes with the regulations that implement them")}<div class="lib-suite-grid">${suites.map((s) => bundleCard(s, d, cat)).join("")}</div></section>` : "";
+	const unchecked = u.inst.length && !cat?.release ? `<div class="lib-row has-note"><span class="lib-main"><span class="lib-num">U.S.C.</span><span class="lib-name">U.S. Code updates haven’t been checked yet</span></span><span class="lib-status">${canManage() ? `<button type="button" class="lib-act" data-act="usc-check">Check now</button>` : ""}</span><span class="lib-actions"></span></div>` : "";
+	const updates = rows || unchecked ? `<section class="lib-well lib-updates-well" aria-label="Updates available">
+        <div class="lib-well-head"><h2 class="lib-well-title">Updates available</h2>${due ? `<span class="lib-well-meta">${plural(due, "title")}</span>` : ""}</div>
+        <div class="lib-list">${rows}${unchecked}</div>
+      </section>` : "";
+	const collections = `<section class="lib-well" aria-label="Collections">
+    <div class="lib-well-head"><h2 class="lib-well-title">Collections</h2><span class="lib-well-meta">4 federal corpora</span></div>
+    <div class="lib-collections">
+      ${corpusRowHtml({
+		id: "lib-col-const",
+		refTier: "const",
+		title: "U.S. Constitution",
+		desc: "The founding articles, all 27 amendments, and historical annotations.",
+		status: constInstalled ? ["Installed", constBytes ? fmtBytes(constBytes) : ""].filter(Boolean).join(" — ") : "Not installed",
+		href: LIB_TAB_HREF.constitution,
+		actionLabel: constInstalled ? "Open" : "Browse"
+	})}
+      ${corpusRowHtml({
+		id: "lib-col-usc",
+		refTier: "usc",
+		title: "United States Code",
+		desc: "Permanent federal laws passed by Congress, organized by subject.",
+		status: u.inst.length ? [`${u.inst.filter((t) => t.title < 100).length} of ${u.main.length || 53} titles`, u.bytes ? fmtBytes(u.bytes) : ""].filter(Boolean).join(" — ") : "Not installed",
+		href: LIB_TAB_HREF.usc,
+		actionLabel: u.inst.length ? "Open" : "Browse"
+	})}
+      ${corpusRowHtml({
+		id: "lib-col-plaw",
+		refTier: "usc",
+		title: "Public Laws",
+		desc: "Individual acts of Congress as enacted, linked back to the U.S. Code.",
+		status: plawInstalled ? `${fmt(plawLaws)} laws` : "Not installed",
+		href: LIB_TAB_HREF.plaw,
+		actionLabel: plawInstalled ? "Open" : "Browse"
+	})}
+      ${corpusRowHtml({
+		id: "lib-col-cfr",
+		refTier: "cfr",
+		title: "Code of Federal Regulations",
+		desc: "Agency rules and standards that put federal laws into practice.",
+		status: inst.length ? [`${inst.length} of ${live.length} titles`, cfrBytes ? fmtBytes(cfrBytes) : ""].filter(Boolean).join(" — ") : "Not installed",
+		href: LIB_TAB_HREF.cfr,
+		actionLabel: inst.length ? "Open" : "Browse"
+	})}
+    </div>
+  </section>`;
 	const cfrInst = installedCfrSet();
-	const shelf = u.inst.map((t) => uscStory(t, cfrInst)).join("") + inst.map(libStory).join("");
-	const installed = `<section class="lib-band" aria-label="Installed titles">${flagHtml("On this computer", plural(inst.length + u.inst.length, "title"))}
-    ${shelf ? `<div class="lib-stories">${shelf}</div>` : emptyStateHtml({
+	const totalInstalled = inst.length + u.inst.length;
+	const groups = [];
+	if (u.inst.length) {
+		const key = "overview:United States Code";
+		groups.push(libDeskHtml({
+			key,
+			name: "United States Code",
+			count: u.inst.length,
+			bodyHtml: u.inst.map((t) => uscStory(t, cfrInst)).join(""),
+			collapsed: lib.collapsedDesks.has(key)
+		}));
+	}
+	if (inst.length) {
+		const key = "overview:Code of Federal Regulations";
+		groups.push(libDeskHtml({
+			key,
+			name: "Code of Federal Regulations",
+			count: inst.length,
+			bodyHtml: inst.map(libStory).join(""),
+			collapsed: lib.collapsedDesks.has(key)
+		}));
+	}
+	const hasAny = groups.length > 0 || constInstalled || plawInstalled;
+	return `${updates}${collections}${`<section class="lib-band" aria-label="Installed">
+    <div class="lib-installed-head">
+      <h2 class="lib-installed-title">Installed</h2>
+      ${totalInstalled ? `<span class="lib-well-meta">${plural(totalInstalled, "title")}</span>` : ""}
+    </div>
+    ${totalInstalled > 6 ? `<div class="lib-tools"><input class="lib-filter" id="lib-filter" type="search" placeholder="Filter installed titles…" aria-label="Filter installed titles" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}"></div>` : ""}
+    ${hasAny ? `<div class="lib-list" id="lib-list">${groups.join("")}</div><div class="lib-none" id="lib-none" aria-live="polite" hidden>No installed title matches.</div>` : emptyStateHtml({
 		title: "Nothing installed yet",
-		body: "Install U.S. Code titles for the statutes, CFR titles for the regulations, or a bundle above for both.",
-		actionsHtml: `<a class="btn" href="${LIB_TAB_HREF.usc}">Browse the U.S. Code</a><a class="btn" href="${LIB_TAB_HREF.cfr}">Browse the CFR</a>`
-	})}</section>`;
-	return `${kpiStripHtml(cells, {
-		label: "Library at a glance",
-		cls: "lib-metrics"
-	})}${updates}${bundles}${installed}`;
+		body: "Choose a collection above to download statutes, regulations, or the Constitution for offline reading.",
+		actionsHtml: `<a class="btn" href="${LIB_TAB_HREF.usc}">Browse U.S. Code</a><a class="btn" href="${LIB_TAB_HREF.cfr}">Browse Regulations</a>`
+	})}
+  </section>`}`;
 }
 function cfrTabHtml(d) {
-	const suites = Object.values(d.suites || {});
-	const lead = suites.find((s) => s.featured) || suites[0];
-	const stale = cfrLive(d).filter(isStale);
+	const live = cfrLive(d);
+	const inst = live.filter((t) => t.installed);
+	const bytes = inst.reduce((a, t) => a + (t.installed?.bytes || 0), 0);
+	const stale = live.filter(isStale);
+	const { newest } = amendedWeek(d);
 	const updating = [state.jobs.current, ...state.jobs.queued].some((j) => j && j.kind === "update");
 	return `
     ${tabLeadHtml({
 		refTier: "cfr",
-		kickerHtml: "<span class=\"ref-badge\" data-ref-tier=\"cfr\">CFR — Regulations</span><span>eCFR Versioner API</span>",
+		kickerHtml: escapeHtml([`${inst.length} of ${live.length} titles installed`, bytes ? fmtBytes(bytes) : ""].filter(Boolean).join(" — ")),
 		title: "Code of Federal Regulations",
-		subHtml: "Download whole titles, single parts or sections. Installed editions are checked against eCFR’s daily updates.",
+		subHtml: escapeHtml([newest ? `Edition ${shortDate(newest)}` : "", "Download whole titles, individual parts, or sections for offline reading."].filter(Boolean).join(" — ")),
 		actionsHtml: stale.length && !updating && canManage() ? `<button type="button" class="btn btn-accent" data-act="update-all">${icon("download")} Update ${plural(stale.length, "title")}</button>` : ""
 	})}
-    ${libMetrics(d)}
-    <div class="lib-broadsheet${lead ? "" : " is-wire-only"}">${lead ? suiteHero(lead, d) : ""}${libWire(d)}</div>
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter titles or agencies…" aria-label="Filter titles or agencies" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}">
       <div class="seg lib-seg" role="group" aria-label="Order titles">${LIB_SORTS.map(([k, label]) => `<button type="button" data-sort="${k}" aria-pressed="${lib.sort === k}">${label}</button>`).join("")}</div>
@@ -30117,7 +27856,6 @@ function libFrontHtml(d, cat = lib.usc, tab = lib.view?.tab || "overview") {
 	const live = cfrLive(d);
 	const u = uscStats(cat);
 	const due = live.filter(isStale).length + u.stale.length;
-	const { newest } = amendedWeek(d);
 	const summary = installedCorpusSummary({
 		catalog: d,
 		usc: state.installedUscTitles,
@@ -30126,18 +27864,16 @@ function libFrontHtml(d, cat = lib.usc, tab = lib.view?.tab || "overview") {
 	});
 	return `<div class="lib lib-front pg" data-lib-tab="${tab}">
     ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<span>Library</span>`,
-		folioRightHtml: libJoinSep([cat?.release ? `OLRC release ${escapeHtml(cat.release.release_point)}` : "OLRC release not checked", newest ? `eCFR edition ${escapeHtml(shortDate(newest))}` : ""]),
 		title: "Library",
 		subHtml: libJoinSep([
-			"Federal statutes and regulations on this computer",
-			`${plural(summary.totals.titles, "corpus")} installed`,
-			due ? `${plural(due, "update")} due` : ""
+			`${collectionCount(d, cat)} of 4 collections installed`,
+			summary.totals.bytes ? `${fmtBytes(summary.totals.bytes)} on this computer` : "",
+			due ? `${plural(due, "update")} available` : ""
 		]),
-		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm" data-act="update-everything">${icon("download")} Update CFR &amp; U.S.C.</button>` : "") + `<a class="btn btn-sm" href="#/news">${icon("news")} Federal Register in the Newsroom</a>`,
+		actionsHtml: (due && !anyUpdating() && canManage() ? `<button type="button" class="btn btn-sm btn-accent" data-act="update-everything">${icon("download")} Update all (${due})</button>` : "") + `<a class="btn btn-sm" href="#/settings/sources">Storage &amp; schedules</a><a class="btn btn-sm" href="#/news">${icon("news")} Federal Register</a>`,
 		tabsHtml: libTabsHtml(d, cat, tab)
 	})}
-    <div id="lib-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="lib-tab-${tab}">${tab === "constitution" ? constTabHtml(lib.constitution, lib.filter) : tab === "usc" ? uscTabHtml(cat, lib.filter, installedCfrSet()) : tab === "plaw" ? plawTabHtml(lib.plaw, lib.plawCongress, lib.plawLaws && lib.plawLaws.congress === plawSelected(lib.plaw, lib.plawCongress) ? lib.plawLaws.rows : null, lib.filter) : tab === "cfr" ? cfrTabHtml(d) : overviewHtml(d, cat)}</div>
+    <div id="lib-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="lib-tab-${tab}">${tab === "constitution" ? constTabHtml(lib.constitution, lib.filter) : tab === "usc" ? uscTabHtml(cat, lib.filter, installedCfrSet(), lib.uscSort, lib.collapsedDesks) : tab === "plaw" ? plawTabHtml(lib.plaw, lib.plawCongress, lib.plawLaws && lib.plawLaws.congress === plawSelected(lib.plaw, lib.plawCongress) ? lib.plawLaws.rows : null, lib.filter) : tab === "cfr" ? cfrTabHtml(d) : overviewHtml(d, cat)}</div>
   </div>`;
 }
 function renderFront(fresh) {
@@ -30198,7 +27934,7 @@ function renderUscDetail(fresh) {
 	const scrollTop = dom.main.scrollTop;
 	const html = `<div class="lib lib-usc-title pg" data-lib-view="usc|${title}">
     ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${LIB_SEP}<a href="#/library">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
+		folioLeftHtml: `<a href="#/library">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.usc}">U.S. Code</a>`,
 		folioRightHtml: `<span>${escapeHtml(uscCite(title))}</span>${LIB_SEP}${uscStatusPill(t, true)}`,
 		title: `Title ${uscTitleLabel(title)} — ${t.name}`,
 		subHtml: uscDetailSub(t),
@@ -30239,7 +27975,7 @@ function renderLibrary(fresh) {
 		const d = lib.data;
 		document.title = `Title ${title} — Library — FRAMEWORK`;
 		const inst = d.installed;
-		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a>`;
+		crumbs = `<a href="${libHref()}">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.cfr}">Regulations</a>`;
 		heading = `Title ${title} — ${d.name || ""}`;
 		sub = inst ? inst.whole ? `Installed — ${fmtDate$2(inst.edition)} — ${fmt(inst.section_count)} sections` : `Partly installed — ${fmt(inst.section_count)} ${inst.section_count === 1 ? "section" : "sections"}` : `Not installed — eCFR edition ${fmtDate$2(d.latest)}`;
 		placeholder = "Filter parts";
@@ -30272,7 +28008,7 @@ function renderLibrary(fresh) {
 	} else {
 		const d = lib.data;
 		document.title = `Part ${part} — Library — FRAMEWORK`;
-		crumbs = `<a href="#/">Home</a><span class="sep" aria-hidden="true">›</span><a href="${libHref()}">Library</a><span class="sep" aria-hidden="true">›</span><a href="${LIB_TAB_HREF.cfr}">CFR</a><span class="sep" aria-hidden="true">›</span><a href="${libHref(title)}">Title ${title}</a>`;
+		crumbs = `<a href="${libHref()}">Library</a>${LIB_SEP}<a href="${LIB_TAB_HREF.cfr}">Regulations</a>${LIB_SEP}<a href="${libHref(title)}">Title ${title}</a>`;
 		heading = `${d.l} — ${d.d || ""}`;
 		const countText = fmtSections(d.groups.reduce((a, g) => a + g.sections.filter((s) => !s.r).length, 0)) || "0 sections";
 		sub = d.installed === "all" ? `Installed — ${countText}` : d.installed === "some" ? `Partly installed — ${countText}` : countText;
@@ -30314,19 +28050,22 @@ function renderLibrary(fresh) {
 		return;
 	}
 	dom.view.innerHTML = `
-    <div class="lib" data-lib-view="${escapeHtml(viewKey)}">
-      <div class="doc-kicker">${crumbs}</div>
-      <div class="lib-head">
-        <div class="lib-head-text">
-          <h1 class="doc-title">${escapeHtml(heading)}</h1>
-          <p class="lib-sub" id="lib-sub-slot">${escapeHtml(sub)}</p>
+    <div class="lib pg" data-lib-view="${escapeHtml(viewKey)}">
+      ${pageMastheadHtml({
+		folioLeftHtml: crumbs,
+		folioRightHtml: part ? `<span>${title} CFR ${escapeHtml(part)}</span>` : `<span>${title} CFR</span>`,
+		title: heading,
+		subHtml: `<span id="lib-sub-slot">${escapeHtml(sub)}</span>`,
+		actionsHtml: `<span id="lib-head-act-slot">${head}</span>`
+	})}
+      <div class="pg-tab-body">
+        ${!part && authorizedBy(title, lib.usc).length ? `<section class="lib-links-band" aria-label="Authorizing statutes"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(authorizedBy(title, lib.usc))}</section>` : ""}
+        <div class="lib-tools">
+          <input class="lib-filter" id="lib-filter" type="search" placeholder="${placeholder}…" aria-label="${placeholder}" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}">
         </div>
-        <span id="lib-head-act-slot">${head}</span>
+        <div class="lib-list" id="lib-list">${body}</div>
+        <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches.</div>
       </div>
-      ${!part && authorizedBy(title, lib.usc).length ? `<section class="lib-links-band" aria-label="Authorizing statutes"><span class="story-links-lbl">Authorized by</span>${uscChipsHtml(authorizedBy(title, lib.usc))}</section>` : ""}
-      <input class="lib-filter" id="lib-filter" type="search" placeholder="${placeholder}…" aria-label="${placeholder}" autocomplete="off" spellcheck="false" value="${escapeHtml(lib.filter)}">
-      <div class="lib-list" id="lib-list">${body}</div>
-      <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches.</div>
     </div>`;
 	applyLibraryFilter();
 	if (fresh) enterView();
@@ -30348,6 +28087,7 @@ function applyLibraryFilter() {
 				if (ok) k++;
 			}
 			desk.hidden = k === 0;
+			desk.classList.toggle("is-filtering", words.length > 0);
 			const total = desk.querySelectorAll(".lib-story").length;
 			const count = desk.querySelector(".lib-desk-count");
 			if (count) count.textContent = words.length && k !== total ? `${k} of ${plural(total, "title")}` : plural(total, "title");
@@ -30388,7 +28128,33 @@ onView("input", (e) => {
 	applyLibraryFilter();
 });
 onView("click", (e) => {
-	const sortBtn = e.target?.closest("button[data-sort]");
+	const target = e.target;
+	const deskBtn = target?.closest("button[data-desk-toggle]");
+	if (deskBtn && dom.view.querySelector(".lib")?.contains(deskBtn)) {
+		const key = deskBtn.dataset.deskToggle || "";
+		const desk = deskBtn.closest(".lib-desk");
+		if (key && desk) {
+			const nextCollapsed = !lib.collapsedDesks.has(key);
+			if (nextCollapsed) lib.collapsedDesks.add(key);
+			else lib.collapsedDesks.delete(key);
+			desk.classList.toggle("is-collapsed", nextCollapsed);
+			deskBtn.setAttribute("aria-expanded", String(!nextCollapsed));
+			lsSetJSON("libCollapsedDesks", [...lib.collapsedDesks]);
+		}
+		return;
+	}
+	const uscSortBtn = target?.closest("button[data-usc-sort]");
+	if (uscSortBtn && dom.view.querySelector(".lib")?.contains(uscSortBtn)) {
+		const next = uscSortBtn.dataset.uscSort;
+		if ((next === "desk" || next === "number") && next !== lib.uscSort) {
+			lib.uscSort = next;
+			lsSet("libUscSort", lib.uscSort);
+			renderLibrary(false);
+		}
+		dom.view.querySelector(`.lib-seg [data-usc-sort="${lib.uscSort}"]`)?.focus();
+		return;
+	}
+	const sortBtn = target?.closest("button[data-sort]");
 	if (!sortBtn || !dom.view.querySelector(".lib")?.contains(sortBtn)) return;
 	const fromSeg = Boolean(sortBtn.closest(".lib-seg"));
 	const nextSort = sortBtn.dataset.sort;
@@ -31943,6 +29709,17 @@ function renderFrDocument(data) {
 	const docNum = data.document_number;
 	const title = art?.title || `Federal Register Document ${docNum}`;
 	document.title = `${title} — Federal Register — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `fr:${docNum}`,
+		refTier: "fr",
+		frameworkLabel: "Federal Register",
+		parentLabel: art?.agency || void 0,
+		parentHref: "#/news",
+		label: art?.citation || docNum,
+		heading: title,
+		href: `#/news/fr/${encodeURIComponent(docNum)}`,
+		visitedAt: Date.now()
+	});
 	const kicker = art ? newsKicker(art) : `Federal Register — ${docNum}`;
 	const link = safeHttpUrl(art?.link);
 	const pdf = safeHttpUrl(art?.pdf_url || "");
@@ -33209,6 +30986,18 @@ function renderUscSection(titleNum, meta, d, full) {
 	const chapterLink = chapter && chapterLabel ? chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterLabel)}</a>` : escapeHtml(chapterLabel) : "";
 	const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, "");
 	document.title = `${uscCite(titleNum)} ${label}${current ? " " + unitShort(current) : ""} — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `usc:${titleNum}:${d.id}`,
+		refTier: "usc",
+		frameworkLabel: uscCite(titleNum),
+		parentLabel: chapterLabel || void 0,
+		parentHref: chapter?.id ? uscNodeHref(titleNum, chapter.id) : uscTitleHref(titleNum),
+		unitLabel: current ? unitShort(current) : void 0,
+		label,
+		heading: d.heading || "",
+		href: current ? uscUnitHref(titleNum, d.id, current.key) : uscSectionHref(titleNum, d.id),
+		visitedAt: Date.now()
+	});
 	const toggle = d.mode !== "units" ? "" : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${uscUnitHref(titleNum, d.id, "full")}">${icon("expand")} See full section</a>`;
 	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
 	const notes = d.notes || [];
@@ -33605,6 +31394,17 @@ function renderUnit(u, c) {
 	const cite = constCitation(u.label);
 	const grp = groupLabel(u);
 	document.title = `${cite} — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `const:${u.id}`,
+		refTier: "const",
+		frameworkLabel: "U.S. Constitution",
+		parentLabel: grp.text,
+		parentHref: grp.href,
+		label: u.label,
+		heading: name || "",
+		href: `#/constitution/${encodeURIComponent(u.id)}`,
+		visitedAt: Date.now()
+	});
 	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const notes = u.notes || [];
 	const notesHtml = notes.length ? `<section class="usc-notes const-notes" id="const-notes" aria-label="Annotations">
@@ -33830,6 +31630,18 @@ function renderLaw(law, t, full) {
 	const short = lawShort(law);
 	const cite = lawCitation(law);
 	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `plaw:${law.id}`,
+		refTier: "usc",
+		frameworkLabel: "Public Laws",
+		parentLabel: `${ordinal$1(law.congress)} Congress`,
+		parentHref: plawLibHref(law.congress),
+		unitLabel: cur ? unitShort(cur) : void 0,
+		label: short,
+		heading: law.title || "",
+		href: cur ? unitHref(law.id, cur.key) : lawHref(law.id),
+		visitedAt: Date.now()
+	});
 	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
 	const toggle = t.mode !== "units" ? "" : full ? `<a class="btn" href="${lawHref(law.id)}">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${lawHref(law.id, "full")}">${icon("expand")} See full law</a>`;
 	const banner = cur ? `<div class="unit-context"><span>${escapeHtml(cur.group_label || short)}</span>${sep}<span class="unit-pos">Section ${idx + 1} of ${outline.length}</span></div>` : "";
@@ -34989,13 +32801,13 @@ function commandList() {
 }
 function commandItemsHtml(q) {
 	const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-	const hits = commandList().filter(([label]) => words.every((w) => label.toLowerCase().includes(w))).slice(0, 12);
-	if (!hits.length) return "<div class=\"sd-footer\">No command matches.</div>";
-	return hits.map(([label, to, keys]) => {
+	const hits = commandList().filter(([label]) => words.every((w) => label.toLowerCase().includes(w))).slice(0, 16);
+	if (!hits.length) return "<div class=\"sd-list\"><div class=\"sd-empty\">No command matches.</div></div><div class=\"sd-footer\">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>";
+	return `<div class="sd-list">${hits.map(([label, to, keys]) => {
 		const cmd = to.startsWith("cmd:") ? to.slice(4) : "";
 		return `<a class="sd-item sd-cmd" href="${cmd ? "#" : escapeHtml(to)}"${cmd ? ` data-cmd="${cmd}"` : ""}>
       <span class="sd-cmd-label">${escapeHtml(label)}</span>${keys ? `<span class="sd-cmd-keys">${keys.split(" ").map((k) => `<kbd>${escapeHtml(k)}</kbd>`).join("")}</span>` : ""}</a>`;
-	}).join("") + "<div class=\"sd-footer\">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>";
+	}).join("")}</div><div class="sd-footer">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>`;
 }
 function runCommand(cmd) {
 	if (cmd === "drawer") toggleDrawer();
@@ -35006,14 +32818,10 @@ function runCommand(cmd) {
 	else openPanel(cmd, { focus: true });
 }
 // src/components/search_bar.ts
-/** Quick matches with no CFR title installed: up to two rows per installed framework, in
-*  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
-var TYPEAHEAD_ROWS = 6;
+/** Quick matches with no CFR title installed: up to three rows per installed framework, in
+*  authority-chain order, twelve at most. (With a CFR title the dropdown stays CFR-only.) */
+var TYPEAHEAD_ROWS = 12;
 var dolModeFor = (term) => /^\d{4}\.\d+/.test(term) ? "standard" : /^\d{2,6}$/.test(term) ? "naics" : "employer";
-/** Whether a query looks like a citation the strict resolver can answer directly. */
-function looksLikeCitation(q) {
-	return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
-}
 /** A resolver row for the live search dropdown: open locally, pick a candidate, or official source. */
 function resolveHintHtml(res, q) {
 	if (!res) return "";
@@ -35063,7 +32871,7 @@ function frameworkTypeaheadHtml(data) {
 	for (const k of FRAMEWORK_ORDER) {
 		const g = groups.find((x) => x.key === k);
 		if (!g) continue;
-		for (const r of g.rows.slice(0, 2)) {
+		for (const r of g.rows.slice(0, 3)) {
 			if (picked.length >= TYPEAHEAD_ROWS) break;
 			const i = picked.length;
 			const snip = r.snippet.replace(/[\x02\x03]/g, "");
@@ -35078,23 +32886,48 @@ function frameworkTypeaheadHtml(data) {
         </a>`);
 		}
 	}
-	if (!picked.length) return "<div class=\"sd-footer\">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>";
-	return picked.join("") + `<div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+	if (!picked.length) return "<div class=\"sd-list\"><div class=\"sd-empty\">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div></div>";
+	return `<div class="sd-list">${picked.join("")}</div><div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
 }
 state.searchTimer = null;
 state.sdActive = -1;
 var searchAbort = null;
+var sdCloseTimer = null;
+function isDropdownOpen() {
+	return !dom.searchDropdown.hidden && dom.searchDropdown.classList.contains("is-open");
+}
 function setDropdownOpen(open) {
-	dom.searchDropdown.hidden = !open;
-	dom.search.setAttribute("aria-expanded", String(Boolean(open)));
-	if (!open) {
-		dom.search.removeAttribute("aria-activedescendant");
-		state.sdActive = -1;
+	if (sdCloseTimer !== null) {
+		clearTimeout(sdCloseTimer);
+		sdCloseTimer = null;
 	}
+	if (open) {
+		const wasHidden = dom.searchDropdown.hidden;
+		dom.searchDropdown.hidden = false;
+		dom.search.setAttribute("aria-expanded", "true");
+		if (wasHidden) dom.searchDropdown.offsetWidth;
+		document.body.classList.add("search-open");
+		dom.searchDropdown.classList.add("is-open");
+		return;
+	}
+	document.body.classList.remove("search-open");
+	dom.searchDropdown.classList.remove("is-open");
+	dom.search.setAttribute("aria-expanded", "false");
+	dom.search.removeAttribute("aria-activedescendant");
+	state.sdActive = -1;
+	if (dom.searchDropdown.hidden) return;
+	if (document.documentElement.dataset.motion === "none" || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
+		dom.searchDropdown.hidden = true;
+		return;
+	}
+	sdCloseTimer = setTimeout(() => {
+		sdCloseTimer = null;
+		if (!dom.searchDropdown.classList.contains("is-open")) dom.searchDropdown.hidden = true;
+	}, 200);
 }
 function moveSdActive(delta) {
 	const items = [...dom.searchDropdown.querySelectorAll(".sd-item")];
-	if (dom.searchDropdown.hidden || !items.length) return;
+	if (!isDropdownOpen() || !items.length) return;
 	state.sdActive = ((state.sdActive ?? -1) + delta + items.length) % items.length;
 	items.forEach((el, i) => {
 		const on = i === state.sdActive;
@@ -35129,13 +32962,13 @@ dom.search.addEventListener("input", () => {
 	if (/^dol:/i.test(q)) {
 		const term = q.slice(4).trim();
 		const mode = dolModeFor(term);
-		dom.searchDropdown.innerHTML = term ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
+		dom.searchDropdown.innerHTML = term ? `<div class="sd-list"><a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
            <div class="sd-item-top">
              <span class="sd-label">DOL Archive</span>
              <span class="sd-item-title">Search live OSHA inspections for “${escapeHtml(term)}”</span>
            </div>
            <span class="sd-snippet">Press <kbd>Enter</kbd> to query DOL Open Data API v4 (no network calls while typing)</span>
-         </a>` : `<div class="sd-footer">Type an employer, NAICS, or 29 CFR section after <code>dol:</code> and press <kbd>Enter</kbd>.</div>`;
+         </a></div><div class="sd-footer">Press <kbd>Enter</kbd> to run live DOL search</div>` : `<div class="sd-list"><div class="sd-empty">Type an employer, NAICS, or 29 CFR section after <code>dol:</code> and press <kbd>Enter</kbd>.</div></div><div class="sd-footer">DOL Open Data API v4</div>`;
 		setDropdownOpen(true);
 		return;
 	}
@@ -35149,15 +32982,17 @@ dom.search.addEventListener("input", () => {
 				if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
 				const resolved = await resolvedPromise;
 				if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
-				dom.searchDropdown.innerHTML = resolveHintHtml(resolved, q) + frameworkTypeaheadHtml(data);
+				const hint = resolveHintHtml(resolved, q);
+				const body = frameworkTypeaheadHtml(data);
+				dom.searchDropdown.innerHTML = hint ? body.replace("<div class=\"sd-list\">", `<div class="sd-list">${hint}`) : body;
 				setDropdownOpen(true);
 				return;
 			}
-			const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
+			const data = await fetchSearchResults(state.currentTitle, q, 12, { signal: ctrl?.signal });
 			const resolved = await resolvedPromise;
 			if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
 			const hint = resolveHintHtml(resolved, q);
-			if (!data.results || data.results.length === 0) dom.searchDropdown.innerHTML = hint || `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
+			if (!data.results || data.results.length === 0) dom.searchDropdown.innerHTML = hint ? `<div class="sd-list">${hint}</div><div class="sd-footer">Press <kbd>Enter</kbd> to search the full text<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>` : `<div class="sd-list"><div class="sd-empty">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div></div><div class="sd-footer"><span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
 			else {
 				const items = data.results.map((r, i) => {
 					const snip = (r.snippet || "").replace(/[\x02\x03]/g, "");
@@ -35173,7 +33008,7 @@ dom.search.addEventListener("input", () => {
             </a>
           `;
 				}).join("");
-				dom.searchDropdown.innerHTML = hint + items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+				dom.searchDropdown.innerHTML = `<div class="sd-list">${hint}${items}</div><div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
 			}
 			setDropdownOpen(true);
 		} catch (e) {
@@ -35187,7 +33022,7 @@ dom.search.addEventListener("keydown", (e) => {
 		e.preventDefault();
 		const items = dom.searchDropdown.querySelectorAll(".sd-item");
 		const active = state.sdActive ?? -1;
-		if (!dom.searchDropdown.hidden && active >= 0 && items[active]) {
+		if (isDropdownOpen() && active >= 0 && items[active]) {
 			const cmd = items[active].dataset.cmd;
 			setDropdownOpen(false);
 			dom.search.blur();
@@ -35228,7 +33063,7 @@ dom.search.addEventListener("keydown", (e) => {
 			window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
 		}
 	} else if (e.key === "ArrowDown" || e.key === "ArrowUp") {
-		if (!dom.searchDropdown.hidden) {
+		if (isDropdownOpen()) {
 			e.preventDefault();
 			moveSdActive(e.key === "ArrowDown" ? 1 : -1);
 		}
@@ -35247,6 +33082,9 @@ dom.searchDropdown.addEventListener("click", (e) => {
 		e.preventDefault();
 		runCommand(item.dataset.cmd);
 	}
+});
+document.getElementById("main-search-scrim")?.addEventListener("click", () => {
+	setDropdownOpen(false);
 });
 document.addEventListener("click", (e) => {
 	const t = e.target;

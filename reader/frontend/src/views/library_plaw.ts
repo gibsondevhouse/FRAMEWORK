@@ -1,8 +1,8 @@
 import {
-  congressYears, lawHref, lawShort, ordinal, PlawLawRow, PlawStatus, plawCounts, plawJob, plawLibHref, plawPrivateCount, plawScope,
+  congressYears, lawHref, lawShort, ordinal, PlawLawRow, PlawStatus, plawCounts, plawJob, plawLibHref, plawScope,
   splitLawTypes,
 } from '../core/plaw';
-import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
+import { tabLeadHtml } from '../components/page_shell';
 import { shortDate, statPill } from '../components/ui';
 import { fmt } from '../usage';
 import { escapeHtml, icon } from '../dom';
@@ -62,58 +62,54 @@ function lawListHtml(sel: number, laws: PlawLawRow[]): string {
 
 export function plawTabHtml(st: PlawStatus | null, congress: number | null, laws: PlawLawRow[] | null, filter: string): string {
   if (!st) return `<div class="empty-state"><h2>Public Laws didn’t load</h2><p>Reload the page to try again.</p></div>`;
-  const kicker = `<span class="ref-badge" data-ref-tier="usc">Pub. L. — Session laws</span><span>GovInfo bulk data — USLM XML — no key needed</span>`;
   const job = jobLine();
   const span = st.current_congress - st.first_congress + 1;
   if (!st.installed) {
     return `
       ${tabLeadHtml({
         refTier: 'usc',
-        kickerHtml: kicker,
+        kickerHtml: `Not installed — About ${MB_PER_CONGRESS} MB per Congress`,
         title: 'Public Laws',
-        subHtml: `Each law as Congress passed it, with the places it changed in the U.S. Code. GovInfo publishes them in this format from the ${ordinal(st.first_congress)} Congress (2013) on. One Congress is about ${MB_PER_CONGRESS} MB.`,
+        subHtml: `Individual acts of Congress as enacted, linked to the sections they amend in the U.S. Code. Available from the ${ordinal(st.first_congress)} Congress (2013) onward.`,
         actionsHtml: job || (canManage() ? `<button type="button" class="btn btn-accent" data-act="plaw-download" data-congresses="${st.current_congress}">${icon('download')} Download the ${ordinal(st.current_congress)} Congress</button>`
-          + `<button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress since 2013 (about ${span * MB_PER_CONGRESS} MB)</button>` : ''),
+          + `<button type="button" class="btn" data-act="plaw-download" data-congresses="all">Every Congress (about ${span * MB_PER_CONGRESS} MB)</button>` : ''),
       })}
       <div class="plaw-explain">
-        <p><strong>What you get.</strong> Every public law: its title, the bill it came from, the date it was signed, its Statutes at Large page and the full text, read a section at a time.</p>
-        <p><strong>Why it helps.</strong> The U.S. Code shows the law as it stands today. A Public Law shows what Congress actually changed and when, and each U.S. Code section you open lists the laws that enacted or amended it.</p>
+        <p><strong>What you get.</strong> Every public law with its title, originating bill, signing date, Statutes at Large citation, and full text readable section by section.</p>
+        <p><strong>How it connects.</strong> The U.S. Code shows law as it stands today. Public Laws show what each act changed and when, linking back to the sections it amended.</p>
       </div>`;
   }
   const counts = plawCounts(st);
   const sel = plawSelected(st, congress);
   const scope = plawScope(st);
   const missing = !counts.has(sel);
-  const pvt = plawPrivateCount(st);
   const newest = st.meta.built_at ? shortDate(st.meta.built_at.slice(0, 10)) : '';
+  const kicker = `${fmt(st.law_count)} laws across ${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`;
   const lead = tabLeadHtml({
     refTier: 'usc',
-    kickerHtml: kicker,
+    kickerHtml: escapeHtml(kicker),
     title: 'Public Laws',
-    subHtml: escapeHtml([`${fmt(st.law_count)} laws from ${counts.size} ${counts.size === 1 ? 'Congress' : 'Congresses'}`,
-      scope?.follow ? 'new Congresses added automatically' : '', newest ? `installed ${newest}` : ''].filter(Boolean).join(' — '))
-      + '. Open a law to read it section by section and follow its changes into the U.S. Code.',
-    actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for new laws</button>`
+    subHtml: escapeHtml([
+      scope?.follow ? 'New Congresses added automatically' : '',
+      newest ? `Updated ${newest}` : '',
+      'Open a law to read it section by section and follow changes into the U.S. Code.',
+    ].filter(Boolean).join(' — ')),
+    actionsHtml: job || (canManage() ? `<button type="button" class="btn" data-act="plaw-update">${icon('refresh')} Check for updates</button>`
       + '<button type="button" class="btn" data-act="plaw-remove">Remove</button>' : ''),
   });
-  const kpis = kpiStripHtml([
-    { labelHtml: 'Laws', valueHtml: escapeHtml(fmt(st.law_count)), subHtml: pvt ? `Including ${fmt(pvt)} private ${pvt === 1 ? 'law' : 'laws'}` : 'Public laws installed' },
-    { labelHtml: 'Congresses', valueHtml: `${counts.size} <span class="pg-kpi-of">of ${span}</span>`, subHtml: `${ordinal(st.first_congress)} to ${ordinal(st.current_congress)}` },
-    { labelHtml: 'U.S. Code links', valueHtml: escapeHtml(fmt(st.usc_link_count)), subHtml: 'Places these laws changed or cite' },
-    { labelHtml: 'Source', valueHtml: 'GovInfo', subHtml: 'Official GPO slip laws' },
-  ], { label: 'Public Laws at a glance', refTier: 'usc' });
   const body = missing
     ? `<div class="empty-state"><h2>The ${ordinal(sel)} Congress isn’t downloaded</h2>
-        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB). Public Laws rebuild with it included.</p>
+        ${canManage() ? `<p>Add it to read its laws (about ${MB_PER_CONGRESS} MB).</p>
         ${job || `<p><button type="button" class="btn btn-accent" data-act="plaw-add" data-congress="${sel}">${icon('download')} Add the ${ordinal(sel)} Congress</button></p>`}`
         : '<p>An administrator has not installed this Congress on this server.</p>'}
       </div>`
     : `<div class="lib-tools">
         <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter laws by title, number or bill…" aria-label="Filter laws" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+        <span class="lib-tools-meta">${escapeHtml(`${ordinal(sel)} Congress (${congressYears(sel)})`)}</span>
       </div>
       <div class="lib-list" id="lib-list">${laws ? lawListHtml(sel, laws) : '<p class="lib-none">Loading laws…</p>'}</div>
       <div class="lib-none" id="lib-none" aria-live="polite" hidden>No law matches. Try words from its title, a number (“118-5”) or a bill (“H.R. 3746”).</div>`;
-  return `${lead}${kpis}${congressTiles(st, sel)}${body}`;
+  return `${lead}${congressTiles(st, sel)}${body}`;
 }
 
 /** The congresses a rebuild should hold once `add` is included (the stored scope plus it). */

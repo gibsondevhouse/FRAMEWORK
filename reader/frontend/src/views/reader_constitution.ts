@@ -13,6 +13,7 @@ import { copyText, enterView, escapeHtml, icon } from '../dom';
 import { dom } from '../state_init';
 import { renderViewError } from './doc_utils';
 import { constContentsHtml, constEdition } from './library_constitution';
+import { recordProvisionVisit } from '../usage';
 
 // --- The Constitution reader: #/constitution/ (contents) and #/constitution/{unitId} ---
 // Built like the U.S. Code reader: the drawer lists the articles and amendments, the header
@@ -111,6 +112,17 @@ function renderUnit(u: ConstitutionUnitData, c: ConstitutionStatus): void {
   const cite = constCitation(u.label);
   const grp = groupLabel(u);
   document.title = `${cite} — FRAMEWORK`;
+  recordProvisionVisit({
+    key: `const:${u.id}`,
+    refTier: 'const',
+    frameworkLabel: 'U.S. Constitution',
+    parentLabel: grp.text,
+    parentHref: grp.href,
+    label: u.label,
+    heading: name || '',
+    href: `#/constitution/${encodeURIComponent(u.id)}`,
+    visitedAt: Date.now(),
+  });
   const sep = '<span class="sep" aria-hidden="true">—</span>';
   const notes = u.notes || [];
   const notesHtml = notes.length ? `<section class="usc-notes const-notes" id="const-notes" aria-label="Annotations">

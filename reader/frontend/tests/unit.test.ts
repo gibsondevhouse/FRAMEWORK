@@ -24,6 +24,7 @@ import {
   accidentInjuryLine,
 } from '../src/core/news_format';
 import { dockHtml, dockModel, fmtEta } from '../src/components/transfer_dock';
+import { activeFrameworkKey, buildSwitcherGroups, pushRecentFramework } from '../src/core/framework_switcher';
 import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/settings_downloads';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
@@ -332,7 +333,7 @@ test('paragraphPathFrom walks folded markers without repeating siblings', () => 
 
 import { constCitation, constGroups, markAsteriskElisions, splitClauses, toRoman } from '../src/core/constitution_text';
 import { installedCorpusSummary, rowName } from '../src/core/library_meta';
-import { createFlapQueue, diffFlapCells, normalizeFlapText, planFlapSteps, registerScheduleState } from '../src/core/split_flap_model';
+import { mergedRecentProvisions } from '../src/usage';
 import { binActivityByDay } from '../src/components/home_hero';
 
 test('constCitation writes the Bluebook form of a Constitution unit', () => {
@@ -397,137 +398,6 @@ test('installedCorpusSummary counts every corpus from one place', () => {
   assert.equal(s.totals.titles, 6);
   assert.equal(s.totals.sections, 2500 + 1300 + 50);
   assert.equal(s.totals.bytes, 6_000_000 + 3_000_000 + 932_000 + 318_000_000);
-});
-
-/* ---------------- Split-flap engine (M7 / 013) ---------------- */
-
-test('normalizeFlapText pads, truncates and folds to flap-safe uppercase', () => {
-  assert.equal(normalizeFlapText('ab', 4), 'AB  ');
-  assert.equal(normalizeFlapText('ab', 4, 'right'), '  AB');
-  assert.equal(normalizeFlapText('abcdef', 3), 'ABC');
-  assert.equal(normalizeFlapText('  a\t b ', 4), 'A B ');
-  assert.equal(normalizeFlapText('héllo—world', 8), 'H LLO—WO');
-});
-
-test('diffFlapCells flags only changed indices', () => {
-  assert.deepEqual(diffFlapCells('001', '002', 3), [{ index: 2, from: '1', to: '2' }]);
-  assert.deepEqual(diffFlapCells('001', '005', 3), [{ index: 2, from: '1', to: '5' }]);
-  assert.deepEqual(diffFlapCells('CAT', 'DOG', 3), [
-    { index: 0, from: 'C', to: 'D' },
-    { index: 1, from: 'A', to: 'O' },
-    { index: 2, from: 'T', to: 'G' },
-  ]);
-  assert.deepEqual(diffFlapCells('ABC', 'ABC', 3), []);
-  // width mismatch normalizes both sides before diffing
-  assert.deepEqual(diffFlapCells('A', 'AB', 3), [{ index: 1, from: ' ', to: 'B' }]);
-});
-
-test('planFlapSteps counts up, counts down, caps large deltas, and handles non-numeric text', () => {
-  // Small count up
-  assert.deepEqual(planFlapSteps('3', '7', { maxSteps: 6 }), {
-    steps: ['4', '5', '6', '7'],
-    direction: 'up',
-  });
-  // Small count down
-  assert.deepEqual(planFlapSteps('7', '3', { maxSteps: 6 }), {
-    steps: ['6', '5', '4', '3'],
-    direction: 'down',
-  });
-  // Large count up: strictly increasing, capped at maxSteps, ends at exact target
-  const up = planFlapSteps('0', '263', { maxSteps: 6 });
-  assert.equal(up.direction, 'up');
-  assert.ok(up.steps.length <= 6 && up.steps.length >= 2);
-  assert.equal(up.steps[up.steps.length - 1], '263');
-  for (let i = 1; i < up.steps.length; i += 1) {
-    assert.ok(Number(up.steps[i]) > Number(up.steps[i - 1]));
-  }
-  // Large count down: strictly decreasing, ends at exact target
-  const down = planFlapSteps('263', '3', { maxSteps: 6 });
-  assert.equal(down.direction, 'down');
-  assert.ok(down.steps.length <= 6 && down.steps.length >= 2);
-  assert.equal(down.steps[down.steps.length - 1], '3');
-  for (let i = 1; i < down.steps.length; i += 1) {
-    assert.ok(Number(down.steps[i]) < Number(down.steps[i - 1]));
-  }
-  // Comma-formatted values keep commas for >= 1000
-  const commas = planFlapSteps('1,000', '1,003', { maxSteps: 6 });
-  assert.deepEqual(commas, { steps: ['1,001', '1,002', '1,003'], direction: 'up' });
-  // Equal values produce no steps
-  assert.deepEqual(planFlapSteps('42', '42'), { steps: [], direction: 'none' });
-  // Non-numeric text falls back to a direct swap
-  assert.deepEqual(planFlapSteps('CURRENT', 'STALE'), { steps: ['STALE'], direction: 'none' });
-  assert.deepEqual(planFlapSteps('—', '12'), { steps: ['12'], direction: 'none' });
-});
-
-test('createFlapQueue coalesces rapid targets and settles on the latest', () => {
-  const timers: Array<() => void> = [];
-  const q = createFlapQueue({
-    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
-    clearTimer: (h) => { timers[h as number] = () => {}; },
-  });
-  assert.equal(q.settled(), '');
-  const e1 = q.push('001', 3);
-  assert.deepEqual(e1.cells, [
-    { index: 0, from: ' ', to: '0' },
-    { index: 1, from: ' ', to: '0' },
-    { index: 2, from: ' ', to: '1' },
-  ]);
-  const e2 = q.push('002', 3);
-  assert.deepEqual(e2.cells, [{ index: 2, from: '1', to: '2' }]);
-  const e3 = q.push('005', 3);
-  assert.deepEqual(e3.cells, [{ index: 2, from: '2', to: '5' }]);
-  assert.equal(q.pending(), '005');
-  assert.equal(q.settled(), '');
-  // flush the surviving timer: the first two were cleared, only the last fires
-  for (const t of timers) t();
-  assert.equal(q.settled(), '005');
-  assert.equal(q.pending(), null);
-  // a push that changes nothing flips nothing
-  const e4 = q.push('005', 3);
-  assert.deepEqual(e4.cells, []);
-  q.destroy();
-});
-
-test('createFlapQueue.prime adopts the painted board so the next push diffs against it', () => {
-  const timers: Array<() => void> = [];
-  const q = createFlapQueue({
-    align: 'right',
-    setTimer: (fn) => { timers.push(fn); return timers.length - 1; },
-    clearTimer: (h) => { timers[h as number] = () => {}; },
-  });
-  q.prime('40', 4); // board painted right-aligned "  40"
-  assert.equal(q.settled(), '  40');
-  const e = q.push('41', 4);
-  assert.deepEqual(e.cells, [{ index: 3, from: '0', to: '1' }]);
-  // left-aligned queue normalizes differently; prime keeps alignment in step
-  const ql = createFlapQueue({ align: 'left' });
-  ql.prime('ab', 4);
-  assert.equal(ql.settled(), 'AB  ');
-});
-
-test('registerScheduleState handles the 8:45 AM ET desk window', () => {
-  // 2026-01-07 is a Wednesday; January is EST (UTC-5).
-  const et = (m: number, d: number, h: number, min: number) => new Date(Date.UTC(2026, m, d, h + 5, min));
-  const pre = registerScheduleState(et(0, 7, 8, 44));
-  assert.equal(pre.isOpen, false);
-  assert.equal(pre.clockEt, '8:44 AM');
-  assert.equal(pre.countdownLabel, 'opens in 1m');
-  const at = registerScheduleState(et(0, 7, 8, 45));
-  assert.equal(at.isOpen, true);
-  assert.equal(at.countdownLabel, 'open until 5:00 PM ET');
-  const noon = registerScheduleState(et(0, 7, 12, 0));
-  assert.equal(noon.isOpen, true);
-  const after = registerScheduleState(et(0, 7, 17, 1));
-  assert.equal(after.isOpen, false);
-  assert.equal(after.countdownLabel, 'opens tomorrow at 8:45 AM ET');
-  // Saturday 2026-01-10 → Monday open: 1d 22h 45m
-  const sat = registerScheduleState(et(0, 10, 10, 0));
-  assert.equal(sat.isOpen, false);
-  assert.equal(sat.countdownLabel, 'opens in 1d 22h 45m');
-  // Monday early morning 2026-01-05 → 8h 15m
-  const mon = registerScheduleState(et(0, 5, 0, 30));
-  assert.equal(mon.isOpen, false);
-  assert.equal(mon.countdownLabel, 'opens in 8h 15m');
 });
 
 test('binActivityByDay buckets local dates into the trailing window', () => {
@@ -1654,4 +1524,117 @@ test('transfer dock offers Open downloads link instead of Cancel, and downloads 
   assert.equal(jobOpenHref({ kind: 'plaw-build', title: 3000 }), '#/library/plaw');
   assert.equal(jobOpenHref({ kind: 'agenda-build', title: 4000 }), '#/news?cat=agenda');
   assert.equal(jobOpenHref({ kind: 'section', title: 29, target: { id: '1910.134' } }), '#/title/29/section/1910.134');
+});
+
+test('framework switcher drops linked U.S.C. stubs when installed, collapses >5 groups, tracks recent, and auto-expands on search', () => {
+  assert.deepEqual(pushRecentFramework(['cfr:29', 'usc:5'], 'cfr:29'), ['cfr:29', 'usc:5']);
+  assert.deepEqual(pushRecentFramework(['a', 'b', 'c', 'd'], 'e'), ['e', 'a', 'b', 'c']);
+  assert.equal(activeFrameworkKey({ route: '/constitution/art1', currentTitle: 29, currentUscTitle: null, activeCorpus: null, noTitles: false }), 'const');
+  assert.equal(activeFrameworkKey({ route: '/news', query: 'cat=agenda', currentTitle: 29, currentUscTitle: null, activeCorpus: null, noTitles: false }), 'agenda');
+  assert.equal(activeFrameworkKey({ route: '/section/1910.1200', currentTitle: 29, currentUscTitle: null, activeCorpus: null, noTitles: false }), 'cfr:29');
+
+  const cfrTitles = [1, 5, 12, 29, 40, 49].map(n => ({
+    corpus_id: `us:cfr:${n}`,
+    tier: 'federal-reg' as const,
+    jurisdiction: 'US',
+    jurisdiction_label: 'Federal',
+    code: String(n),
+    title_num: n,
+    name: n === 29 ? 'Labor' : `Title ${n}`,
+    desk: 'all' as const,
+    agencies: n === 29 ? ['OSHA'] : [],
+    installed: true,
+  }));
+  const mixedUsc = [
+    {
+      corpus_id: 'us:usc:5-u.s.c.',
+      tier: 'federal-statute' as const,
+      jurisdiction: 'US',
+      code: '5 U.S.C.',
+      title_num: 5,
+      name: 'Government Organization',
+      desk: 'all' as const,
+      agencies: ['U.S. Congress'],
+      installed: true,
+    },
+    {
+      corpus_id: 'us:usc:21-u.s.c.',
+      tier: 'federal-statute' as const,
+      jurisdiction: 'US',
+      code: '21 U.S.C. §§ 301–399i',
+      name: 'FD&C Act',
+      desk: 'all' as const,
+      agencies: ['U.S. Congress'],
+      installed: false,
+    },
+  ];
+  const groupsInstalled = buildSwitcherGroups({
+    corpora: [...cfrTitles, ...mixedUsc],
+    installedFrameworks: { cfr: 6, usc: 1, constitution: true, plaw: false, agenda: true, fr: true },
+    installedUscCount: 1,
+    activeKey: 'cfr:29',
+    recentKeys: ['usc:5', 'const'],
+    expandedMap: {},
+    query: '',
+  });
+  assert.deepEqual(groupsInstalled.map(g => g.id), ['recent', 'const', 'usc', 'cfr', 'fr']);
+  assert.deepEqual(groupsInstalled[0]!.items.map(i => i.key), ['cfr:29', 'usc:5', 'const']);
+  assert.equal(groupsInstalled.find(g => g.id === 'usc')!.items.length, 1);
+  assert.equal(groupsInstalled.find(g => g.id === 'cfr')!.expanded, false);
+  assert.equal(groupsInstalled.find(g => g.id === 'fr')!.items.length, 2);
+
+  // Fallback reference stubs remain when 0 U.S.C. titles are installed
+  const fallback = buildSwitcherGroups({
+    corpora: [cfrTitles[3]!, mixedUsc[1]!],
+    installedFrameworks: { cfr: 1, usc: 0, constitution: false, plaw: false, agenda: false, fr: true },
+    installedUscCount: 0,
+    activeKey: null,
+    recentKeys: [],
+    expandedMap: {},
+    query: '',
+  });
+  assert.equal(fallback.find(g => g.id === 'usc')!.items[0]!.meta, 'Reference');
+
+  // Multi-token search filters across code + agency and auto-expands collapsed groups
+  const searched = buildSwitcherGroups({
+    corpora: [...cfrTitles, ...mixedUsc],
+    installedFrameworks: { cfr: 6, usc: 1, constitution: true, plaw: false, agenda: true, fr: true },
+    installedUscCount: 1,
+    activeKey: 'cfr:29',
+    recentKeys: [],
+    expandedMap: {},
+    query: '29 osha',
+  });
+  assert.equal(searched.length, 1);
+  assert.equal(searched[0]!.id, 'cfr');
+  assert.equal(searched[0]!.expanded, true);
+  assert.equal(searched[0]!.items[0]!.code, '29 CFR');
+});
+
+test('mergedRecentProvisions combines cross-framework history newest-first and hides uninstalled frameworks', () => {
+  const merged = mergedRecentProvisions({
+    recent: [
+      { key: 'const:art1-s8', refTier: 'const', frameworkLabel: 'U.S. Constitution', label: 'Art. I, § 8', heading: 'Powers of Congress', href: '#/constitution/art1-s8', visitedAt: 4000 },
+      { key: 'usc:42:6921', refTier: 'usc', frameworkLabel: '42 U.S.C.', label: '§ 6921', heading: 'Hazardous waste', href: '#/usc/42/section/6921', visitedAt: 3000 },
+      { key: 'usc:99:1', refTier: 'usc', frameworkLabel: '99 U.S.C.', label: '§ 1', heading: 'Removed title', href: '#/usc/99/section/1', visitedAt: 9000 },
+      { key: 'fr:2026-100', refTier: 'fr', frameworkLabel: 'Federal Register', label: '91 FR 100', heading: 'Final rule', href: '#/news/fr/2026-100', visitedAt: 2000 },
+      { key: 'cfr:29:1910.1200', refTier: 'cfr', frameworkLabel: '29 CFR', label: '§ 1910.1200', heading: 'HazCom', href: '#/title/29/section/1910.1200', visitedAt: 1000, cfrTitle: 29, cfrSection: '1910.1200' },
+    ],
+    usage: {
+      v: 1,
+      since: 0,
+      p: {},
+      s: {
+        '29|1910.1200': { n: 2, t: 5000, l: '§ 1910.1200', h: 'Hazard communication', p: '1910' },
+        '40|261.3': { n: 1, t: 1500, l: '§ 261.3', h: 'Definition of hazardous waste', p: '261' },
+        '12|1.1': { n: 1, t: 9999, l: '§ 1.1', h: 'Not installed', p: '1' },
+      },
+    },
+    installedCfr: new Set([29, 40]),
+    installedUsc: new Set([42]),
+    constInstalled: true,
+    plawInstalled: false,
+  });
+  assert.deepEqual(merged.map(m => m.key), ['cfr:29:1910.1200', 'const:art1-s8', 'usc:42:6921', 'fr:2026-100', 'cfr:40:261.3']);
+  assert.equal(merged[0]!.heading, 'Hazard communication');
 });

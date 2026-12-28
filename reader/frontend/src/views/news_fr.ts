@@ -8,6 +8,7 @@ import { emptyStateHtml, fmtDate, joinSep } from '../components/ui';
 import { agencyLabel } from '../core/calendar_model';
 import { enterView, escapeHtml, icon, safeHttpUrl, sanitizeHtml, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
+import { recordProvisionVisit } from '../usage';
 
 function articleTitleNum(a: NewsArticle | null | undefined): number {
   if (!a) return 29;
@@ -40,6 +41,17 @@ export function renderFrDocument(data: FrBodyResponse): void {
   const docNum = data.document_number;
   const title = art?.title || `Federal Register Document ${docNum}`;
   document.title = `${title} — Federal Register — FRAMEWORK`;
+  recordProvisionVisit({
+    key: `fr:${docNum}`,
+    refTier: 'fr',
+    frameworkLabel: 'Federal Register',
+    parentLabel: art?.agency || undefined,
+    parentHref: '#/news',
+    label: art?.citation || docNum,
+    heading: title,
+    href: `#/news/fr/${encodeURIComponent(docNum)}`,
+    visitedAt: Date.now(),
+  });
 
   const kicker = art ? newsKicker(art) : `Federal Register — ${docNum}`;
   const link = safeHttpUrl(art?.link);

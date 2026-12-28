@@ -17,6 +17,7 @@ import { dom } from '../state_init';
 import { createParaToolsController, enhanceDomAnchors, highlightTarget, renderViewError } from './doc_utils';
 import { cfrChipsHtml, uscLibHref, uscSectionHref } from './library_usc';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
+import { recordProvisionVisit } from '../usage';
 
 export const uscTitleHref = (title: number): string => `#/usc/${title}/`;
 export const uscNodeHref = (title: number, nodeId: string): string => `#/usc/${title}/node/${encodeURIComponent(nodeId)}`;
@@ -292,6 +293,18 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
     : '';
   const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, '');
   document.title = `${uscCite(titleNum)} ${label}${current ? ' ' + unitShort(current) : ''} — FRAMEWORK`;
+  recordProvisionVisit({
+    key: `usc:${titleNum}:${d.id}`,
+    refTier: 'usc',
+    frameworkLabel: uscCite(titleNum),
+    parentLabel: chapterLabel || undefined,
+    parentHref: chapter?.id ? uscNodeHref(titleNum, chapter.id) : uscTitleHref(titleNum),
+    unitLabel: current ? unitShort(current) : undefined,
+    label,
+    heading: d.heading || '',
+    href: current ? uscUnitHref(titleNum, d.id, current.key) : uscSectionHref(titleNum, d.id),
+    visitedAt: Date.now(),
+  });
   const toggle = d.mode !== 'units' ? ''
     : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}">${icon('stack')} Read in parts</a>`
     : `<a class="btn" href="${uscUnitHref(titleNum, d.id, 'full')}">${icon('expand')} See full section</a>`;

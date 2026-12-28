@@ -5,7 +5,7 @@ import { followButtonHtml } from '../core/follows';
 import { fmt } from '../usage';
 import { plural } from '../components/sidebar';
 import { fmtBytes, fmtSections, statPill, StatPillState } from '../components/ui';
-import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
+import { tabLeadHtml } from '../components/page_shell';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
 
 // Gate 63: Library metadata joins use an editorial dash, never `·` chains.
@@ -116,32 +116,85 @@ export function authorizedBy(cfrTitle: number, cat: UscCatalog | null): UscCatal
 
 export function uscStory(t: UscCatalogTitle, installedCfr: Set<number>): string {
   const inst = t.installed;
-  const kicker = `${uscCite(t.title)}${t.positive_law ? `${LIB_SEP}Positive law` : ''}`;
+  const code = uscCite(t.title);
   const name = escapeHtml(t.name);
   const headline = t.reserved ? name : `<a href="${uscLibHref(t.title)}">${name}</a>`;
+  const noteParts = [
+    t.positive_law ? 'Positive law' : '',
+    t.cfr.length ? `Implements ${t.cfr.slice(0, 3).map(n => `${n} CFR`).join(', ')}${t.cfr.length > 3 ? ` +${t.cfr.length - 3}` : ''}` : '',
+  ].filter(Boolean);
   const dateline = libJoinSep([
-    inst?.release_point ? `Release ${escapeHtml(inst.release_point)}` : '',
     inst ? fmtSections(inst.section_count) : '',
-    inst && inst.bytes ? `${fmtBytes(inst.bytes)} on disk` : '',
+    inst && inst.bytes ? fmtBytes(inst.bytes) : '',
   ]);
+  const statusEl = (inst || t.reserved || uscJobFor(t.title)) ? uscStatusPill(t, !inst) : '';
   const acts = uscActions(t);
-  const hay = `${isUscAppendix(t.title) ? `${uscCite(t.title)} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? 'positive law' : ''} ${t.cfr.map(n => `${n} cfr`).join(' ')}`.toLowerCase();
-  return `<article class="lib-story has-tier-bar${t.reserved ? ' is-dim' : ''}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
-    <div class="story-top"><span class="story-kicker">${kicker}</span>${inst || t.reserved || uscJobFor(t.title) ? uscStatusPill(t, !inst) : ''}</div>
-    <h3 class="story-name">${headline}</h3>
-    ${t.cfr.length ? `<div class="story-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(t.cfr, installedCfr)}</div>` : ''}
-    <div class="story-foot"><span class="story-date">${dateline}</span>${acts ? `<div class="story-actions">${acts}</div>` : ''}</div>
+  const hay = `${isUscAppendix(t.title) ? `${code} appendix app.` : t.title} usc u.s.c. title ${t.name} ${t.desk} ${t.positive_law ? 'positive law' : ''} ${t.cfr.map(n => `${n} cfr`).join(' ')}`.toLowerCase();
+  void installedCfr;
+  return `<article class="lib-story${t.reserved ? ' is-dim' : ''}${acts ? ' has-actions' : ''}" data-ref-tier="usc" data-hay="${escapeHtml(hay)}">
+    <span class="story-code">${escapeHtml(code)}</span>
+    <div class="story-body">
+      <h3 class="story-name">${headline}</h3>
+      ${noteParts.length ? `<p class="story-dek">${escapeHtml(noteParts.join(' — '))}</p>` : ''}
+    </div>
+    <div class="story-foot">
+      <span class="story-date">${dateline}${statusEl ? `${dateline ? LIB_SEP : ''}${statusEl}` : ''}</span>
+      ${acts ? `<div class="story-actions">${acts}</div>` : ''}
+    </div>
   </article>`;
 }
 
-export function uscTitleList(cat: UscCatalog, installedCfr: Set<number>): string {
+export type UscSort = 'desk' | 'number';
+
+export function libDeskHtml(opts: {
+  key: string;
+  name: string;
+  count: number;
+  bodyHtml: string;
+  extraClass?: string;
+  collapsed?: boolean;
+}): string {
+  const collapsed = Boolean(opts.collapsed);
+  return `<section class="lib-desk${opts.extraClass || ''}${collapsed ? ' is-collapsed' : ''}" aria-label="${escapeHtml(opts.name)}">
+      <header class="lib-desk-header">
+        <button type="button" class="lib-desk-toggle" data-desk-toggle="${escapeHtml(opts.key)}" aria-expanded="${!collapsed}">
+          <span class="lib-desk-head-left">
+            <span class="lib-desk-chev" aria-hidden="true">${icon('chevronDown')}</span>
+            <h3 class="lib-desk-name">${escapeHtml(opts.name)}</h3>
+          </span>
+          <span class="lib-desk-count">${plural(opts.count, 'title')}</span>
+        </button>
+      </header>
+      <div class="lib-stories">${opts.bodyHtml}</div>
+    </section>`;
+}
+
+export function uscTitleList(
+  cat: UscCatalog,
+  installedCfr: Set<number>,
+  sort: UscSort = 'desk',
+  collapsedDesks: Set<string> = new Set(),
+): string {
   const live = cat.titles.filter(t => !t.reserved);
   const reserved = cat.titles.filter(t => t.reserved);
-  const desk = (name: string, ts: UscCatalogTitle[]) => `<section class="lib-desk" aria-label="${escapeHtml(name)}">
-      <header class="lib-desk-header"><h3 class="lib-desk-name">${escapeHtml(name)}</h3><span class="lib-desk-count">${plural(ts.length, 'title')}</span></header>
-      <div class="lib-stories">${ts.map(t => uscStory(t, installedCfr)).join('')}</div></section>`;
+  const desk = (name: string, ts: UscCatalogTitle[]) => {
+    const key = `usc:${name}`;
+    return libDeskHtml({
+      key,
+      name,
+      count: ts.length,
+      bodyHtml: ts.map(t => uscStory(t, installedCfr)).join(''),
+      collapsed: collapsedDesks.has(key),
+    });
+  };
   const main = live.filter(t => !isUscAppendix(t.title));
   const appendices = live.filter(t => isUscAppendix(t.title));
+  if (sort === 'number') {
+    const ordered = [...main].sort((a, b) => a.title - b.title);
+    return desk('All titles by number', ordered)
+      + (appendices.length ? desk('Appendices', appendices) : '')
+      + (reserved.length ? desk('Reserved', reserved) : '');
+  }
   const names = [...cat.desks];
   for (const t of main) if (!names.includes(t.desk)) names.push(t.desk);
   return names.map(n => {
@@ -177,34 +230,40 @@ export function uscCheckBusy(): boolean {
   return state.jobs.current?.kind === 'usc-update' || state.jobs.queued.some(j => j.kind === 'usc-update');
 }
 
-/** The U.S. Code tab: lead card, KPI strip, filter, and every title under its desk. */
-export function uscTabHtml(cat: UscCatalog | null, filter: string, installedCfr: Set<number>): string {
+/** The U.S. Code tab: uniform lead, filter/sort toolbar, and hairline directory rows. */
+export function uscTabHtml(
+  cat: UscCatalog | null,
+  filter: string,
+  installedCfr: Set<number>,
+  sort: UscSort = 'desk',
+  collapsedDesks: Set<string> = new Set(),
+): string {
   if (!cat) {
     return `<div class="empty-state"><h2>The U.S. Code catalog didn’t load</h2><p>Reload the page to try again.</p></div>`;
   }
   const s = uscStats(cat);
   const updateAll = s.stale.length && !uscCheckBusy() && canManage()
     ? `<button type="button" class="btn btn-accent" data-act="usc-update-all">${icon('download')} Update ${plural(s.stale.length, 'title')}</button>` : '';
+  const kicker = [
+    `${s.inst.filter(t => t.title < 100).length} of ${s.main.length} titles installed`,
+    s.bytes ? fmtBytes(s.bytes) : '',
+  ].filter(Boolean).join(' — ');
   return `
     ${tabLeadHtml({
       refTier: 'usc',
-      kickerHtml: `<span class="ref-badge" data-ref-tier="usc">U.S.C. — Statutes</span><span>Office of the Law Revision Counsel — USLM XML</span>`,
+      kickerHtml: escapeHtml(kicker),
       title: 'United States Code',
-      subHtml: `${escapeHtml(releaseLine(cat))}. Each title installs whole and updates when the OLRC publishes a new release point. Notes stay apart from the statutory text.`,
+      subHtml: `${escapeHtml(releaseLine(cat))}. Permanent federal laws passed by Congress, with statutory notes kept separate from the text.`,
       actionsHtml: canManage() ? `<button type="button" class="btn" data-act="usc-check">${icon('refresh')} Check for updates</button>${updateAll}` : '',
     })}
-    ${kpiStripHtml([
-      { labelHtml: 'Installed', valueHtml: `${s.inst.length} <span class="pg-kpi-of">of ${s.main.length}</span>`, subHtml: s.bytes ? `${escapeHtml(fmtBytes(s.bytes))} on disk` : 'No titles yet' },
-      { labelHtml: 'Sections', valueHtml: escapeHtml(fmt(s.sections)), subHtml: s.sections ? `${escapeHtml(fmt(s.notes))} notes kept apart` : 'Install a title to read it' },
-      { labelHtml: 'Positive law', valueHtml: `${s.inst.filter(t => t.positive_law).length} <span class="pg-kpi-of">of ${s.live.filter(t => t.positive_law).length}</span>`, subHtml: 'Positive-law titles installed' },
-      s.stale.length
-        ? { labelHtml: '<span class="stat-dot is-stale" aria-hidden="true"></span>Release point', valueHtml: `${s.stale.length} behind`, subHtml: escapeHtml(cat.release?.release_point || ''), alert: true }
-        : { labelHtml: 'Release point', valueHtml: escapeHtml(cat.release?.release_point || 'Not checked'), subHtml: s.inst.length ? (cat.release ? 'Every installed title is current' : 'Use Check for updates') : 'Nothing installed yet' },
-    ], { label: 'U.S. Code at a glance', refTier: 'usc' })}
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter titles, topics or CFR titles…" aria-label="Filter U.S. Code titles" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+      <div class="seg lib-seg" role="group" aria-label="Order U.S. Code titles">
+        <button type="button" data-usc-sort="desk" aria-pressed="${sort === 'desk'}">By topic</button>
+        <button type="button" data-usc-sort="number" aria-pressed="${sort === 'number'}">By number</button>
+      </div>
     </div>
-    <div class="lib-list" id="lib-list">${uscTitleList(cat, installedCfr)}</div>
+    <div class="lib-list" id="lib-list">${uscTitleList(cat, installedCfr, sort, collapsedDesks)}</div>
     <div class="lib-none" id="lib-none" aria-live="polite" hidden>No title matches. Try a topic (“labor”) or a CFR title (“29 cfr”).</div>`;
 }
 

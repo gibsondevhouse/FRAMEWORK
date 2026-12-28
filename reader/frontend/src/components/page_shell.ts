@@ -7,7 +7,7 @@ import { escapeHtml } from '../dom';
 // *Html fields and plain text for the rest.
 
 export interface MastheadOptions {
-  folioLeftHtml: string;
+  folioLeftHtml?: string;
   folioRightHtml?: string;
   title: string;
   subHtml?: string;
@@ -16,13 +16,16 @@ export interface MastheadOptions {
 }
 
 export function pageMastheadHtml({
-  folioLeftHtml, folioRightHtml = '', title, subHtml = '', actionsHtml = '', tabsHtml = '',
+  folioLeftHtml = '', folioRightHtml = '', title, subHtml = '', actionsHtml = '', tabsHtml = '',
 }: MastheadOptions): string {
-  return `<header class="pg-masthead">
-      <div class="pg-folio">
-        <div class="pg-folio-left">${folioLeftHtml}</div>
+  const folio = (folioLeftHtml || folioRightHtml)
+    ? `<div class="pg-folio">
+        ${folioLeftHtml ? `<div class="pg-folio-left">${folioLeftHtml}</div>` : '<div></div>'}
         ${folioRightHtml ? `<div class="pg-folio-right">${folioRightHtml}</div>` : ''}
-      </div>
+      </div>`
+    : '';
+  return `<header class="pg-masthead">
+      ${folio}
       <div class="pg-head">
         <div class="pg-title-copy">
           <h1 class="doc-title pg-display">${escapeHtml(title)}</h1>

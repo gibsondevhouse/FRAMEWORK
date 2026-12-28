@@ -2,19 +2,14 @@ import { ConstitutionOutlineItem, ConstitutionStatus } from '../state';
 import {
   amendmentName, articleName, CONST_START_HREF, constGroups, constHref, constJob, constUnitName, toRoman,
 } from '../core/constitution';
-import { kpiStripHtml, tabLeadHtml } from '../components/page_shell';
-import { fmt } from '../usage';
+import { tabLeadHtml } from '../components/page_shell';
 import { fmtBytes, shortDate, statPill } from '../components/ui';
 import { escapeHtml, icon } from '../dom';
 import { followButtonHtml } from '../core/follows';
 import { canManage } from '../core/hosted';
 
 // --- Library → Constitution tab (#/library/constitution) ---
-// Not installed: what it is, where it comes from, one Download button and a preview of the
-// contents. Installed: the KPI strip and every article section and amendment as a row that
-// opens the reader (#/constitution/{id}), filtered by the shared library filter box.
-
-const SOURCE_LINE = 'GovInfo — House Rules and Manual (official GPO XML)';
+// Uniform 3-layer anatomy: lead → filter toolbar → hairline rows.
 
 export function constEdition(c: ConstitutionStatus | null): string {
   const cong = c?.meta?.congress;
@@ -76,49 +71,47 @@ export function constTabHtml(c: ConstitutionStatus | null, filter: string): stri
   if (!c) {
     return `<div class="empty-state"><h2>The Constitution’s status didn’t load</h2><p>Reload the page to try again.</p></div>`;
   }
-  const kicker = `<span class="ref-badge" data-ref-tier="const">Const. — The supreme law</span><span>${escapeHtml(SOURCE_LINE)}</span>`;
   if (!c.installed) {
     return `
       ${tabLeadHtml({
         refTier: 'const',
-        kickerHtml: kicker,
-        title: 'The Constitution of the United States',
-        subHtml: 'The full text of the Preamble, the seven articles and all 27 amendments, with the House Parliamentarian’s annotations kept apart from the text. It is a small download (well under 1 MB) and needs no key.',
+        kickerHtml: 'Not installed — Under 1 MB',
+        title: 'U.S. Constitution',
+        subHtml: 'The Preamble, all seven articles, and the 27 amendments, with historical annotations kept separate from the text.',
         actionsHtml: job ? constStatusPill(c)
-          : (canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon('download')} Download the Constitution</button>` : ''),
+          : (canManage() ? `<button type="button" class="btn btn-accent" data-act="const-download">${icon('download')} Download</button>` : ''),
       })}
       ${previewHtml()}`;
   }
   const g = constGroups(c.outline);
-  const latest = Math.max(0, ...c.outline.map(u => u.amendment || 0));
-  const sections = c.outline.filter(u => u.kind === 'section' || u.kind === 'article').length;
   const built = c.meta.built_at ? shortDate(c.meta.built_at.slice(0, 10)) : '';
-  const checked = c.meta.checked_at ? shortDate(c.meta.checked_at.slice(0, 10)) : '';
   const bytes = Number(c.meta.xml_bytes || 0);
+  const kicker = [
+    'Installed',
+    constEdition(c),
+    bytes ? fmtBytes(bytes) : '',
+  ].filter(Boolean).join(' — ');
   const actions = job ? constStatusPill(c)
     : `<a class="btn btn-accent" href="${CONST_START_HREF}">${icon('book')} Open in reader</a>`
       + followButtonHtml('constitution', 'constitution', 'btn')
       + (canManage()
-        ? `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for a new edition</button>`
+        ? `<button type="button" class="btn" data-act="const-update">${icon('refresh')} Check for updates</button>`
           + '<button type="button" class="btn" data-act="const-remove">Remove</button>'
         : '');
   return `
     ${tabLeadHtml({
       refTier: 'const',
-      kickerHtml: kicker,
-      title: 'The Constitution of the United States',
-      subHtml: escapeHtml([constEdition(c) || 'Installed', built ? `installed ${built}` : '', checked ? `checked for updates ${checked}` : ''].filter(Boolean).join(' — '))
-        + '.<br>Annotations are the House Parliamentarian’s notes, shown below the text and never mixed into it.',
+      kickerHtml: escapeHtml(kicker),
+      title: 'U.S. Constitution',
+      subHtml: escapeHtml([
+        built ? `Installed ${built}` : '',
+        'Annotations are shown below the text and never mixed into it.',
+      ].filter(Boolean).join(' — ')),
       actionsHtml: actions,
     })}
-    ${kpiStripHtml([
-      { labelHtml: 'Articles', valueHtml: String(g.articles.length), subHtml: `${sections} sections` },
-      { labelHtml: 'Amendments', valueHtml: String(g.amendments.length), subHtml: latest ? `Latest: ${escapeHtml(amendmentName(latest))}` : '' },
-      { labelHtml: 'Annotations', valueHtml: escapeHtml(fmt(c.note_count)), subHtml: 'Parliamentarian’s notes' },
-      { labelHtml: 'Edition', valueHtml: escapeHtml(c.meta.edition || '—'), subHtml: bytes ? `${escapeHtml(fmtBytes(bytes))} of source XML` : 'GovInfo bulk data' },
-    ], { label: 'The Constitution at a glance', refTier: 'const' })}
     <div class="lib-tools">
       <input class="lib-filter" id="lib-filter" type="search" placeholder="Filter articles, amendments or topics…" aria-label="Filter the Constitution" autocomplete="off" spellcheck="false" value="${escapeHtml(filter)}">
+      <span class="lib-tools-meta">${g.articles.length} articles — ${g.amendments.length} amendments</span>
     </div>
     <div class="lib-list" id="lib-list">${constContentsHtml(c)}</div>
     <div class="lib-none" id="lib-none" aria-live="polite" hidden>Nothing matches. Try a topic (“speech”, “taxes”) or a number (“14”).</div>`;

@@ -11,6 +11,7 @@ import { docStepBtn, setViewHead } from '../components/view_head';
 import { copyText, enterView, escapeHtml, icon } from '../dom';
 import { dom } from '../state_init';
 import { enhanceDomAnchors, renderViewError } from './doc_utils';
+import { recordProvisionVisit } from '../usage';
 
 // --- The Public Law reader: #/law/{id}[/{unit}|/full] ---
 // A law reads a section at a time when it is long (like a long U.S. Code section): the rail
@@ -86,6 +87,18 @@ function renderLaw(law: PlawLawDetail, t: PlawText, full: boolean): void {
   const short = lawShort(law);
   const cite = lawCitation(law);
   document.title = `${short}${cur ? ` ${unitShort(cur)}` : ''} — FRAMEWORK`;
+  recordProvisionVisit({
+    key: `plaw:${law.id}`,
+    refTier: 'usc',
+    frameworkLabel: 'Public Laws',
+    parentLabel: `${ordinal(law.congress)} Congress`,
+    parentHref: plawLibHref(law.congress),
+    unitLabel: cur ? unitShort(cur) : undefined,
+    label: short,
+    heading: law.title || '',
+    href: cur ? unitHref(law.id, cur.key) : lawHref(law.id),
+    visitedAt: Date.now(),
+  });
   const sep = '<span class="sep" aria-hidden="true">—</span>';
   const toggle = t.mode !== 'units' ? ''
     : full ? `<a class="btn" href="${lawHref(law.id)}">${icon('stack')} Read in parts</a>`

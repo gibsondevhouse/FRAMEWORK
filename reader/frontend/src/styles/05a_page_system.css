@@ -45,12 +45,14 @@
 /* Section tabs: single-line, sentence-case, on a horizontal hairline rule.
    Labels never truncate — the bar wraps instead. */
 .pg-tabs {
-  display: flex; flex-wrap: wrap; align-items: flex-end; gap: var(--space-1) var(--space-6); width: 100%;
+  display: flex; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+  align-items: flex-end; gap: var(--space-5); width: 100%;
   padding: 0 2px; border-bottom: 1px solid var(--line-soft);
 }
+.pg-tabs::-webkit-scrollbar { display: none; }
 .pg-tab {
   position: relative; display: inline-flex; align-items: center; gap: var(--space-2);
-  min-width: 0; padding: var(--space-2) 0 var(--space-3); margin-bottom: -1px;
+  flex: 0 0 auto; min-width: 0; padding: var(--space-2) 0 var(--space-3); margin-bottom: -1px;
   border: 0; border-bottom: 2px solid transparent; border-radius: 0;
   background: transparent; text-align: left; text-decoration: none;
   font: var(--w-medium) 13px/1.25 var(--sans); color: var(--fg-3); cursor: pointer;
@@ -61,13 +63,14 @@
 .pg-tab:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
 .pg-tab-right { display: inline-flex; align-items: center; gap: var(--space-1); flex: 0 0 auto; }
 .pg-tab-count {
-  flex: 0 0 auto; font: var(--w-regular) 11px/1 var(--sans); color: var(--fg-4); font-variant-numeric: tabular-nums;
+  flex: 0 0 auto; font: var(--w-regular) 11.5px/1 var(--sans); color: var(--fg-4); font-variant-numeric: tabular-nums;
 }
 .pg-tab.is-active .pg-tab-count { color: var(--fg-3); }
 .pg-tab-label {
-  font: 400 15.5px/1.24 var(--serif); letter-spacing: -.012em; color: var(--fg);
+  font: var(--w-medium) 13.5px/1.3 var(--sans); letter-spacing: -.008em; color: var(--fg-2);
   min-width: 0; white-space: nowrap;
 }
+.pg-tab:hover .pg-tab-label,
 .pg-tab.is-active .pg-tab-label { color: var(--pg-ink); }
 
 /* Tab lead: a hairline-separated editorial block, no card */
@@ -128,7 +131,11 @@
 }
 
 /* Library → Constitution tab before install: what the download holds. */
-.const-preview { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-6); margin-top: var(--space-5); }
+.const-preview {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: var(--space-6);
+  padding: var(--space-5) var(--space-6); border-radius: calc(var(--r-12) + var(--space-1));
+  border: 1px solid var(--line-soft); background: color-mix(in oklab, var(--card) 48%, var(--panel));
+}
 .const-pv-head { margin: 0 0 var(--space-2); font: var(--w-medium) 12px/1.2 var(--sans); color: var(--fg-3); }
 .const-pv-list { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--space-2); }
 .const-pv-list.is-cols { grid-template-columns: repeat(2, minmax(0, 1fr)); column-gap: var(--space-5); }
@@ -143,20 +150,26 @@
   .const-pv-list.is-cols { grid-template-columns: minmax(0, 1fr); }
 }
 
-/* Library → Public Laws: one tile per Congress, newest first; a missing one is dimmed. */
-.plaw-congs { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: var(--space-2); margin: var(--space-4) 0 var(--space-1); }
+/* Library → Public Laws: compact horizontal Congress pill strip. */
+.plaw-congs { display: flex; flex-wrap: wrap; gap: var(--space-2); margin: 0; }
 .plaw-cong {
-  display: flex; flex-direction: column; gap: var(--space-1); padding: var(--space-2) var(--space-3); border-radius: var(--r-8);
-  border: 1px solid var(--line-soft); background: var(--card-bg, var(--card)); color: var(--fg-2); text-decoration: none;
-  transition: background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out);
+  display: inline-flex; align-items: baseline; gap: var(--space-2);
+  padding: var(--space-2) var(--space-3); border-radius: var(--r-pill);
+  border: 1px solid var(--line-soft); background: color-mix(in oklab, var(--card) 55%, transparent);
+  color: var(--fg-2); text-decoration: none;
+  transition: background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out), color var(--t-ui) var(--ease-out);
 }
-.plaw-cong:hover { background: var(--hover); color: var(--fg-strong); text-decoration: none; }
-.plaw-cong.is-on { border-color: color-mix(in oklab, var(--ref-usc) 55%, var(--line)); background: color-mix(in oklab, var(--ref-usc) 8%, var(--card)); color: var(--fg-strong); }
+.plaw-cong:hover { background: var(--hover); border-color: var(--line-strong); color: var(--fg-strong); text-decoration: none; }
+.plaw-cong.is-on { border-color: color-mix(in oklab, var(--ref-usc) 50%, var(--line)); background: color-mix(in oklab, var(--ref-usc) 10%, var(--card)); color: var(--fg-strong); }
 .plaw-cong.is-missing .plaw-cong-num, .plaw-cong.is-missing .plaw-cong-count { color: var(--fg-4); }
-.plaw-cong-num { font: 400 17px/1.15 var(--serif); color: var(--fg-strong); }
-.plaw-cong-years { font: var(--w-regular) 11.5px/1.2 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
-.plaw-cong-count { font: var(--w-medium) 11.5px/1.2 var(--sans); color: color-mix(in oklab, var(--ref-usc) 75%, var(--fg-2)); font-variant-numeric: tabular-nums; }
-.plaw-explain { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6); margin-top: var(--space-5); max-width: 980px; }
+.plaw-cong-num { font: var(--w-medium) 12.5px/1.15 var(--sans); color: var(--fg); font-variant-numeric: tabular-nums; }
+.plaw-cong-years { font: var(--w-regular) 11px/1.15 var(--sans); color: var(--fg-4); font-variant-numeric: tabular-nums; }
+.plaw-cong-count { font: var(--w-regular) 11px/1.15 var(--sans); color: var(--fg-3); font-variant-numeric: tabular-nums; }
+.plaw-explain {
+  display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-6);
+  padding: var(--space-5) var(--space-6); border-radius: calc(var(--r-12) + var(--space-1));
+  border: 1px solid var(--line-soft); background: color-mix(in oklab, var(--card) 48%, var(--panel));
+}
 .plaw-explain p { margin: 0; font-size: 13.5px; line-height: 1.6; color: var(--fg-2); }
 .plaw-explain strong { color: var(--fg); }
 @container pg (max-width: 760px) {
