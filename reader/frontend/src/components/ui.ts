@@ -1,4 +1,4 @@
-import { escapeHtml } from '../dom';
+import { escapeHtml, icon } from '../dom';
 import { fmt } from '../usage';
 
 // --- Shared UI Primitives & Formatting Helpers ---
@@ -103,4 +103,9 @@ export function segmentedHtml({
 export function transferTrackHtml(pct: number | null | undefined, { bindFill = false }: { bindFill?: boolean } = {}): string {
   const fillAttr = bindFill ? ' data-f="fill"' : '';
   return `<div class="dock-track"><span class="dock-fill${pct == null ? ' is-indeterminate' : ''}"${fillAttr} style="transform:scaleX(${pct == null ? 35 : pct}%)"></span></div>`;
+}
+
+/** Accessible `?` help icon button wired to the Settings help popover controller. */
+export function helpTipBtn(title: string, tip: string): string {
+  return `<button type="button" class="set-help-btn" data-help-title="${escapeHtml(title)}" data-help-tip="${escapeHtml(tip)}" aria-label="About ${escapeHtml(title.toLowerCase())}" aria-expanded="false">${icon('help')}</button>`;
 }

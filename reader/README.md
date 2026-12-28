@@ -85,7 +85,7 @@ Under the hood, it pairs a **FastAPI** and **SQLite FTS5** backend with a strict
 | `/` or `Ctrl/Cmd+K` | Focus the search bar (type `>` for commands) |
 | `Ctrl/Cmd+B` | Show or hide the sliding drawer |
 | `Ctrl/Cmd+D` | Pin the current section to a workspace |
-| `Ctrl/Cmd+J` or `Ctrl/Cmd+Shift+K` | Open or close the Claude assistant |
+| `Ctrl/Cmd+J` or `Ctrl/Cmd+Shift+K` | Open or close the assistant |
 | `G` then `H` / `T` / `C` / `P` / `N` / `L` / `S` | Jump to Home, Title start, Contents, Workspaces, News, Library, or Settings (`G O` also goes Home) |
 | `Alt+1` through `Alt+7` | Same quick jump to each rail item |
 | `Alt/⌥ + click` a section link | Open it side-by-side instead of navigating |
@@ -123,20 +123,22 @@ python -m venv .venv
 
 ### 3. Configure the assistant (optional)
 
+Open **Settings → Connections** (`#/settings/keys`) in the app to add an **Ollama Cloud** (`OLLAMA_API_KEY`), **OpenRouter** (`OPENROUTER_API_KEY`), or optional **Perplexity** web-research (`PERPLEXITY_API_KEY`) key directly without restarting. You can also copy the example config file and edit `reader/.env` by hand:
+
 ```bash
 cp reader/.env.example reader/.env
 ```
 
-Open `reader/.env` and add your key:
-
 ```env
-ANTHROPIC_API_KEY=sk-ant-...
-# Optional preferred model. If unset or unavailable to your key, FRAMEWORK picks
-# the first sonnet/opus/haiku model your key can access.
-ANTHROPIC_MODEL=
+# Add one or both assistant provider keys (any combination works):
+OLLAMA_API_KEY=...
+OPENROUTER_API_KEY=...
+# Optional opt-in web research (off by default):
+PERPLEXITY_ENABLED=0
+PERPLEXITY_API_KEY=
 ```
 
-*(Note: Anthropic API usage is billed through the Anthropic Console and is separate from a Claude consumer subscription.)*
+*(Anthropic remains supported in `reader/.env` via `ANTHROPIC_API_KEY` and optional `ANTHROPIC_MODEL` if you already have one configured. API usage is billed through your provider account.)*
 
 The same `.env` also configures OSHA News — all optional: `DOL_API_KEY` (free, from [dataportal.dol.gov/registration](https://dataportal.dol.gov/registration)) switches on the Enforcement tab; `NEWS_AGENCIES` (comma-separated Federal Register agency slugs, OSHA by default) chooses which agencies News follows; `NEWS_SYNC=0` turns the background news sync off; `NEWS_RETENTION_DAYS` (default 365) sets how much history is kept. The server only answers under this computer's own name (`localhost`, `127.0.0.1`); to reach it under another name, list that name in `SERVER_ALLOWED_HOSTS` (comma-separated). Anything that is not this computer then has to present the access token: run `python -m app.security` in `reader/` to show it, and when the browser on the other machine asks for a user name and password, type anything as the name and the token as the password (scripts send `Authorization: Bearer <token>`). Over plain `http://` the token and everything else cross the network unencrypted, so use TLS on a network you do not trust. If a reverse proxy on the same computer sits in front, it must add `X-Forwarded-For` to every request (or set `SERVER_REQUIRE_TOKEN=1`); `reader/.env.example` explains why.
 

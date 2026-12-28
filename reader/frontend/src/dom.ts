@@ -177,6 +177,8 @@ export const ICON_PATHS = {
   folder: '<path d="M2.5 4.5A1.5 1.5 0 0 1 4 3h2.6l1.4 1.5h4A1.5 1.5 0 0 1 13.5 6v6A1.5 1.5 0 0 1 12 13.5H4A1.5 1.5 0 0 1 2.5 12Z"/>',
   bookmark: '<path d="M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z"/>',
   bookmarkFilled: '<path d="M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z" fill="currentColor"/>',
+  star: '<path d="m8 2.25 1.78 3.6 3.97.58-2.87 2.8.68 3.96L8 11.32l-3.56 1.87.68-3.96-2.87-2.8 3.97-.58Z"/>',
+  starFilled: '<path d="m8 2.25 1.78 3.6 3.97.58-2.87 2.8.68 3.96L8 11.32l-3.56 1.87.68-3.96-2.87-2.8 3.97-.58Z" fill="currentColor"/>',
   pin: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M6.5 3v10"/>',
   pinOff: '<rect x="2.5" y="3" width="11" height="10" rx="2"/><path d="M6.5 3v10" stroke-dasharray="1.5 1.5"/><path d="M9 8h2.5M10.5 6.5 12 8l-1.5 1.5"/>',
   activity: '<path d="M1.75 8.25h2.5l1.75-4.5 4 8.5 1.75-4h2.5"/>',
@@ -200,6 +202,11 @@ export const ICON_PATHS = {
   layers: '<path d="M8 2.5 2.5 5.5 8 8.5 13.5 5.5 8 2.5Z"/><path d="m2.5 8.5 5.5 3 5.5-3"/><path d="m2.5 11.25 5.5 3 5.5-3"/>',
   grid: '<rect x="2.5" y="2.5" width="4.5" height="4.5" rx="1.25"/><rect x="9" y="2.5" width="4.5" height="4.5" rx="1.25"/><rect x="2.5" y="9" width="4.5" height="4.5" rx="1.25"/><rect x="9" y="9" width="4.5" height="4.5" rx="1.25"/>',
   calendar: '<rect x="2.5" y="3.5" width="11" height="10" rx="1.5"/><path d="M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2"/>',
+  bell: '<path d="M8 2.25a3.75 3.75 0 0 0-3.75 3.75c0 3.25-1.5 4.75-1.5 4.75h10.5s-1.5-1.5-1.5-4.75A3.75 3.75 0 0 0 8 2.25Z"/><path d="M6.5 13a1.5 1.5 0 0 0 3 0"/>',
+  mail: '<rect x="2.25" y="3.5" width="11.5" height="9" rx="1.5"/><path d="m2.75 4.5 5.25 4 5.25-4"/>',
+  phone: '<rect x="4.5" y="1.75" width="7" height="12.5" rx="1.5"/><path d="M7.25 11.75h1.5"/>',
+  clipboard: '<rect x="3.25" y="3.25" width="9.5" height="10.75" rx="1.5"/><path d="M6 3.25v-1a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75v1"/><path d="M5.75 7.5h4.5M5.75 10.25h3"/>',
+  sliders: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg)"/><circle cx="7" cy="11.5" r="1.4" fill="var(--bg)"/>',
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

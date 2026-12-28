@@ -98,6 +98,46 @@ class SettingsEnvEndpointTests(HermeticTestCase):
         self.assertEqual(res.status_code, 400)
         self.assertFalse((self.tmp / ".env").exists())
 
+    def test_rejects_unknown_env_fields_instead_of_ignoring_them(self):
+        res = self.client.post("/api/settings/env", json={"not_a_real_key": "abc"})
+        self.assertEqual(res.status_code, 422)
+        self.assertFalse((self.tmp / ".env").exists())
+
+    def test_ollama_openrouter_and_perplexity_env_lifecycle(self):
+        res = self.client.post("/api/settings/env", json={
+            "ollama_api_key": "ollama_live_secret_1111",
+            "openrouter_api_key": "sk-or-v1-secret-2222",
+            "perplexity_api_key": "pplx-live-secret-3333",
+            "perplexity_enabled": True,
+        })
+        self.assertEqual(res.status_code, 200)
+        body = res.json()
+        dumped = str(body)
+        for raw in ("ollama_live_secret_1111", "sk-or-v1-secret-2222", "pplx-live-secret-3333"):
+            self.assertNotIn(raw, dumped)
+        keys = body["status"]["keys"]
+        self.assertTrue(keys["OLLAMA_API_KEY"]["configured"])
+        self.assertTrue(keys["OLLAMA_API_KEY"]["masked"].endswith("1111"))
+        self.assertEqual(keys["OPENROUTER_API_KEY"]["masked"], "sk-or-••••2222")
+        self.assertEqual(keys["PERPLEXITY_API_KEY"]["masked"], "pplx-••••3333")
+        self.assertTrue(keys["PERPLEXITY_ENABLED"]["value"])
+        self.assertEqual(config.ollama_key(), "ollama_live_secret_1111")
+        self.assertEqual(config.openrouter_key(), "sk-or-v1-secret-2222")
+        self.assertEqual(config.perplexity_api_key(), "pplx-live-secret-3333")
+        self.assertTrue(config.perplexity_enabled())
+
+        clr = self.client.post("/api/settings/env", json={
+            "clear_ollama_api_key": True,
+            "clear_openrouter_api_key": True,
+            "clear_perplexity_api_key": True,
+            "perplexity_enabled": False,
+        })
+        self.assertEqual(clr.status_code, 200)
+        self.assertIsNone(config.ollama_key())
+        self.assertIsNone(config.openrouter_key())
+        self.assertIsNone(config.perplexity_api_key())
+        self.assertFalse(config.perplexity_enabled())
+
 
 class HelpAndModalContractTests(HermeticTestCase):
     @classmethod

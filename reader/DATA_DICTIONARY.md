@@ -19,7 +19,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Workspaces & clips](#workspaces--clips-workspacessqlite3) | `workspaces.sqlite3` | 3 | `workspaces`, `sections`, `clips`, `tombstones` |
 | [Accounts & sessions](#accounts--sessions-accountssqlite3) | `accounts.sqlite3` | 4 | `users`, `sessions`, `auth_tokens`, `invites`, `usage`, `billing_events`, `account_keys` |
 | [Section change log](#section-change-log-changessqlite3) | `changes.sqlite3` | 1 | `corpus_baselines`, `section_baselines`, `changes`, `upstream_seen` |
-| [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 1 | `chat_threads`, `chat_messages` |
+| [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 2 | `chat_threads`, `chat_messages`, `assistant_usage`, `assistant_settings` |
 | [Whole-title follows](#whole-title-follows-followssqlite3) | `follows.sqlite3` | 1 | `follows`, `follow_seen` |
 | [Web research cache & quota](#web-research-cache--quota-researchsqlite3) | `research.sqlite3` | 1 | `research_cache`, `research_quota` |
 
@@ -1074,13 +1074,14 @@ Upstream source rows (`fr` document number, `plaw` law id, `agenda` `rin:edition
 
 ## Chat threads: `chats.sqlite3`
 
-Per-account assistant threads for the chat-first shell: one row per thread and one row per turn. Included in critical backups and deleted with the account.
+Per-account assistant threads, controller/context settings, and token usage ledger by provider and model. Included in critical backups and deleted with the account.
 
-- **Built by:** Created on the first thread write; reads never create the file.
+- **Built by:** Created on the first thread, controller-setting, or usage write; reads never create the file.
 - **Written:** Also written between builds: a migration runs in one transaction on the live file.
-- **Schema version:** 1 (`migrate.latest("chats")`)
+- **Schema version:** 2 (`migrate.latest("chats")`)
 - **Migrations:**
   - Version 1: Baseline (schema version 1)
+  - Version 2: Per-account assistant usage ledger and controller settings
 
 ### `chat_threads`
 
@@ -1113,6 +1114,35 @@ One row per turn: thread id (cascade-deleted with the thread), role (`user` | `a
 | `created_at` | TEXT | required |  |
 
 - **Index** `idx_chat_messages_thread`: thread_id, id
+
+### `assistant_usage`
+
+Per-account daily token and request ledger keyed by `(user_id, day, provider, model, key_source)` for both local and hosted deployments.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | TEXT | primary key, part 1 of 5, required, default `'local'` | 'local' locally, or the hosted account id |
+| `day` | TEXT | primary key, part 2 of 5, required | UTC date YYYY-MM-DD |
+| `provider` | TEXT | primary key, part 3 of 5, required | ollama \| openrouter \| anthropic |
+| `model` | TEXT | primary key, part 4 of 5, required | provider model id |
+| `key_source` | TEXT | primary key, part 5 of 5, required, default `'platform'` | platform \| byok |
+| `requests` | INTEGER | required, default `0` |  |
+| `tool_calls` | INTEGER | required, default `0` |  |
+| `input_tokens` | INTEGER | required, default `0` |  |
+| `output_tokens` | INTEGER | required, default `0` |  |
+| `updated_at` | TEXT | required |  |
+
+- **Index** `idx_assistant_usage_user_day`: user_id, day DESC
+
+### `assistant_settings`
+
+Per-account validated assistant controller, context management, and budget settings JSON.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `user_id` | TEXT | primary key | 'local' locally, or the hosted account id |
+| `settings_json` | TEXT | required, default `'{}'` | validated controller, context and budget JSON |
+| `updated_at` | TEXT | required |  |
 
 ## Whole-title follows: `follows.sqlite3`
 

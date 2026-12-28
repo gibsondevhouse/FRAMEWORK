@@ -57,6 +57,7 @@ import type {
 } from '../core/calendar_model';
 import { newsPartHref, newsSectionHref } from '../core/news_format';
 import { loadProjects } from '../core/projects_store';
+import { applyCalendarPrefsToParams, hasSavedCalendarPrefs } from '../core/preferences';
 import { ensureNavLibrary } from '../panels/library_panel';
 import { frDocumentHref } from '../core/routes';
 import { agendaHref } from '../core/agenda';
@@ -699,7 +700,7 @@ export async function renderCalendar(params: URLSearchParams): Promise<void> {
   updateChatContext();
   setViewHead('');
   document.title = 'Calendar — FRAMEWORK';
-  const query = decodeCalendarQuery(params);
+  const query = decodeCalendarQuery(hasSavedCalendarPrefs() ? applyCalendarPrefsToParams(params) : params);
   state.calendarView = query.view;
   state.calendarFilters = query.filters;
   state.calendarPreset = query.preset;

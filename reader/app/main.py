@@ -18,6 +18,7 @@ from fastapi.staticfiles import StaticFiles
 
 from . import __version__, config, hosted, ingest_schedule, library, news_store, news_worker, observability, security, store
 from .routers import admin as admin_routes
+from .routers import assistant as assistant_routes
 from .routers import auth as auth_routes
 from .routers import billing as billing_routes
 from .routers import calendar as calendar_routes
@@ -156,6 +157,8 @@ app.include_router(threads_routes.router)
 app.include_router(follows_routes.router)
 # /api/research + /api/admin/research are fixed prefixes too: before /api/{title}.
 app.include_router(research_routes.router)
+# /api/assistant is a fixed prefix: controller settings, context budgets & usage ledger.
+app.include_router(assistant_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)

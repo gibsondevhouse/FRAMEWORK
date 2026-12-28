@@ -155,7 +155,38 @@ var state = {
 	calendarSummary: null,
 	refsCache: /* @__PURE__ */ new Map(),
 	hostedSession: null,
-	hostedInviteCode: null
+	hostedInviteCode: null,
+	settingsTab: "general",
+	preferencesSection: "appearance",
+	connectionsSection: "assistant",
+	sourcesSection: "laws",
+	storageExpandedGroups: [],
+	integrityReport: null,
+	integrityLoading: false,
+	integrityVerifyingCorpus: null,
+	integrityError: "",
+	verificationSection: "overview",
+	integrityFilter: "",
+	integrityOnlyIssues: false,
+	settingsHelpPinned: false,
+	settingsOpenNotif: null,
+	settingsEditingKey: null,
+	settingsAccountKeys: null,
+	settingsKeysEncryption: true,
+	settingsKeysLoading: false,
+	settingsBooting: false,
+	assistantSettings: null,
+	assistantUsage: null,
+	assistantUsageLoading: false,
+	usageSubTab: "models",
+	downloadsSubTab: "queued",
+	downloadsFilter: "",
+	chatControllerOpen: false,
+	modelPickerOpen: false,
+	modelPickerQuery: "",
+	modelPickerCollapsed: [],
+	favoriteModels: [],
+	modelPickerReturnFocus: null
 };
 // src/state_init.ts
 if (typeof document !== "undefined") document.documentElement.classList.add("js");
@@ -258,303 +289,6 @@ function emit(event, ...args) {
 	} catch (err) {
 		console.error(`[events:${String(event)}]`, err);
 	}
-}
-// src/api/client.ts
-var MAX_PEEK_CACHE = 40;
-var MAX_GRAPH_CACHE = 80;
-var MAX_REFS_CACHE = 24;
-var MAX_TREE_CACHE = 16;
-var titleTreeCache = /* @__PURE__ */ new Map();
-function setBoundedCache(cache, key, val, max) {
-	if (cache.has(key)) cache.delete(key);
-	cache.set(key, val);
-	while (cache.size > max) {
-		const oldest = cache.keys().next().value;
-		if (oldest === void 0) break;
-		cache.delete(oldest);
-	}
-	return val;
-}
-function cachePeekSection(key, data) {
-	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
-}
-function cacheSectionGraph(key, data) {
-	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
-}
-function cacheTitleRefs(titleNum, data) {
-	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
-}
-function cacheTitleTree(titleNum, tree) {
-	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
-}
-function invalidateTitleCaches(titles) {
-	if (!titles) {
-		state.peekCache.clear();
-		state.graphCache.clear();
-		state.refsCache.clear();
-		titleTreeCache.clear();
-		return;
-	}
-	const set = /* @__PURE__ */ new Set();
-	for (const t of titles) {
-		const n = Number(t);
-		if (Number.isFinite(n) && n > 0) set.add(n);
-	}
-	if (!set.size) return;
-	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
-	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
-	for (const t of set) {
-		state.refsCache.delete(t);
-		titleTreeCache.delete(t);
-	}
-}
-var ApiError = class extends Error {
-	status;
-	code;
-	constructor(message, status, code) {
-		super(message);
-		this.name = "ApiError";
-		this.status = status;
-		this.code = code;
-	}
-};
-async function getJSON(url, opts) {
-	const res = await fetch(url, opts);
-	let body = null;
-	try {
-		body = await res.json();
-	} catch {}
-	if (!res.ok) {
-		const detail = body && typeof body.detail === "string" ? body.detail : "";
-		const code = body && typeof body.code === "string" ? body.code : void 0;
-		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
-	}
-	return body;
-}
-async function tryGetJSON(url, opts) {
-	try {
-		const res = await fetch(url, opts);
-		if (!res.ok) return null;
-		return await res.json();
-	} catch {
-		return null;
-	}
-}
-function fetchInstalledTitles(opts) {
-	return getJSON("/api/titles", opts);
-}
-/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
-*  what the caller already knows", so start-up never stalls on it. */
-async function fetchInstalledFrameworks(opts) {
-	return tryGetJSON("/api/frameworks", opts);
-}
-async function fetchInstalledUscTitles(opts) {
-	return (await getJSON("/api/usc/titles", opts)).titles || [];
-}
-function fetchUscMeta(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
-}
-function fetchUscTree(titleNum, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
-}
-/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
-function fetchUscSection(titleNum, sectionId, opts, unit = null) {
-	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
-	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
-}
-/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
-function fetchUscLevelNotes(titleNum, path, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
-}
-function fetchUscCitations(titleNum, sectionId, opts) {
-	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-}
-function fetchTitlesSnapshot(opts) {
-	return tryGetJSON("/api/titles/snapshot", opts);
-}
-function fetchTitleMeta(titleNum, opts) {
-	return getJSON(`/api/${titleNum}/meta`, opts);
-}
-async function fetchTitleTree(titleNum, opts) {
-	const res = await fetch(`/api/${titleNum}/tree`, opts);
-	if (!res.ok) throw new Error(`HTTP ${res.status}`);
-	const tree = await res.json();
-	cacheTitleTree(titleNum, tree);
-	return tree;
-}
-function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
-	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
-}
-async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
-	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
-	const hit = state.peekCache.get(key);
-	if (hit) return hit;
-	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
-	if (!res.ok) return null;
-	const data = await res.json();
-	cachePeekSection(key, data);
-	return data;
-}
-async function fetchSectionGraph(titleNum, sectionId, opts) {
-	const key = `${titleNum}|${sectionId}`;
-	const hit = state.graphCache.get(key);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
-	if (data) cacheSectionGraph(key, data);
-	return data;
-}
-async function fetchTitleReferences(titleNum, opts) {
-	const hit = state.refsCache.get(titleNum);
-	if (hit) return hit;
-	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
-	if (data) cacheTitleRefs(titleNum, data);
-	return data;
-}
-function fetchPartFront(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
-}
-function fetchPartFull(titleNum, partId, opts) {
-	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
-}
-function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
-	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
-}
-function fetchLibraryJobs(opts) {
-	return getJSON("/api/library/jobs", opts);
-}
-function fetchTitleModels(titleNum, opts) {
-	return tryGetJSON(`/api/${titleNum}/models`, opts);
-}
-function fetchNewsPreview(limit = 3, opts) {
-	return tryGetJSON(`/api/news?limit=${limit}`, opts);
-}
-/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
-*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
-*  caller treats that as "not resolved" rather than guessing. */
-async function resolveCitation(q, defaultTitle, opts) {
-	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
-}
-async function fetchFrByCfrPart(title, part, limit = 4, opts) {
-	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
-}
-function postBody(url, payload, method = "POST") {
-	const init = { method };
-	if (payload !== void 0) {
-		init.headers = { "Content-Type": "application/json" };
-		init.body = JSON.stringify(payload);
-	}
-	return getJSON(url, init);
-}
-function fetchHostedSession(opts) {
-	return getJSON("/api/auth/session", opts);
-}
-function hostedSignup(email, password, inviteCode, acceptTerms = false) {
-	const body = {
-		email,
-		password
-	};
-	if (inviteCode) body.invite_code = inviteCode;
-	if (acceptTerms) body.accept_terms = true;
-	return postBody("/api/auth/signup", body);
-}
-function hostedLogin(email, password) {
-	return postBody("/api/auth/login", {
-		email,
-		password
-	});
-}
-function hostedLogout() {
-	return postBody("/api/auth/logout");
-}
-function hostedVerify(token) {
-	return postBody("/api/auth/verify", { token });
-}
-function hostedResendVerification() {
-	return postBody("/api/auth/resend-verification");
-}
-function hostedRequestReset(email) {
-	return postBody("/api/auth/request-reset", { email });
-}
-function hostedReset(token, newPassword) {
-	return postBody("/api/auth/reset", {
-		token,
-		new_password: newPassword
-	});
-}
-function hostedChangePassword(currentPassword, newPassword) {
-	return postBody("/api/auth/change-password", {
-		current_password: currentPassword,
-		new_password: newPassword
-	});
-}
-function hostedDeleteAccount(password) {
-	return postBody("/api/account/delete", { password });
-}
-function fetchAccountKeys(opts) {
-	return getJSON("/api/account/keys", opts);
-}
-function saveAccountKey(provider, key) {
-	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, { key }, "PUT");
-}
-function deleteAccountKey(provider) {
-	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, void 0, "DELETE");
-}
-function startCheckout() {
-	return postBody("/api/billing/checkout");
-}
-function openBillingPortal() {
-	return postBody("/api/billing/portal");
-}
-function fetchAdminUsers() {
-	return getJSON("/api/admin/users");
-}
-function patchAdminUser(id, patch) {
-	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
-}
-function fetchAdminInvites() {
-	return getJSON("/api/admin/invites");
-}
-function runAdminResearch(query, task) {
-	return postBody("/api/admin/research", {
-		query,
-		task
-	});
-}
-function createAdminInvite(body) {
-	return postBody("/api/admin/invites", body);
-}
-function revokeAdminInvite(id) {
-	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
-}
-// src/core/hosted.ts
-function isHosted() {
-	return Boolean(state.hostedSession?.hosted);
-}
-function hostedUser() {
-	return state.hostedSession?.user ?? null;
-}
-function isHostedAdmin() {
-	return isHosted() && hostedUser()?.role === "admin";
-}
-/** True when the UI may show global data management (library downloads, sources, jobs). */
-function canManage() {
-	return !isHosted() || isHostedAdmin();
-}
-/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
-function syncHostedChrome() {
-	if (typeof document === "undefined") return;
-	const account = document.getElementById("ar-account");
-	const admin = document.getElementById("ar-admin");
-	const user = hostedUser();
-	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
-	if (account) {
-		account.hidden = !signedIn;
-		if (signedIn && user) {
-			account.setAttribute("data-tip", `Account — ${user.email}`);
-			account.setAttribute("aria-label", `Account: ${user.email}`);
-		}
-	}
-	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
 }
 // node_modules/marked/lib/marked.esm.js
 /**
@@ -5847,6 +5581,8 @@ var ICON_PATHS = {
 	folder: "<path d=\"M2.5 4.5A1.5 1.5 0 0 1 4 3h2.6l1.4 1.5h4A1.5 1.5 0 0 1 13.5 6v6A1.5 1.5 0 0 1 12 13.5H4A1.5 1.5 0 0 1 2.5 12Z\"/>",
 	bookmark: "<path d=\"M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z\"/>",
 	bookmarkFilled: "<path d=\"M4.25 2.75h7.5v10.5L8 10.75l-3.75 2.5Z\" fill=\"currentColor\"/>",
+	star: "<path d=\"m8 2.25 1.78 3.6 3.97.58-2.87 2.8.68 3.96L8 11.32l-3.56 1.87.68-3.96-2.87-2.8 3.97-.58Z\"/>",
+	starFilled: "<path d=\"m8 2.25 1.78 3.6 3.97.58-2.87 2.8.68 3.96L8 11.32l-3.56 1.87.68-3.96-2.87-2.8 3.97-.58Z\" fill=\"currentColor\"/>",
 	pin: "<rect x=\"2.5\" y=\"3\" width=\"11\" height=\"10\" rx=\"2\"/><path d=\"M6.5 3v10\"/>",
 	pinOff: "<rect x=\"2.5\" y=\"3\" width=\"11\" height=\"10\" rx=\"2\"/><path d=\"M6.5 3v10\" stroke-dasharray=\"1.5 1.5\"/><path d=\"M9 8h2.5M10.5 6.5 12 8l-1.5 1.5\"/>",
 	activity: "<path d=\"M1.75 8.25h2.5l1.75-4.5 4 8.5 1.75-4h2.5\"/>",
@@ -5869,7 +5605,12 @@ var ICON_PATHS = {
 	refresh: "<path d=\"M13 8a5 5 0 1 1-1.35-3.42\"/><path d=\"M13 2.75v2.75h-2.75\"/>",
 	layers: "<path d=\"M8 2.5 2.5 5.5 8 8.5 13.5 5.5 8 2.5Z\"/><path d=\"m2.5 8.5 5.5 3 5.5-3\"/><path d=\"m2.5 11.25 5.5 3 5.5-3\"/>",
 	grid: "<rect x=\"2.5\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"2.5\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"2.5\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/><rect x=\"9\" y=\"9\" width=\"4.5\" height=\"4.5\" rx=\"1.25\"/>",
-	calendar: "<rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"10\" rx=\"1.5\"/><path d=\"M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2\"/>"
+	calendar: "<rect x=\"2.5\" y=\"3.5\" width=\"11\" height=\"10\" rx=\"1.5\"/><path d=\"M2.5 6.5h11M5.5 2.5v2M10.5 2.5v2\"/>",
+	bell: "<path d=\"M8 2.25a3.75 3.75 0 0 0-3.75 3.75c0 3.25-1.5 4.75-1.5 4.75h10.5s-1.5-1.5-1.5-4.75A3.75 3.75 0 0 0 8 2.25Z\"/><path d=\"M6.5 13a1.5 1.5 0 0 0 3 0\"/>",
+	mail: "<rect x=\"2.25\" y=\"3.5\" width=\"11.5\" height=\"9\" rx=\"1.5\"/><path d=\"m2.75 4.5 5.25 4 5.25-4\"/>",
+	phone: "<rect x=\"4.5\" y=\"1.75\" width=\"7\" height=\"12.5\" rx=\"1.5\"/><path d=\"M7.25 11.75h1.5\"/>",
+	clipboard: "<rect x=\"3.25\" y=\"3.25\" width=\"9.5\" height=\"10.75\" rx=\"1.5\"/><path d=\"M6 3.25v-1a.75.75 0 0 1 .75-.75h2.5a.75.75 0 0 1 .75.75v1\"/><path d=\"M5.75 7.5h4.5M5.75 10.25h3\"/>",
+	sliders: "<path d=\"M2.5 4.5h11M2.5 8h11M2.5 11.5h11\"/><circle cx=\"5.5\" cy=\"4.5\" r=\"1.4\" fill=\"var(--bg)\"/><circle cx=\"10.5\" cy=\"8\" r=\"1.4\" fill=\"var(--bg)\"/><circle cx=\"7\" cy=\"11.5\" r=\"1.4\" fill=\"var(--bg)\"/>"
 };
 function icon(name, extraClass = "") {
 	return `<svg class="icon${extraClass ? " " + extraClass : ""}" viewBox="0 0 16 16" aria-hidden="true">${ICON_PATHS[name]}</svg>`;
@@ -6042,6 +5783,364 @@ function smoothScrollToTarget(el, { block = "center", duration = 820 } = {}) {
 	scrollRafs.set(scroller, requestAnimationFrame(step));
 }
 var isMac = typeof navigator !== "undefined" && /Mac|iPhone|iPad/.test(navigator.platform || "");
+// src/core/micro_ui.ts
+var ACTIVE_SEL = "[aria-pressed=\"true\"], .is-on, .scope-on";
+var GLIDE_DURATION_MS = 210;
+var GLIDE_EASING = "cubic-bezier(0.22, 1, 0.36, 1)";
+function segKeyFor(seg) {
+	return seg.getAttribute("data-seg-id") || seg.getAttribute("aria-label") || "";
+}
+function findLiveSeg(pending) {
+	if (document.contains(pending.segEl)) return pending.segEl;
+	if (!pending.segKey) return null;
+	const all = document.querySelectorAll(".seg");
+	for (const el of all) if (segKeyFor(el) === pending.segKey) return el;
+	return null;
+}
+function runSegGlide(pending) {
+	if (getMotionLevel() === "none" || reduceMotion.matches) return;
+	const seg = findLiveSeg(pending);
+	if (!seg) return;
+	const active = seg.querySelector(ACTIVE_SEL);
+	if (!active || !active.animate) return;
+	const nextRect = active.getBoundingClientRect();
+	if (nextRect.width <= 0) return;
+	const dx = pending.prevLeft - nextRect.left;
+	const sx = pending.prevWidth / nextRect.width;
+	if (Math.abs(dx) < 1 && Math.abs(1 - sx) < .02) return;
+	active.querySelectorAll(".seg-glide").forEach((n) => n.remove());
+	const glide = document.createElement("span");
+	glide.className = "seg-glide";
+	glide.setAttribute("aria-hidden", "true");
+	active.classList.add("is-gliding");
+	active.appendChild(glide);
+	const cleanup = () => {
+		glide.remove();
+		active.classList.remove("is-gliding");
+	};
+	const anim = glide.animate([{ transform: `translate3d(${dx.toFixed(2)}px, 0, 0) scaleX(${sx.toFixed(4)})` }, { transform: "none" }], {
+		duration: GLIDE_DURATION_MS,
+		easing: GLIDE_EASING
+	});
+	anim.onfinish = cleanup;
+	anim.oncancel = cleanup;
+}
+if (typeof document !== "undefined") document.addEventListener("click", (e) => {
+	if (getMotionLevel() === "none" || reduceMotion.matches) return;
+	const btn = e.target?.closest(".seg button, .seg a");
+	if (!btn || btn.hasAttribute("disabled") || btn.getAttribute("aria-disabled") === "true") return;
+	if (btn.getAttribute("aria-pressed") === "true" || btn.classList.contains("is-on") || btn.classList.contains("scope-on")) return;
+	const seg = btn.closest(".seg");
+	if (!seg) return;
+	const prev = seg.querySelector(ACTIVE_SEL);
+	if (!prev || prev === btn) return;
+	const rect = prev.getBoundingClientRect();
+	if (rect.width <= 0) return;
+	const pending = {
+		segEl: seg,
+		segKey: segKeyFor(seg),
+		prevLeft: rect.left,
+		prevWidth: rect.width
+	};
+	requestAnimationFrame(() => runSegGlide(pending));
+}, true);
+// src/api/client.ts
+var MAX_PEEK_CACHE = 40;
+var MAX_GRAPH_CACHE = 80;
+var MAX_REFS_CACHE = 24;
+var MAX_TREE_CACHE = 16;
+var titleTreeCache = /* @__PURE__ */ new Map();
+function setBoundedCache(cache, key, val, max) {
+	if (cache.has(key)) cache.delete(key);
+	cache.set(key, val);
+	while (cache.size > max) {
+		const oldest = cache.keys().next().value;
+		if (oldest === void 0) break;
+		cache.delete(oldest);
+	}
+	return val;
+}
+function cachePeekSection(key, data) {
+	return setBoundedCache(state.peekCache, key, data, MAX_PEEK_CACHE);
+}
+function cacheSectionGraph(key, data) {
+	return setBoundedCache(state.graphCache, key, data, MAX_GRAPH_CACHE);
+}
+function cacheTitleRefs(titleNum, data) {
+	return setBoundedCache(state.refsCache, titleNum, data, MAX_REFS_CACHE);
+}
+function cacheTitleTree(titleNum, tree) {
+	return setBoundedCache(titleTreeCache, titleNum, tree, MAX_TREE_CACHE);
+}
+function invalidateTitleCaches(titles) {
+	if (!titles) {
+		state.peekCache.clear();
+		state.graphCache.clear();
+		state.refsCache.clear();
+		titleTreeCache.clear();
+		return;
+	}
+	const set = /* @__PURE__ */ new Set();
+	for (const t of titles) {
+		const n = Number(t);
+		if (Number.isFinite(n) && n > 0) set.add(n);
+	}
+	if (!set.size) return;
+	for (const key of [...state.peekCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.peekCache.delete(key);
+	for (const key of [...state.graphCache.keys()]) if (set.has(Number(key.split("|", 1)[0]))) state.graphCache.delete(key);
+	for (const t of set) {
+		state.refsCache.delete(t);
+		titleTreeCache.delete(t);
+	}
+}
+var ApiError = class extends Error {
+	status;
+	code;
+	constructor(message, status, code) {
+		super(message);
+		this.name = "ApiError";
+		this.status = status;
+		this.code = code;
+	}
+};
+async function getJSON(url, opts) {
+	const res = await fetch(url, opts);
+	let body = null;
+	try {
+		body = await res.json();
+	} catch {}
+	if (!res.ok) {
+		const detail = body && typeof body.detail === "string" ? body.detail : "";
+		const code = body && typeof body.code === "string" ? body.code : void 0;
+		throw new ApiError(detail || `Request failed (${res.status})`, res.status, code);
+	}
+	return body;
+}
+async function tryGetJSON(url, opts) {
+	try {
+		const res = await fetch(url, opts);
+		if (!res.ok) return null;
+		return await res.json();
+	} catch {
+		return null;
+	}
+}
+function fetchInstalledTitles(opts) {
+	return getJSON("/api/titles", opts);
+}
+/** Which frameworks are installed. Never throws: a failed request reads as "nothing besides
+*  what the caller already knows", so start-up never stalls on it. */
+async function fetchInstalledFrameworks(opts) {
+	return tryGetJSON("/api/frameworks", opts);
+}
+async function fetchInstalledUscTitles(opts) {
+	return (await getJSON("/api/usc/titles", opts)).titles || [];
+}
+function fetchUscMeta(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/meta`, opts);
+}
+function fetchUscTree(titleNum, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/tree`, opts);
+}
+/** `unit`: null = the whole section; '' = the first unit of a long section; else that unit. */
+function fetchUscSection(titleNum, sectionId, opts, unit = null) {
+	const qs = unit === null ? "" : `?unit=${encodeURIComponent(unit)}`;
+	return getJSON(`/api/usc/${titleNum}/section/${encodeURIComponent(sectionId)}${qs}`, opts);
+}
+/** Notes attached to a U.S.C. title (`path` empty) or to one chapter / subchapter (its tree ids from the title down). */
+function fetchUscLevelNotes(titleNum, path, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/notes?node=${encodeURIComponent(path.join("/"))}`, opts);
+}
+function fetchUscCitations(titleNum, sectionId, opts) {
+	return tryGetJSON(`/api/usc/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+}
+function fetchTitlesSnapshot(opts) {
+	return tryGetJSON("/api/titles/snapshot", opts);
+}
+function fetchTitleMeta(titleNum, opts) {
+	return getJSON(`/api/${titleNum}/meta`, opts);
+}
+async function fetchTitleTree(titleNum, opts) {
+	const res = await fetch(`/api/${titleNum}/tree`, opts);
+	if (!res.ok) throw new Error(`HTTP ${res.status}`);
+	const tree = await res.json();
+	cacheTitleTree(titleNum, tree);
+	return tree;
+}
+function fetchSectionRaw(titleNum, sectionId, unitQs = "", opts) {
+	return fetch(`/api/${titleNum}/section/${encodeURIComponent(sectionId)}${unitQs}`, opts);
+}
+async function fetchSectionCached(titleNum, sectionId, unitQs = "?unit=", cacheKey, opts) {
+	const key = cacheKey ?? `${titleNum}|${sectionId}|${unitQs === "" ? "full" : unitQs.replace(/^\?unit=/, "")}`;
+	const hit = state.peekCache.get(key);
+	if (hit) return hit;
+	const res = await fetchSectionRaw(titleNum, sectionId, unitQs, opts);
+	if (!res.ok) return null;
+	const data = await res.json();
+	cachePeekSection(key, data);
+	return data;
+}
+async function fetchSectionGraph(titleNum, sectionId, opts) {
+	const key = `${titleNum}|${sectionId}`;
+	const hit = state.graphCache.get(key);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/citations/${encodeURIComponent(sectionId)}`, opts);
+	if (data) cacheSectionGraph(key, data);
+	return data;
+}
+async function fetchTitleReferences(titleNum, opts) {
+	const hit = state.refsCache.get(titleNum);
+	if (hit) return hit;
+	const data = await tryGetJSON(`/api/${titleNum}/references`, opts);
+	if (data) cacheTitleRefs(titleNum, data);
+	return data;
+}
+function fetchPartFront(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}`, opts);
+}
+function fetchPartFull(titleNum, partId, opts) {
+	return fetch(`/api/${titleNum}/part/${encodeURIComponent(partId)}/full`, opts);
+}
+function fetchSearchResults(titleNum, query, limit = 100, opts, include) {
+	return getJSON(titleNum === "all" || include ? `/api/search?q=${encodeURIComponent(query)}&title=${titleNum}&limit=${limit}${include ? `&include=${include}` : ""}` : `/api/${titleNum}/search?q=${encodeURIComponent(query)}&limit=${limit}`, opts);
+}
+function fetchLibraryJobs(opts) {
+	return getJSON("/api/library/jobs", opts);
+}
+function fetchTitleModels(titleNum, opts) {
+	return tryGetJSON(`/api/${titleNum}/models`, opts);
+}
+function fetchNewsPreview(limit = 3, opts) {
+	return tryGetJSON(`/api/news?limit=${limit}`, opts);
+}
+/** Resolve a citation (or `reg://federal/…` id) to its canonical route, install status and
+*  edition, through the shared `/api/resolve` contract. `null` when the request fails; the
+*  caller treats that as "not resolved" rather than guessing. */
+async function resolveCitation(q, defaultTitle, opts) {
+	return tryGetJSON(`/api/resolve?${`q=${encodeURIComponent(q)}${defaultTitle ? `&default_title=${defaultTitle}` : ""}`}`, opts);
+}
+async function fetchFrByCfrPart(title, part, limit = 4, opts) {
+	return tryGetJSON(`/api/fr/by-cfr/${title}/${encodeURIComponent(part)}?limit=${limit}`, opts);
+}
+function postBody(url, payload, method = "POST") {
+	const init = { method };
+	if (payload !== void 0) {
+		init.headers = { "Content-Type": "application/json" };
+		init.body = JSON.stringify(payload);
+	}
+	return getJSON(url, init);
+}
+function fetchHostedSession(opts) {
+	return getJSON("/api/auth/session", opts);
+}
+function hostedSignup(email, password, inviteCode, acceptTerms = false) {
+	const body = {
+		email,
+		password
+	};
+	if (inviteCode) body.invite_code = inviteCode;
+	if (acceptTerms) body.accept_terms = true;
+	return postBody("/api/auth/signup", body);
+}
+function hostedLogin(email, password) {
+	return postBody("/api/auth/login", {
+		email,
+		password
+	});
+}
+function hostedLogout() {
+	return postBody("/api/auth/logout");
+}
+function hostedVerify(token) {
+	return postBody("/api/auth/verify", { token });
+}
+function hostedResendVerification() {
+	return postBody("/api/auth/resend-verification");
+}
+function hostedRequestReset(email) {
+	return postBody("/api/auth/request-reset", { email });
+}
+function hostedReset(token, newPassword) {
+	return postBody("/api/auth/reset", {
+		token,
+		new_password: newPassword
+	});
+}
+function hostedChangePassword(currentPassword, newPassword) {
+	return postBody("/api/auth/change-password", {
+		current_password: currentPassword,
+		new_password: newPassword
+	});
+}
+function hostedDeleteAccount(password) {
+	return postBody("/api/account/delete", { password });
+}
+function fetchAccountKeys(opts) {
+	return getJSON("/api/account/keys", opts);
+}
+function saveAccountKey(provider, key) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, { key }, "PUT");
+}
+function deleteAccountKey(provider) {
+	return postBody(`/api/account/keys/${encodeURIComponent(provider)}`, void 0, "DELETE");
+}
+function startCheckout() {
+	return postBody("/api/billing/checkout");
+}
+function openBillingPortal() {
+	return postBody("/api/billing/portal");
+}
+function fetchAdminUsers() {
+	return getJSON("/api/admin/users");
+}
+function patchAdminUser(id, patch) {
+	return postBody(`/api/admin/users/${id}`, patch, "PATCH");
+}
+function fetchAdminInvites() {
+	return getJSON("/api/admin/invites");
+}
+function runAdminResearch(query, task) {
+	return postBody("/api/admin/research", {
+		query,
+		task
+	});
+}
+function createAdminInvite(body) {
+	return postBody("/api/admin/invites", body);
+}
+function revokeAdminInvite(id) {
+	return postBody(`/api/admin/invites/${encodeURIComponent(id)}`, void 0, "DELETE");
+}
+// src/core/hosted.ts
+function isHosted() {
+	return Boolean(state.hostedSession?.hosted);
+}
+function hostedUser() {
+	return state.hostedSession?.user ?? null;
+}
+function isHostedAdmin() {
+	return isHosted() && hostedUser()?.role === "admin";
+}
+/** True when the UI may show global data management (library downloads, sources, jobs). */
+function canManage() {
+	return !isHosted() || isHostedAdmin();
+}
+/** Unhide/rename the hosted-only navigation links (Account, Administrator console). */
+function syncHostedChrome() {
+	if (typeof document === "undefined") return;
+	const account = document.getElementById("ar-account");
+	const admin = document.getElementById("ar-admin");
+	const user = hostedUser();
+	const signedIn = isHosted() && Boolean(state.hostedSession?.authenticated) && user !== null;
+	if (account) {
+		account.hidden = !signedIn;
+		if (signedIn && user) {
+			account.setAttribute("data-tip", `Account — ${user.email}`);
+			account.setAttribute("aria-label", `Account: ${user.email}`);
+		}
+	}
+	if (admin) admin.hidden = !(signedIn && user?.role === "admin");
+}
 // src/core/follows.ts
 function isFollowing(corpus, unit) {
 	return (state.follows ?? []).some((f) => f.corpus === corpus && f.unit === unit);
@@ -6493,6 +6592,10 @@ function segmentedHtml({ label, items, value, cls = "seg", role = "group", dataA
 }
 function transferTrackHtml(pct, { bindFill = false } = {}) {
 	return `<div class="dock-track"><span class="dock-fill${pct == null ? " is-indeterminate" : ""}"${bindFill ? " data-f=\"fill\"" : ""} style="transform:scaleX(${pct == null ? 35 : pct}%)"></span></div>`;
+}
+/** Accessible `?` help icon button wired to the Settings help popover controller. */
+function helpTipBtn(title, tip) {
+	return `<button type="button" class="set-help-btn" data-help-title="${escapeHtml(title)}" data-help-tip="${escapeHtml(tip)}" aria-label="About ${escapeHtml(title.toLowerCase())}" aria-expanded="false">${icon("help")}</button>`;
 }
 // src/core/library_meta.ts
 var isStale = (t) => Boolean(t.installed && t.latest && t.installed.edition && t.latest > t.installed.edition);
@@ -9713,7 +9816,6 @@ function dockHtml(j, m) {
       <span class="stat-dot is-busy" aria-hidden="true"></span><span class="dock-mini-text">${title}</span>
       <span class="dock-mini-pct" data-f="pct">${pctText}</span>${icon("chevronUp")}</button>`;
 	const cancelling = Boolean(j && j.cancelling);
-	const locked = Boolean(j && j.phase === "Installing");
 	const steps = DOCK_STEPS.map((_, i) => `<span class="${i < m.step ? "is-done" : i === m.step ? "is-now" : ""}"></span>`).join("");
 	const queued = state.jobs.queued;
 	return `<section class="dock-card" aria-label="Downloads">
@@ -9733,7 +9835,7 @@ function dockHtml(j, m) {
       <span class="dock-queue">${queued.length ? `<span class="dock-queue-count">+${queued.length} queued</span>${escapeHtml(queued.map((q) => q.label).join(", "))}` : "Nothing queued"}</span>
       <span class="dock-acts">
         ${queued.length ? "<button type=\"button\" class=\"lib-act\" data-dock=\"clear\">Clear queue</button>" : ""}
-        ${j ? `<button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${cancelling || locked ? " disabled" : ""}${locked ? " title=\"Installing: almost done\"" : ""}>${cancelling ? "Cancelling" : "Cancel"}</button>` : ""}
+        <a class="lib-act" href="#/settings/downloads" data-dock="open">Open downloads</a>
       </span>
     </div>
   </section>`;
@@ -9742,12 +9844,12 @@ function updateDock() {
 	const el = dock.el;
 	if (!el) return;
 	const j = state.jobs.current;
-	if (!Boolean(j || state.jobs.queued.length)) {
+	if (!(!/^\/settings\/downloads\/?$/.test(state.activeRoute) && Boolean(j || state.jobs.queued.length))) {
 		if (!el.hidden && !dock.hideT) {
 			el.classList.remove("is-visible");
 			dock.hideT = setTimeout(() => {
 				dock.hideT = null;
-				if (!state.jobs.current && !state.jobs.queued.length) {
+				if (/^\/settings\/downloads\/?$/.test(state.activeRoute) || !state.jobs.current && !state.jobs.queued.length) {
 					el.hidden = true;
 					el.innerHTML = "";
 					dock.key = "";
@@ -9805,6 +9907,7 @@ if (dock.el) dock.el.addEventListener("click", (e) => {
 });
 async function onDockAction(btn) {
 	const act = btn.dataset.dock;
+	if (act === "open") return;
 	if (act === "minimize" || act === "expand") {
 		dock.min = act === "minimize";
 		lsSet("dockMinimized", dock.min ? "1" : "0");
@@ -9813,9 +9916,10 @@ async function onDockAction(btn) {
 		dock.el?.querySelector("[data-dock]")?.focus();
 		return;
 	}
-	btn.disabled = true;
+	const el = btn;
+	el.disabled = true;
 	try {
-		if (act === "cancel") await getJSON(`/api/library/jobs/${btn.dataset.id}/cancel`, { method: "POST" });
+		if (act === "cancel") await getJSON(`/api/library/jobs/${el.dataset.id}/cancel`, { method: "POST" });
 		else if (act === "clear") {
 			const res = await getJSON("/api/library/jobs/clear", { method: "POST" });
 			for (const j of res.cancelled || []) state.jobsSeenActive.delete(j.id);
@@ -9824,7 +9928,7 @@ async function onDockAction(btn) {
 		await pollJobs();
 	} catch (err) {
 		showToast(err instanceof Error ? err.message : "Action failed", 5e3);
-		btn.disabled = false;
+		el.disabled = false;
 	}
 }
 async function refreshTitles(changed = []) {
@@ -9872,6 +9976,7 @@ async function refreshTitles(changed = []) {
 }
 registerTitleRefresher(refreshTitles);
 on$1("jobs:updated", () => updateDock());
+on$1("route:changed", () => updateDock());
 // src/components/cfr_resolver.ts
 var titleInfoCache = /* @__PURE__ */ new Map();
 var INFO_TTL_MS = 3e5;
@@ -11052,7 +11157,8 @@ async function* streamChatTurn(opts) {
 			open: opts.open ?? null,
 			model: opts.model,
 			...opts.provider ? { provider: opts.provider } : {},
-			...opts.threadId ? { thread_id: opts.threadId } : {}
+			...opts.threadId ? { thread_id: opts.threadId } : {},
+			...opts.includeWorkspacePins !== void 0 ? { include_workspace_pins: opts.includeWorkspacePins } : {}
 		})
 	});
 	if (!res.ok) {
@@ -11085,6 +11191,93 @@ async function* streamChatTurn(opts) {
 			if (ev) yield ev;
 		}
 	}
+}
+// src/core/assistant_context.ts
+var CITATION_RE = /\b(?:\d{1,2}\s+CFR\s+(?:§\s*)?[0-9]+\.[0-9A-Za-z-]+|\d{1,2}\s+U\.S\.C\.\s*(?:§\s*)?[0-9A-Za-z–-]+|Pub\.\s*L\.\s*\d+-\d+|\d+\s+FR\s+\d+|RIN\s+[0-9A-Za-z-]+)\b/gi;
+/** Estimate input tokens (~4 chars per token) for the next Assistant turn. */
+function estimateContextBudget(opts) {
+	const maxTurns = Math.max(2, Math.min(60, opts.maxHistoryTurns ?? 20));
+	const maxChars = Math.max(1e4, Math.min(24e4, opts.maxContextChars ?? 12e4));
+	const historyChars = opts.messages.reduce((sum, m) => sum + String(m.content || "").length, 0);
+	const cappedHistoryChars = Math.min(historyChars, maxChars);
+	const openChars = opts.includeOpen ? Math.min(opts.openChars ?? 0, maxChars) : 0;
+	const pinsCount = opts.includePins ? Math.max(0, opts.pinsCount ?? 0) : 0;
+	const pinsChars = pinsCount * 64;
+	const totalChars = 2800 + cappedHistoryChars + openChars + pinsChars;
+	const estimatedTokens = Math.max(0, Math.ceil(totalChars / 4));
+	const windowSize = opts.contextWindow && opts.contextWindow > 0 ? opts.contextWindow : null;
+	const pct = windowSize ? Math.min(100, Math.round(estimatedTokens / windowSize * 100)) : null;
+	return {
+		estimatedTokens,
+		historyChars,
+		openChars,
+		pinsCount,
+		turns: opts.messages.length,
+		maxHistoryTurns: maxTurns,
+		contextWindow: windowSize,
+		pct,
+		willTrim: opts.messages.length > maxTurns || historyChars > maxChars
+	};
+}
+function formatTokenCount(tokens) {
+	const n = Math.max(0, Math.round(tokens));
+	if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+	if (n >= 1e3) return `${(n / 1e3).toFixed(n >= 1e4 ? 0 : 1)}k`;
+	return String(n);
+}
+/**
+* Compact older turns in a client message list into one concise summary pair while keeping
+* the newest `keepTurns` messages intact (aligned so kept history begins on a user turn).
+*/
+function compactClientHistory(messages, keepTurns = 4) {
+	const keep = Math.max(2, keepTurns);
+	if (messages.length <= keep) return {
+		messages: [...messages],
+		dropped: 0
+	};
+	let splitAt = messages.length - keep;
+	while (splitAt < messages.length - 1 && messages[splitAt]?.role !== "user") splitAt += 1;
+	const older = messages.slice(0, splitAt);
+	const recent = messages.slice(splitAt);
+	if (older.length < 2) return {
+		messages: [...messages],
+		dropped: 0
+	};
+	const topics = [];
+	const cites = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const m of older) {
+		const text = String(m.content || "");
+		if (m.role === "user") {
+			const firstLine = text.replace(/\s+/g, " ").trim().slice(0, 120);
+			if (firstLine) topics.push(firstLine);
+		}
+		for (const match of text.matchAll(CITATION_RE)) {
+			const normalized = match[0].replace(/\s+/g, " ").trim();
+			const key = normalized.toLowerCase();
+			if (!seen.has(key) && cites.length < 20) {
+				seen.add(key);
+				cites.push(normalized);
+			}
+		}
+	}
+	const summaryLines = [`Earlier conversation summary (${older.length} compacted messages):`];
+	if (topics.length) summaryLines.push(`Topics asked: ${topics.slice(-6).join("; ")}`);
+	if (cites.length) summaryLines.push(`Citations discussed: ${cites.join(", ")}`);
+	return {
+		messages: [
+			{
+				role: "user",
+				content: summaryLines.join("\n")
+			},
+			{
+				role: "assistant",
+				content: "Understood. I will keep that earlier context and those citations in mind for the rest of this conversation."
+			},
+			...recent
+		],
+		dropped: older.length
+	};
 }
 // src/core/models.ts
 /** Helpers for the multi-provider model pickers (Campaign 021): tool-capable filtering,
@@ -11122,6 +11315,62 @@ function syncBadgeFor(select, badge) {
 	badge.hidden = false;
 	badge.textContent = provider ? `${provider} · ${source}` : source;
 	badge.className = `chat-model-badge is-${source === "BYOK" ? "byok" : "platform"}`;
+}
+function providerDisplayName(m) {
+	const explicit = (m.provider_label || "").trim();
+	if (explicit) return explicit;
+	const key = (m.provider || "").trim().toLowerCase();
+	if (key === "ollama") return "Ollama Cloud";
+	if (key === "openrouter") return "OpenRouter";
+	if (!key) return "Connected service";
+	return key.charAt(0).toUpperCase() + key.slice(1);
+}
+function formatContextWindow(tokens) {
+	if (!tokens || tokens <= 0) return "";
+	if (tokens >= 1e6) {
+		const val = tokens / 1e6;
+		return `${Number.isInteger(val) ? String(val) : val.toFixed(1).replace(/\.0$/, "")}M context`;
+	}
+	return `${tokens % 1e3 === 0 ? tokens / 1e3 : tokens % 1024 === 0 ? tokens / 1024 : Math.round(tokens / 1e3)}k context`;
+}
+function groupModelsForPicker(models, opts = {}) {
+	const available = toolCapableModels(models);
+	const tokens = (opts.query || "").trim().toLowerCase().split(/\s+/).filter(Boolean);
+	const matches = tokens.length ? available.filter((m) => {
+		const hay = `${m.name} ${m.id} ${providerDisplayName(m)} ${m.provider || ""}`.toLowerCase();
+		return tokens.every((tok) => hay.includes(tok));
+	}) : available;
+	const order = opts.providerPriority === "openrouter_first" ? ["openrouter", "ollama"] : ["ollama", "openrouter"];
+	const groupMap = /* @__PURE__ */ new Map();
+	for (const m of matches) {
+		const key = (m.provider || "other").trim().toLowerCase() || "other";
+		const existing = groupMap.get(key);
+		if (existing) existing.models.push(m);
+		else groupMap.set(key, {
+			provider: key,
+			label: providerDisplayName(m),
+			models: [m]
+		});
+	}
+	const groups = [...groupMap.values()].sort((a, b) => {
+		const ai = order.indexOf(a.provider);
+		const bi = order.indexOf(b.provider);
+		if (ai >= 0 && bi >= 0) return ai - bi;
+		if (ai >= 0) return -1;
+		if (bi >= 0) return 1;
+		return a.label.localeCompare(b.label);
+	});
+	const favSet = opts.favorites instanceof Set ? opts.favorites : new Set(opts.favorites || []);
+	const favorites = [];
+	if (favSet.size) {
+		for (const g of groups) for (const m of g.models) if (favSet.has(m.id)) favorites.push(m);
+	}
+	return {
+		favorites,
+		groups,
+		totalMatched: matches.length,
+		totalAvailable: available.length
+	};
 }
 // src/components/result_cards.ts
 /** Result cards (Campaign 020): one card per tool result, linking into the reader at the exact
@@ -11285,6 +11534,122 @@ function abortActiveChat() {
 	}
 	chatGenSeq++;
 }
+function controllerDefaults() {
+	return state.assistantSettings || state.chatConfig.controller || {
+		provider_priority: "ollama_first",
+		default_model: "",
+		auto_fallback: true,
+		max_tool_rounds: 10,
+		max_output_tokens: 8e3,
+		max_context_chars: 12e4,
+		max_history_turns: 20,
+		overflow_strategy: "compact",
+		include_open_document: true,
+		include_workspace_pins: false,
+		daily_token_cap: 0,
+		monthly_token_cap: 0,
+		cap_mode: "soft"
+	};
+}
+function totalPinnedSections() {
+	let n = 0;
+	for (const ws of loadProjects()) n += Array.isArray(ws.sections) ? ws.sections.length : 0;
+	return n;
+}
+function updateContextMeter() {
+	const meter = document.getElementById("chat-context-meter");
+	const compactBtn = document.getElementById("chat-compact-btn");
+	const pinsToggle = document.getElementById("workspace-pins-toggle");
+	const openWrap = document.getElementById("chat-open-wrap");
+	const ctrl = controllerDefaults();
+	const chosen = selectedModel(toolCapableModels(state.chatConfig.models), dom.modelSelect?.value || state.chatConfig.default);
+	const openChars = state.currentSection ? Math.min(8e3, ctrl.max_context_chars) : 0;
+	const est = estimateContextBudget({
+		messages: state.chatHistory,
+		openChars,
+		maxContextChars: ctrl.max_context_chars,
+		maxHistoryTurns: ctrl.max_history_turns,
+		includeOpen: Boolean(dom.contextToggle?.checked && openWrap && !openWrap.hidden),
+		includePins: Boolean(pinsToggle?.checked),
+		pinsCount: totalPinnedSections(),
+		contextWindow: chosen?.context_window ?? null
+	});
+	if (meter) {
+		const pctPart = est.pct !== null ? ` (${est.pct}%)` : "";
+		meter.textContent = `~${formatTokenCount(est.estimatedTokens)} tok${pctPart}`;
+		meter.classList.toggle("is-warn", Boolean(est.willTrim || est.pct !== null && est.pct >= 75));
+		meter.title = est.willTrim ? `History exceeds ${ctrl.max_history_turns} turns or context budget; older turns will use ${ctrl.overflow_strategy === "compact" ? "compaction" : "sliding window"}.` : "Estimated input tokens for the next turn";
+	}
+	if (compactBtn) compactBtn.hidden = state.chatHistory.length < 4 || state.isGenerating;
+}
+async function saveQuickController(patch) {
+	try {
+		state.assistantSettings = (await getJSON("/api/assistant/settings", {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(patch)
+		})).settings;
+		renderControllerTray();
+		updateContextMeter();
+	} catch (err) {
+		showToast(err instanceof Error ? err.message : "Could not save assistant settings", 4e3);
+	}
+}
+function renderControllerTray() {
+	const tray = document.getElementById("chat-controller");
+	const btn = document.getElementById("chat-controller-btn");
+	if (!tray) return;
+	tray.hidden = !state.chatControllerOpen;
+	if (btn) btn.setAttribute("aria-expanded", String(state.chatControllerOpen));
+	if (!state.chatControllerOpen) return;
+	const ctrl = controllerDefaults();
+	const todayTokens = state.assistantUsage?.today?.total_tokens ?? null;
+	tray.innerHTML = `
+    <div class="chat-ctrl-grid">
+      <div class="chat-ctrl-field">
+        <label for="chat-ctrl-priority">Provider priority</label>
+        <select id="chat-ctrl-priority" data-ctrl-field="provider_priority">
+          <option value="ollama_first"${ctrl.provider_priority === "ollama_first" ? " selected" : ""}>Ollama Cloud first</option>
+          <option value="openrouter_first"${ctrl.provider_priority === "openrouter_first" ? " selected" : ""}>OpenRouter first</option>
+        </select>
+      </div>
+      <div class="chat-ctrl-field">
+        <label for="chat-ctrl-overflow">Long-chat context</label>
+        <select id="chat-ctrl-overflow" data-ctrl-field="overflow_strategy">
+          <option value="compact"${ctrl.overflow_strategy === "compact" ? " selected" : ""}>Compact older turns</option>
+          <option value="sliding_window"${ctrl.overflow_strategy === "sliding_window" ? " selected" : ""}>Sliding window</option>
+        </select>
+      </div>
+      <div class="chat-ctrl-field">
+        <label for="chat-ctrl-turns">Turns kept</label>
+        <select id="chat-ctrl-turns" data-ctrl-field="max_history_turns">
+          ${[
+		6,
+		12,
+		20,
+		30,
+		50
+	].map((n) => `<option value="${n}"${ctrl.max_history_turns === n ? " selected" : ""}>${n} messages</option>`).join("")}
+        </select>
+      </div>
+      <div class="chat-ctrl-field">
+        <label for="chat-ctrl-rounds">Max research steps</label>
+        <select id="chat-ctrl-rounds" data-ctrl-field="max_tool_rounds">
+          ${[
+		3,
+		6,
+		10,
+		15,
+		20
+	].map((n) => `<option value="${n}"${ctrl.max_tool_rounds === n ? " selected" : ""}>${n} steps</option>`).join("")}
+        </select>
+      </div>
+    </div>
+    <div class="chat-ctrl-foot">
+      <span>${todayTokens !== null ? `Today: ${formatTokenCount(todayTokens)} tok` : `Fallback: ${ctrl.auto_fallback ? "On" : "Off"}`}</span>
+      <span><a href="#/settings/usage">Usage</a> · <a href="#/settings">Full settings</a></span>
+    </div>`;
+}
 function toggleChat() {
 	if (!anyFrameworkInstalled(state.installedFrameworks)) return;
 	if (dom.chat.hidden) openChat();
@@ -11296,7 +11661,10 @@ function openChat() {
 	applyNav();
 	dom.chatToggle.classList.add("is-active");
 	dom.chatToggle.setAttribute("aria-expanded", "true");
+	const pinsToggle = document.getElementById("workspace-pins-toggle");
+	if (pinsToggle && state.assistantSettings) pinsToggle.checked = state.assistantSettings.include_workspace_pins;
 	if (state.chatHistory.length === 0) renderChatWelcome();
+	updateContextMeter();
 	dom.chatText.focus();
 }
 function closeChat() {
@@ -11316,13 +11684,15 @@ function currentOpenItem() {
 }
 function updateChatContext() {
 	const open = currentOpenItem();
+	const openWrap = document.getElementById("chat-open-wrap");
 	if (state.currentSection) {
-		dom.chatContext.hidden = false;
+		if (openWrap) openWrap.hidden = false;
 		dom.contextLabel.textContent = `${state.currentSection.label} (Title ${state.currentTitle})`;
 	} else if (open) {
-		dom.chatContext.hidden = false;
+		if (openWrap) openWrap.hidden = false;
 		dom.contextLabel.textContent = open.label;
-	} else dom.chatContext.hidden = true;
+	} else if (openWrap) openWrap.hidden = true;
+	updateContextMeter();
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 }
 on$1("route:changed", () => updateChatContext());
@@ -11357,15 +11727,15 @@ function renderChatWelcome() {
 	if (!state.chatConfig.configured) {
 		dom.chatMessages.innerHTML = `
       <div class="setup-card">
-        <h3>Connect Claude</h3>
-        <p>Reading and search work without it. To ask questions and summarize sections, add an Anthropic API key:</p>
+        <h3>Connect an assistant provider</h3>
+        <p>Reading and search work without it. To ask questions and summarize sections, add an Ollama Cloud or OpenRouter API key:</p>
         <ol>
-          <li>Create a key at <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a></li>
-          <li>Save it to <code>reader/.env</code> using the built-in key editor (no restart required).</li>
+          <li>Create a key at <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">ollama.com/settings/keys</a> or <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a></li>
+          <li>Save it in <strong>Settings &rarr; Keys &amp; connections</strong> (no restart required).</li>
         </ol>
         <div class="setup-card-actions">
-          <button type="button" class="btn btn-sm btn-accent" data-open-env="anthropic_api_key">${icon("key")} Enter Anthropic Key</button>
-          <a class="btn btn-sm" href="#/help">${icon("help")} Setup Guide</a>
+          <a class="btn btn-sm btn-accent" href="#/settings/keys">${icon("key")} Open Keys &amp; connections</a>
+          <button type="button" class="btn btn-sm" data-open-env="ollama_api_key">Quick key editor</button>
         </div>
       </div>
     `;
@@ -11374,7 +11744,7 @@ function renderChatWelcome() {
 	if (state.chatConfig.error) {
 		dom.chatMessages.innerHTML = `
       <div class="setup-card">
-        <h3>Claude isn’t available</h3>
+        <h3>Assistant isn’t available</h3>
         <p class="setup-error">${escapeHtml(state.chatConfig.error)}</p>
         <p>Reading and search still work in the meantime.</p>
       </div>
@@ -11403,8 +11773,8 @@ function renderChatWelcome() {
 	const heading = state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : cfrTitle ? "Title " + cfrTitle : "federal law";
 	dom.chatMessages.innerHTML = `
     <div class="chat-empty">
-      <h3>Ask Claude about ${heading}</h3>
-      <p>Claude searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, ${cfrNote}, the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
+      <h3>Ask about ${heading}</h3>
+      <p>The assistant searches and reads every installed federal framework: the Constitution, the U.S. Code, Public Laws, ${cfrNote}, the Federal Register and the Unified Agenda. Select any passage to ask about it.</p>
       <div class="suggestions">
         ${prompts.map((p) => `<button type="button" data-prompt="${escapeHtml(p)}">${escapeHtml(p)}</button>`).join("")}
       </div>
@@ -11439,9 +11809,12 @@ async function submitChat() {
 	const assistantMsgEl = appendChatMessage("assistant", "");
 	state.isGenerating = true;
 	dom.chatSend.disabled = true;
+	updateContextMeter();
 	const model = chosen.id;
 	const provider = chosen.provider || null;
 	const includeContext = dom.contextToggle.checked;
+	const pinsToggle = document.getElementById("workspace-pins-toggle");
+	const includeWorkspacePins = Boolean(pinsToggle?.checked);
 	const sectionId = includeContext && state.currentSection ? state.currentSection.id : null;
 	const openItem = includeContext ? currentOpenItem() : null;
 	const open = openItem ? {
@@ -11474,10 +11847,17 @@ async function submitChat() {
 	const turnCards = [];
 	const handleEvent = (ev) => {
 		if (ev.type === "context_manifest") {
+			const existing = assistantMsgEl.querySelector(".chat-audit");
+			if (existing) existing.remove();
 			const audit = document.createElement("details");
 			audit.className = "chat-audit";
 			const openEv = ev.open;
-			audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${openEv ? `${escapeHtml(openEv.citation)} — edition ${escapeHtml(openEv.edition || "unknown")}${openEv.fetched_at ? ` — downloaded ${escapeHtml(openEv.fetched_at.slice(0, 10))}` : ""}` : "No section or document was included as context for this turn."}${legalNoticeHtml("chat-legal")}</div>`;
+			const parts = [openEv ? `${escapeHtml(openEv.citation)} — edition ${escapeHtml(openEv.edition || "unknown")}${openEv.fetched_at ? ` — downloaded ${escapeHtml(openEv.fetched_at.slice(0, 10))}` : ""}` : "No open section or document included."];
+			if (ev.workspace_pins_sent) parts.push(`${ev.workspace_pins_sent} pinned citation${ev.workspace_pins_sent === 1 ? "" : "s"} included`);
+			if (ev.compacted_turns) parts.push(`${ev.compacted_turns} older message${ev.compacted_turns === 1 ? "" : "s"} compacted`);
+			if (ev.fallback_provider) parts.push(`Switched automatically to ${escapeHtml(ev.fallback_provider)}`);
+			const warnHtml = ev.budget_warning ? `<div class="chat-warn">${escapeHtml(ev.budget_warning)}</div>` : "";
+			audit.innerHTML = `<summary>What was sent — workspace notes excluded</summary><div class="chat-audit-body">${parts.join(" · ")}${warnHtml}${legalNoticeHtml("chat-legal")}</div>`;
 			assistantMsgEl.prepend(audit);
 		} else if (ev.type === "tool") {
 			if (!toolsEl) {
@@ -11522,6 +11902,7 @@ async function submitChat() {
 			model,
 			sectionId,
 			open,
+			includeWorkspacePins,
 			...provider ? { provider } : {},
 			signal: chatAbort?.signal
 		})) {
@@ -11547,6 +11928,7 @@ async function submitChat() {
 		chatAbort = null;
 		state.isGenerating = false;
 		dom.chatSend.disabled = dom.chatText.value.trim().length === 0;
+		updateContextMeter();
 	}
 }
 function appendChatMessage(role, content) {
@@ -11579,27 +11961,62 @@ dom.chatNew?.addEventListener("click", () => {
 	abortActiveChat();
 	state.chatHistory = [];
 	renderChatWelcome();
+	updateContextMeter();
 });
 dom.chatToggle?.addEventListener("click", toggleChat);
 dom.chatClose?.addEventListener("click", closeChat);
 if (typeof document !== "undefined") {
+	const ctrlBtn = document.getElementById("chat-controller-btn");
+	const tray = document.getElementById("chat-controller");
+	const compactBtn = document.getElementById("chat-compact-btn");
+	const pinsToggle = document.getElementById("workspace-pins-toggle");
+	ctrlBtn?.addEventListener("click", () => {
+		state.chatControllerOpen = !state.chatControllerOpen;
+		renderControllerTray();
+	});
+	tray?.addEventListener("change", (ev) => {
+		const sel = ev.target?.closest("[data-ctrl-field]");
+		if (!sel?.dataset.ctrlField) return;
+		const field = sel.dataset.ctrlField;
+		if (field === "provider_priority" || field === "overflow_strategy") saveQuickController({ [field]: sel.value });
+		else if (field === "max_history_turns" || field === "max_tool_rounds") saveQuickController({ [field]: Number(sel.value) });
+	});
+	compactBtn?.addEventListener("click", () => {
+		const res = compactClientHistory(state.chatHistory, 4);
+		if (!res.dropped) {
+			showToast("Conversation is already compact.");
+			return;
+		}
+		state.chatHistory = res.messages;
+		dom.chatMessages.innerHTML = "";
+		for (const m of state.chatHistory) appendChatMessage(m.role, m.content);
+		updateContextMeter();
+		showToast(`Compacted ${res.dropped} older messages into a citation summary.`);
+	});
+	dom.contextToggle?.addEventListener("change", updateContextMeter);
+	pinsToggle?.addEventListener("change", updateContextMeter);
 	const chatHead = document.querySelector("#chat .chat-head");
 	if (chatHead) {
 		const note = document.createElement("p");
 		note.className = "chat-legal";
 		note.innerHTML = legalNoticeHtml("chat-legal");
-		chatHead.after(note);
+		(tray || chatHead).after(note);
 	}
 }
 function syncChatModelBadge() {
 	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
 }
 if (dom.modelSelect) {
-	dom.modelSelect.addEventListener("change", syncChatModelBadge);
+	dom.modelSelect.addEventListener("change", () => {
+		syncChatModelBadge();
+		updateContextMeter();
+	});
 	syncChatModelBadge();
 }
 on$1("models:updated", () => {
 	syncChatModelBadge();
+	updateContextMeter();
+	if (state.chatControllerOpen) renderControllerTray();
 	if (!dom.chat.hidden && state.chatHistory.length === 0 && !state.isGenerating) renderChatWelcome();
 });
 // src/components/env_modal.ts
@@ -11611,19 +12028,28 @@ function envPreviewText(form, snapshot) {
 	const keys = snapshot && snapshot.keys || {};
 	const dolInput = form.querySelector("#env-dol-key");
 	const dolClear = form.querySelector("#env-dol-clear");
-	const antInput = form.querySelector("#env-ant-key");
-	const antClear = form.querySelector("#env-ant-clear");
-	const modelInput = form.querySelector("#env-ant-model");
+	const ollamaInput = form.querySelector("#env-ollama-key");
+	const ollamaClear = form.querySelector("#env-ollama-clear");
+	const orInput = form.querySelector("#env-openrouter-key");
+	const orClear = form.querySelector("#env-openrouter-clear");
+	const pplxInput = form.querySelector("#env-perplexity-key");
+	const pplxClear = form.querySelector("#env-perplexity-clear");
+	const pplxEnabled = form.querySelector("#env-perplexity-enabled");
 	const syncInput = form.querySelector("#env-news-sync");
 	const retInput = form.querySelector("#env-news-retention");
-	const dolVal = dolClear && dolClear.checked ? "" : dolInput && dolInput.value.trim() ? "••••(new key)" : keys.DOL_API_KEY && keys.DOL_API_KEY.masked || "";
-	const antVal = antClear && antClear.checked ? "" : antInput && antInput.value.trim() ? "••••(new key)" : keys.ANTHROPIC_API_KEY && keys.ANTHROPIC_API_KEY.masked || "";
-	const modelVal = modelInput && modelInput.value.trim() || "";
+	const maskedOrNew = (inp, clr, existing) => clr && clr.checked ? "" : inp && inp.value.trim() ? "••••(new key)" : existing || "";
+	const ollamaVal = maskedOrNew(ollamaInput, ollamaClear, keys.OLLAMA_API_KEY?.masked);
+	const orVal = maskedOrNew(orInput, orClear, keys.OPENROUTER_API_KEY?.masked);
+	const pplxVal = maskedOrNew(pplxInput, pplxClear, keys.PERPLEXITY_API_KEY?.masked);
+	const pplxOn = pplxEnabled && pplxEnabled.checked ? "1" : "0";
+	const dolVal = maskedOrNew(dolInput, dolClear, keys.DOL_API_KEY?.masked);
 	const syncVal = syncInput && syncInput.checked ? "1" : "0";
 	const retVal = retInput && retInput.value.trim() || "365";
 	return [
-		`ANTHROPIC_API_KEY=${antVal}`,
-		`ANTHROPIC_MODEL=${modelVal}`,
+		`OLLAMA_API_KEY=${ollamaVal}`,
+		`OPENROUTER_API_KEY=${orVal}`,
+		`PERPLEXITY_ENABLED=${pplxOn}`,
+		`PERPLEXITY_API_KEY=${pplxVal}`,
 		`DOL_API_KEY=${dolVal}`,
 		`NEWS_SYNC=${syncVal}`,
 		`NEWS_RETENTION_DAYS=${retVal}`
@@ -11632,76 +12058,95 @@ function envPreviewText(form, snapshot) {
 function renderEnvModal(env, focusKey = "") {
 	if (!envModalDialog) return;
 	const keys = env && env.keys || {};
+	const ollama = keys.OLLAMA_API_KEY || {};
+	const openrouter = keys.OPENROUTER_API_KEY || {};
+	const pplx = keys.PERPLEXITY_API_KEY || {};
+	const pplxEnabled = Boolean(keys.PERPLEXITY_ENABLED?.value);
 	const dol = keys.DOL_API_KEY || {};
-	const ant = keys.ANTHROPIC_API_KEY || {};
-	const model = String(keys.ANTHROPIC_MODEL && keys.ANTHROPIC_MODEL.value || "");
-	const modelDefault = keys.ANTHROPIC_MODEL && keys.ANTHROPIC_MODEL.default || "claude-sonnet-5-5";
 	const newsSync = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
 	const retDays = Number(keys.NEWS_RETENTION_DAYS && keys.NEWS_RETENTION_DAYS.value || 365);
 	envModalDialog.innerHTML = `
     <div class="modal-head">
       <div>
-        <div class="doc-kicker">${env && env.env_exists ? "Update local settings" : "Create reader/.env"}</div>
-        <h2 id="env-modal-title" class="modal-title">Configure API Keys &amp; Sync Settings</h2>
+        <h2 id="env-modal-title" class="modal-title">Service connections</h2>
+        <p class="modal-sub-link"><a href="#/settings/keys" data-env-close>Open full Connections tab</a></p>
       </div>
       <button type="button" class="icon-btn" data-env-close aria-label="Close modal">${icon("close")}</button>
     </div>
     <form id="env-modal-form" class="modal-body" autocomplete="off">
-      <p class="modal-intro">Keys are saved privately to <code>reader/.env</code> on your computer and take effect immediately—no restart needed. Leave an existing key blank to keep it unchanged.</p>
+      <p class="modal-intro">Keys save privately on this computer and take effect right away without a restart. Leave an existing key blank to keep it unchanged.</p>
 
       <div class="env-field">
         <div class="env-field-head">
-          <label for="env-dol-key">DOL API Key <code>DOL_API_KEY</code></label>
-          ${dol.configured ? statPill("synced", `Saved (${dol.masked || "set"})`) : statPill("uninstalled", "Not set")}
+          <label for="env-ollama-key">Ollama Cloud key</label>
+          ${ollama.configured ? statPill("synced", `Saved (${ollama.masked || "set"})`) : statPill("uninstalled", "Not set")}
         </div>
-        <p class="env-field-help">Free key from <a href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener">dataportal.dol.gov/registration</a> for OSHA inspections and penalties.</p>
+        <p class="env-field-help">From <a href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">ollama.com/settings/keys</a> for hosted open models.</p>
         <div class="env-secret-row">
-          <input id="env-dol-key" name="dol_api_key" type="password" placeholder="${dol.configured ? "Leave blank to keep existing key, or paste new key" : "Paste your DOL X-API-KEY"}" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-sm" data-env-reveal="env-dol-key" aria-label="Show or hide DOL key">${icon("eye")}</button>
+          <input id="env-ollama-key" name="ollama_api_key" type="password" placeholder="${ollama.configured ? "Leave blank to keep existing key" : "Paste your Ollama Cloud key"}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-icon key-hit" data-env-reveal="env-ollama-key" aria-label="Show or hide Ollama Cloud key">${icon("eye")}</button>
         </div>
-        ${dol.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-dol-clear" name="clear_dol_api_key"> Remove saved DOL key</label>` : ""}
+        ${ollama.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-ollama-clear" name="clear_ollama_api_key"> Remove saved Ollama Cloud key</label>` : ""}
       </div>
 
       <div class="env-field">
         <div class="env-field-head">
-          <label for="env-ant-key">Anthropic API Key <code>ANTHROPIC_API_KEY</code></label>
-          ${ant.configured ? statPill("synced", `Saved (${ant.masked || "set"})`) : statPill("uninstalled", "Not set")}
+          <label for="env-openrouter-key">OpenRouter key</label>
+          ${openrouter.configured ? statPill("synced", `Saved (${openrouter.masked || "set"})`) : statPill("uninstalled", "Not set")}
         </div>
-        <p class="env-field-help">From <a href="https://console.anthropic.com" target="_blank" rel="noopener">console.anthropic.com</a> to enable the Ask Claude side panel.</p>
+        <p class="env-field-help">From <a href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">openrouter.ai/keys</a> for Claude, GPT, and other models through one account.</p>
         <div class="env-secret-row">
-          <input id="env-ant-key" name="anthropic_api_key" type="password" placeholder="${ant.configured ? "Leave blank to keep existing key, or paste new key" : "sk-ant-…"}" spellcheck="false" autocomplete="off">
-          <button type="button" class="btn btn-sm" data-env-reveal="env-ant-key" aria-label="Show or hide Anthropic key">${icon("eye")}</button>
+          <input id="env-openrouter-key" name="openrouter_api_key" type="password" placeholder="${openrouter.configured ? "Leave blank to keep existing key" : "Paste your OpenRouter key"}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-icon key-hit" data-env-reveal="env-openrouter-key" aria-label="Show or hide OpenRouter key">${icon("eye")}</button>
         </div>
-        ${ant.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-ant-clear" name="clear_anthropic_api_key"> Remove saved Anthropic key</label>` : ""}
+        ${openrouter.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-openrouter-clear" name="clear_openrouter_api_key"> Remove saved OpenRouter key</label>` : ""}
+      </div>
+
+      <div class="env-field">
+        <div class="env-field-head">
+          <label for="env-perplexity-key">Perplexity web research key</label>
+          ${pplx.configured ? statPill(pplxEnabled ? "synced" : "stale", pplxEnabled ? `Active (${pplx.masked || "set"})` : `Paused (${pplx.masked || "set"})`) : statPill("uninstalled", "Not set")}
+        </div>
+        <p class="env-field-help">Optional public-web lookup from <a href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer">perplexity.ai/settings/api</a> (separate from your library).</p>
+        <div class="env-secret-row">
+          <input id="env-perplexity-key" name="perplexity_api_key" type="password" placeholder="${pplx.configured ? "Leave blank to keep existing key" : "Paste your Perplexity key"}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-icon key-hit" data-env-reveal="env-perplexity-key" aria-label="Show or hide Perplexity key">${icon("eye")}</button>
+        </div>
+        <label class="env-toggle-row"><input type="checkbox" id="env-perplexity-enabled" name="perplexity_enabled"${pplxEnabled ? " checked" : ""}> <span>Allow external web lookups</span></label>
+        ${pplx.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-perplexity-clear" name="clear_perplexity_api_key"> Remove saved Perplexity key</label>` : ""}
+      </div>
+
+      <div class="env-field">
+        <div class="env-field-head">
+          <label for="env-dol-key">Department of Labor key</label>
+          ${dol.configured ? statPill("synced", `Saved (${dol.masked || "set"})`) : statPill("uninstalled", "Not set")}
+        </div>
+        <p class="env-field-help">Free registration key from <a href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener noreferrer">dataportal.dol.gov/registration</a> for workplace inspections and penalties.</p>
+        <div class="env-secret-row">
+          <input id="env-dol-key" name="dol_api_key" type="password" placeholder="${dol.configured ? "Leave blank to keep existing key" : "Paste your Department of Labor key"}" spellcheck="false" autocomplete="off">
+          <button type="button" class="btn btn-icon key-hit" data-env-reveal="env-dol-key" aria-label="Show or hide Department of Labor key">${icon("eye")}</button>
+        </div>
+        ${dol.configured ? `<label class="env-clear-check"><input type="checkbox" id="env-dol-clear" name="clear_dol_api_key"> Remove saved Department of Labor key</label>` : ""}
       </div>
 
       <details class="env-advanced"${focusKey === "news_sync" ? " open" : ""}>
-        <summary>Advanced options (Claude model &amp; News sync)</summary>
+        <summary>Newsroom update options</summary>
         <div class="env-advanced-body">
-          <div class="env-field">
-            <label for="env-ant-model">Preferred Claude Model <code>ANTHROPIC_MODEL</code></label>
-            <input id="env-ant-model" name="anthropic_model" type="text" value="${escapeHtml(model)}" placeholder="${escapeHtml(modelDefault)}" spellcheck="false">
-          </div>
           <div class="env-field-row">
-            <label class="env-toggle-row"><input type="checkbox" id="env-news-sync" name="news_sync"${newsSync ? " checked" : ""}> <span>Enable background news sync (<code>NEWS_SYNC</code>)</span></label>
+            <label class="env-toggle-row"><input type="checkbox" id="env-news-sync" name="news_sync"${newsSync ? " checked" : ""}> <span>Update Newsroom automatically</span></label>
             <div class="env-days-field">
-              <label for="env-news-retention">Retention (days)</label>
+              <label for="env-news-retention">Keep articles (days)</label>
               <input id="env-news-retention" name="news_retention_days" type="number" min="1" max="3650" value="${Number(retDays)}">
             </div>
           </div>
         </div>
       </details>
 
-      <div class="env-preview-wrap">
-        <span class="env-preview-label">Preview of <code>reader/.env</code></span>
-        <pre class="env-preview" id="env-preview"></pre>
-      </div>
-
       <p class="modal-error" id="env-modal-error" hidden></p>
 
       <div class="modal-foot">
         <button type="button" class="btn" data-env-close>Cancel</button>
-        <button type="submit" class="btn btn-accent" id="env-modal-save">${icon("check")} Save to reader/.env</button>
+        <button type="submit" class="btn btn-accent" id="env-modal-save">${icon("check")} Save</button>
       </div>
     </form>`;
 	const form = document.getElementById("env-modal-form");
@@ -11715,7 +12160,7 @@ function renderEnvModal(env, focusKey = "") {
 	form.addEventListener("change", syncPreview);
 	form.addEventListener("submit", submitEnvModal);
 	requestAnimationFrame(() => {
-		const targetId = focusKey === "dol_api_key" ? "env-dol-key" : focusKey === "anthropic_api_key" ? "env-ant-key" : focusKey === "news_sync" ? "env-news-sync" : "env-dol-key";
+		const targetId = focusKey === "ollama_api_key" ? "env-ollama-key" : focusKey === "openrouter_api_key" ? "env-openrouter-key" : focusKey === "perplexity_api_key" ? "env-perplexity-key" : focusKey === "dol_api_key" ? "env-dol-key" : focusKey === "news_sync" ? "env-news-sync" : "env-ollama-key";
 		(document.getElementById(targetId) || envModalDialog.querySelector("input, button"))?.focus();
 	});
 }
@@ -11726,7 +12171,7 @@ async function openEnvModal(focusKey = "") {
 	}
 	if (!envModalEl || !envModalDialog) return;
 	state.envModalReturnFocus = document.activeElement;
-	envModalDialog.innerHTML = `<div class="modal-head"><h2 id="env-modal-title" class="modal-title">Configure reader/.env</h2>
+	envModalDialog.innerHTML = `<div class="modal-head"><h2 id="env-modal-title" class="modal-title">Service connections</h2>
     <button type="button" class="icon-btn" data-env-close aria-label="Close modal">${icon("close")}</button></div>
     <div class="modal-body"><div class="loading">Loading current configuration…</div></div>`;
 	envModalEl.hidden = false;
@@ -11759,6 +12204,7 @@ async function refreshModelsConfig() {
 		const cfg = await fetchTitleModels(state.currentTitle);
 		if (!cfg) return;
 		state.chatConfig = cfg;
+		if (cfg.controller) state.assistantSettings = cfg.controller;
 		const modelSelect = dom.modelSelect;
 		const models = toolCapableModels(state.chatConfig.models);
 		if (state.chatConfig.configured && models.length > 0) {
@@ -11791,9 +12237,13 @@ async function submitEnvModal(e) {
 	const payload = {
 		dol_api_key: val("dol_api_key")?.value ?? null,
 		clear_dol_api_key: Boolean(val("clear_dol_api_key")?.checked),
-		anthropic_api_key: val("anthropic_api_key")?.value ?? null,
-		clear_anthropic_api_key: Boolean(val("clear_anthropic_api_key")?.checked),
-		anthropic_model: val("anthropic_model")?.value ?? null,
+		ollama_api_key: val("ollama_api_key")?.value ?? null,
+		clear_ollama_api_key: Boolean(val("clear_ollama_api_key")?.checked),
+		openrouter_api_key: val("openrouter_api_key")?.value ?? null,
+		clear_openrouter_api_key: Boolean(val("clear_openrouter_api_key")?.checked),
+		perplexity_api_key: val("perplexity_api_key")?.value ?? null,
+		clear_perplexity_api_key: Boolean(val("clear_perplexity_api_key")?.checked),
+		perplexity_enabled: Boolean(val("perplexity_enabled")?.checked),
 		news_sync: Boolean(val("news_sync")?.checked),
 		news_retention_days: val("news_retention_days") ? Number(val("news_retention_days").value) || 365 : 365
 	};
@@ -11803,6 +12253,14 @@ async function submitEnvModal(e) {
 			headers: { "Content-Type": "application/json" },
 			body: JSON.stringify(payload)
 		});
+		if (Boolean(payload.ollama_api_key && payload.ollama_api_key.trim() || payload.openrouter_api_key && payload.openrouter_api_key.trim() || payload.perplexity_api_key && payload.perplexity_api_key.trim()) && !("OLLAMA_API_KEY" in (res.status?.keys || {}))) {
+			if (errEl) {
+				errEl.textContent = "Key was not saved because the running server is still on older backend code. Restart FRAMEWORK once and save again.";
+				errEl.hidden = false;
+			}
+			if (saveBtn) saveBtn.disabled = false;
+			return;
+		}
 		state.navEnvStatus = res.status;
 		state.envModalSnapshot = res.status;
 		const [newsSt] = await Promise.all([getJSON("/api/news/status").catch(() => null), refreshModelsConfig()]);
@@ -12816,6 +13274,335 @@ function kpiStripHtml(cells, { label, refTier, cls = "" }) {
 function flagHtml(title, metaHtml = "", id = "") {
 	return `<header class="pg-flag"${id ? ` id="${escapeHtml(id)}"` : ""}><h2 class="pg-flag-title">${escapeHtml(title)}</h2>${metaHtml ? `<span class="pg-flag-meta">${metaHtml}</span>` : ""}</header>`;
 }
+// src/components/select_menu.ts
+function findSelectedLabel(opts) {
+	const flat = [];
+	if (opts.options) flat.push(...opts.options);
+	if (opts.groups) for (const g of opts.groups) flat.push(...g.options);
+	const hit = flat.find((o) => o.value === opts.value);
+	return hit ? hit.label : flat[0]?.label || "";
+}
+function backingOptionsHtml(opts) {
+	const optHtml = (o) => `<option value="${escapeHtml(o.value)}"${o.value === opts.value ? " selected" : ""}>${escapeHtml(o.label)}</option>`;
+	if (opts.groups?.length) return opts.groups.map((g) => `<optgroup label="${escapeHtml(g.label)}">${g.options.map(optHtml).join("")}</optgroup>`).join("");
+	return (opts.options || []).map(optHtml).join("");
+}
+function menuSelectHtml(opts) {
+	const selectedLabel = findSelectedLabel(opts);
+	const extraAttrs = opts.selectAttrs ? ` ${opts.selectAttrs}` : "";
+	return `<div class="ui-menu-select${opts.cls ? ` ${escapeHtml(opts.cls)}` : ""}">
+    <button type="button" class="key-select ui-menu-select-btn" id="${escapeHtml(opts.id)}-btn" data-menu-select-for="${escapeHtml(opts.id)}" aria-haspopup="listbox" aria-expanded="false" aria-label="${escapeHtml(opts.label)}">
+      <span class="ui-menu-select-label">${escapeHtml(selectedLabel)}</span>
+    </button>
+    <select id="${escapeHtml(opts.id)}"${extraAttrs} hidden tabindex="-1" aria-hidden="true">${backingOptionsHtml(opts)}</select>
+  </div>`;
+}
+var popCtrl = null;
+var popEl = null;
+var activeSelectId = "";
+var activeTrigger = null;
+function buildListMarkup(select) {
+	const curVal = select.value;
+	const parts = [];
+	for (const child of select.children) if (child.tagName === "OPTGROUP") {
+		const grp = child;
+		parts.push(`<div class="ui-select-group-lbl" role="presentation">${escapeHtml(grp.label)}</div>`);
+		for (const opt of grp.querySelectorAll("option")) parts.push(optionButtonHtml(opt, curVal));
+	} else if (child.tagName === "OPTION") parts.push(optionButtonHtml(child, curVal));
+	return parts.join("");
+}
+function optionButtonHtml(opt, curVal) {
+	const isSelected = opt.value === curVal;
+	return `<button type="button" role="option" class="ui-select-opt${isSelected ? " is-selected" : ""}" data-menu-opt="${escapeHtml(opt.value)}" aria-selected="${isSelected ? "true" : "false"}">
+    <span class="ui-select-opt-lbl">${escapeHtml(opt.textContent || "")}</span>
+    ${isSelected ? icon("check", "ui-select-opt-check") : ""}
+  </button>`;
+}
+function ensurePopover() {
+	if (typeof document === "undefined") return null;
+	if (popCtrl && popEl && document.body.contains(popEl)) return popCtrl;
+	popEl = document.createElement("div");
+	popEl.id = "ui-select-pop";
+	popEl.className = "ui-select-pop";
+	popEl.setAttribute("role", "listbox");
+	popEl.hidden = true;
+	document.body.appendChild(popEl);
+	popCtrl = createPopover({
+		el: popEl,
+		triggerSelector: "[data-menu-select-for]",
+		placement: "auto",
+		offset: 6,
+		closeOnRoute: true,
+		scrollContainer: document.getElementById("main"),
+		onClose: () => {
+			if (activeTrigger) activeTrigger.setAttribute("aria-expanded", "false");
+			activeTrigger = null;
+			activeSelectId = "";
+		}
+	});
+	popEl.addEventListener("click", (e) => {
+		const optBtn = e.target?.closest("[data-menu-opt]");
+		if (!optBtn || !activeSelectId) return;
+		const value = optBtn.dataset.menuOpt ?? "";
+		const select = document.getElementById(activeSelectId);
+		const trigger = activeTrigger;
+		popCtrl?.close(false);
+		if (select) {
+			select.value = value;
+			const lbl = trigger?.querySelector(".ui-menu-select-label");
+			const matched = [...select.options].find((o) => o.value === value);
+			if (lbl && matched) lbl.textContent = matched.textContent || "";
+			select.dispatchEvent(new Event("change", { bubbles: true }));
+		}
+		requestAnimationFrame(() => {
+			(trigger && document.contains(trigger) ? trigger : document.getElementById(`${select?.id || ""}-btn`))?.focus();
+		});
+	});
+	popEl.addEventListener("keydown", (e) => {
+		const items = [...popEl?.querySelectorAll("[data-menu-opt]") || []];
+		if (!items.length) return;
+		const cur = items.indexOf(document.activeElement);
+		if (e.key === "ArrowDown") {
+			e.preventDefault();
+			items[(cur + 1) % items.length]?.focus();
+		} else if (e.key === "ArrowUp") {
+			e.preventDefault();
+			items[(cur - 1 + items.length) % items.length]?.focus();
+		} else if (e.key === "Home") {
+			e.preventDefault();
+			items[0]?.focus();
+		} else if (e.key === "End") {
+			e.preventDefault();
+			items[items.length - 1]?.focus();
+		}
+	});
+	return popCtrl;
+}
+function openMenuFor(trigger) {
+	const id = trigger.dataset.menuSelectFor || "";
+	const select = id ? document.getElementById(id) : null;
+	const ctrl = ensurePopover();
+	if (!select || !ctrl || !popEl) return;
+	if (ctrl.isOpen() && activeSelectId === id) {
+		ctrl.close(true);
+		return;
+	}
+	activeSelectId = id;
+	activeTrigger = trigger;
+	const width = Math.max(200, Math.round(trigger.getBoundingClientRect().width));
+	popEl.style.minWidth = `${width}px`;
+	popEl.setAttribute("aria-label", trigger.getAttribute("aria-label") || "Options");
+	trigger.setAttribute("aria-expanded", "true");
+	ctrl.open(trigger, buildListMarkup(select), {
+		interactive: true,
+		returnFocus: trigger,
+		focusSelector: "[aria-selected=\"true\"], [data-menu-opt]"
+	});
+}
+if (typeof document !== "undefined") {
+	document.addEventListener("click", (e) => {
+		const trigger = e.target?.closest("[data-menu-select-for]");
+		if (!trigger) return;
+		e.preventDefault();
+		openMenuFor(trigger);
+	});
+	document.addEventListener("keydown", (e) => {
+		if (e.key === "Escape" && popCtrl?.isOpen()) {
+			e.preventDefault();
+			e.stopPropagation();
+			popCtrl.close(true);
+		}
+	});
+}
+// src/components/storage_meter.ts
+var SOURCE_HUE_MAP = {
+	cfr: "cfr",
+	usc: "usc",
+	fr: "fr",
+	public_laws: "ibr",
+	unified_agenda: "cross",
+	constitution: "const",
+	news: "state",
+	dol_enforcement: "county"
+};
+function formatSharePct(pct) {
+	if (pct <= 0) return "0%";
+	if (pct < 1) return "<1%";
+	return `${Math.round(pct)}%`;
+}
+function buildStorageBreakdown(input) {
+	const { storage, sources = [], cfrMeta = [], uscMeta = [] } = input;
+	const cfrNames = new Map(cfrMeta.map((m) => [m.title, m.name || ""]));
+	const uscNames = new Map(uscMeta.map((m) => [m.title, m.name || ""]));
+	const rawGroups = [];
+	const cfrChildren = [];
+	for (const t of storage.titles || []) {
+		const nm = cfrNames.get(t.title);
+		cfrChildren.push({
+			label: nm ? `Title ${t.title} — ${nm}` : `Title ${t.title}`,
+			bytes: Math.max(0, t.bytes || 0),
+			href: `#/title/${t.title}/`
+		});
+	}
+	if (storage.legacy_bytes > 0) cfrChildren.push({
+		label: "Title 29 legacy copy",
+		bytes: storage.legacy_bytes
+	});
+	cfrChildren.sort((a, b) => b.bytes - a.bytes);
+	const cfrBytes = cfrChildren.reduce((sum, c) => sum + c.bytes, 0);
+	if (cfrBytes > 0 || (storage.titles || []).length > 0) rawGroups.push({
+		id: "cfr",
+		label: "Code of Federal Regulations",
+		bytes: cfrBytes,
+		hue: "cfr",
+		countLabel: plural((storage.titles || []).length, "title"),
+		children: cfrChildren
+	});
+	const uscSource = sources.find((s) => s.id === "usc");
+	const uscChildren = [];
+	for (const t of storage.usc || []) {
+		const nm = uscNames.get(t.title);
+		uscChildren.push({
+			label: nm ? `Title ${t.title} — ${nm}` : `Title ${t.title}`,
+			bytes: Math.max(0, t.bytes || 0),
+			href: `#/usc/${t.title}/`
+		});
+	}
+	uscChildren.sort((a, b) => b.bytes - a.bytes);
+	const uscBytes = uscChildren.length > 0 ? uscChildren.reduce((sum, c) => sum + c.bytes, 0) : uscSource?.status?.installed ? Math.max(0, uscSource.status.bytes || 0) : 0;
+	if (uscBytes > 0 || uscChildren.length > 0) rawGroups.push({
+		id: "usc",
+		label: "United States Code",
+		bytes: uscBytes,
+		hue: "usc",
+		countLabel: uscChildren.length > 0 ? plural(uscChildren.length, "title") : "Installed",
+		children: uscChildren
+	});
+	for (const s of sources) {
+		if (s.id === "cfr" || s.id === "usc") continue;
+		const bytes = s.status?.installed ? Math.max(0, s.status.bytes || 0) : 0;
+		if (bytes <= 0) continue;
+		const docs = s.status?.documents;
+		const countLabel = docs && docs > 0 ? `${docs.toLocaleString()} ${docs === 1 ? "doc" : "docs"}` : "Single archive";
+		rawGroups.push({
+			id: s.id,
+			label: s.label,
+			bytes,
+			hue: SOURCE_HUE_MAP[s.id] || "cross",
+			countLabel,
+			children: []
+		});
+	}
+	if (storage.temp_bytes > 0) rawGroups.push({
+		id: "temp",
+		label: "Temporary download files",
+		bytes: storage.temp_bytes,
+		hue: "temp",
+		countLabel: plural(storage.temp_files || 1, "file"),
+		children: []
+	});
+	rawGroups.sort((a, b) => b.bytes - a.bytes);
+	const totalBytes = rawGroups.reduce((sum, g) => sum + g.bytes, 0);
+	return {
+		totalBytes,
+		collectionCount: rawGroups.filter((g) => g.id !== "temp").length,
+		groups: rawGroups.map((g) => {
+			const pct = totalBytes > 0 ? g.bytes / totalBytes * 100 : 0;
+			const maxChild = g.children.reduce((m, c) => Math.max(m, c.bytes), 0);
+			return {
+				id: g.id,
+				label: g.label,
+				bytes: g.bytes,
+				pct,
+				pctLabel: formatSharePct(pct),
+				hue: g.hue,
+				countLabel: g.countLabel,
+				children: g.children.map((c) => ({
+					...c,
+					shareWithinGroup: maxChild > 0 ? c.bytes / maxChild : 0
+				}))
+			};
+		})
+	};
+}
+function spotlightText(g) {
+	const sz = fmtBytes(g.bytes) || "0 KB";
+	return `${g.label}: ${sz} (${g.pctLabel} of total)`;
+}
+function storageMeterHtml(breakdown, expandedGroups) {
+	const defaultSpotlight = breakdown.totalBytes > 0 ? "Hover or focus a bar segment or collection to inspect its share." : "No federal collections are downloaded on this computer yet.";
+	const barHtml = breakdown.totalBytes > 0 ? `<div class="storage-bar" role="group" aria-label="Storage distribution across collections">
+        ${breakdown.groups.map((g, i) => {
+		const flexWeight = Math.max(g.pct, 2.2).toFixed(2);
+		const sz = fmtBytes(g.bytes) || "0 KB";
+		const delay = Math.min(i * 45, 240);
+		return `<button type="button" class="storage-seg" data-storage-seg="${escapeHtml(g.id)}" data-storage-group="${escapeHtml(g.id)}" data-storage-spotlight="${escapeHtml(spotlightText(g))}" data-storage-hue="${g.hue}" style="flex:${flexWeight} 1 0%;--seg-delay:${delay}ms" aria-label="${escapeHtml(`${g.label}: ${sz} (${g.pctLabel})`)}"></button>`;
+	}).join("")}
+      </div>` : "";
+	const rowsHtml = breakdown.groups.map((g) => {
+		const sz = fmtBytes(g.bytes) || "0 KB";
+		const spot = escapeHtml(spotlightText(g));
+		if (g.children.length > 0) {
+			const open = expandedGroups.has(g.id);
+			return `<div class="storage-group" data-storage-group-wrap="${escapeHtml(g.id)}">
+          <button type="button" class="storage-row storage-row-btn" id="storage-row-${escapeHtml(g.id)}" data-storage-toggle="${escapeHtml(g.id)}" data-storage-group="${escapeHtml(g.id)}" data-storage-spotlight="${spot}" aria-expanded="${open ? "true" : "false"}" aria-controls="storage-drawer-${escapeHtml(g.id)}">
+            <span class="storage-swatch" data-storage-hue="${g.hue}" aria-hidden="true"></span>
+            <span class="storage-name">${escapeHtml(g.label)}</span>
+            <span class="storage-count">${escapeHtml(g.countLabel)}</span>
+            <span class="storage-pct">${escapeHtml(g.pctLabel)}</span>
+            <span class="storage-bytes">${escapeHtml(sz)}</span>
+            ${icon("chevronRight", "storage-chev")}
+          </button>
+          <div class="storage-drawer${open ? " is-open" : ""}" id="storage-drawer-${escapeHtml(g.id)}"${open ? "" : " inert"}>
+            <div class="storage-drawer-inner">
+              <ul class="storage-children" role="list">
+                ${g.children.map((c) => {
+				const childSz = fmtBytes(c.bytes) || "0 KB";
+				return `<li class="storage-child">
+                    <span class="storage-child-main">
+                      ${c.href ? `<a class="storage-child-link" href="${escapeHtml(c.href)}">${escapeHtml(c.label)}</a>` : `<span class="storage-child-label">${escapeHtml(c.label)}</span>`}
+                      <span class="storage-child-track" aria-hidden="true"><span class="storage-child-bar" data-storage-hue="${g.hue}" style="transform:scaleX(${c.shareWithinGroup.toFixed(3)})"></span></span>
+                    </span>
+                    <span class="storage-child-bytes">${escapeHtml(childSz)}</span>
+                  </li>`;
+			}).join("")}
+              </ul>
+            </div>
+          </div>
+        </div>`;
+		}
+		return `<div class="storage-row" id="storage-row-${escapeHtml(g.id)}" tabindex="0" data-storage-group="${escapeHtml(g.id)}" data-storage-spotlight="${spot}">
+        <span class="storage-swatch" data-storage-hue="${g.hue}" aria-hidden="true"></span>
+        <span class="storage-name">${escapeHtml(g.label)}</span>
+        <span class="storage-count">${escapeHtml(g.countLabel)}</span>
+        <span class="storage-pct">${escapeHtml(g.pctLabel)}</span>
+        <span class="storage-bytes">${escapeHtml(sz)}</span>
+        <span class="storage-chev-spacer" aria-hidden="true"></span>
+      </div>`;
+	}).join("");
+	return `<div class="storage-map" id="ds-storage-map">
+      <div class="storage-hero-block">
+        <div class="ds-storage-hero">
+          <span class="ds-storage-val">${escapeHtml(fmtBytes(breakdown.totalBytes) || "0 KB")}</span>
+          <span class="ds-storage-sub">${breakdown.collectionCount ? `across ${plural(breakdown.collectionCount, "collection")}` : "on this computer"}</span>
+        </div>
+        <p class="storage-spotlight" id="ds-storage-spotlight" data-default-spotlight="${escapeHtml(defaultSpotlight)}">${escapeHtml(defaultSpotlight)}</p>
+      </div>
+      ${barHtml}
+      ${rowsHtml ? `<div class="storage-list" role="region" aria-label="Storage breakdown by collection">${rowsHtml}</div>` : ""}
+    </div>`;
+}
+function setActiveStorageGroup(mapEl, groupId) {
+	if (!mapEl) return;
+	const spotEl = mapEl.querySelector("#ds-storage-spotlight");
+	if (!groupId) {
+		delete mapEl.dataset.activeGroup;
+		if (spotEl) spotEl.textContent = spotEl.dataset.defaultSpotlight || "";
+		return;
+	}
+	mapEl.dataset.activeGroup = groupId;
+	if (spotEl) spotEl.textContent = mapEl.querySelector(`[data-storage-group="${CSS.escape(groupId)}"][data-storage-spotlight]`)?.dataset.storageSpotlight || spotEl.dataset.defaultSpotlight || "";
+}
 // src/views/data_sources.ts
 var ds = {
 	data: null,
@@ -12845,9 +13632,14 @@ function sizeLabel(e) {
 	return `${e.approximate ? "~" : ""}${fmtBytes(e.bytes)}`;
 }
 async function loadDataSources() {
-	const [data, tpl] = await Promise.all([getJSON(SOURCES_URL), getJSON(`${SOURCES_URL}/templates`)]);
+	const [data, tpl, storage] = await Promise.all([
+		getJSON(SOURCES_URL),
+		getJSON(`${SOURCES_URL}/templates`),
+		getJSON("/api/library/storage").catch(() => null)
+	]);
 	ds.data = data;
 	ds.templates = tpl.templates || [];
+	if (storage) state.navStorage = storage;
 	if (!ds.dirty || !ds.draft) {
 		ds.draft = clone(data.selection);
 		ds.dirty = false;
@@ -12863,35 +13655,166 @@ function choiceFor(id) {
 	};
 	return d.sources[id];
 }
-function templateBarHtml() {
+var DS_CATEGORIES = [
+	{
+		id: "laws",
+		label: "Statutes & codes",
+		iconName: "book"
+	},
+	{
+		id: "rulemaking",
+		label: "Rulemaking & news",
+		iconName: "news"
+	},
+	{
+		id: "presets",
+		label: "Presets & backup",
+		iconName: "layers"
+	},
+	{
+		id: "storage",
+		label: "Disk space",
+		iconName: "folder"
+	}
+];
+var LAWS_ORDER = [
+	"constitution",
+	"usc",
+	"public_laws",
+	"cfr"
+];
+var RULEMAKING_ORDER = [
+	"fr",
+	"unified_agenda",
+	"news",
+	"dol_enforcement"
+];
+function sortByOrder(list, order) {
+	return [...list].sort((a, b) => {
+		const ai = order.indexOf(a.id);
+		const bi = order.indexOf(b.id);
+		if (ai >= 0 && bi >= 0) return ai - bi;
+		if (ai >= 0) return -1;
+		if (bi >= 0) return 1;
+		return a.label.localeCompare(b.label);
+	});
+}
+function partitionSources(sources) {
+	const laws = [];
+	const rulemaking = [];
+	for (const s of sources) if (s.category === "Statutes" || s.category === "Regulations") laws.push(s);
+	else rulemaking.push(s);
+	return {
+		laws: sortByOrder(laws, LAWS_ORDER),
+		rulemaking: sortByOrder(rulemaking, RULEMAKING_ORDER)
+	};
+}
+function dsTagHtml(label, isOn = false) {
+	if (!label) return "";
+	return `<span class="pref-soon-tag${isOn ? " is-on" : ""}">${escapeHtml(label)}</span>`;
+}
+function shortScheduleLabel(value, fallback) {
+	if (value === "auto") return "On publish";
+	if (value === "daily") return "Daily";
+	if (value === "weekly") return "Weekly";
+	if (value === "manual") return "Manual";
+	return fallback;
+}
+function dsNavTag(id, groups) {
+	if (id === "laws" || id === "rulemaking") {
+		const onCount = groups[id].filter((s) => s.available && choiceFor(s.id).enabled).length;
+		return onCount > 0 ? {
+			label: `${onCount} on`,
+			isOn: true
+		} : {
+			label: "Off",
+			isOn: false
+		};
+	}
+	if (id === "presets") {
+		const savedCount = ds.templates.filter((t) => !t.builtin).length;
+		return savedCount > 0 ? {
+			label: `${savedCount} saved`,
+			isOn: false
+		} : {
+			label: "",
+			isOn: false
+		};
+	}
+	if (!state.navStorage) return {
+		label: "",
+		isOn: false
+	};
+	const bd = buildStorageBreakdown({
+		storage: state.navStorage,
+		sources: ds.data?.sources,
+		cfrMeta: state.installedTitles,
+		uscMeta: state.installedUscTitles.map((u) => ({
+			title: u.title,
+			name: u.title_name
+		}))
+	});
+	return bd.totalBytes > 0 ? {
+		label: fmtBytes(bd.totalBytes),
+		isOn: false
+	} : {
+		label: "",
+		isOn: false
+	};
+}
+function presetsStageHtml() {
 	const groups = /* @__PURE__ */ new Map();
 	for (const t of ds.templates) {
 		const g = t.builtin ? t.group || "Presets" : "My templates";
 		if (!groups.has(g)) groups.set(g, []);
 		groups.get(g).push(t);
 	}
-	const opts = [...groups].map(([g, list]) => `<optgroup label="${escapeHtml(g)}">${list.map((t) => `<option value="${escapeHtml(t.id)}"${t.id === ds.templateId ? " selected" : ""}>${escapeHtml(t.name)}${t.default ? " (default)" : ""}</option>`).join("")}</optgroup>`).join("");
 	const cur = ds.templates.find((t) => t.id === ds.templateId);
 	const desc = cur?.description ? escapeHtml(cur.description) : "";
 	const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon("key")} Needs a free key for ${escapeHtml(cur.needs_keys.join(", "))}</span>` : "";
-	return tabLeadHtml({
-		kickerHtml: "Templates",
-		title: "Start from a template or pick sources yourself",
-		subHtml: "A template fills in the choices below. Nothing downloads until you review the changes and apply them. Turning a source off stops updates; data already on this computer stays until you remove it.",
-		actionsHtml: `<button type="button" class="btn" data-ds-act="export"${ds.templates.filter((t) => !t.builtin).length ? "" : " disabled"}>Export my templates</button>
-      <button type="button" class="btn" data-ds-act="import">Import</button>
-      <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">`,
-		id: "ds-templates"
-	}) + `<div class="ds-tpl-row">
-      <label class="ds-tpl-pick"><span class="set-name">Template</span>
-        <select class="set-select" data-ds-template aria-label="Template">${opts}</select></label>
-      <button type="button" class="btn btn-accent" data-ds-act="use-template">Use this template</button>
-      ${cur && !cur.builtin ? `<button type="button" class="btn" data-ds-act="delete-template" data-id="${escapeHtml(cur.id)}">Delete</button>` : ""}
+	const saved = ds.templates.filter((t) => !t.builtin);
+	return `<div class="pref-stage-head">
+      <span class="pref-label-wrap"><h2 class="pref-stage-title">Presets &amp; backup</h2>${helpTipBtn("Presets & backup", "Presets fill in collection switches and filters in one click. Nothing downloads until you review and apply the plan.")}</span>
+      <p class="pref-stage-desc">Start from a ready-made setup, save your own combination, or move custom presets between computers.</p>
     </div>
-    ${desc || needs ? `<p class="dr-note ds-tpl-desc">${desc}${needs}</p>` : ""}
-    <div class="ds-tpl-row">
-      <input type="text" class="set-input" data-ds-template-name maxlength="80" placeholder="Name for your checklist, e.g. My EPA desk" aria-label="Template name">
-      <button type="button" class="btn" data-ds-act="save-template">Save my checklist as a template</button>
+    <div class="pref-list" id="ds-templates">
+      <div class="pref-row-stack">
+        <label class="set-control-label" for="ds-template-select-btn">Starter preset</label>
+        <div class="key-input-row">
+          ${menuSelectHtml({
+		id: "ds-template-select",
+		label: "Template",
+		value: ds.templateId,
+		groups: [...groups].map(([g, list]) => ({
+			label: g,
+			options: list.map((t) => ({
+				value: t.id,
+				label: `${t.name}${t.default ? " (default)" : ""}`
+			}))
+		})),
+		selectAttrs: "data-ds-template aria-label=\"Template\"",
+		cls: "ds-preset-select"
+	})}
+          <button type="button" class="btn btn-accent" data-ds-act="use-template">Use this template</button>
+          ${cur && !cur.builtin ? `<button type="button" class="btn" data-ds-act="delete-template" data-id="${escapeHtml(cur.id)}">Delete</button>` : ""}
+        </div>
+        ${desc || needs ? `<p class="dr-note ds-tpl-desc">${desc}${needs}</p>` : ""}
+      </div>
+      <div class="pref-row-stack">
+        <label class="set-control-label" for="ds-template-name-input">Save current selection as a preset</label>
+        <div class="key-input-row">
+          <input id="ds-template-name-input" type="text" class="key-input" data-ds-template-name maxlength="80" placeholder="Name, for example Environmental desk" aria-label="Template name">
+          <button type="button" class="btn" data-ds-act="save-template">Save preset</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Backup custom presets</span>${helpTipBtn("Backup custom presets", "Export your saved custom presets to a JSON file or import presets saved from another computer.")}</span>
+        <div class="set-inline-acts">
+          <button type="button" class="btn btn-sm" data-ds-act="import">Import</button>
+          <button type="button" class="btn btn-sm" data-ds-act="export"${saved.length ? "" : " disabled"}>Export</button>
+          <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">
+        </div>
+      </div>
     </div>`;
 }
 function statusLine(s) {
@@ -12906,11 +13829,16 @@ function statusLine(s) {
 	if (st.jobs?.length) bits.push("download in progress");
 	return `<p class="ds-status">${escapeHtml(bits.join(" — "))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ""}</p>`;
 }
-var MODAL_KEYS = /* @__PURE__ */ new Set(["dol_api_key", "anthropic_api_key"]);
+var MODAL_KEYS = /* @__PURE__ */ new Set([
+	"dol_api_key",
+	"ollama_api_key",
+	"openrouter_api_key",
+	"perplexity_api_key"
+]);
 function addKeyHtml(env) {
 	const k = (env || "").toLowerCase();
-	if (MODAL_KEYS.has(k)) return `<button type="button" class="btn btn-sm" data-open-env="${escapeHtml(k)}">Add key</button>`;
-	return env ? `<span class="ds-key-how">Add <code>${escapeHtml(env)}=…</code> to <code>reader/.env</code>, then restart.</span>` : "";
+	if (MODAL_KEYS.has(k)) return `<button type="button" class="btn btn-sm" data-open-env="${escapeHtml(k)}">Connect</button>`;
+	return env ? `<span class="ds-key-how">Optional registration key (configured outside the app if needed).</span>` : "";
 }
 function keyHtml(s) {
 	const parts = [];
@@ -12975,33 +13903,66 @@ function filterHtml(s, f, choice) {
 	if (f.type === "number") return `<label class="ds-filter ds-number"><span class="set-name">${escapeHtml(f.label)}</span>
       <span class="ds-number-in"><input type="number" class="set-input" data-ds-number="${escapeHtml(key)}" min="${f.min ?? ""}" max="${f.max ?? ""}" value="${escapeHtml(String(value ?? ""))}"> ${escapeHtml(f.unit || "")}</span>
       ${f.description ? `<span class="dr-note">${escapeHtml(f.description)}</span>` : ""}</label>`;
-	return `<label class="ds-filter"><span class="set-name">${escapeHtml(f.label)}</span>
-    <select class="set-select" data-ds-choice="${escapeHtml(key)}">${(f.options || []).map((o) => `<option value="${escapeHtml(String(o.value))}"${String(o.value) === String(value) ? " selected" : ""}>${escapeHtml(o.label)}</option>`).join("")}</select></label>`;
+	return `<div class="ds-filter"><span class="set-name">${escapeHtml(f.label)}</span>
+    ${menuSelectHtml({
+		id: `ds-choice-${s.id}-${f.id}`,
+		label: f.label,
+		value: String(value ?? ""),
+		options: (f.options || []).map((o) => ({
+			value: String(o.value),
+			label: o.label
+		})),
+		selectAttrs: `data-ds-choice="${escapeHtml(key)}"`
+	})}</div>`;
 }
-function sourceCardHtml(s) {
-	if (!s.available) return `<section class="set-card ds-card is-soon" data-ds-source="${escapeHtml(s.id)}">
-      <div class="ds-card-head"><span class="ds-abbr">${escapeHtml(s.short || s.id)}</span>
-        <h3 class="ds-title">${escapeHtml(s.label)}</h3><span class="ds-soon">Coming soon</span></div>
-      <p class="ds-desc">${escapeHtml(s.description)}</p></section>`;
+function sourceRowHtml(s) {
+	const tip = `${s.description} Official source: ${s.provider}.`;
+	if (!s.available) return `<section class="ds-item is-soon" data-ds-source="${escapeHtml(s.id)}">
+      <div class="ds-item-head">
+        <div class="ds-item-copy">
+          <div class="service-title-row">
+            <h3 class="service-title">${escapeHtml(s.label)}</h3>
+            ${helpTipBtn(s.label, tip)}
+            <span class="pref-soon-tag">Soon</span>
+          </div>
+          <p class="service-desc">${escapeHtml(s.description)}</p>
+        </div>
+      </div>
+    </section>`;
 	const c = choiceFor(s.id);
 	const open = ds.open.has(s.id);
 	const sched = s.schedule_options.find((o) => o.value === c.schedule);
-	return `<section class="set-card ds-card${c.enabled ? "" : " is-off"}" data-ds-source="${escapeHtml(s.id)}">
-      <div class="ds-card-head">
+	return `<section class="ds-item${c.enabled ? "" : " is-off"}" data-ds-source="${escapeHtml(s.id)}">
+      <div class="ds-item-head">
+        <div class="ds-item-copy">
+          <div class="service-title-row">
+            <h3 class="service-title">${escapeHtml(s.label)}</h3>
+            ${helpTipBtn(s.label, tip)}
+          </div>
+          <p class="service-desc">${escapeHtml(s.description)}</p>
+          ${statusLine(s)}
+        </div>
         <label class="ds-switch"><input type="checkbox" role="switch" data-ds-enable="${escapeHtml(s.id)}"${c.enabled ? " checked" : ""} aria-label="Keep ${escapeHtml(s.label)} up to date"><span class="ds-switch-ui" aria-hidden="true"></span></label>
-        <span class="ds-abbr">${escapeHtml(s.short || s.id)}</span>
-        <h3 class="ds-title">${escapeHtml(s.label)}</h3>
       </div>
-      <p class="ds-desc">${escapeHtml(s.description)} <span class="ds-provider">From ${escapeHtml(s.provider)}.</span></p>
-      ${statusLine(s)}
-      ${keyHtml(s)}
-      <div class="ds-row">
-        <label class="ds-sched"><span class="set-name">Check for updates</span>
-          <select class="set-select" data-ds-schedule="${escapeHtml(s.id)}"${c.enabled ? "" : " disabled"}>${s.schedule_options.map((o) => `<option value="${escapeHtml(o.value)}"${o.value === c.schedule ? " selected" : ""}>${escapeHtml(o.label)}</option>`).join("")}</select></label>
-        ${sched?.description ? `<span class="dr-note">${escapeHtml(sched.description)}</span>` : ""}
-      </div>
-      ${s.filters.length ? `<button type="button" class="ds-more" data-ds-toggle-open="${escapeHtml(s.id)}" aria-expanded="${open}">${open ? "Hide" : "Choose"} what to collect ${icon("chevronRight")}</button>
-        ${open ? `<div class="ds-filters">${s.filters.map((f) => filterHtml(s, f, c)).join("")}</div>` : ""}` : ""}
+      ${c.enabled ? keyHtml(s) : ""}
+      ${c.enabled ? `<div class="ds-controls-bar">
+        <div class="ds-sched-inline">
+          <span class="pref-label-wrap"><span class="set-control-label">Check for updates</span>${sched?.description ? helpTipBtn("Update schedule", sched.description) : ""}</span>
+          ${segmentedHtml({
+		label: `Update schedule for ${s.label}`,
+		cls: "seg seg-md",
+		value: c.schedule,
+		dataAttr: `data-ds-schedule-btn="${escapeHtml(s.id)}" data-value`,
+		items: s.schedule_options.map((o) => ({
+			value: o.value,
+			label: escapeHtml(shortScheduleLabel(o.value, o.label)),
+			attrs: o.description ? `title="${escapeHtml(o.description)}"` : ""
+		}))
+	})}
+        </div>
+        ${s.filters.length ? `<button type="button" class="ds-more" data-ds-toggle-open="${escapeHtml(s.id)}" aria-expanded="${open}">${open ? "Hide" : "Choose"} what to collect ${icon("chevronRight")}</button>` : ""}
+      </div>` : ""}
+      ${c.enabled && s.filters.length && open ? `<div class="ds-filters">${s.filters.map((f) => filterHtml(s, f, c)).join("")}</div>` : ""}
     </section>`;
 }
 function reviewHtml() {
@@ -13031,15 +13992,76 @@ function reviewHtml() {
       <button type="button" class="btn btn-accent" data-ds-act="review"${ds.busy ? " disabled" : ""}>Review changes</button>
     </div>` : "";
 }
+function storageStageHtml() {
+	const st = state.navStorage;
+	if (!st) return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
+        <div class="pref-stage-head">
+          <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
+          <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+        </div>
+        <p class="dr-note">Measuring disk usage…</p>
+      </div>`;
+	return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
+      <div class="pref-stage-head">
+        <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
+        <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+      </div>
+      ${storageMeterHtml(buildStorageBreakdown({
+		storage: st,
+		sources: ds.data?.sources,
+		cfrMeta: state.installedTitles,
+		uscMeta: state.installedUscTitles.map((u) => ({
+			title: u.title,
+			name: u.title_name
+		}))
+	}), new Set(state.storageExpandedGroups))}
+      <div class="pref-list">
+        <div class="pref-row">
+          <div class="set-control-copy">
+            <span class="set-control-label">Temporary download files</span>
+            <span class="set-control-sub">${st.temp_files ? `${plural(st.temp_files, "file")} from unfinished downloads` : "None left over"}</span>
+          </div>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? "" : " disabled"}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : "Clean"}</button>` : ""}
+        </div>
+      </div>
+      <div class="set-inline-acts"><a class="btn btn-sm" href="#/library">${icon("book")} Open Library</a></div>
+    </div>`;
+}
 function dataSourcesHtml() {
-	if (!ds.data || !ds.draft) return "<p class=\"dr-note\">Loading data sources…</p>";
-	const cats = ds.data.categories;
-	const byCat = (c) => ds.data.sources.filter((s) => s.category === c);
+	if (!ds.data || !ds.draft) return skeletonHtml("list", "Loading library collections…");
+	const groups = partitionSources(ds.data.sources);
+	const sec = DS_CATEGORIES.some((c) => c.id === state.sourcesSection) ? state.sourcesSection : "laws";
+	let stageHtml = "";
+	if (sec === "laws") stageHtml = `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Statutes &amp; codes</h2>
+        <p class="pref-stage-desc">Choose which permanent federal laws and agency regulations stay available offline on this computer.</p>
+      </div>
+      ${!ds.data.saved && !ds.dirty ? "<p class=\"dr-note ds-derived\">Following what is already downloaded on this computer. Toggle any collection below, then review and apply.</p>" : ""}
+      <div class="pref-list ds-list">${groups.laws.map(sourceRowHtml).join("")}</div>`;
+	else if (sec === "rulemaking") stageHtml = `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Rulemaking &amp; news</h2>
+        <p class="pref-stage-desc">Daily Federal Register filings, upcoming agency agendas, Newsroom updates, and workplace enforcement records.</p>
+      </div>
+      <div class="pref-list ds-list">${groups.rulemaking.map(sourceRowHtml).join("")}</div>`;
+	else if (sec === "presets") stageHtml = presetsStageHtml();
+	else stageHtml = storageStageHtml();
 	return `<div class="ds" id="ds-root">
-      ${templateBarHtml()}
-      ${!ds.data.saved && !ds.dirty ? "<p class=\"dr-note ds-derived\">You haven't saved a checklist yet, so the app follows what is already on this computer. Pick a template or change a source below, then review and apply.</p>" : ""}
-      ${cats.map((c) => byCat(c).length ? `${flagHtml(c)}<div class="ds-grid">${byCat(c).map(sourceCardHtml).join("")}</div>` : "").join("")}
-      <div id="ds-review-slot">${reviewHtml()}</div>
+      <div class="pref-shell settings-bands">
+        <div class="pref-side">
+          <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Library and storage categories">
+            ${DS_CATEGORIES.map((c) => {
+		const active = c.id === sec;
+		const tag = dsNavTag(c.id, groups);
+		return `<button type="button" role="tab" class="pref-nav-btn${active ? " is-active" : ""}" id="ds-tab-${c.id}" data-ds-sec="${c.id}" aria-selected="${active}" aria-controls="ds-stage" tabindex="${active ? "0" : "-1"}">${icon(c.iconName)}<span>${escapeHtml(c.label)}</span>${dsTagHtml(tag.label, tag.isOn)}</button>`;
+	}).join("")}
+          </nav>
+          <p class="pref-nav-foot">Changes stay in a draft until you review and apply them. Browse downloaded titles in <a class="dr-inline-link" href="#/library">Library</a>.</p>
+        </div>
+        <div class="pref-stage" id="ds-stage" role="tabpanel" aria-labelledby="ds-tab-${sec}">
+          ${stageHtml}
+          <div id="ds-review-slot">${reviewHtml()}</div>
+        </div>
+      </div>
     </div>`;
 }
 function rerender(focusSel) {
@@ -13211,6 +14233,53 @@ var inDs = (t) => Boolean(t?.closest("#ds-root"));
 onView("click", (e) => {
 	const t = e.target;
 	if (!inDs(t)) return;
+	const secBtn = t?.closest("[data-ds-sec]");
+	if (secBtn?.dataset.dsSec) {
+		const next = secBtn.dataset.dsSec;
+		if (DS_CATEGORIES.some((c) => c.id === next)) {
+			state.sourcesSection = next;
+			rerender(`#ds-tab-${next}`);
+		}
+		return;
+	}
+	const schedBtn = t?.closest("[data-ds-schedule-btn]");
+	if (schedBtn?.dataset.dsScheduleBtn && schedBtn.dataset.value) {
+		const sid = schedBtn.dataset.dsScheduleBtn;
+		const val = schedBtn.dataset.value;
+		if (choiceFor(sid).schedule !== val) {
+			choiceFor(sid).schedule = val;
+			markDirty();
+			rerender(`[data-ds-schedule-btn="${CSS.escape(sid)}"][data-value="${CSS.escape(val)}"]`);
+		}
+		return;
+	}
+	const storageToggle = t?.closest("[data-storage-toggle]");
+	if (storageToggle?.dataset.storageToggle) {
+		const gid = storageToggle.dataset.storageToggle;
+		const drawer = document.getElementById(`storage-drawer-${gid}`);
+		const idx = state.storageExpandedGroups.indexOf(gid);
+		const nextOpen = idx < 0;
+		if (nextOpen) state.storageExpandedGroups.push(gid);
+		else state.storageExpandedGroups.splice(idx, 1);
+		storageToggle.setAttribute("aria-expanded", nextOpen ? "true" : "false");
+		if (drawer) {
+			drawer.classList.toggle("is-open", nextOpen);
+			if (nextOpen) drawer.removeAttribute("inert");
+			else drawer.setAttribute("inert", "");
+		}
+		return;
+	}
+	const storageSeg = t?.closest("[data-storage-seg]");
+	if (storageSeg?.dataset.storageSeg) {
+		const gid = storageSeg.dataset.storageSeg;
+		const row = document.getElementById(`storage-row-${gid}`);
+		if (row) {
+			if (row.hasAttribute("data-storage-toggle")) row.click();
+			row.focus();
+			setActiveStorageGroup(document.getElementById("ds-storage-map"), gid);
+		}
+		return;
+	}
 	const act = t?.closest("[data-ds-act]");
 	if (act) {
 		const a = act.dataset.dsAct;
@@ -13322,6 +14391,321 @@ onView("input", (e) => {
 		li.hidden = Boolean(q) && !(li.dataset.hay || "").includes(q);
 	});
 });
+onView("keydown", (e) => {
+	const ev = e;
+	const tab = ev.target?.closest("[data-ds-sec]");
+	if (!tab || !inDs(tab)) return;
+	const idx = DS_CATEGORIES.findIndex((c) => c.id === tab.dataset.dsSec);
+	if (idx < 0) return;
+	let nextIdx = -1;
+	if (ev.key === "ArrowDown" || ev.key === "ArrowRight") nextIdx = (idx + 1) % DS_CATEGORIES.length;
+	else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") nextIdx = (idx - 1 + DS_CATEGORIES.length) % DS_CATEGORIES.length;
+	else if (ev.key === "Home") nextIdx = 0;
+	else if (ev.key === "End") nextIdx = DS_CATEGORIES.length - 1;
+	if (nextIdx < 0) return;
+	ev.preventDefault();
+	const next = DS_CATEGORIES[nextIdx].id;
+	state.sourcesSection = next;
+	rerender(`#ds-tab-${next}`);
+});
+dom.view?.addEventListener("pointerover", (e) => {
+	const mapEl = e.target?.closest("#ds-storage-map");
+	if (!mapEl) return;
+	const target = e.target?.closest("[data-storage-group]");
+	if (target?.dataset.storageGroup) setActiveStorageGroup(mapEl, target.dataset.storageGroup);
+});
+dom.view?.addEventListener("pointerout", (e) => {
+	const mapEl = e.target?.closest("#ds-storage-map");
+	if (!mapEl) return;
+	if (e.relatedTarget?.closest?.("#ds-storage-map [data-storage-group]")) return;
+	setActiveStorageGroup(mapEl, null);
+});
+dom.view?.addEventListener("focusin", (e) => {
+	const mapEl = e.target?.closest("#ds-storage-map");
+	if (!mapEl) return;
+	const target = e.target?.closest("[data-storage-group]");
+	if (target?.dataset.storageGroup) setActiveStorageGroup(mapEl, target.dataset.storageGroup);
+});
+dom.view?.addEventListener("focusout", (e) => {
+	const mapEl = e.target?.closest("#ds-storage-map");
+	if (!mapEl) return;
+	if (e.relatedTarget?.closest?.("#ds-storage-map [data-storage-group]")) return;
+	setActiveStorageGroup(mapEl, null);
+});
+// src/views/settings_downloads.ts
+function jobFrameworkLabel(j) {
+	if (j.kind.startsWith("usc-")) return "U.S. Code";
+	if (j.kind.startsWith("fr-")) return "Federal Register";
+	if (j.kind.startsWith("constitution-")) return "U.S. Constitution";
+	if (j.kind.startsWith("plaw-")) return "Public Laws";
+	if (j.kind.startsWith("agenda-")) return "Unified Agenda";
+	return "Code of Federal Regulations";
+}
+function jobOperationLabel(j) {
+	if (j.kind === "update" || j.kind.endsWith("-update")) return "Edition update";
+	if (j.kind === "part") return "Part download";
+	if (j.kind === "section") return "Section download";
+	return "Full collection";
+}
+function jobOpenHref(j) {
+	if (j.kind.startsWith("usc-")) {
+		const n = j.target?.usc_title || (j.title > 1e3 ? j.title - 1e3 : 0);
+		return n > 0 ? `#/usc/${n}/` : "#/library/usc";
+	}
+	if (j.kind.startsWith("constitution-")) return "#/constitution";
+	if (j.kind.startsWith("plaw-")) return "#/library/plaw";
+	if (j.kind.startsWith("agenda-")) return "#/news?cat=agenda";
+	if (j.kind.startsWith("fr-")) return "#/news";
+	if (j.kind === "section" && j.target?.id) return `#/title/${j.title}/section/${encodeURIComponent(j.target.id)}`;
+	if (j.kind === "part" && j.target?.id) return `#/title/${j.title}/part/${encodeURIComponent(j.target.id)}`;
+	return `#/title/${j.title}/`;
+}
+function recentStateLabel(s) {
+	if (s === "done") return {
+		cls: "is-done",
+		text: "Completed"
+	};
+	if (s === "error") return {
+		cls: "is-error",
+		text: "Failed"
+	};
+	return {
+		cls: "is-cancelled",
+		text: "Cancelled"
+	};
+}
+function queueRowsHtml(queued) {
+	if (!queued.length) return "<p class=\"dr-note dl-empty\">No downloads waiting in the queue. Choose titles in <a class=\"dr-inline-link\" href=\"#/library\">Library</a> or collections in <a class=\"dr-inline-link\" href=\"#/settings/sources\">Library &amp; storage</a>.</p>";
+	const q = state.downloadsFilter.trim().toLowerCase();
+	const indexed = queued.map((job, i) => ({
+		job,
+		pos: i + 1
+	}));
+	const filtered = q ? indexed.filter(({ job }) => `${job.label} ${jobFrameworkLabel(job)} ${jobOperationLabel(job)}`.toLowerCase().includes(q)) : indexed;
+	if (!filtered.length) return `<p class="dr-note dl-empty">No queued downloads match “${escapeHtml(state.downloadsFilter.trim())}”.</p>`;
+	return `<div class="dl-list">${filtered.map(({ job, pos }) => `<div class="dl-row" data-dl-job="${job.id}">
+      <span class="dl-ord">#${pos}</span>
+      <div class="dl-row-copy">
+        <span class="dl-row-title">${escapeHtml(job.label)}</span>
+        <span class="dl-row-meta">${escapeHtml(jobFrameworkLabel(job))} — ${escapeHtml(jobOperationLabel(job))}</span>
+      </div>
+      <button type="button" class="btn btn-sm" data-dl-cancel="${job.id}">Remove</button>
+    </div>`).join("")}</div>`;
+}
+function recentRowsHtml(recent) {
+	if (!recent.length) return "<p class=\"dr-note dl-empty\">No recent transfers in this session yet.</p>";
+	return `<div class="dl-list">${recent.map((r) => {
+		const st = recentStateLabel(r.state);
+		const when = r.finished_at ? timeAgo(r.finished_at * 1e3) : "";
+		const meta = [
+			jobFrameworkLabel(r),
+			jobOperationLabel(r),
+			when
+		].filter(Boolean).join(" — ");
+		const canRetryCfr = (r.state === "error" || r.state === "cancelled") && r.kind === "title" && r.title >= 1 && r.title <= 50;
+		const actionHtml = r.state === "done" ? `<a class="btn btn-sm" href="${escapeHtml(jobOpenHref(r))}">Open</a>` : canRetryCfr ? `<button type="button" class="btn btn-sm" data-dl-retry-cfr="${r.title}">Retry</button>` : "";
+		return `<div class="dl-row is-recent" data-dl-job="${r.id}">
+      <span class="dl-state ${st.cls}">${escapeHtml(st.text)}</span>
+      <div class="dl-row-copy">
+        <span class="dl-row-title">${escapeHtml(r.label)}</span>
+        <span class="dl-row-meta">${escapeHtml(meta)}</span>
+        ${r.state === "error" && r.error ? `<span class="dl-row-err">${escapeHtml(r.error)}</span>` : ""}
+      </div>
+      ${actionHtml}
+    </div>`;
+	}).join("")}</div>`;
+}
+function activeTransferHtml(current) {
+	const m = dockModel(current);
+	const pctText = m.pct == null ? "" : `${m.pct}%`;
+	const cancelling = Boolean(current.cancelling);
+	const locked = current.phase === "Installing";
+	const steps = DOCK_STEPS.map((_, i) => `<span class="${i < m.step ? "is-done" : i === m.step ? "is-now" : ""}"></span>`).join("");
+	return `<section class="dl-active" aria-label="Active download">
+      <div class="dl-active-head">
+        <div class="dl-active-copy">
+          <span class="stat-dot is-busy" aria-hidden="true"></span>
+          <span class="dl-active-title">${escapeHtml(current.label)}</span>
+          <span class="dl-active-fw">${escapeHtml(jobFrameworkLabel(current))}</span>
+        </div>
+        <div class="dl-active-acts">
+          <span class="dl-active-pct" data-dl-f="pct">${pctText}</span>
+          <button type="button" class="btn btn-sm" data-dl-cancel="${current.id}"${cancelling || locked ? " disabled" : ""}>${cancelling ? "Cancelling…" : locked ? "Installing…" : "Cancel download"}</button>
+        </div>
+      </div>
+      <div class="dl-active-phase">
+        <span data-dl-f="phase">${escapeHtml(cancelling ? "Cancelling…" : m.label)}</span>
+        ${m.step >= 0 ? `<span class="dock-steps" role="img" aria-label="Step ${m.step + 1} of ${DOCK_STEPS.length}">${steps}</span>` : ""}
+      </div>
+      <div class="dock-track"><span class="dock-fill${m.pct == null ? " is-indeterminate" : ""}" data-dl-f="fill" style="transform:scaleX(${m.pct == null ? .35 : m.pct / 100})"></span></div>
+      <div class="dl-active-tele"><span data-dl-f="left">${escapeHtml(m.left)}</span><span data-dl-f="right">${escapeHtml(m.right)}</span></div>
+    </section>`;
+}
+var lastStructSig = "";
+function computeStructSig() {
+	const { current, queued, recent } = state.jobs;
+	const m = dockModel(current);
+	return [
+		current?.id ?? "",
+		current?.cancelling ? "1" : "0",
+		current?.phase ?? "",
+		m.step,
+		m.pct == null ? "ind" : "det",
+		queued.map((q) => q.id).join("."),
+		recent.map((r) => `${r.id}:${r.state}`).join("."),
+		state.downloadsSubTab
+	].join("|");
+}
+function settingsDownloadsHtml() {
+	const { current, queued, recent } = state.jobs;
+	const sub = state.downloadsSubTab === "recent" ? "recent" : "queued";
+	const doneCount = recent.filter((r) => r.state === "done").length;
+	const statusLine = current ? "Active download in progress" : queued.length ? "Waiting to start" : "All transfers complete";
+	lastStructSig = computeStructSig();
+	const panelHtml = sub === "queued" ? `${queued.length > 6 ? `<div class="dl-filter-bar"><div class="model-search-wrap">${icon("search")}<input id="dl-queue-filter" class="key-input model-search-input" type="search" value="${escapeHtml(state.downloadsFilter)}" placeholder="Filter ${queued.length} queued downloads…" autocomplete="off" spellcheck="false" aria-label="Filter queued downloads"></div></div>` : ""}
+      <div id="dl-queue-results">${queueRowsHtml(queued)}</div>` : recentRowsHtml(recent);
+	return `<div class="downloads-page" id="downloads-root">
+      <div class="usage-head">
+        <div class="usage-head-left">
+          <h2 class="usage-section-title">Transfer queue</h2>
+          <span class="usage-since">${statusLine}</span>
+        </div>
+        <div class="usage-head-acts">
+          ${queued.length ? `<button type="button" class="btn btn-sm" data-dl-act="clear-queue">Clear queue (${queued.length})</button>` : ""}
+          <a class="btn btn-sm" href="#/library">${icon("book")} Open Library</a>
+        </div>
+      </div>
+
+      <div class="usage-kpis" aria-label="Transfer summary">
+        <div class="usage-kpi">
+          <span class="usage-kpi-label">Downloading now</span>
+          <span class="usage-kpi-val">${current ? "1" : "0"}</span>
+        </div>
+        <div class="usage-kpi">
+          <span class="usage-kpi-label">Waiting in queue</span>
+          <span class="usage-kpi-val">${queued.length.toLocaleString()}</span>
+        </div>
+        <div class="usage-kpi">
+          <span class="usage-kpi-label">Completed recently</span>
+          <span class="usage-kpi-val">${doneCount.toLocaleString()}</span>
+        </div>
+      </div>
+
+      ${current ? activeTransferHtml(current) : ""}
+
+      <section class="usage-sub-section" aria-label="Queue and history">
+        <div class="usage-subtabs" role="tablist" aria-label="Download views">
+          <button type="button" role="tab" class="usage-subtab${sub === "queued" ? " is-active" : ""}" data-dl-subtab="queued" aria-selected="${sub === "queued"}">In queue (${queued.length})</button>
+          <button type="button" role="tab" class="usage-subtab${sub === "recent" ? " is-active" : ""}" data-dl-subtab="recent" aria-selected="${sub === "recent"}">Recent (${recent.length})</button>
+        </div>
+        <div class="dl-panel">${panelHtml}</div>
+      </section>
+    </div>`;
+}
+function rerenderDownloads() {
+	const root = document.getElementById("downloads-root");
+	if (!root) return;
+	const active = document.activeElement;
+	const keepFilter = active?.id === "dl-queue-filter" ? {
+		value: active.value,
+		start: active.selectionStart,
+		end: active.selectionEnd
+	} : null;
+	const top = dom.main?.scrollTop ?? 0;
+	root.outerHTML = settingsDownloadsHtml();
+	if (dom.main) dom.main.scrollTop = top;
+	if (keepFilter) {
+		const next = document.getElementById("dl-queue-filter");
+		if (next) {
+			next.value = keepFilter.value;
+			next.focus();
+			if (keepFilter.start != null && keepFilter.end != null && next.setSelectionRange) try {
+				next.setSelectionRange(keepFilter.start, keepFilter.end);
+			} catch {}
+		}
+	}
+}
+function syncSettingsDownloadsInPlace() {
+	const root = document.getElementById("downloads-root");
+	if (!root) return;
+	if (computeStructSig() !== lastStructSig) {
+		rerenderDownloads();
+		return;
+	}
+	const current = state.jobs.current;
+	if (!current) return;
+	const m = dockModel(current);
+	const set = (f, v) => {
+		const n = root.querySelector(`[data-dl-f="${f}"]`);
+		if (n && n.textContent !== v) n.textContent = v;
+	};
+	set("pct", m.pct == null ? "" : `${m.pct}%`);
+	set("left", m.left);
+	set("right", m.right);
+	const fill = root.querySelector("[data-dl-f=\"fill\"]");
+	if (fill && m.pct != null) fill.style.transform = `scaleX(${m.pct / 100})`;
+}
+async function loadSettingsDownloads() {
+	try {
+		setJobs(await fetchLibraryJobs());
+		pollJobsIfActive();
+	} catch {}
+}
+onView("click", (e) => {
+	const t = e.target;
+	if (!t?.closest("#downloads-root")) return;
+	const sub = t.closest("[data-dl-subtab]");
+	if (sub?.dataset.dlSubtab) {
+		state.downloadsSubTab = sub.dataset.dlSubtab === "recent" ? "recent" : "queued";
+		rerenderDownloads();
+		return;
+	}
+	const cancelBtn = t.closest("[data-dl-cancel]");
+	if (cancelBtn?.dataset.dlCancel) {
+		cancelBtn.disabled = true;
+		getJSON(`/api/library/jobs/${encodeURIComponent(cancelBtn.dataset.dlCancel)}/cancel`, { method: "POST" }).then(() => pollJobs()).catch((err) => {
+			cancelBtn.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not cancel download.", 5e3);
+		});
+		return;
+	}
+	const clearBtn = t.closest("[data-dl-act=\"clear-queue\"]");
+	if (clearBtn) {
+		clearBtn.disabled = true;
+		getJSON("/api/library/jobs/clear", { method: "POST" }).then((res) => {
+			for (const j of res.cancelled || []) state.jobsSeenActive.delete(j.id);
+			if (res.count) showToast(`Cleared ${plural(res.count, "queued download")}`);
+			return pollJobs();
+		}).catch((err) => {
+			clearBtn.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not clear queue.", 5e3);
+		});
+		return;
+	}
+	const retryBtn = t.closest("[data-dl-retry-cfr]");
+	if (retryBtn?.dataset.dlRetryCfr) {
+		const titleNum = Number(retryBtn.dataset.dlRetryCfr);
+		retryBtn.disabled = true;
+		getJSON("/api/library/batch-download", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ titles: [titleNum] })
+		}).then((res) => {
+			for (const j of res.queued || []) state.jobsSeenActive.add(j.id);
+			return pollJobs();
+		}).catch((err) => {
+			retryBtn.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not retry download.", 5e3);
+		});
+	}
+});
+onView("input", (e) => {
+	const inp = e.target;
+	if (!inp || inp.id !== "dl-queue-filter") return;
+	state.downloadsFilter = inp.value;
+	const results = document.getElementById("dl-queue-results");
+	if (results) results.innerHTML = queueRowsHtml(state.jobs.queued);
+});
 // src/core/integrity.ts
 /** The authority chain's order, as the rest of the app lists frameworks. */
 var INTEGRITY_FRAMEWORKS = [
@@ -13341,15 +14725,6 @@ var RANK = {
 /** The most serious status of a set (a store with only notes reads as a note). */
 function worstStatus(statuses) {
 	return statuses.reduce((w, s) => RANK[s] > RANK[w] ? s : w, "INFO");
-}
-/** The plain word shown for a status. */
-function statusWord(s) {
-	return {
-		OK: "OK",
-		WARN: "Check",
-		FAIL: "Problem",
-		INFO: "Note"
-	}[s] || s;
 }
 /** The report grouped by framework, then by store ("title 29", "corpus", …), in report order. */
 function groupIntegrity(report) {
@@ -13414,92 +14789,1014 @@ function incompleteTitleNotice(meta) {
 	const sample = (meta?.missing_sample || []).slice(0, 3).map((id) => `§\u00a0${id}`).join(", ");
 	return `${n === 1 ? "1 section" : `${n.toLocaleString()} sections`} listed in eCFR’s table of contents had no text in this download${sample ? ` (for example ${sample})` : ""}, so ${n === 1 ? "it isn’t" : "they aren’t"} in this copy.`;
 }
+var CHECK_LABELS = {
+	database: "Local database",
+	sqlite_integrity: "Local database",
+	schema: "Database structure",
+	sections: "Section count",
+	counts: "Item count",
+	section_counts: "Section count",
+	documents: "Document count",
+	laws: "Law count",
+	entries: "Entry count",
+	editions: "Edition counts",
+	completeness: "Completeness",
+	missing_leaves: "Missing sections",
+	coverage: "Archive coverage",
+	raw_sha256: "Record checksums",
+	body_sha256: "Document checksums",
+	sha256: "Checksums",
+	source_xml: "Source XML",
+	source_zip: "Source archive",
+	xml_sha256: "Source checksum",
+	upstream: "Official edition",
+	freshness: "Freshness",
+	last_update: "Last update",
+	govinfo: "GovInfo cross-check",
+	installed: "Install state",
+	staged_build: "Staged build"
+};
+var REPAIR_WARN_CHECKS = /* @__PURE__ */ new Set([
+	"sections",
+	"documents",
+	"counts",
+	"laws",
+	"entries",
+	"editions",
+	"coverage",
+	"missing_leaves"
+]);
+var UPDATE_WARN_CHECKS = /* @__PURE__ */ new Set([
+	"upstream",
+	"freshness",
+	"last_update"
+]);
+var TECHNICAL_ONLY_CHECKS = /* @__PURE__ */ new Set(["unknown_tags", "duplicate_ids"]);
+function friendlyCheckLabel(check) {
+	if (CHECK_LABELS[check]) return CHECK_LABELS[check];
+	const s = check.replace(/_/g, " ");
+	return s ? s.charAt(0).toUpperCase() + s.slice(1) : check;
+}
+function isTechnicalOnlyNote(c) {
+	if (TECHNICAL_ONLY_CHECKS.has(c.check)) return true;
+	if (c.status === "INFO") {
+		const d = c.detail.toLowerCase();
+		if (d.includes("not cached on disk") || d.includes("built before it was recorded") || d.includes("no full-text bodies fetched yet") || d.includes("govinfo_api_key not set") || d.includes("no recorded hash") || d.includes("no hash was recorded") || d.includes("no publication date to cross-check")) return true;
+	}
+	return false;
+}
+function isOfflineUnreachable(c) {
+	return (c.check === "upstream" || c.check === "govinfo") && c.status === "WARN" && /couldn't reach/i.test(c.detail);
+}
+function friendlyDetail(c) {
+	const d = c.detail;
+	if (c.check === "database" && /:\s*ok$/i.test(d)) return "Database file is readable and passed integrity check.";
+	if (c.check === "missing_leaves" && c.status === "OK") return "All table-of-contents sections contain text.";
+	if (c.check === "missing_leaves" && c.status === "WARN") {
+		const m = /^(\d+)\s+structure leaves had no XML text(?:,\s*e\.g\.\s*(.+))?/i.exec(d);
+		if (m) {
+			const n = Number(m[1]);
+			return `${n === 1 ? "1 section" : `${n.toLocaleString()} sections`} in the table of contents had no text in this download${m[2] ? ` (for example ${m[2]})` : ""}.`;
+		}
+	}
+	if (c.check === "raw_sha256" && c.status === "OK") {
+		const m = /all (\d+) API records/i.exec(d);
+		if (m) return `All ${Number(m[1]).toLocaleString()} records match their recorded SHA-256 checksums.`;
+	}
+	if (c.check === "upstream" && c.status === "WARN") {
+		const cfrMatch = /^edition\s+(\S+),\s*eCFR has\s+(\S+)/i.exec(d);
+		if (cfrMatch) return `Newer edition ${cfrMatch[2]} is available from eCFR (installed: ${cfrMatch[1]}).`;
+		const uscMatch = /^release point\s+(\S+),\s*OLRC is at\s+(\S+)/i.exec(d);
+		if (uscMatch) return `Newer release ${uscMatch[2]} is available from OLRC (installed: ${uscMatch[1]}).`;
+		const constMatch = /^installed\s+(\S+),\s*GovInfo has\s+(\S+)/i.exec(d);
+		if (constMatch) return `Newer House Manual ${constMatch[2]} is available from GovInfo (installed: ${constMatch[1]}).`;
+		const agMatch = /^newest installed\s+(\S+),\s*reginfo\.gov has\s+(\S+)/i.exec(d);
+		if (agMatch) return `Newer Unified Agenda edition ${agMatch[2]} is available (installed: ${agMatch[1]}).`;
+	}
+	if (c.check === "upstream" && c.status === "OK") return `${d.charAt(0).toUpperCase()}${d.slice(1)}.`;
+	return d;
+}
+function remediationForTarget(corpus, titleNum, mode) {
+	if (corpus === "cfr" && titleNum != null) return mode === "update" ? {
+		key: `cfr:${titleNum}`,
+		label: `Update Title ${titleNum}`,
+		url: `/api/library/${titleNum}/update`,
+		body: null,
+		jobTitleKey: titleNum
+	} : {
+		key: `cfr:${titleNum}`,
+		label: `Re-download Title ${titleNum}`,
+		url: "/api/library/download",
+		body: { title: titleNum },
+		jobTitleKey: titleNum
+	};
+	if (corpus === "usc" && titleNum != null) return {
+		key: `usc:${titleNum}`,
+		label: `${mode === "update" ? "Update" : "Re-download"} Title ${titleNum}`,
+		url: "/api/usc/download",
+		body: { title: titleNum },
+		jobTitleKey: 1e3 + titleNum
+	};
+	if (corpus === "fr") return mode === "update" ? {
+		key: "fr:corpus",
+		label: "Refresh archive",
+		url: "/api/fr/update",
+		body: null,
+		jobTitleKey: 0
+	} : {
+		key: "fr:corpus",
+		label: "Rebuild archive",
+		url: "/api/fr/build",
+		body: {},
+		jobTitleKey: 0
+	};
+	if (corpus === "constitution") return mode === "update" ? {
+		key: "constitution:corpus",
+		label: "Check for update",
+		url: "/api/constitution/update",
+		body: null,
+		jobTitleKey: 2e3
+	} : {
+		key: "constitution:corpus",
+		label: "Re-download",
+		url: "/api/constitution/build",
+		body: null,
+		jobTitleKey: 2e3
+	};
+	if (corpus === "plaw") return mode === "update" ? {
+		key: "plaw:corpus",
+		label: "Update Public Laws",
+		url: "/api/plaw/update",
+		body: null,
+		jobTitleKey: 3e3
+	} : {
+		key: "plaw:corpus",
+		label: "Rebuild Public Laws",
+		url: "/api/plaw/build",
+		body: {},
+		jobTitleKey: 3e3
+	};
+	if (corpus === "agenda") return mode === "update" ? {
+		key: "agenda:corpus",
+		label: "Update Unified Agenda",
+		url: "/api/agenda/update",
+		body: null,
+		jobTitleKey: 4e3
+	} : {
+		key: "agenda:corpus",
+		label: "Rebuild Unified Agenda",
+		url: "/api/agenda/build",
+		body: {},
+		jobTitleKey: 4e3
+	};
+	return null;
+}
+function readerHrefForTarget(corpus, titleNum) {
+	if (corpus === "cfr" && titleNum != null) return `#/title/${titleNum}/`;
+	if (corpus === "usc" && titleNum != null) return `#/usc/${titleNum}/`;
+	if (corpus === "constitution") return "#/constitution";
+	if (corpus === "plaw") return "#/library/plaw";
+	if (corpus === "agenda") return "#/news?cat=agenda";
+	if (corpus === "fr") return "#/news";
+	return "#/library";
+}
+function editionLabelFrom(prov) {
+	if (!prov) return "";
+	if (prov.edition && prov.edition !== "unknown") return `Edition ${prov.edition}`;
+	if (prov.release_point && prov.release_point !== "unknown") return `Release ${prov.release_point}`;
+	if (prov.window_end && prov.window_end !== "unknown") return `Through ${prov.window_end}`;
+	if (prov.current_through && prov.current_through !== "unknown") return `Through ${prov.current_through}`;
+	return "";
+}
+function assessIntegrityTarget(corpus, frameworkLabel, t, titleNames) {
+	const m = /^title\s+(\d+)$/i.exec(t.target.trim());
+	const titleNum = m ? Number(m[1]) : null;
+	const knownName = titleNum != null ? titleNames?.get(titleNum) : "";
+	const displayLabel = titleNum != null ? knownName ? `Title ${titleNum} — ${knownName}` : `Title ${titleNum}` : frameworkLabel;
+	const primaryChecks = [];
+	const technicalNotes = [];
+	let hasRepair = false;
+	let hasUpdate = false;
+	let hasOffline = false;
+	let repairHeadline = "";
+	let updateHeadline = "";
+	for (const c of t.checks) {
+		if (isTechnicalOnlyNote(c)) {
+			if (c.status !== "OK" || TECHNICAL_ONLY_CHECKS.has(c.check)) technicalNotes.push(`${friendlyCheckLabel(c.check)}: ${c.detail}`);
+			continue;
+		}
+		const text = friendlyDetail(c);
+		if (isOfflineUnreachable(c)) {
+			hasOffline = true;
+			primaryChecks.push({
+				label: friendlyCheckLabel(c.check),
+				status: "INFO",
+				text: "Could not reach official server right now; local copy is intact."
+			});
+			continue;
+		}
+		if (c.status === "FAIL" || c.status === "WARN" && REPAIR_WARN_CHECKS.has(c.check)) {
+			hasRepair = true;
+			if (!repairHeadline) repairHeadline = text;
+			primaryChecks.push({
+				label: friendlyCheckLabel(c.check),
+				status: c.status,
+				text
+			});
+			continue;
+		}
+		if (c.status === "WARN" && UPDATE_WARN_CHECKS.has(c.check)) {
+			hasUpdate = true;
+			if (!updateHeadline) updateHeadline = text;
+			primaryChecks.push({
+				label: friendlyCheckLabel(c.check),
+				status: "WARN",
+				text
+			});
+			continue;
+		}
+		primaryChecks.push({
+			label: friendlyCheckLabel(c.check),
+			status: c.status,
+			text
+		});
+	}
+	let health = "healthy";
+	let headline = "Database readable and all recorded checks passed.";
+	if (hasRepair) {
+		health = "repair";
+		headline = repairHeadline;
+	} else if (hasUpdate) {
+		health = "update";
+		headline = updateHeadline;
+	} else if (hasOffline) {
+		health = "offline_unreachable";
+		headline = "Local copy is intact; official source could not be reached.";
+	}
+	const fix = health === "repair" ? remediationForTarget(corpus, titleNum, "repair") : health === "update" ? remediationForTarget(corpus, titleNum, "update") : null;
+	const forceRebuild = remediationForTarget(corpus, titleNum, "repair");
+	return {
+		corpus,
+		frameworkLabel,
+		target: t.target,
+		titleNum,
+		displayLabel,
+		editionLabel: editionLabelFrom(t.provenance),
+		health,
+		headline,
+		primaryChecks,
+		technicalNotes,
+		fix,
+		forceRebuild
+	};
+}
+function mergeCorpusIntegrityReport(existing, partial, corpus) {
+	const items = [...(existing?.items || []).filter((i) => i.corpus !== corpus), ...partial.items || []];
+	const summary = {
+		OK: 0,
+		WARN: 0,
+		FAIL: 0,
+		INFO: 0
+	};
+	for (const item of items) summary[item.status] = (summary[item.status] || 0) + 1;
+	return {
+		status: (summary.FAIL || 0) > 0 ? "FAIL" : (summary.WARN || 0) > 0 ? "WARN" : "OK",
+		summary,
+		items,
+		checked_at: partial.checked_at || (/* @__PURE__ */ new Date()).toISOString(),
+		online: Boolean(existing?.online || partial.online)
+	};
+}
 // src/views/integrity.ts
-var report = null;
-var loading = false;
-var error = "";
-var stWord = (s) => `<span class="int-st int-st-${s.toLowerCase()}">${escapeHtml(statusWord(s))}</span>`;
-function provenanceHtml(t) {
+function frameworkIcon(corpus) {
+	if (corpus === "fr" || corpus === "agenda") return "news";
+	if (corpus === "plaw" || corpus === "constitution") return "layers";
+	return "book";
+}
+function titleNamesFor(corpus) {
+	const m = /* @__PURE__ */ new Map();
+	if (corpus === "cfr") for (const t of state.installedTitles) m.set(t.title, t.name || "");
+	else if (corpus === "usc") for (const t of state.installedUscTitles) m.set(t.title, t.title_name || "");
+	return m;
+}
+function isJobActiveFor(jobTitleKey) {
+	const { current, queued } = state.jobs;
+	if (current && current.title === jobTitleKey) return true;
+	return queued.some((q) => q.title === jobTitleKey);
+}
+function healthWord(health) {
+	if (health === "repair") return {
+		cls: "int-st-fail",
+		text: "Repair"
+	};
+	if (health === "update") return {
+		cls: "int-st-update",
+		text: "Update"
+	};
+	if (health === "offline_unreachable") return {
+		cls: "int-st-warn",
+		text: "Offline"
+	};
+	return {
+		cls: "int-st-ok",
+		text: "Verified"
+	};
+}
+function checkStatusWord(s) {
+	if (s === "FAIL") return {
+		cls: "int-st-fail",
+		text: "Problem"
+	};
+	if (s === "WARN") return {
+		cls: "int-st-warn",
+		text: "Check"
+	};
+	if (s === "OK") return {
+		cls: "int-st-ok",
+		text: "OK"
+	};
+	return {
+		cls: "",
+		text: "Note"
+	};
+}
+function worstHealth(list) {
+	if (list.some((a) => a.health === "repair")) return "repair";
+	if (list.some((a) => a.health === "update")) return "update";
+	if (list.some((a) => a.health === "offline_unreachable")) return "offline_unreachable";
+	return "healthy";
+}
+function assessedGroup(g) {
+	const names = titleNamesFor(g.corpus);
+	const byTarget = new Map(g.targets.map((t) => [t.target, t]));
+	const assessments = g.targets.map((t) => assessIntegrityTarget(g.corpus, g.label, t, names)).sort((a, b) => {
+		const rank = {
+			repair: 3,
+			update: 2,
+			offline_unreachable: 1,
+			healthy: 0
+		};
+		const diff = rank[b.health] - rank[a.health];
+		if (diff !== 0) return diff;
+		if (a.titleNum != null && b.titleNum != null) return a.titleNum - b.titleNum;
+		return a.displayLabel.localeCompare(b.displayLabel);
+	});
+	return {
+		group: g,
+		assessments,
+		byTarget,
+		health: worstHealth(assessments),
+		repairCount: assessments.filter((a) => a.health === "repair").length,
+		updateCount: assessments.filter((a) => a.health === "update").length,
+		healthyCount: assessments.filter((a) => a.health === "healthy" || a.health === "offline_unreachable").length
+	};
+}
+function fixRegistryFrom(report) {
+	const map = /* @__PURE__ */ new Map();
+	if (!report) return map;
+	for (const g of groupIntegrity(report).filter((x) => x.installed)) {
+		const info = assessedGroup(g);
+		for (const a of info.assessments) {
+			if (a.fix) map.set(a.fix.key, a.fix);
+			if (a.forceRebuild && !map.has(`force:${a.forceRebuild.key}`)) map.set(`force:${a.forceRebuild.key}`, a.forceRebuild);
+		}
+	}
+	return map;
+}
+function fixControlHtml(spec, cls = "btn btn-sm") {
+	if (!spec) return "";
+	if (isJobActiveFor(spec.jobTitleKey)) return `<a class="btn btn-sm" href="#/settings/downloads">${icon("download")} Queued — Open downloads</a>`;
+	return `<button type="button" class="${cls}" data-int-fix="${escapeHtml(spec.key)}">${escapeHtml(spec.label)}</button>`;
+}
+function provenanceHtml(t, technicalNotes) {
 	const rows = provenanceRows(t.provenance);
-	if (!rows.length) return "";
-	return `<dl class="int-prov">${rows.map((r) => {
+	const pubRows = rows.filter((r) => !r.hash);
+	const hashRows = rows.filter((r) => r.hash);
+	const renderRows = (list) => list.map((r) => {
 		let v = escapeHtml(r.value);
 		if (r.hash && r.value !== "unknown") v = `<code title="${escapeHtml(r.value)}">${escapeHtml(shortHash(r.value))}</code>`;
 		else if (r.key === "source_url" && safeHttpUrl(r.value)) v = `<a href="${escapeHtml(safeHttpUrl(r.value))}" target="_blank" rel="noopener">${escapeHtml(r.value)}</a>`;
 		return `<dt>${escapeHtml(r.label)}</dt><dd${r.value === "unknown" ? " class=\"is-unknown\"" : ""}>${v}</dd>`;
-	}).join("")}</dl>`;
+	}).join("");
+	const hasTech = hashRows.length > 0 || technicalNotes.length > 0;
+	return `${pubRows.length ? `<dl class="int-prov">${renderRows(pubRows)}</dl>` : ""}
+    ${hasTech ? `<details class="int-tech">
+      <summary>Technical details &amp; fingerprints</summary>
+      ${technicalNotes.length ? `<ul class="int-tech-notes">${technicalNotes.map((n) => `<li>${escapeHtml(n)}</li>`).join("")}</ul>` : ""}
+      ${hashRows.length ? `<dl class="int-prov">${renderRows(hashRows)}</dl>` : ""}
+    </details>` : ""}`;
 }
-function targetHtml(t) {
-	return `<details class="int-target"${t.status === "WARN" || t.status === "FAIL" ? " open" : ""}>
-      <summary><span class="int-target-name">${escapeHtml(t.target)}</span>${stWord(t.status)}</summary>
-      <ul class="int-checks">${t.checks.map((c) => `<li>${stWord(c.status)}<span class="int-check">${escapeHtml(c.check.replace(/_/g, " "))}</span><span class="int-detail">${escapeHtml(c.detail)}</span></li>`).join("")}</ul>
-      ${provenanceHtml(t)}
-    </details>`;
+function railTagFor(info) {
+	if (info.repairCount > 0) return {
+		label: "Repair",
+		isOn: false
+	};
+	if (info.updateCount > 0) return {
+		label: "Update",
+		isOn: false
+	};
+	return {
+		label: "OK",
+		isOn: true
+	};
 }
-function groupHtml(g) {
-	return `<section class="set-card set-card-wide int-card" aria-label="${escapeHtml(g.label)}">
-      <div class="int-card-head"><h2 class="set-card-label">${escapeHtml(g.label)}</h2>${stWord(g.status)}<span class="int-count">${escapeHtml(plural(g.targets.length, "store"))}</span></div>
-      ${g.targets.map(targetHtml).join("")}
+function overviewStageHtml(report, infos) {
+	const busy = state.integrityLoading ? " disabled aria-busy=\"true\"" : "";
+	const allAssessments = infos.flatMap((i) => i.assessments);
+	const repairs = allAssessments.filter((a) => a.health === "repair");
+	const updates = allAssessments.filter((a) => a.health === "update");
+	const actionable = [...repairs, ...updates];
+	const healthyCount = allAssessments.length - actionable.length;
+	const when = report.checked_at ? new Date(report.checked_at).toLocaleString() : "";
+	const headline = repairs.length > 0 ? `${plural(repairs.length, "collection")} need repair` : updates.length > 0 ? `${plural(updates.length, "update")} available` : "All local collections verified";
+	const summaryParts = [
+		`${healthyCount} of ${allAssessments.length} ${allAssessments.length === 1 ? "edition" : "editions"} verified`,
+		actionable.length ? `${plural(actionable.length, "item")} need attention` : "",
+		when ? `checked ${when}` : ""
+	].filter(Boolean);
+	const actionableHtml = actionable.length > 0 ? `<section class="int-section" aria-label="Needs attention">
+        <h3 class="pref-subhead">Needs attention</h3>
+        <div class="pref-list">
+          ${actionable.map((a) => {
+		const w = healthWord(a.health);
+		return `<div class="int-issue-row">
+              <div class="int-issue-copy">
+                <div class="service-title-row">
+                  <span class="set-control-label">${escapeHtml(a.titleNum != null ? `${a.frameworkLabel} — ${a.displayLabel}` : a.displayLabel)}</span>
+                  <span class="int-st ${w.cls}">${escapeHtml(w.text)}</span>
+                </div>
+                <span class="set-control-sub">${escapeHtml(a.headline)}</span>
+              </div>
+              <div class="int-issue-acts">${fixControlHtml(a.fix, a.health === "repair" ? "btn btn-sm btn-accent" : "btn btn-sm")}</div>
+            </div>`;
+	}).join("")}
+        </div>
+      </section>` : "";
+	const frameworksListHtml = `<section class="int-section" aria-label="Installed frameworks">
+      <h3 class="pref-subhead">Installed frameworks</h3>
+      <div class="pref-list">
+        ${infos.map((info) => {
+		const w = healthWord(info.health);
+		const sub = [
+			plural(info.assessments.length, info.assessments.some((a) => a.titleNum != null) ? "title" : "archive"),
+			info.repairCount ? `${info.repairCount} to repair` : "",
+			info.updateCount ? `${info.updateCount} to update` : "",
+			!info.repairCount && !info.updateCount && info.assessments[0]?.editionLabel ? info.assessments[0].editionLabel : ""
+		].filter(Boolean).join(" — ");
+		return `<section class="int-fw-row int-card" aria-label="${escapeHtml(info.group.label)}">
+            <div class="int-issue-copy">
+              <span class="set-control-label">${escapeHtml(info.group.label)}</span>
+              <span class="set-control-sub">${escapeHtml(sub)}</span>
+            </div>
+            <div class="int-fw-acts">
+              <span class="int-st ${w.cls}">${escapeHtml(w.text)}</span>
+              <button type="button" class="btn btn-sm" data-int-sec="${escapeHtml(info.group.corpus)}">Inspect</button>
+            </div>
+          </section>`;
+	}).join("")}
+      </div>
+    </section>`;
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">${escapeHtml(headline)}</h2>
+      <p class="int-lead">Confirms every downloaded collection is complete, readable, and matches its recorded federal edition. ${report.online ? "This run also compared editions with the official sources." : "This run stayed offline."}</p>
+    </div>
+    <div class="int-acts">
+      <button type="button" class="btn btn-sm" data-int-act="offline"${busy}>Verify local copies</button>
+      <button type="button" class="btn btn-sm" data-int-act="online"${busy}>Compare with official sources</button>
+      ${actionable.length > 0 ? `<button type="button" class="btn btn-sm btn-accent" data-int-act="fix-all"${busy}>Fix all (${actionable.length})</button>` : ""}
+      ${helpTipBtn("Verification modes", "Verify local copies checks every local database and checksum offline. Compare with official sources contacts eCFR, OLRC, GovInfo, and RegInfo.gov to find newer published editions.")}
+    </div>
+    <p class="int-sum">${escapeHtml(summaryParts.join(" — "))}</p>
+    ${actionableHtml}
+    ${frameworksListHtml}`;
+}
+function targetListHtml(info) {
+	const q = state.integrityFilter.trim().toLowerCase();
+	const issueCount = info.repairCount + info.updateCount;
+	let visible = info.assessments;
+	if (state.integrityOnlyIssues) visible = visible.filter((a) => a.health === "repair" || a.health === "update");
+	if (q) visible = visible.filter((a) => `${a.displayLabel} ${a.editionLabel} ${a.headline}`.toLowerCase().includes(q));
+	if (!visible.length) return `<p class="dr-note">${state.integrityOnlyIssues ? "Everything in this framework is verified — no actions needed." : `No editions match “${escapeHtml(state.integrityFilter.trim())}”.`}</p>`;
+	return `<div class="int-target-list">${visible.map((a) => {
+		const rawTarget = info.byTarget.get(a.target);
+		const w = healthWord(a.health);
+		const open = (a.health === "repair" || a.health === "update") && issueCount <= 4;
+		const isQueued = a.fix ? isJobActiveFor(a.fix.jobTitleKey) : false;
+		const actionBtn = a.fix ? fixControlHtml(a.fix, a.health === "repair" ? "btn btn-sm btn-accent" : "btn btn-sm") : "";
+		const forceBtn = a.forceRebuild && !isQueued ? isJobActiveFor(a.forceRebuild.jobTitleKey) ? `<a class="btn btn-sm" href="#/settings/downloads">${icon("download")} Queued</a>` : `<button type="button" class="btn btn-sm" data-int-force="${escapeHtml(a.forceRebuild.key)}">Re-download fresh copy</button>` : "";
+		return `<div class="int-target-item">
+        <div class="int-target-head">
+          <div class="int-target-meta">
+            <span class="set-control-label">${escapeHtml(a.displayLabel)}</span>
+            ${a.editionLabel ? `<span class="int-target-ed">${escapeHtml(a.editionLabel)}</span>` : ""}
+          </div>
+          <div class="int-target-acts">
+            <span class="int-st ${w.cls}">${escapeHtml(w.text)}</span>
+            ${actionBtn}
+          </div>
+        </div>
+        <details class="int-target"${open ? " open" : ""}>
+          <summary class="int-target-sum">${escapeHtml(a.headline)}</summary>
+          <div class="int-target-body">
+            ${a.primaryChecks.length ? `<ul class="int-checks">${a.primaryChecks.map((c) => {
+			const cw = checkStatusWord(c.status);
+			return `<li><span class="int-st ${cw.cls}">${escapeHtml(cw.text)}</span><span class="int-check">${escapeHtml(c.label)}</span><span class="int-detail">${escapeHtml(c.text)}</span></li>`;
+		}).join("")}</ul>` : ""}
+            ${rawTarget ? provenanceHtml(rawTarget, a.technicalNotes) : ""}
+            <div class="int-target-foot">
+              <a class="btn btn-sm" href="${escapeHtml(readerHrefForTarget(a.corpus, a.titleNum))}">${icon("book")} Open</a>
+              ${forceBtn}
+            </div>
+          </div>
+        </details>
+      </div>`;
+	}).join("")}</div>`;
+}
+function frameworkStageHtml(info) {
+	const corpus = info.group.corpus;
+	const busy = state.integrityVerifyingCorpus === corpus || state.integrityLoading ? " disabled aria-busy=\"true\"" : "";
+	const issueCount = info.repairCount + info.updateCount;
+	const subtitle = [plural(info.assessments.length, info.assessments.some((a) => a.titleNum != null) ? "title" : "archive"), issueCount ? `${plural(issueCount, "item")} need attention` : "all verified"].join(" — ");
+	const toolbarHtml = info.assessments.length > 6 ? `<div class="int-toolbar">
+        <div class="model-search-wrap int-filter-wrap">
+          ${icon("search")}
+          <input id="int-target-filter" class="key-input model-search-input" type="search" value="${escapeHtml(state.integrityFilter)}" placeholder="Filter ${escapeHtml(info.group.label)}…" autocomplete="off" spellcheck="false" aria-label="Filter editions">
+        </div>
+        ${segmentedHtml({
+		label: "Filter verification rows",
+		cls: "seg seg-md",
+		value: state.integrityOnlyIssues ? "issues" : "all",
+		dataAttr: "data-int-filter-mode",
+		items: [{
+			value: "all",
+			label: `All (${info.assessments.length})`
+		}, {
+			value: "issues",
+			label: `Needs action (${issueCount})`
+		}]
+	})}
+      </div>` : "";
+	return `<section class="int-card" aria-label="${escapeHtml(info.group.label)}">
+      <div class="pref-stage-head">
+        <h2 class="pref-stage-title">${escapeHtml(info.group.label)}</h2>
+        <p class="pref-stage-desc">${escapeHtml(subtitle)}</p>
+      </div>
+      <div class="int-acts">
+        <button type="button" class="btn btn-sm" data-int-verify-corpus="${escapeHtml(corpus)}" data-online="0"${busy}>Verify local files</button>
+        <button type="button" class="btn btn-sm" data-int-verify-corpus="${escapeHtml(corpus)}" data-online="1"${busy}>Compare with official source</button>
+        ${issueCount > 1 ? `<button type="button" class="btn btn-sm btn-accent" data-int-fix-corpus="${escapeHtml(corpus)}"${busy}>Fix all (${issueCount})</button>` : ""}
+      </div>
+      ${toolbarHtml}
+      <div id="int-targets-slot">${targetListHtml(info)}</div>
     </section>`;
 }
 /** The tab body. */
 function integrityHtml() {
-	const busy = loading ? " disabled aria-busy=\"true\"" : "";
-	const s = report?.summary || {};
-	const counts = report ? [
-		`${s.FAIL || 0} ${s.FAIL === 1 ? "problem" : "problems"}`,
-		`${s.WARN || 0} to check`,
-		`${s.OK || 0} OK`,
-		`${s.INFO || 0} notes`
-	].join(" — ") : "";
-	const when = report?.checked_at ? new Date(report.checked_at).toLocaleString() : "";
-	const bar = `<div class="int-bar">
-      <p class="int-lead">Checks every installed store: that the database opens and is intact, that its counts match what was recorded, and where its text came from with the checksum taken when it was downloaded. ${report?.online ? "This run also compared editions with the official sources." : "This run stayed offline."}</p>
-      <div class="int-acts">
-        <button type="button" class="btn" data-int-act="offline"${busy}>Check again</button>
-        <button type="button" class="btn" data-int-act="online"${busy}>Compare with official sources</button>
+	const report = state.integrityReport;
+	if (state.integrityError) return `<div id="integrity-root">
+        <div class="int-bar">
+          <p class="int-lead">Checks that every downloaded collection is complete, readable, and matches its recorded federal edition.</p>
+          <div class="int-acts">
+            <button type="button" class="btn btn-sm" data-int-act="offline">Try again</button>
+          </div>
+        </div>
+        <div class="empty-state"><h2>The verification check didn’t run</h2><p>${escapeHtml(state.integrityError)}</p></div>
+      </div>`;
+	if (!report) return `<div id="integrity-root">${skeletonHtml("list", "Checking every edition…")}</div>`;
+	const allGroups = groupIntegrity(report);
+	const installed = allGroups.filter((g) => g.installed).map(assessedGroup);
+	const absent = allGroups.filter((g) => !g.installed).map((g) => g.label);
+	if (!installed.length) return `<div id="integrity-root">
+        <div class="empty-state"><h2>Nothing installed yet</h2><p>Download a framework in the <a href="#/library">Library</a> and its verification details appear here.</p></div>
+      </div>`;
+	const sec = (/* @__PURE__ */ new Set(["overview", ...installed.map((i) => i.group.corpus)])).has(state.verificationSection) ? state.verificationSection : "overview";
+	const totalIssues = installed.reduce((sum, i) => sum + i.repairCount + i.updateCount, 0);
+	const overviewTag = totalIssues > 0 ? {
+		label: `${totalIssues} to fix`,
+		isOn: false
+	} : {
+		label: "Verified",
+		isOn: true
+	};
+	const activeInfo = sec === "overview" ? null : installed.find((i) => i.group.corpus === sec) || null;
+	const stageHtml = activeInfo ? frameworkStageHtml(activeInfo) : overviewStageHtml(report, installed);
+	const absentHtml = absent.length ? `<p class="int-absent">Not downloaded yet: ${escapeHtml(absent.join(", "))}. Add them from the <a class="dr-inline-link" href="#/library">Library</a>.</p>` : "";
+	const hasJobs = Boolean(state.jobs.current || state.jobs.queued.length);
+	return `<div id="integrity-root" class="pref-shell settings-bands">
+      <div class="pref-side">
+        <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Verification sections">
+          <button type="button" role="tab" class="pref-nav-btn${sec === "overview" ? " is-active" : ""}" id="int-tab-overview" data-int-sec="overview" aria-selected="${sec === "overview"}" aria-controls="int-stage" tabindex="${sec === "overview" ? "0" : "-1"}">${icon("check")}<span>Overview</span><span class="pref-soon-tag${overviewTag.isOn ? " is-on" : ""}">${escapeHtml(overviewTag.label)}</span></button>
+          ${installed.map((info) => {
+		const c = info.group.corpus;
+		const active = sec === c;
+		const tag = railTagFor(info);
+		return `<button type="button" role="tab" class="pref-nav-btn${active ? " is-active" : ""}" id="int-tab-${escapeHtml(c)}" data-int-sec="${escapeHtml(c)}" aria-selected="${active}" aria-controls="int-stage" tabindex="${active ? "0" : "-1"}">${icon(frameworkIcon(c))}<span>${escapeHtml(info.group.label)}</span><span class="pref-soon-tag${tag.isOn ? " is-on" : ""}">${escapeHtml(tag.label)}</span></button>`;
+	}).join("")}
+        </nav>
+        <div class="pref-nav-foot">
+          ${absentHtml}
+          ${hasJobs ? "<p class=\"int-foot-link\"><a class=\"dr-inline-link\" href=\"#/settings/downloads\">Open Downloads queue</a></p>" : ""}
+        </div>
       </div>
-      ${report ? `<p class="int-sum">${escapeHtml(counts)}${when ? ` — checked ${escapeHtml(when)}` : ""}</p>` : ""}
+      <div class="pref-stage int-stage" id="int-stage" role="tabpanel" aria-labelledby="int-tab-${escapeHtml(sec)}">
+        ${stageHtml}
+      </div>
     </div>`;
-	if (error) return `${bar}<div class="empty-state"><h2>The integrity check didn’t run</h2><p>${escapeHtml(error)}</p></div>`;
-	if (!report) return `${bar}${skeletonHtml("list", "Checking every store…")}`;
-	const all = groupIntegrity(report);
-	const groups = all.filter((g) => g.installed);
-	const absent = all.filter((g) => !g.installed).map((g) => g.label);
-	const absentHtml = absent.length ? `<p class="int-absent">Not downloaded, so nothing to check: ${escapeHtml(absent.join(", "))}. Add them from the <a href="#/library">Library</a>.</p>` : "";
-	if (!groups.length) return `${bar}<div class="empty-state"><h2>Nothing installed yet</h2><p>Download a framework in the <a href="#/library">Library</a> and its checks appear here.</p></div>`;
-	return `${bar}<div class="settings-grid int-grid">${groups.map(groupHtml).join("")}</div>${absentHtml}`;
+}
+function rerenderIntegrity(focusSel) {
+	const root = document.getElementById("integrity-root");
+	if (!root) return;
+	const active = document.activeElement;
+	const keepFilter = active?.id === "int-target-filter" ? {
+		value: active.value,
+		start: active.selectionStart,
+		end: active.selectionEnd
+	} : null;
+	root.outerHTML = integrityHtml();
+	if (focusSel) document.querySelector(focusSel)?.focus();
+	else if (keepFilter) {
+		const next = document.getElementById("int-target-filter");
+		if (next) {
+			next.value = keepFilter.value;
+			next.focus();
+			if (keepFilter.start != null && keepFilter.end != null && next.setSelectionRange) try {
+				next.setSelectionRange(keepFilter.start, keepFilter.end);
+			} catch {}
+		}
+	}
 }
 /** Run the report (offline unless `online`); resolves once `integrityHtml()` reflects it. */
 async function loadIntegrity(online = false) {
-	loading = true;
-	error = "";
+	state.integrityLoading = true;
+	state.integrityError = "";
 	try {
-		report = await getJSON(`/api/integrity${online ? "" : "?offline=true"}`);
+		state.integrityReport = await getJSON(`/api/integrity${online ? "" : "?offline=true"}`);
 	} catch (err) {
-		error = err instanceof Error ? err.message : "The server didn’t answer.";
+		state.integrityError = err instanceof Error ? err.message : "The server didn’t answer.";
 	} finally {
-		loading = false;
+		state.integrityLoading = false;
 	}
 }
-// src/panels/settings_panel.ts
-var SET_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
-state.navStorage = null;
-state.navNewsStatus = null;
-state.navEnvStatus = null;
-async function loadEnvStatus() {
-	if (isHosted() && !isHostedAdmin()) {
-		state.navEnvStatus = null;
+async function verifySingleCorpus(corpus, online) {
+	state.integrityVerifyingCorpus = corpus;
+	rerenderIntegrity();
+	try {
+		const partial = await getJSON(`/api/integrity?corpus=${encodeURIComponent(corpus)}${online ? "" : "&offline=true"}`);
+		state.integrityReport = mergeCorpusIntegrityReport(state.integrityReport, partial, corpus);
+	} catch (err) {
+		showToast(err instanceof Error ? err.message : "Could not verify this collection.", 5e3);
+	} finally {
+		state.integrityVerifyingCorpus = null;
+		rerenderIntegrity();
+	}
+}
+async function dispatchRemediation(spec) {
+	try {
+		const res = await getJSON(spec.url, spec.body !== null ? {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify(spec.body)
+		} : { method: "POST" });
+		const jid = res.job?.id ?? res.id;
+		if (typeof jid === "number") state.jobsSeenActive.add(jid);
+		return true;
+	} catch (err) {
+		showToast(err instanceof Error ? err.message : `Could not queue ${spec.label}.`, 5e3);
+		return false;
+	}
+}
+async function dispatchBatch(specs) {
+	if (!specs.length) return;
+	let okCount = 0;
+	for (const spec of specs) {
+		if (isJobActiveFor(spec.jobTitleKey)) continue;
+		if (await dispatchRemediation(spec)) okCount++;
+	}
+	if (okCount > 0) {
+		await pollJobs();
+		rerenderIntegrity();
+	}
+}
+onView("click", (e) => {
+	const t = e.target;
+	if (!t?.closest("#integrity-root")) return;
+	const secBtn = t.closest("[data-int-sec]");
+	if (secBtn?.dataset.intSec) {
+		state.verificationSection = secBtn.dataset.intSec;
+		state.integrityFilter = "";
+		state.integrityOnlyIssues = false;
+		rerenderIntegrity(`#int-tab-${state.verificationSection}`);
 		return;
 	}
-	try {
-		state.navEnvStatus = await getJSON("/api/settings/env");
-	} catch {
-		state.navEnvStatus = null;
+	const verifyCorpusBtn = t.closest("[data-int-verify-corpus]");
+	if (verifyCorpusBtn?.dataset.intVerifyCorpus) {
+		verifySingleCorpus(verifyCorpusBtn.dataset.intVerifyCorpus, verifyCorpusBtn.dataset.online === "1");
+		return;
 	}
-	if (state.navEnvStatus) refreshSettingsViews();
+	const modeBtn = t.closest("[data-int-filter-mode]");
+	if (modeBtn?.dataset.intFilterMode) {
+		state.integrityOnlyIssues = modeBtn.dataset.intFilterMode === "issues";
+		rerenderIntegrity(`[data-int-filter-mode="${modeBtn.dataset.intFilterMode}"]`);
+		return;
+	}
+	const fixBtn = t.closest("[data-int-fix]");
+	if (fixBtn?.dataset.intFix) {
+		const spec = fixRegistryFrom(state.integrityReport).get(fixBtn.dataset.intFix);
+		if (!spec) return;
+		fixBtn.disabled = true;
+		dispatchBatch([spec]);
+		return;
+	}
+	const forceBtn = t.closest("[data-int-force]");
+	if (forceBtn?.dataset.intForce) {
+		const spec = fixRegistryFrom(state.integrityReport).get(`force:${forceBtn.dataset.intForce}`);
+		if (!spec) return;
+		forceBtn.disabled = true;
+		dispatchBatch([spec]);
+		return;
+	}
+	const fixCorpusBtn = t.closest("[data-int-fix-corpus]");
+	if (fixCorpusBtn?.dataset.intFixCorpus && state.integrityReport) {
+		const corpus = fixCorpusBtn.dataset.intFixCorpus;
+		const g = groupIntegrity(state.integrityReport).find((x) => x.installed && x.corpus === corpus);
+		if (!g) return;
+		const specs = assessedGroup(g).assessments.map((a) => a.fix).filter((x) => Boolean(x));
+		fixCorpusBtn.disabled = true;
+		dispatchBatch(specs);
+		return;
+	}
+	const actBtn = t.closest("[data-int-act=\"fix-all\"]");
+	if (actBtn && state.integrityReport) {
+		const specs = groupIntegrity(state.integrityReport).filter((x) => x.installed).flatMap((g) => assessedGroup(g).assessments.map((a) => a.fix).filter((x) => Boolean(x)));
+		actBtn.disabled = true;
+		dispatchBatch(specs);
+	}
+});
+onView("keydown", (e) => {
+	const ev = e;
+	const tab = ev.target?.closest("[data-int-sec]");
+	if (!tab || !tab.closest("#integrity-root")) return;
+	const tabs = [...document.querySelectorAll("#integrity-root [data-int-sec]")];
+	const idx = tabs.indexOf(tab);
+	if (idx < 0) return;
+	let nextIdx = -1;
+	if (ev.key === "ArrowDown" || ev.key === "ArrowRight") nextIdx = (idx + 1) % tabs.length;
+	else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") nextIdx = (idx - 1 + tabs.length) % tabs.length;
+	else if (ev.key === "Home") nextIdx = 0;
+	else if (ev.key === "End") nextIdx = tabs.length - 1;
+	if (nextIdx < 0) return;
+	ev.preventDefault();
+	const next = tabs[nextIdx]?.dataset.intSec;
+	if (!next) return;
+	state.verificationSection = next;
+	state.integrityFilter = "";
+	state.integrityOnlyIssues = false;
+	rerenderIntegrity(`#int-tab-${next}`);
+});
+onView("input", (e) => {
+	const inp = e.target;
+	if (!inp || inp.id !== "int-target-filter" || !state.integrityReport) return;
+	state.integrityFilter = inp.value;
+	const g = groupIntegrity(state.integrityReport).find((x) => x.installed && x.corpus === state.verificationSection);
+	const slot = document.getElementById("int-targets-slot");
+	if (g && slot) slot.innerHTML = targetListHtml(assessedGroup(g));
+});
+on$1("jobs:updated", () => {
+	if (document.getElementById("integrity-root")) rerenderIntegrity();
+});
+// src/views/help.ts
+var HELP_LOGOS = {
+	dol: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <path d="M32 8 52 16v14c0 13.5-8.6 22.8-20 26-11.4-3.2-20-12.5-20-26V16L32 8Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
+    <path d="M32 18v24M21 24h22" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+    <path d="m21 24-4 9h8l-4-9Zm22 0-4 9h8l-4-9Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
+    <path d="M25 44h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>`,
+	anthropic: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <rect x="8" y="8" width="48" height="48" rx="14" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
+    <path d="M25.5 44 33 20l7.5 24M28.2 36.5h9.6" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <path d="M18.5 44 26 20h3.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>
+  </svg>`,
+	fr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <rect x="10" y="10" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
+    <circle cx="22" cy="42" r="3.2" fill="var(--accent)"/>
+    <path d="M20 31.5a12.5 12.5 0 0 1 12.5 12.5M20 22a22 22 0 0 1 22 22" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
+    <path d="M36 18h10M36 24h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
+  </svg>`,
+	ecfr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
+    <path d="M12 18c0-2.2 1.8-4 4-4h13c2.2 0 3 1.2 3 3v31c0-1.5-1.3-2.5-3-2.5H16c-2.2 0-4 1.8-4 4V18Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
+    <path d="M52 18c0-2.2-1.8-4-4-4H35c-2.2 0-3 1.2-3 3v31c0-1.5 1.3-2.5 3-2.5h13c2.2 0 4 1.8 4 4V18Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
+    <path d="M18 23h8M18 29h8M38 23h8M38 29h8" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
+  </svg>`
+};
+var FR_RSS_FEEDS = [{
+	label: "OSHA Published Documents RSS",
+	desc: "Final Rules, Proposed Rules, and Notices from the Federal Register.",
+	url: "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=occupational-safety-and-health-administration"
+}, {
+	label: "OSHA Public Inspection RSS",
+	desc: "Pre-publication filings scheduled to appear in tomorrow’s Federal Register.",
+	url: "https://www.federalregister.gov/api/v1/public-inspection-documents.rss?conditions%5Bagencies%5D%5B%5D=occupational-safety-and-health-administration"
+}];
+async function loadHelp() {
+	const seq = state.routeSeq;
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	document.title = "Connections & keys — FRAMEWORK";
+	if (!state.navEnvStatus) {
+		dom.view.innerHTML = skeletonHtml("cards", "Loading setup guide…");
+		enterView();
+	}
+	try {
+		const [env, newsSt] = await Promise.all([getJSON("/api/settings/env"), getJSON("/api/news/status").catch(() => null)]);
+		if (seq !== state.routeSeq) return;
+		state.navEnvStatus = env;
+		if (newsSt) state.navNewsStatus = newsSt;
+		renderHelp(env, { enter: true });
+	} catch {
+		if (seq !== state.routeSeq) return;
+		renderHelp(state.navEnvStatus || {
+			env_exists: false,
+			env_file: "reader/.env",
+			keys: {}
+		}, { enter: true });
+	}
 }
-function timeUntil(iso) {
+function renderHelp(env, opts = {}) {
+	const keys = env && env.keys || {};
+	const dol = keys.DOL_API_KEY || {};
+	const ollama = keys.OLLAMA_API_KEY || {};
+	const openrouter = keys.OPENROUTER_API_KEY || {};
+	const pplx = keys.PERPLEXITY_API_KEY || {};
+	const pplxOn = Boolean(pplx.configured && keys.PERPLEXITY_ENABLED?.value);
+	const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
+	const retDays = Number(keys.NEWS_RETENTION_DAYS ? keys.NEWS_RETENTION_DAYS.value : 365);
+	const titleCount = state.installedTitles.length;
+	const titlesWord = `${titleCount} ${titleCount === 1 ? "title" : "titles"}`;
+	const chip = (target, chipState, label) => `
+    <button type="button" class="help-status-chip" data-help-jump="${target}">
+      <span class="stat-dot is-${chipState}" aria-hidden="true"></span>${escapeHtml(label)}</button>`;
+	const statusStrip = `
+    <nav class="help-status" aria-label="Connection status">
+      ${chip("federal-register", syncOn ? "synced" : "stale", syncOn ? "Federal Register — On" : "Federal Register — Sync off")}
+      ${chip("ecfr", titleCount ? "synced" : "uninstalled", `CFR Library — ${titlesWord}`)}
+      ${chip("ollama", ollama.configured ? "synced" : "uninstalled", `Ollama Cloud — ${ollama.configured ? "On" : "Off"}`)}
+      ${chip("openrouter", openrouter.configured ? "synced" : "uninstalled", `OpenRouter — ${openrouter.configured ? "On" : "Off"}`)}
+      ${chip("perplexity", pplxOn ? "synced" : pplx.configured ? "stale" : "uninstalled", `Perplexity — ${pplxOn ? "Active" : pplx.configured ? "Paused" : "Off"}`)}
+      ${chip("dol", dol.configured ? "synced" : "uninstalled", `DOL enforcement — ${dol.configured ? "On" : "Off"}`)}
+    </nav>`;
+	const optionalCards = [
+		{
+			id: "ollama",
+			logo: HELP_LOGOS.anthropic,
+			provider: "Ollama Cloud — OpenAI-compatible key",
+			title: "Ollama Cloud Assistant",
+			pill: ollama.configured ? statPill("synced", `On (${ollama.masked || "key saved"})`) : statPill("uninstalled", "Off"),
+			body: `
+        <p><strong>What this key allows:</strong> Connects tool-capable models hosted on <code>ollama.com/v1</code> for research questions, summaries, and cross-framework lookups.</p>
+        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it.</p>`,
+			actions: `
+        <button type="button" class="btn btn-accent" data-open-env="ollama_api_key">${icon("key")} ${ollama.configured ? "Update Ollama key" : "Add Ollama key"}</button>
+        <a class="btn" href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">${icon("external")} Get an Ollama Cloud key</a>`
+		},
+		{
+			id: "openrouter",
+			logo: HELP_LOGOS.anthropic,
+			provider: "OpenRouter — Pay-per-use key",
+			title: "OpenRouter Assistant",
+			pill: openrouter.configured ? statPill("synced", `On (${openrouter.masked || "key saved"})`) : statPill("uninstalled", "Off"),
+			body: `
+        <p><strong>What this key allows:</strong> Routes assistant questions through tool-capable models on <code>openrouter.ai/api/v1</code>.</p>
+        <p>Combine with Ollama Cloud or use whichever provider you prefer.</p>`,
+			actions: `
+        <button type="button" class="btn btn-accent" data-open-env="openrouter_api_key">${icon("key")} ${openrouter.configured ? "Update OpenRouter key" : "Add OpenRouter key"}</button>
+        <a class="btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">${icon("external")} Get an OpenRouter key</a>`
+		},
+		{
+			id: "perplexity",
+			logo: HELP_LOGOS.fr,
+			provider: "Perplexity — Opt-in external web research",
+			title: "Perplexity Web Research",
+			pill: pplxOn ? statPill("synced", `Active (${pplx.masked || "key saved"})`) : pplx.configured ? statPill("stale", "Paused") : statPill("uninstalled", "Off"),
+			body: `
+        <p><strong>What this key allows:</strong> Adds opt-in external web research clearly labeled outside your installed FRAMEWORK corpus. Never called automatically during normal corpus chat.</p>`,
+			actions: `
+        <button type="button" class="btn btn-accent" data-open-env="perplexity_api_key">${icon("key")} ${pplx.configured ? "Update Perplexity key" : "Add Perplexity key"}</button>
+        <a class="btn" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer">${icon("external")} Get a Perplexity key</a>`
+		},
+		{
+			id: "dol",
+			logo: HELP_LOGOS.dol,
+			provider: "U.S. Department of Labor — Free key",
+			title: "DOL Enforcement Data",
+			pill: dol.configured ? statPill("synced", `On (${dol.masked || "key saved"})`) : statPill("uninstalled", "Off"),
+			body: `
+        <p><strong>What this key allows:</strong> Shows the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
+        <p>You’ll see cited companies, city/state locations, violation severity (Willful, Repeat, Serious), cited 29 CFR standards, and current penalty totals directly from <code>apiprod.dol.gov/v4</code>.</p>`,
+			actions: `
+        <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon("key")} ${dol.configured ? "Update DOL key" : "Add DOL key"}</button>
+        <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener noreferrer">${icon("external")} Get a free DOL key</a>`
+		}
+	];
+	const includedCards = [{
+		id: "federal-register",
+		logo: HELP_LOGOS.fr,
+		provider: "Federal Register — No key needed",
+		title: "Federal Register Rulemaking Feeds",
+		pill: syncOn ? statPill("synced", `On — ${retDays}d history`) : statPill("stale", "Sync off"),
+		body: `
+        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with Final Rules, Proposed Rules, Notices, and Public Inspection filings from the agencies in <code>NEWS_AGENCIES</code> (default: OSHA)—automatically, with no key or setup.</p>
+        <div class="help-rss-list">${FR_RSS_FEEDS.map((f) => `
+          <div class="help-rss-row">
+            <div class="help-rss-text"><strong>${escapeHtml(f.label)}</strong><span>${escapeHtml(f.desc)}</span></div>
+            <div class="help-rss-btns">
+              <button type="button" class="btn btn-sm" data-copy-url="${escapeHtml(f.url)}">${icon("copy")} Copy RSS URL</button>
+              <a class="btn btn-sm" href="${escapeHtml(f.url)}" target="_blank" rel="noopener">${icon("rss")} Open</a>
+            </div>
+          </div>`).join("")}
+        </div>
+        <p class="help-fineprint">The same updates, as official Federal Register feeds for any external RSS reader. FRAMEWORK itself reads the richer JSON API and skips <code>osha.gov/rss</code>, which rejects automated readers.</p>`,
+		actions: `
+        <button type="button" class="btn" data-open-env="news_sync">${icon("key")} Sync settings</button>
+        <a class="btn" href="#/news">${icon("news")} Open Newsroom</a>`
+	}, {
+		id: "ecfr",
+		logo: HELP_LOGOS.ecfr,
+		provider: "eCFR — No key needed",
+		title: "Federal Regulations Library (Titles 1–50)",
+		pill: titleCount ? statPill("synced", `On — ${titlesWord} installed`) : statPill("uninstalled", "Off"),
+		body: `
+        <p><strong>What this source allows:</strong> Downloads full Code of Federal Regulations titles, parts, or individual sections directly from <code>ecfr.gov</code> into your local SQLite library for fast offline reading and search.</p>`,
+		actions: `
+        <a class="btn" href="#/library">${icon("book")} Browse CFR Library</a>`
+	}];
+	const cardHtml = (c) => `
+    <article class="help-card" id="help-${c.id}">
+      <div class="help-logo" aria-hidden="true">${c.logo}</div>
+      <div class="help-body">
+        <div class="help-card-top">
+          <span class="help-provider">${escapeHtml(c.provider)}</span>
+          ${c.pill}
+        </div>
+        <h3 class="help-card-title">${escapeHtml(c.title)}</h3>
+        <div class="help-card-copy">${c.body}</div>
+        <div class="help-actions">${c.actions}</div>
+      </div>
+    </article>`;
+	dom.view.innerHTML = `
+    <div class="help-front">
+      <header class="help-head">
+        <div>
+          <div class="doc-kicker">FRAMEWORK Help</div>
+          <h1 class="doc-title">Connections &amp; keys</h1>
+          <p class="help-lead">Reading and search work offline. The optional keys below add live enforcement data and the AI assistant — each is saved locally and applies instantly, with no restart.</p>
+        </div>
+        <div class="help-head-actions">
+          <button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>
+        </div>
+      </header>
+      ${statusStrip}
+      <section class="help-group" aria-labelledby="help-group-optional">
+        <h2 class="help-group-label" id="help-group-optional">Optional keys</h2>
+        ${optionalCards.map(cardHtml).join("")}
+      </section>
+      <section class="help-group" aria-labelledby="help-group-included">
+        <h2 class="help-group-label" id="help-group-included">Included with FRAMEWORK</h2>
+        ${includedCards.map(cardHtml).join("")}
+      </section>
+      <footer class="help-footnote">
+        <p>Keys are stored in <code>reader/.env</code>, a private plain-text file on your computer—never shared or uploaded. ${env && env.env_exists ? "Yours exists and is active." : "It’s created the first time you save a key here."}</p>
+        <details class="help-env-details">
+          <summary>What is a .env file?</summary>
+          <p>A <strong>.env</strong> file holds environment settings—API keys and preferences—as plain <code>KEY=value</code> lines. Normally, setting one up means copying example files in a terminal; here, <em>Edit API keys</em> creates and updates <code>reader/.env</code> for you, and changes take effect right away with no restart.</p>
+          <button type="button" class="btn btn-sm" data-open-env="">${icon("key")} Open the editor</button>
+        </details>
+      </footer>
+    </div>`;
+	if (opts.enter) enterView();
+}
+on$1("env:saved", () => {
+	if (state.activeRoute === "/help" || state.activeRoute === "/help/") renderHelp(state.navEnvStatus);
+});
+// src/views/settings_keys.ts
+var RETENTION_OPTIONS = [
+	[90, "90 days"],
+	[180, "180 days"],
+	[365, "1 year"],
+	[730, "2 years"],
+	[1825, "5 years"]
+];
+var ENV_KEY_BY_ID = {
+	ollama: "OLLAMA_API_KEY",
+	openrouter: "OPENROUTER_API_KEY",
+	perplexity: "PERPLEXITY_API_KEY",
+	dol: "DOL_API_KEY"
+};
+var STALE_BACKEND_MSG = "Key was not saved because the running server is still on older backend code. Restart FRAMEWORK once and save again.";
+function timeUntilLabel(iso) {
 	if (!iso) return "";
 	const s = (Date.parse(iso) - Date.now()) / 1e3;
 	if (Number.isNaN(s)) return "";
@@ -13508,351 +15805,1323 @@ function timeUntil(iso) {
 	if (s < 86400) return `in ${Math.round(s / 3600)}h`;
 	return `in ${Math.round(s / 86400)}d`;
 }
-function newsSettingsHtml() {
-	const ns = state.navNewsStatus;
-	if (!ns) return "<div class=\"loading\">Checking…</div>";
-	if (!ns.sync_enabled) return "<p class=\"dr-note\">News sync is off (<code>NEWS_SYNC=0</code> in <code>reader/.env</code>).</p>";
-	const enabled = Object.entries(ns.sources || {}).filter(([, s]) => s.enabled);
+function setFeedback$1(el, msg, kind = "") {
+	if (!el) return;
+	el.textContent = msg;
+	el.classList.toggle("is-ok", kind === "ok");
+	el.classList.toggle("is-err", kind === "err");
+}
+var LOCAL_CONN_CATEGORIES = [
+	{
+		id: "assistant",
+		label: "Research assistant",
+		iconName: "sparkle"
+	},
+	{
+		id: "web",
+		label: "Web research",
+		iconName: "search"
+	},
+	{
+		id: "newsroom",
+		label: "Newsroom & feeds",
+		iconName: "news"
+	},
+	{
+		id: "official",
+		label: "Official sources",
+		iconName: "rss"
+	},
+	{
+		id: "integrations",
+		label: "Workspace apps",
+		iconName: "link"
+	}
+];
+var HOSTED_CONN_CATEGORIES = [{
+	id: "assistant",
+	label: "Personal keys",
+	iconName: "key"
+}, {
+	id: "official",
+	label: "Account & billing",
+	iconName: "sliders"
+}];
+function connTagHtml(label, isOn = false) {
+	if (!label) return "";
+	return `<span class="pref-soon-tag${isOn ? " is-on" : ""}">${escapeHtml(label)}</span>`;
+}
+function localConnTag(id, env) {
+	const keys = env?.keys || {};
+	if (id === "assistant") {
+		const count = (keys.OLLAMA_API_KEY?.configured ? 1 : 0) + (keys.OPENROUTER_API_KEY?.configured ? 1 : 0);
+		if (count === 2) return {
+			label: "2 on",
+			isOn: true
+		};
+		if (count === 1) return {
+			label: "On",
+			isOn: true
+		};
+		return {
+			label: "",
+			isOn: false
+		};
+	}
+	if (id === "web") {
+		const pplxKey = Boolean(keys.PERPLEXITY_API_KEY?.configured);
+		const pplxOn = Boolean(keys.PERPLEXITY_ENABLED?.value);
+		if (pplxKey && pplxOn) return {
+			label: "On",
+			isOn: true
+		};
+		if (pplxKey) return {
+			label: "Paused",
+			isOn: false
+		};
+		return {
+			label: "",
+			isOn: false
+		};
+	}
+	if (id === "newsroom") return (keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true) ? {
+		label: "On",
+		isOn: true
+	} : {
+		label: "Paused",
+		isOn: false
+	};
+	if (id === "official") return {
+		label: "Included",
+		isOn: false
+	};
+	return {
+		label: "Soon",
+		isOn: false
+	};
+}
+function localServiceItemHtml(opts) {
+	const inputId = `set-key-${opts.id}`;
+	const feedbackId = `set-key-${opts.id}-msg`;
+	const editing = opts.configured && state.settingsEditingKey === opts.id;
+	const pillState = opts.statusState || (opts.configured ? "synced" : "uninstalled");
+	const pillLabel = opts.statusText || (opts.configured ? `Connected (${opts.masked || "key saved"})` : "Not connected");
+	if (opts.configured && !editing) return `<div class="service-item" data-service="${opts.id}">
+        <div class="service-head">
+          <div class="service-copy">
+            <div class="service-title-row">
+              <h3 class="service-title" id="keys-h-${opts.id}">${escapeHtml(opts.title)}</h3>
+              ${statPill(pillState, pillLabel)}
+            </div>
+            <p class="service-desc">${escapeHtml(opts.desc)}</p>
+          </div>
+          <div class="service-acts">
+            <button type="button" class="btn btn-sm" data-key-edit="${opts.id}">Change key</button>
+            <button type="button" class="btn btn-sm" data-key-remove="${opts.id}">Disconnect</button>
+          </div>
+        </div>
+        ${opts.topControlsHtml || ""}
+        <p class="key-feedback" id="${feedbackId}" aria-live="polite"></p>
+      </div>`;
+	return `<div class="service-item" data-service="${opts.id}">
+      <div class="service-head">
+        <div class="service-copy">
+          <div class="service-title-row">
+            <h3 class="service-title" id="keys-h-${opts.id}">${escapeHtml(opts.title)}</h3>
+            ${statPill(pillState, pillLabel)}
+          </div>
+          <p class="service-desc">${escapeHtml(opts.desc)}</p>
+        </div>
+        <a class="keys-ext-link" href="${escapeHtml(opts.getUrl)}" target="_blank" rel="noopener noreferrer">${escapeHtml(opts.getLabel)} ${icon("external")}</a>
+      </div>
+      ${opts.topControlsHtml || ""}
+      <form class="key-form" data-key-form="${opts.id}" novalidate autocomplete="off">
+        <div class="key-field">
+          <label class="key-label" for="${inputId}">${escapeHtml(editing ? `New ${opts.inputLabel}` : opts.inputLabel)}</label>
+          <div class="key-input-row">
+            <input id="${inputId}" class="key-input" name="api_key" type="password" placeholder="${escapeHtml(opts.placeholder)}" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${feedbackId}">
+            <button type="button" class="btn btn-icon key-hit" data-key-reveal="${inputId}" aria-label="Show or hide ${escapeHtml(opts.inputLabel)}" title="Show or hide key">${icon("eye")}</button>
+            <button type="button" class="btn" data-key-paste="${inputId}" aria-label="Paste ${escapeHtml(opts.inputLabel)} from clipboard">${icon("clipboard")} Paste</button>
+            <button type="submit" class="btn btn-accent">${editing ? "Save new key" : "Connect"}</button>
+            ${editing ? `<button type="button" class="btn" data-key-cancel="${opts.id}">Cancel</button>` : ""}
+          </div>
+          <p class="key-feedback" id="${feedbackId}" aria-live="polite"></p>
+        </div>
+        ${editing ? `<div class="key-secondary-acts">
+          <button type="button" class="btn btn-sm" data-key-remove="${opts.id}">Disconnect</button>
+        </div>` : ""}
+      </form>
+    </div>`;
+}
+function localSyncRowsHtml(env, ns) {
+	const keys = env?.keys || {};
+	const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
+	const retDays = Number(keys.NEWS_RETENTION_DAYS?.value || 365);
+	const retOptions = RETENTION_OPTIONS.some(([days]) => days === retDays) ? RETENTION_OPTIONS : [...RETENTION_OPTIONS, [retDays, `${retDays} days`]].sort((a, b) => a[0] - b[0]);
+	const enabled = Object.entries(ns?.sources || {}).filter(([, s]) => s.enabled);
 	const lastOk = enabled.map(([, s]) => s.last_ok_at).filter(Boolean).sort().pop();
 	const nextDue = enabled.map(([, s]) => s.next_due_at).filter(Boolean).sort()[0];
 	const backing = enabled.filter(([, s]) => s.retry_after);
-	const when = backing.length ? backing.map(([, s]) => `${escapeHtml(s.last_error || "Update failed")} — retrying ${escapeHtml(timeUntil(s.retry_after))}`).join(" — ") : `Last update ${lastOk ? escapeHtml(timeAgo(Date.parse(lastOk))) : "never"} — next check ${nextDue ? escapeHtml(timeUntil(nextDue)) || "due now" : "—"}`;
-	return `
-    <div class="dr-row is-static"><span class="dr-name">Federal Register</span><span class="dr-time">on</span></div>
-    <div class="dr-row is-static"><span class="dr-name">DOL enforcement</span><span class="dr-time">${ns.dol_configured ? "on" : "off"}</span></div>
-    ${ns.dol_configured ? "" : isHosted() ? "<p class=\"dr-note\">Enforcement needs a <code>DOL_API_KEY</code> configured on the server by the administrator.</p>" : "<p class=\"dr-note\">Enforcement requires a free <code>DOL_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"dol_api_key\">enter key</button>.</p>"}
-    <p class="dr-note">${when}</p>`;
-}
-async function loadNewsSettings() {
-	try {
-		state.navNewsStatus = await getJSON("/api/news/status");
-	} catch {
-		state.navNewsStatus = {
-			sync_enabled: false,
-			sources: {},
-			dol_configured: false
-		};
-	}
-	refreshSettingsViews();
-}
-var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
-	label: name,
-	value,
-	cls: "seg",
-	dataAttr: `data-set="${escapeHtml(name)}" data-value`,
-	items: opts.map(([v, label]) => ({
-		value: v,
-		label,
-		attrs: disabled ? "disabled" : ""
-	}))
-});
-function settingsClaudeHtml() {
-	const models = toolCapableModels(state.chatConfig.models);
-	if (state.chatConfig.configured && models.length) return `<select class="set-select" data-set-model aria-label="Assistant model">${models.map((m) => `<option value="${escapeHtml(m.id)}"${(dom.modelSelect.value || state.chatConfig.default) === m.id ? " selected" : ""}>${escapeHtml(modelOptionLabel(m))}</option>`).join("")}</select>`;
-	if (isHosted()) return "<p class=\"dr-note\">The assistant is not configured for this account. Ask the administrator to set a provider key (<code>OLLAMA_API_KEY</code>, <code>OPENROUTER_API_KEY</code> or <code>ANTHROPIC_API_KEY</code>) or save your own key on the <a class=\"dr-inline-link\" href=\"#/account\">Account</a> page.</p>";
-	return "<p class=\"dr-note\">The assistant requires a provider key — <code>ANTHROPIC_API_KEY</code>, <code>OLLAMA_API_KEY</code> or <code>OPENROUTER_API_KEY</code>. <a class=\"dr-inline-link\" href=\"#/help\">Open setup guide</a> or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"anthropic_api_key\">enter key</button>.</p>";
-}
-function settingsStorageHtml() {
-	const st = state.navStorage;
-	if (!st) return "<div class=\"loading\">Measuring…</div>";
-	return `
-    <div class="set-total"><span class="set-total-val">${fmtBytes(st.total_bytes) || "0 KB"}</span><span class="set-total-sub">on disk in ${plural(st.titles.length, "title")}</span></div>
-    ${st.titles.map((t) => {
-		const meta = state.installedTitles.find((x) => x.title === t.title);
-		return `<div class="dr-row is-static"><span class="dr-num">${t.title}</span><span class="dr-name">${escapeHtml(meta ? meta.name : `Title ${t.title}`)}</span><span class="dr-time">${fmtBytes(t.bytes)}</span></div>`;
-	}).join("")}
-    ${st.legacy_bytes ? `<div class="dr-row is-static"><span class="dr-num"></span><span class="dr-name">Title 29 legacy copy</span><span class="dr-time">${fmtBytes(st.legacy_bytes)}</span></div>` : ""}
-    <div class="set-row">
-      <span class="set-name">Temporary files<span class="set-sub">${st.temp_files ? `${plural(st.temp_files, "file")} from unfinished downloads` : "None left over"}</span></span>
-      ${canManage() ? `<button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? "" : " disabled"}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : "Clean"}</button>` : ""}
+	let statusLine = "Checking schedule…";
+	if (!syncOn) statusLine = "Background updates are paused. You can still check manually anytime.";
+	else if (backing.length) statusLine = backing.map(([, s]) => `${s.last_error || "Last update failed"} — retrying ${timeUntilLabel(s.retry_after)}`).join(" — ");
+	else if (ns) statusLine = `Last updated ${lastOk ? timeAgo(Date.parse(lastOk)) : "never"} — next check ${nextDue ? timeUntilLabel(nextDue) || "due now" : "scheduled"}`;
+	return `<div class="pref-row" data-service="news-sync">
+      <span class="set-control-label">Automatic Newsroom updates</span>
+      <label class="ds-switch">
+        <input type="checkbox" role="switch" data-key-sync-toggle${syncOn ? " checked" : ""} aria-label="Update Newsroom automatically">
+        <span class="ds-switch-ui" aria-hidden="true"></span>
+      </label>
+    </div>
+    <div class="pref-row">
+      <span class="pref-label-wrap"><label class="set-control-label" for="set-key-retention">Keep articles for</label>${helpTipBtn("Keep articles for", "Older Newsroom filings past this window are cleaned up automatically to save disk space.")}</span>
+      <select id="set-key-retention" class="key-select" data-key-retention aria-label="Keep articles for">
+        ${retOptions.map(([days, label]) => `<option value="${days}"${days === retDays ? " selected" : ""}>${escapeHtml(label)}</option>`).join("")}
+      </select>
+    </div>
+    <div class="pref-row">
+      <span class="set-control-sub">${escapeHtml(statusLine)}</span>
+      <button type="button" class="btn btn-sm" data-set-act="news-refresh">${icon("refresh")} Check for updates now</button>
     </div>`;
 }
-function settingsKeysHtml() {
-	const mod = isMac ? "⌘" : "Ctrl ";
-	return `<dl class="set-keys">${[
-		[`${mod} K`, "Search or jump to a section"],
-		["/", "Search"],
-		[">", "Commands, in search"],
-		[`${mod} B`, "Toggle sidebar or framework drawer"],
-		[`${mod} J`, "Ask Claude"],
-		[`${mod} D`, "Pin section to a workspace"],
-		["G H", "Home"],
-		["G P", "Workspaces"],
-		["G N", "Newsroom"],
-		["G L", "Library"],
-		["G S", "Settings"],
-		["G T", "Framework start"],
-		["G C", "Framework contents"],
-		[isMac ? "⌥ 1–7" : "Alt 1–7", "Main pages & framework shortcuts"],
-		["Esc", "Close the floating drawer"]
-	].map(([k, v]) => `<div><dt>${k.split(" ").map((x) => `<kbd>${escapeHtml(x)}</kbd>`).join("")}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`;
+function officialSourcesStageHtml() {
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Official sources &amp; RSS</h2>
+      <p class="pref-stage-desc">Built-in federal collections that work with no keys or accounts, plus official Federal Register RSS feeds.</p>
+    </div>
+    <ul class="keys-feed-list" role="list">
+      ${[{
+		name: "Code of Federal Regulations (eCFR)",
+		desc: "Titles 1–50 downloaded directly from ecfr.gov for offline reading and search."
+	}, {
+		name: "U.S. Code, Constitution, Public Laws & Unified Agenda",
+		desc: "Official federal feeds from OLRC, GovInfo, and reginfo.gov."
+	}].map((f) => `<li class="keys-feed-row">
+        <div class="keys-feed-copy">
+          <span class="set-control-label">${escapeHtml(f.name)}</span>
+          <span class="set-control-sub">${escapeHtml(f.desc)}</span>
+        </div>
+        <span class="keys-feed-tag">Included</span>
+      </li>`).join("")}
+      ${FR_RSS_FEEDS.map((f) => `<li class="keys-feed-row">
+        <div class="keys-feed-copy">
+          <span class="set-control-label">${escapeHtml(f.label)}</span>
+          <span class="set-control-sub">${escapeHtml(f.desc)}</span>
+        </div>
+        <div class="keys-feed-acts">
+          <button type="button" class="btn btn-sm" data-copy-url="${escapeHtml(f.url)}">${icon("copy")} Copy RSS</button>
+          <a class="btn btn-sm" href="${escapeHtml(f.url)}" target="_blank" rel="noopener noreferrer">${icon("rss")} Open</a>
+        </div>
+      </li>`).join("")}
+    </ul>`;
 }
-function renderSettingsPanel() {
-	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
-	const envKeys = state.navEnvStatus && state.navEnvStatus.keys;
-	const configuredKeysCount = envKeys ? (envKeys.DOL_API_KEY?.configured ? 1 : 0) + (envKeys.ANTHROPIC_API_KEY?.configured ? 1 : 0) : null;
-	const settingsMeta = configuredKeysCount == null ? "Claude — News — Storage — Keyboard" : `${configuredKeysCount} of 2 optional keys set`;
-	setPanel("settings", `
-    <section class="dr-sec">${drLabel("Quick settings")}
-      <div class="set-row"><span class="set-name">Reading text</span>
-        <span class="set-quick-size" role="group" aria-label="Reading text size">
-          <button type="button" data-set-act="font-dec" aria-label="Smaller text">A−</button>
-          <span class="set-val" data-size-val>${size} px</span>
-          <button type="button" data-set-act="font-inc" aria-label="Larger text">A+</button>
-        </span></div>
-      <div class="set-row"><span class="set-name">Drawer${mqMobile.matches ? "<span class=\"set-sub\">Overlay on narrow screens</span>" : ""}</span>${settingSeg("mode", mqMobile.matches ? "flyout" : navState.mode, [["pinned", "Pinned"], ["flyout", "Overlay"]], mqMobile.matches)}</div>
-      <div class="set-row"><span class="set-name">Motion</span>${settingSeg("motion", getMotionLevel(), [
-		["none", "No"],
-		["less", "Less"],
-		["full", "Full"]
-	])}</div>
-    </section>
-    <section class="dr-sec">${drLabel("Quick actions")}
-      <div class="set-quick-acts">
-        ${isHosted() ? "" : `<button type="button" class="dr-act" data-open-env="">${icon("key")} Edit API keys</button>`}
-        ${canManage() ? `<button type="button" class="dr-act" data-set-act="news-refresh">${icon("news")} Check for news</button>` : ""}
-        <a class="dr-act" href="#/help">${icon("external")} Connections &amp; API keys</a>
-      </div>
-    </section>
-    <a class="dr-cta" href="#/settings">
-      <span class="dr-cta-text"><span class="dr-cta-title">Open settings</span><span class="dr-cta-meta">${escapeHtml(settingsMeta)}</span></span>${icon("chevronRight")}
-    </a>`);
-	if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
-}
-var settingsTab = "general";
-function settingsTabsHtml() {
-	const allTabs = [
+function workspaceAppsStageHtml() {
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Workspace apps</h2>
+      <p class="pref-stage-desc">Send rule changes, comment deadlines, and pinned citations to the tools you already use.</p>
+    </div>
+    <div class="pref-notice">
+      <strong>App connections are coming soon.</strong> Free bring-your-own-token connections for Linear, Discord, and Telegram are in development alongside deadline alerts.
+    </div>
+    <div class="pref-list">
+      ${[
 		{
-			id: "general",
-			label: "General",
-			abbr: "General",
-			sub: "Appearance, Claude, news, storage, keys",
-			href: "#/settings"
+			name: "Linear",
+			desc: "Turn rule updates and comment deadlines into tracked issues using a personal token."
 		},
 		{
-			id: "sources",
-			label: "Data sources",
-			abbr: "Data",
-			sub: "What to download and keep up to date",
-			href: "#/settings/sources"
+			name: "Discord",
+			desc: "Post daily Federal Register digests and urgent alerts to a private channel webhook."
 		},
 		{
-			id: "integrity",
-			label: "Data integrity",
-			abbr: "Check",
-			sub: "Where each store came from, and whether it is intact",
-			href: "#/settings/integrity"
+			name: "Telegram",
+			desc: "Receive direct deadline reminders through your own free Telegram bot token."
 		}
-	];
-	const tabs = isHosted() && !isHostedAdmin() ? allTabs.slice(0, 1) : allTabs;
-	return switchboardHtml({
-		id: "set-tabs",
-		idPrefix: "set-tab",
-		dataAttr: "set-tab",
-		panelId: "set-tab-body",
-		label: "Settings sections",
-		active: settingsTab,
-		tabs
-	});
-}
-async function renderDataSourcesPage(opts = {}) {
-	settingsTab = "sources";
-	state.currentSection = null;
-	state.currentPart = null;
-	clearTreeSelection();
-	updateChatContext();
-	setViewHead("");
-	document.title = "Data sources — Settings — FRAMEWORK";
-	const paint = () => {
-		dom.view.innerHTML = `<div class="settings-front pg">
-      ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
-			title: "Data sources",
-			subHtml: "Choose which federal sources FRAMEWORK downloads and keeps up to date.",
-			tabsHtml: settingsTabsHtml()
-		})}
-      <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-sources">${dataSourcesHtml()}</div>
+	].map((a) => `<div class="pref-row">
+        <div class="set-control-copy">
+          <span class="set-control-label">${escapeHtml(a.name)}</span>
+          <span class="set-control-sub">${escapeHtml(a.desc)}</span>
+        </div>
+        <span class="pref-soon-tag">Soon</span>
+      </div>`).join("")}
     </div>`;
-	};
-	paint();
-	if (opts.enter) enterView();
-	try {
-		await loadDataSources();
-	} catch (err) {
-		showToast(err instanceof Error ? err.message : "Could not load data sources", 5e3);
-	}
-	if (settingsTab === "sources" && state.activeRoute.startsWith("/settings/sources")) {
-		const body = document.getElementById("set-tab-body");
-		if (body) body.innerHTML = dataSourcesHtml();
-	}
 }
-/** Settings → Data integrity (FT-07): the integrity report per framework. */
-async function renderIntegrityPage(opts = {}) {
-	settingsTab = "integrity";
-	state.currentSection = null;
-	state.currentPart = null;
-	clearTreeSelection();
-	updateChatContext();
-	setViewHead("");
-	document.title = "Data integrity — Settings — FRAMEWORK";
-	const paint = () => {
-		if (!onIntegrityPage()) return;
-		dom.view.innerHTML = `<div class="settings-front pg">
-      ${pageMastheadHtml({
-			folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
-			title: "Data integrity",
-			subHtml: "Is every downloaded framework intact, and where did its text come from? The same report as <code>python -m app.integrity</code>.",
-			tabsHtml: settingsTabsHtml()
-		})}
-      <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-integrity">${integrityHtml()}</div>
-    </div>`;
-	};
-	const run = loadIntegrity(Boolean(opts.online));
-	paint();
-	if (opts.enter) enterView();
-	await run;
-	if (settingsTab === "integrity") paint();
-}
-function renderSettingsPage(opts = {}) {
-	settingsTab = "general";
-	state.currentSection = null;
-	state.currentPart = null;
-	clearTreeSelection();
-	updateChatContext();
-	setViewHead("");
-	document.title = "Settings — FRAMEWORK";
-	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
-	const top = dom.main.scrollTop;
-	dom.view.innerHTML = `
-    <div class="settings-front pg">
-      ${pageMastheadHtml({
-		folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
-		title: "Settings",
-		subHtml: "Appearance, Claude, news sync, storage and keyboard shortcuts. What gets downloaded lives under <a href=\"#/settings/sources\">Data sources</a>.",
-		actionsHtml: isHosted() ? "" : `<button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>`,
-		tabsHtml: settingsTabsHtml()
+function localKeysHtml() {
+	const env = state.navEnvStatus;
+	if (!env && state.settingsBooting) return skeletonHtml("list", "Loading connections…");
+	const keys = env?.keys || {};
+	const ollama = keys.OLLAMA_API_KEY || {};
+	const openrouter = keys.OPENROUTER_API_KEY || {};
+	const pplx = keys.PERPLEXITY_API_KEY || {};
+	const pplxEnabled = Boolean(keys.PERPLEXITY_ENABLED?.value);
+	const dol = keys.DOL_API_KEY || {};
+	const pplxState = pplx.configured ? pplxEnabled ? "synced" : "stale" : "uninstalled";
+	const pplxLabel = pplx.configured ? pplxEnabled ? `Active (${pplx.masked || "key saved"})` : `Paused (${pplx.masked || "key saved"})` : "Not connected";
+	const staleBanner = Boolean(env && !("OLLAMA_API_KEY" in (env.keys || {}))) ? "<p class=\"modal-error\" role=\"alert\">The running FRAMEWORK server is using older backend code that does not support Ollama Cloud, OpenRouter, or Perplexity keys yet. Restart the server once and try saving again.</p>" : "";
+	const sec = LOCAL_CONN_CATEGORIES.some((c) => c.id === state.connectionsSection) ? state.connectionsSection : "assistant";
+	let stageHtml = "";
+	if (sec === "assistant") stageHtml = `<div class="pref-stage-head">
+        <span class="pref-label-wrap"><h2 class="pref-stage-title">Research assistant</h2>${helpTipBtn("Research assistant", "Connect either Ollama Cloud or OpenRouter (or both) to ask plain-English questions about any law or rule in your library. Reading, search, and calendars work without a key.")}</span>
+        <p class="pref-stage-desc">Connect one or both model services to ask plain-English questions, summarize provisions, and trace cross-references.</p>
+      </div>
+      <div class="pref-list conn-service-list">
+        ${localServiceItemHtml({
+		id: "ollama",
+		title: "Ollama Cloud",
+		desc: "Hosted open models for statutory and regulatory research.",
+		configured: Boolean(ollama.configured),
+		masked: ollama.masked,
+		placeholder: ollama.configured ? "Paste a new key to replace the saved key" : "Paste your Ollama Cloud key",
+		inputLabel: "Ollama Cloud key",
+		getUrl: "https://ollama.com/settings/keys",
+		getLabel: "Get a key"
 	})}
-      <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-general">
-      <div class="settings-grid">
-        <section class="set-card">
-          <h2 class="set-card-label">Appearance</h2>
-          <div class="set-row set-col">
-            <div class="set-row-head"><label class="set-name" for="set-size">Reading text</label><span class="set-val" id="set-size-val" data-size-val>${size} px</span></div>
-            <input type="range" class="set-range" id="set-size" min="13" max="24" step="1" value="${size}">
-          </div>
-          <div class="set-row"><span class="set-name">Drawer${mqMobile.matches ? "<span class=\"set-sub\">Overlay on narrow screens</span>" : ""}</span>${settingSeg("mode", mqMobile.matches ? "flyout" : navState.mode, [["pinned", "Pinned"], ["flyout", "Overlay"]], mqMobile.matches)}</div>
-          <p class="dr-note">Pinned sits beside the page. Overlay slides over it and closes once you pick something.</p>
-          <div class="set-row"><span class="set-name">Motion</span>${settingSeg("motion", getMotionLevel(), [
-		["none", "No"],
-		["less", "Less"],
-		["full", "Full"]
-	])}</div>
-          <p class="dr-note">Full plays transitions and the split-flap flips. Less keeps short fades without movement. No turns motion off.</p>
-        </section>
-        <section class="set-card">
-          <h2 class="set-card-label">Claude</h2>
-          ${settingsClaudeHtml()}
-        </section>
-        <section class="set-card">
-          <h2 class="set-card-label">News</h2>
-          ${newsSettingsHtml()}
-        </section>
-        <section class="set-card">
-          <h2 class="set-card-label">Storage</h2>
-          ${settingsStorageHtml()}
-        </section>
-        <section class="set-card set-card-wide">
-          <h2 class="set-card-label">Keyboard</h2>
-          ${settingsKeysHtml()}
-        </section>
+        ${localServiceItemHtml({
+		id: "openrouter",
+		title: "OpenRouter",
+		desc: "Access Claude, GPT, and other frontier models through one account.",
+		configured: Boolean(openrouter.configured),
+		masked: openrouter.masked,
+		placeholder: openrouter.configured ? "Paste a new key to replace the saved key" : "Paste your OpenRouter key",
+		inputLabel: "OpenRouter key",
+		getUrl: "https://openrouter.ai/keys",
+		getLabel: "Get a key"
+	})}
+      </div>`;
+	else if (sec === "web") stageHtml = `<div class="pref-stage-head">
+        <span class="pref-label-wrap"><h2 class="pref-stage-title">Web research</h2>${helpTipBtn("Web research", "Optional public-web search for agency guidance outside your downloaded federal texts. When turned off, FRAMEWORK stays strictly inside your offline library.")}</span>
+        <p class="pref-stage-desc">Look up public agency guidance and external web pages beyond your installed federal library. Every result is clearly labeled as external research.</p>
       </div>
+      <div class="pref-list conn-service-list">
+        <div class="pref-row">
+          <span class="pref-label-wrap"><span class="set-control-label">Allow external web lookups</span>${helpTipBtn("Perplexity web research", "Optional public-web search for agency guidance outside your downloaded federal texts. It never runs unless you turn it on.")}</span>
+          <label class="ds-switch">
+            <input type="checkbox" role="switch" data-key-perplexity-toggle${pplxEnabled ? " checked" : ""} aria-label="Allow external web lookups">
+            <span class="ds-switch-ui" aria-hidden="true"></span>
+          </label>
+        </div>
+        ${localServiceItemHtml({
+		id: "perplexity",
+		title: "Perplexity web research",
+		desc: "Optional public-web lookup outside your installed federal texts. Every result is labeled as external research.",
+		configured: Boolean(pplx.configured),
+		masked: pplx.masked,
+		statusState: pplxState,
+		statusText: pplxLabel,
+		placeholder: pplx.configured ? "Paste a new key to replace the saved key" : "Paste your Perplexity key",
+		inputLabel: "Perplexity key",
+		getUrl: "https://www.perplexity.ai/settings/api",
+		getLabel: "Get a key"
+	})}
+      </div>`;
+	else if (sec === "newsroom") stageHtml = `<div class="pref-stage-head">
+        <span class="pref-label-wrap"><h2 class="pref-stage-title">Newsroom &amp; feeds</h2>${helpTipBtn("Newsroom & feeds", "Federal Register filings sync automatically without a key. Adding a free Department of Labor key unlocks workplace inspection and penalty records.")}</span>
+        <p class="pref-stage-desc">Background updates for Federal Register filings, article history retention, and optional workplace enforcement records.</p>
+      </div>
+      <div class="pref-list conn-service-list">
+        ${localSyncRowsHtml(env, state.navNewsStatus)}
+        ${localServiceItemHtml({
+		id: "dol",
+		title: "Department of Labor enforcement",
+		desc: "Free public registration key that adds workplace inspection records and penalties to the Newsroom.",
+		configured: Boolean(dol.configured),
+		masked: dol.masked,
+		placeholder: dol.configured ? "Paste a new key to replace the saved key" : "Paste your Department of Labor key",
+		inputLabel: "Department of Labor key",
+		getUrl: "https://dataportal.dol.gov/registration",
+		getLabel: "Get a free key"
+	})}
+      </div>`;
+	else if (sec === "official") stageHtml = officialSourcesStageHtml();
+	else stageHtml = workspaceAppsStageHtml();
+	return `<div class="keys-page" id="keys-root">
+      ${staleBanner}
+      <div class="pref-shell settings-bands">
+        <div class="pref-side">
+          <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Connection categories">
+            ${LOCAL_CONN_CATEGORIES.map((c) => {
+		const active = c.id === sec;
+		const tag = localConnTag(c.id, env);
+		return `<button type="button" role="tab" class="pref-nav-btn${active ? " is-active" : ""}" id="conn-tab-${c.id}" data-conn-sec="${c.id}" aria-selected="${active}" aria-controls="conn-stage" tabindex="${active ? "0" : "-1"}">${icon(c.iconName)}<span>${escapeHtml(c.label)}</span>${connTagHtml(tag.label, tag.isOn)}</button>`;
+	}).join("")}
+          </nav>
+          <p class="pref-nav-foot">Keys are stored privately on this computer and take effect right away. Manage downloaded texts in <a class="dr-inline-link" href="#/settings/sources">Library &amp; storage</a>.</p>
+        </div>
+        <div class="pref-stage" id="conn-stage" role="tabpanel" aria-labelledby="conn-tab-${sec}">
+          ${stageHtml}
+        </div>
       </div>
     </div>`;
-	if (opts.enter) enterView();
-	else dom.main.scrollTop = top;
-	if (!state.navStorage) loadStorage();
-	if (!state.navNewsStatus) loadNewsSettings();
-	if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
 }
-var onSettingsPage = () => state.activeRoute === "/settings" || state.activeRoute === "/settings/";
-var onDataSourcesPage = () => /^\/settings\/sources\/?$/.test(state.activeRoute);
-var onIntegrityPage = () => /^\/settings\/integrity\/?$/.test(state.activeRoute);
-function refreshSettingsViews() {
-	if (navState.panel === "settings") renderSettingsPanel();
-	if (onSettingsPage()) renderSettingsPage();
-	else if (onDataSourcesPage()) renderDataSourcesPage();
+function hostedServiceItemHtml(k, encryption) {
+	const provider = escapeHtml(k.provider);
+	const label = escapeHtml(k.label);
+	const inputId = `set-byok-${provider}`;
+	const feedbackId = `set-byok-${provider}-msg`;
+	const editing = k.has_key && state.settingsEditingKey === k.provider;
+	const pill = k.has_key ? statPill("synced", `Personal key (${k.key_hint})`) : k.platform_configured ? statPill("synced", "Included service active") : statPill("uninstalled", "Not connected");
+	const disabled = encryption ? "" : " disabled";
+	if (k.has_key && !editing) return `<div class="service-item" data-service="${provider}">
+        <div class="service-head">
+          <div class="service-copy">
+            <div class="service-title-row">
+              <h3 class="service-title" id="keys-h-byok-${provider}">${label}</h3>
+              ${pill}
+            </div>
+            <p class="service-desc">Requests made with your own ${label} key do not count toward your monthly allowance.</p>
+          </div>
+          <div class="service-acts">
+            <button type="button" class="btn btn-sm" data-key-edit="${provider}"${disabled}>Change key</button>
+            <button type="button" class="btn btn-sm" data-byok-remove="${provider}">Disconnect</button>
+          </div>
+        </div>
+        <p class="key-feedback" id="${feedbackId}" aria-live="polite"></p>
+      </div>`;
+	return `<div class="service-item" data-service="${provider}">
+      <div class="service-head">
+        <div class="service-copy">
+          <div class="service-title-row">
+            <h3 class="service-title" id="keys-h-byok-${provider}">${label}</h3>
+            ${pill}
+          </div>
+          <p class="service-desc">Use your own ${label} key. Requests made with your key do not count toward your monthly allowance.</p>
+        </div>
+      </div>
+      <form class="key-form" data-byok-form="${provider}" novalidate autocomplete="off">
+        <div class="key-field">
+          <label class="key-label" for="${inputId}">${editing ? `New ${label} key` : `${label} key`}</label>
+          <div class="key-input-row">
+            <input id="${inputId}" class="key-input" name="key" type="password" placeholder="Paste your ${label} key" autocomplete="off" autocapitalize="off" spellcheck="false" aria-describedby="${feedbackId}"${disabled}>
+            <button type="button" class="btn btn-icon key-hit" data-key-reveal="${inputId}" aria-label="Show or hide ${label} key"${disabled}>${icon("eye")}</button>
+            <button type="button" class="btn" data-key-paste="${inputId}" aria-label="Paste ${label} key"${disabled}>${icon("clipboard")} Paste</button>
+            <button type="submit" class="btn btn-accent"${disabled}>${editing ? "Save new key" : "Connect"}</button>
+            ${editing ? `<button type="button" class="btn" data-key-cancel="${provider}">Cancel</button>` : ""}
+          </div>
+          <p class="key-feedback" id="${feedbackId}" aria-live="polite"></p>
+        </div>
+        ${editing ? `<div class="key-secondary-acts">
+          <button type="button" class="btn btn-sm" data-byok-remove="${provider}">Disconnect</button>
+        </div>` : ""}
+      </form>
+    </div>`;
 }
-function setMotionSetting(level) {
-	applyMotionLevel(level);
-	refreshSettingsViews();
+function hostedKeysHtml() {
+	if (state.settingsKeysLoading && !state.settingsAccountKeys) return skeletonHtml("list", "Loading your connections…");
+	const list = state.settingsAccountKeys?.filter((k) => k.provider !== "anthropic") || null;
+	const sec = HOSTED_CONN_CATEGORIES.some((c) => c.id === state.connectionsSection) ? state.connectionsSection : "assistant";
+	const savedCount = list ? list.filter((k) => k.has_key).length : 0;
+	const encWarn = state.settingsKeysEncryption || !list ? "" : "<p class=\"modal-error\" role=\"alert\">Personal key storage is not enabled on this server yet. Contact the administrator for access.</p>";
+	const stageHtml = sec === "official" ? `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Account &amp; billing</h2>
+        <p class="pref-stage-desc">External web research is managed at the server level. Review subscription status and password settings on your Account page.</p>
+      </div>
+      <div class="key-secondary-acts">
+        <a class="btn" href="#/account">${icon("external")} Open Account &amp; billing</a>
+      </div>` : `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Personal service keys</h2>
+        <p class="pref-stage-desc">Connect your own Ollama Cloud or OpenRouter key. Requests made with your key do not count toward your monthly allowance.</p>
+      </div>
+      ${list ? `<div class="pref-list conn-service-list">${list.map((k) => hostedServiceItemHtml(k, state.settingsKeysEncryption)).join("")}</div>` : "<p class=\"dr-note\">Connections could not be loaded right now. Open your <a class=\"dr-inline-link\" href=\"#/account\">Account page</a> or refresh to try again.</p>"}`;
+	return `<div class="keys-page" id="keys-root">
+      ${encWarn}
+      <div class="pref-shell settings-bands">
+        <div class="pref-side">
+          <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Connection categories">
+            ${HOSTED_CONN_CATEGORIES.map((c) => {
+		const active = c.id === sec;
+		const tag = c.id === "assistant" && savedCount > 0 ? {
+			label: savedCount === 1 ? "On" : `${savedCount} on`,
+			isOn: true
+		} : {
+			label: "",
+			isOn: false
+		};
+		return `<button type="button" role="tab" class="pref-nav-btn${active ? " is-active" : ""}" id="conn-tab-${c.id}" data-conn-sec="${c.id}" aria-selected="${active}" aria-controls="conn-stage" tabindex="${active ? "0" : "-1"}">${icon(c.iconName)}<span>${escapeHtml(c.label)}</span>${connTagHtml(tag.label, tag.isOn)}</button>`;
+	}).join("")}
+          </nav>
+          <p class="pref-nav-foot">Personal keys are encrypted and requests made with them do not count toward your monthly allowance.</p>
+        </div>
+        <div class="pref-stage" id="conn-stage" role="tabpanel" aria-labelledby="conn-tab-${sec}">
+          ${stageHtml}
+        </div>
+      </div>
+    </div>`;
 }
-async function runSettingsAction(btn) {
-	const act = btn.dataset.setAct;
-	if (act === "font-dec") adjustFontSize(-1);
-	else if (act === "font-inc") adjustFontSize(1);
-	else if (act === "news-refresh") emit("news:refresh");
-	else if (act === "prune") {
-		btn.disabled = true;
+function keysAndConnectionsHtml() {
+	return isHosted() ? hostedKeysHtml() : localKeysHtml();
+}
+async function loadSettingsKeys() {
+	const seq = state.routeSeq;
+	const signal = state.routeAbort?.signal;
+	if (isHosted()) {
+		state.settingsKeysLoading = true;
 		try {
-			const res = await getJSON("/api/library/storage/prune", { method: "POST" });
-			showToast(res.removed ? `Removed ${plural(res.removed, "temporary file")} (${fmtBytes(res.freed_bytes)})` : "Nothing to clean up");
-		} catch (err) {
-			showToast(err instanceof Error ? err.message : "Prune failed", 5e3);
+			const res = await getJSON("/api/account/keys", { signal });
+			if (seq !== state.routeSeq) return;
+			state.settingsAccountKeys = res.keys || [];
+			state.settingsKeysEncryption = Boolean(res.encryption_configured);
+		} catch {
+			if (seq !== state.routeSeq) return;
+			if (!state.settingsAccountKeys) state.settingsAccountKeys = null;
+		} finally {
+			if (seq === state.routeSeq) state.settingsKeysLoading = false;
 		}
-		state.navStorage = null;
-		refreshSettingsViews();
-	}
-}
-function handleSettingsClick(e) {
-	const t = e.target;
-	const set = t?.closest("[data-set]");
-	if (set) {
-		if (set.dataset.set === "mode" && set.dataset.value) setNavMode(set.dataset.value);
-		else if (set.dataset.set === "motion") setMotionSetting(set.dataset.value);
 		return;
 	}
-	const setAct = t?.closest("[data-set-act]");
-	if (setAct) runSettingsAction(setAct);
-	const intAct = t?.closest("[data-int-act]");
-	if (intAct && onIntegrityPage()) renderIntegrityPage({ online: intAct.dataset.intAct === "online" });
+	try {
+		const [env, newsSt] = await Promise.all([getJSON("/api/settings/env", { signal }), getJSON("/api/news/status", { signal }).catch(() => null)]);
+		if (seq !== state.routeSeq) return;
+		state.navEnvStatus = env;
+		if (newsSt) state.navNewsStatus = newsSt;
+	} catch {
+		if (seq !== state.routeSeq) return;
+	}
 }
-onView("click", handleSettingsClick);
-onView("input", (e) => {
-	const t = e.target;
-	if (t?.id === "set-size") applyFontSize(t.value);
-});
-onView("change", (e) => {
-	const t = e.target;
-	if (t?.matches("[data-set-model]")) {
-		dom.modelSelect.value = t.value;
-		dom.modelSelect.dispatchEvent(new Event("change"));
+async function saveLocalEnv(payload) {
+	const res = await getJSON("/api/settings/env", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(payload)
+	});
+	state.navEnvStatus = res.status;
+	state.envModalSnapshot = res.status;
+	const [newsSt] = await Promise.all([getJSON("/api/news/status").catch(() => null), refreshModelsConfig()]);
+	if (newsSt) state.navNewsStatus = newsSt;
+	emit("env:saved");
+	return res;
+}
+function rerenderKeys() {
+	const root = document.getElementById("keys-root");
+	if (!root) return;
+	root.outerHTML = keysAndConnectionsHtml();
+}
+function localSavePayload(id, value) {
+	if (id === "ollama") return { ollama_api_key: value };
+	if (id === "openrouter") return { openrouter_api_key: value };
+	if (id === "perplexity") return {
+		perplexity_api_key: value,
+		perplexity_enabled: true
+	};
+	return { dol_api_key: value };
+}
+function localClearPayload(id) {
+	if (id === "ollama") return { clear_ollama_api_key: true };
+	if (id === "openrouter") return { clear_openrouter_api_key: true };
+	if (id === "perplexity") return {
+		clear_perplexity_api_key: true,
+		perplexity_enabled: false
+	};
+	return { clear_dol_api_key: true };
+}
+function isLocalKeyId(raw) {
+	return raw === "ollama" || raw === "openrouter" || raw === "perplexity" || raw === "dol";
+}
+onView("submit", (ev) => {
+	const form = ev.target?.closest("[data-key-form], [data-byok-form]");
+	if (!form) return;
+	ev.preventDefault();
+	const localId = form.dataset.keyForm;
+	if (isLocalKeyId(localId)) {
+		const input = form.querySelector("input[name=\"api_key\"]");
+		const feedback = form.querySelector(".key-feedback");
+		const submitBtn = form.querySelector("button[type=\"submit\"]");
+		const value = (input?.value || "").trim();
+		if (!value) {
+			input?.setAttribute("aria-invalid", "true");
+			setFeedback$1(feedback, "Paste a key before saving, or cancel to keep the existing key.", "err");
+			input?.focus();
+			return;
+		}
+		input?.removeAttribute("aria-invalid");
+		if (submitBtn) {
+			submitBtn.disabled = true;
+			submitBtn.setAttribute("aria-busy", "true");
+		}
+		setFeedback$1(feedback, "Saving…");
+		saveLocalEnv(localSavePayload(localId, value)).then((res) => {
+			const envKey = ENV_KEY_BY_ID[localId];
+			if (!res.status?.keys?.[envKey]?.configured) {
+				setFeedback$1(feedback, STALE_BACKEND_MSG, "err");
+				return;
+			}
+			if (input) input.value = "";
+			state.settingsEditingKey = null;
+			rerenderKeys();
+			const queued = (res.news_sync_queued || []).length > 0;
+			setFeedback$1(document.getElementById(`set-key-${localId}-msg`), queued ? "Connected. Syncing DOL enforcement data now." : "Connected and active immediately.", "ok");
+		}).catch((err) => {
+			setFeedback$1(feedback, err instanceof Error ? err.message : "Could not save key.", "err");
+		}).finally(() => {
+			if (submitBtn) {
+				submitBtn.disabled = false;
+				submitBtn.removeAttribute("aria-busy");
+			}
+		});
+		return;
+	}
+	const byokProvider = form.dataset.byokForm;
+	if (byokProvider) {
+		const input = form.querySelector("input[name=\"key\"]");
+		const feedback = form.querySelector(".key-feedback");
+		const submitBtn = form.querySelector("button[type=\"submit\"]");
+		const value = (input?.value || "").trim();
+		if (!value) {
+			input?.setAttribute("aria-invalid", "true");
+			setFeedback$1(feedback, "Paste a key before saving.", "err");
+			input?.focus();
+			return;
+		}
+		input?.removeAttribute("aria-invalid");
+		if (submitBtn) {
+			submitBtn.disabled = true;
+			submitBtn.setAttribute("aria-busy", "true");
+		}
+		setFeedback$1(feedback, "Saving…");
+		fetch(`/api/account/keys/${encodeURIComponent(byokProvider)}`, {
+			method: "PUT",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({ key: value })
+		}).then(async (res) => {
+			const body = await res.json().catch(() => ({}));
+			if (!res.ok) throw new Error(body.detail || "Could not save key.");
+			if (input) input.value = "";
+			state.settingsEditingKey = null;
+			await loadSettingsKeys();
+			await refreshModelsConfig();
+			rerenderKeys();
+			setFeedback$1(document.getElementById(`set-byok-${byokProvider}-msg`), "Connected and saved securely.", "ok");
+		}).catch((err) => {
+			setFeedback$1(feedback, err instanceof Error ? err.message : "Could not save key.", "err");
+		}).finally(() => {
+			if (submitBtn) {
+				submitBtn.disabled = false;
+				submitBtn.removeAttribute("aria-busy");
+			}
+		});
 	}
 });
-dom.sidebar?.addEventListener("click", handleSettingsClick);
-dom.sidebar?.addEventListener("input", (e) => {
-	const t = e.target;
-	if (t?.id === "set-size") applyFontSize(t.value);
-});
-dom.sidebar?.addEventListener("change", (e) => {
-	const t = e.target;
-	if (t?.matches("[data-set-model]")) {
-		dom.modelSelect.value = t.value;
-		dom.modelSelect.dispatchEvent(new Event("change"));
+onView("click", (ev) => {
+	const t = ev.target;
+	if (!t?.closest("#keys-root")) return;
+	const connTab = t.closest("[data-conn-sec]");
+	if (connTab?.dataset.connSec) {
+		const next = connTab.dataset.connSec;
+		if ((isHosted() ? HOSTED_CONN_CATEGORIES : LOCAL_CONN_CATEGORIES).some((c) => c.id === next)) {
+			state.connectionsSection = next;
+			state.settingsEditingKey = null;
+			rerenderKeys();
+			document.getElementById(`conn-tab-${next}`)?.focus();
+		}
+		return;
+	}
+	const editBtn = t.closest("[data-key-edit]");
+	if (editBtn?.dataset.keyEdit) {
+		const id = editBtn.dataset.keyEdit;
+		state.settingsEditingKey = id;
+		rerenderKeys();
+		(document.getElementById(`set-key-${id}`) || document.getElementById(`set-byok-${id}`))?.focus();
+		return;
+	}
+	if (t.closest("[data-key-cancel]")) {
+		state.settingsEditingKey = null;
+		rerenderKeys();
+		return;
+	}
+	const reveal = t.closest("[data-key-reveal]");
+	if (reveal?.dataset.keyReveal) {
+		const inp = document.getElementById(reveal.dataset.keyReveal);
+		if (inp) {
+			const show = inp.type === "password";
+			inp.type = show ? "text" : "password";
+			reveal.innerHTML = icon(show ? "eyeOff" : "eye");
+		}
+		return;
+	}
+	const paste = t.closest("[data-key-paste]");
+	if (paste?.dataset.keyPaste) {
+		const inp = document.getElementById(paste.dataset.keyPaste);
+		if (!inp) return;
+		if (navigator.clipboard?.readText) navigator.clipboard.readText().then((txt) => {
+			if (txt.trim()) {
+				inp.value = txt.trim();
+				inp.removeAttribute("aria-invalid");
+			}
+			inp.focus();
+		}).catch(() => {
+			inp.focus();
+			showToast("Clipboard access was blocked. Press paste inside the field.");
+		});
+		else inp.focus();
+		return;
+	}
+	const removeLocal = t.closest("[data-key-remove]");
+	if (removeLocal && isLocalKeyId(removeLocal.dataset.keyRemove)) {
+		const which = removeLocal.dataset.keyRemove;
+		removeLocal.disabled = true;
+		saveLocalEnv(localClearPayload(which)).then(() => {
+			state.settingsEditingKey = null;
+			rerenderKeys();
+			setFeedback$1(document.getElementById(`set-key-${which}-msg`), "Disconnected.", "ok");
+		}).catch((err) => {
+			removeLocal.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not disconnect service.", 5e3);
+		});
+		return;
+	}
+	const removeByok = t.closest("[data-byok-remove]");
+	if (removeByok?.dataset.byokRemove) {
+		const provider = removeByok.dataset.byokRemove;
+		removeByok.disabled = true;
+		fetch(`/api/account/keys/${encodeURIComponent(provider)}`, { method: "DELETE" }).then(async (res) => {
+			if (!res.ok) {
+				const body = await res.json().catch(() => ({}));
+				throw new Error(body.detail || "Could not disconnect service.");
+			}
+			state.settingsEditingKey = null;
+			await loadSettingsKeys();
+			await refreshModelsConfig();
+			rerenderKeys();
+			setFeedback$1(document.getElementById(`set-byok-${provider}-msg`), "Disconnected.", "ok");
+		}).catch((err) => {
+			removeByok.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not disconnect service.", 5e3);
+		});
 	}
 });
-registerDrawerPanel("settings", renderSettingsPanel);
-bindSwitchboardKeys("#set-tabs", "set-tab", () => [
-	"general",
-	"sources",
-	"integrity"
-], (id) => {
-	window.location.hash = id === "general" ? "#/settings" : `#/settings/${id}`;
-	requestAnimationFrame(() => document.getElementById(`set-tab-${id}`)?.focus());
+onView("change", (ev) => {
+	const t = ev.target;
+	if (!t?.closest("#keys-root")) return;
+	if (t.matches("[data-key-perplexity-toggle]")) {
+		const checked = t.checked;
+		t.disabled = true;
+		saveLocalEnv({ perplexity_enabled: checked }).then(() => {
+			rerenderKeys();
+		}).catch((err) => {
+			t.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not update web research setting.", 5e3);
+		});
+		return;
+	}
+	if (t.matches("[data-key-sync-toggle]")) {
+		const checked = t.checked;
+		t.disabled = true;
+		saveLocalEnv({ news_sync: checked }).then(() => {
+			rerenderKeys();
+		}).catch((err) => {
+			t.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not update sync setting.", 5e3);
+		});
+		return;
+	}
+	if (t.matches("[data-key-retention]")) {
+		const days = Number(t.value) || 365;
+		t.disabled = true;
+		saveLocalEnv({ news_retention_days: days }).then(() => {
+			rerenderKeys();
+		}).catch((err) => {
+			t.disabled = false;
+			showToast(err instanceof Error ? err.message : "Could not update history window.", 5e3);
+		});
+	}
 });
-on$1("nav:mode-changed", () => refreshSettingsViews());
-on$1("env:saved", () => refreshSettingsViews());
-on$1("jobs:finished", () => {
-	if (drawerShown() || onSettingsPage()) refreshSettingsViews();
+onView("keydown", (e) => {
+	const ev = e;
+	const tab = ev.target?.closest("[data-conn-sec]");
+	if (!tab || !tab.closest("#keys-root")) return;
+	const cats = isHosted() ? HOSTED_CONN_CATEGORIES : LOCAL_CONN_CATEGORIES;
+	const idx = cats.findIndex((c) => c.id === tab.dataset.connSec);
+	if (idx < 0) return;
+	let nextIdx = -1;
+	if (ev.key === "ArrowDown" || ev.key === "ArrowRight") nextIdx = (idx + 1) % cats.length;
+	else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") nextIdx = (idx - 1 + cats.length) % cats.length;
+	else if (ev.key === "Home") nextIdx = 0;
+	else if (ev.key === "End") nextIdx = cats.length - 1;
+	if (nextIdx < 0) return;
+	ev.preventDefault();
+	const next = cats[nextIdx].id;
+	state.connectionsSection = next;
+	state.settingsEditingKey = null;
+	rerenderKeys();
+	document.getElementById(`conn-tab-${next}`)?.focus();
+});
+// src/views/settings_usage.ts
+var DAILY_PRESETS = [
+	[0, "No limit"],
+	[1e5, "Light"],
+	[5e5, "Standard"],
+	[1e6, "Heavy"]
+];
+var MONTHLY_PRESETS = [
+	[0, "No limit"],
+	[1e6, "Light"],
+	[5e6, "Standard"],
+	[1e7, "Heavy"]
+];
+var PROVIDER_LABELS = {
+	ollama: "Ollama Cloud",
+	openrouter: "OpenRouter",
+	anthropic: "Anthropic"
+};
+/** Classify raw assistant limits into one plain-language research depth preset. */
+function researchDepthFor(s) {
+	if (s.max_tool_rounds <= 6 && s.max_output_tokens <= 4096) return "brief";
+	if (s.max_tool_rounds >= 15 || s.max_output_tokens >= 12e3 || s.max_context_chars >= 18e4) return "thorough";
+	return "balanced";
+}
+/** Expand a plain-language research depth preset into backend assistant settings fields. */
+function researchDepthPatch(depth) {
+	if (depth === "brief") return {
+		max_tool_rounds: 5,
+		max_output_tokens: 4096,
+		max_context_chars: 6e4,
+		max_history_turns: 12,
+		overflow_strategy: "compact"
+	};
+	if (depth === "thorough") return {
+		max_tool_rounds: 18,
+		max_output_tokens: 16e3,
+		max_context_chars: 2e5,
+		max_history_turns: 40,
+		overflow_strategy: "compact"
+	};
+	return {
+		max_tool_rounds: 10,
+		max_output_tokens: 8e3,
+		max_context_chars: 12e4,
+		max_history_turns: 20,
+		overflow_strategy: "compact"
+	};
+}
+function providerName(id) {
+	return PROVIDER_LABELS[id] || id;
+}
+function fmtInt$1(n) {
+	return Number(n || 0).toLocaleString("en-US");
+}
+function trimFixed(val) {
+	const s = val.toFixed(1);
+	return s.endsWith(".0") ? s.slice(0, -2) : s;
+}
+/** Format token counts in the compact style of the reference Usage page (229, 2,061, 577.5M, 1.4B). */
+function fmtUsageTokens(n) {
+	const v = Math.max(0, Math.round(Number(n || 0)));
+	if (v < 1e4) return v.toLocaleString("en-US");
+	if (v < 1e6) return `${trimFixed(v / 1e3)}K`;
+	if (v < 1e9) return `${trimFixed(v / 1e6)}M`;
+	return `${trimFixed(v / 1e9)}B`;
+}
+/** Turn `YYYY-MM` into `Since December 1`. */
+function sinceMonthLabel(monthKey) {
+	const m = /^(\d{4})-(\d{2})$/.exec(String(monthKey || ""));
+	if (!m) return "This month";
+	const d = new Date(Date.UTC(Number(m[1]), Number(m[2]) - 1, 1));
+	if (Number.isNaN(d.getTime())) return "This month";
+	return `Since ${new Intl.DateTimeFormat("en-US", {
+		month: "long",
+		timeZone: "UTC"
+	}).format(d)} 1`;
+}
+/** Pick a clean 1 / 2 / 5 × 10^k ceiling >= `maxVal`. */
+function niceAxisMax(maxVal) {
+	if (!Number.isFinite(maxVal) || maxVal <= 0) return 1e5;
+	const base = 10 ** Math.floor(Math.log10(maxVal));
+	const f = maxVal / base;
+	if (f <= 1) return base;
+	if (f <= 2) return 2 * base;
+	if (f <= 5) return 5 * base;
+	return 10 * base;
+}
+function daysInMonth$1(monthKey) {
+	const m = /^(\d{4})-(\d{2})$/.exec(String(monthKey || ""));
+	if (!m) return 30;
+	return new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
+}
+/** Pure chart model builder for the monthly stacked daily bar chart and Models table. */
+function buildMonthlyChartModel(u) {
+	const monthDays = daysInMonth$1(u.month_key);
+	let todayDay = monthDays;
+	if (u.day && u.day.startsWith(`${u.month_key}-`)) {
+		const parsed = Number(u.day.slice(8, 10));
+		if (Number.isFinite(parsed) && parsed >= 1) todayDay = Math.min(monthDays, parsed);
+	}
+	const spanDays = Math.min(monthDays, Math.max(todayDay, 16));
+	const modelSource = u.month_by_model ?? u.by_model ?? [];
+	const agg = /* @__PURE__ */ new Map();
+	for (const r of modelSource) {
+		const k = r.model || "unknown";
+		const cur = agg.get(k) || {
+			label: k,
+			requests: 0,
+			inputTokens: 0,
+			outputTokens: 0,
+			totalTokens: 0
+		};
+		cur.requests += Number(r.requests || 0);
+		cur.inputTokens += Number(r.input_tokens || 0);
+		cur.outputTokens += Number(r.output_tokens || 0);
+		cur.totalTokens += Number(r.total_tokens || 0);
+		agg.set(k, cur);
+	}
+	const ranked = [...agg.values()].sort((a, b) => b.totalTokens - a.totalTokens || a.label.localeCompare(b.label));
+	const series = [];
+	const colorByModel = /* @__PURE__ */ new Map();
+	if (ranked.length <= 6) ranked.forEach((m, i) => {
+		series.push({
+			key: m.label,
+			colorIdx: i,
+			...m
+		});
+		colorByModel.set(m.label, i);
+	});
+	else {
+		ranked.slice(0, 5).forEach((m, i) => {
+			series.push({
+				key: m.label,
+				colorIdx: i,
+				...m
+			});
+			colorByModel.set(m.label, i);
+		});
+		const rest = ranked.slice(5);
+		const other = rest.reduce((acc, m) => ({
+			requests: acc.requests + m.requests,
+			inputTokens: acc.inputTokens + m.inputTokens,
+			outputTokens: acc.outputTokens + m.outputTokens,
+			totalTokens: acc.totalTokens + m.totalTokens
+		}), {
+			requests: 0,
+			inputTokens: 0,
+			outputTokens: 0,
+			totalTokens: 0
+		});
+		series.push({
+			key: "__other__",
+			label: "Other",
+			colorIdx: 5,
+			...other
+		});
+		for (const m of rest) colorByModel.set(m.label, 5);
+	}
+	const dayMap = /* @__PURE__ */ new Map();
+	if (Array.isArray(u.daily_by_model)) for (const row of u.daily_by_model) {
+		if (!row.day || !row.day.startsWith(`${u.month_key}-`)) continue;
+		const dn = Number(row.day.slice(8, 10));
+		if (!Number.isFinite(dn) || dn < 1 || dn > spanDays) continue;
+		const tok = Number(row.total_tokens || 0);
+		if (tok <= 0) continue;
+		const mKey = colorByModel.has(row.model) ? colorByModel.get(row.model) === 5 && ranked.length > 6 ? "__other__" : row.model : series[0]?.key || row.model;
+		if (!dayMap.has(dn)) dayMap.set(dn, /* @__PURE__ */ new Map());
+		const bucket = dayMap.get(dn);
+		bucket.set(mKey, (bucket.get(mKey) || 0) + tok);
+	}
+	else if (Array.isArray(u.daily)) {
+		const fallbackKey = series[0]?.key || "All models";
+		for (const row of u.daily) {
+			if (!row.day || !row.day.startsWith(`${u.month_key}-`)) continue;
+			const dn = Number(row.day.slice(8, 10));
+			if (!Number.isFinite(dn) || dn < 1 || dn > spanDays) continue;
+			const tok = Number(row.total_tokens || 0);
+			if (tok <= 0) continue;
+			if (!dayMap.has(dn)) dayMap.set(dn, /* @__PURE__ */ new Map());
+			const bucket = dayMap.get(dn);
+			bucket.set(fallbackKey, (bucket.get(fallbackKey) || 0) + tok);
+		}
+	}
+	const labelByKey = new Map(series.map((s) => [s.key, s]));
+	const days = [];
+	let maxDayTotal = 0;
+	for (let d = 1; d <= spanDays; d++) {
+		const iso = `${u.month_key}-${String(d).padStart(2, "0")}`;
+		const bucket = dayMap.get(d);
+		const segments = [];
+		let total = 0;
+		if (bucket) {
+			for (const s of series) {
+				const tok = bucket.get(s.key) || 0;
+				if (tok > 0) {
+					segments.push({
+						seriesKey: s.key,
+						label: s.label,
+						colorIdx: s.colorIdx,
+						tokens: tok
+					});
+					total += tok;
+				}
+			}
+			for (const [k, tok] of bucket.entries()) if (!labelByKey.has(k) && tok > 0) {
+				segments.push({
+					seriesKey: k,
+					label: k,
+					colorIdx: 0,
+					tokens: tok
+				});
+				total += tok;
+			}
+		}
+		if (total > maxDayTotal) maxDayTotal = total;
+		days.push({
+			dayNum: d,
+			iso,
+			total,
+			segments
+		});
+	}
+	const baseTicks = [
+		1,
+		6,
+		11,
+		16,
+		21,
+		26,
+		31
+	].filter((t) => t <= spanDays);
+	if (spanDays - (baseTicks[baseTicks.length - 1] ?? 1) >= 3) baseTicks.push(spanDays);
+	return {
+		spanDays,
+		ticks: baseTicks,
+		yMax: niceAxisMax(maxDayTotal),
+		series,
+		days,
+		colorByModel
+	};
+}
+function setFeedback(id, msg, kind = "") {
+	const el = document.getElementById(id);
+	if (!el) return;
+	el.textContent = msg;
+	el.classList.toggle("is-ok", kind === "ok");
+	el.classList.toggle("is-err", kind === "err");
+}
+function calloutHtml(u) {
+	const b = u.budget;
+	if (b.daily_exceeded || b.monthly_exceeded) {
+		const scope = b.daily_exceeded ? "daily" : "monthly";
+		return `<div class="usage-callout" role="status">${b.cap_mode === "hard" ? `Your ${scope} token limit has been reached, so new assistant questions are paused until the next window.` : `You are above your ${scope} token reminder limit.`} <button type="button" class="dr-inline-btn" data-usage-subtab="limits">Adjust limits</button></div>`;
+	}
+	if (!state.chatConfig.configured) return `<div class="usage-callout">No model service connected yet. Connect Ollama Cloud or OpenRouter in <a class="dr-inline-link" href="#/settings/keys">Connections</a> to begin tracking assistant usage.</div>`;
+	return "";
+}
+function chartHtml(u, model) {
+	const legendItems = model.series.length ? model.series.map((s) => `<span class="usage-legend-item"><span class="usage-swatch usage-c-${s.colorIdx}" aria-hidden="true"></span><span>${escapeHtml(s.label)}</span></span>`).join("") : "<span class=\"usage-legend-item is-empty\"><span class=\"usage-swatch usage-c-muted\" aria-hidden=\"true\"></span><span>No model activity recorded yet</span></span>";
+	const plotLeft = 56;
+	const plotRight = 872;
+	const plotW = 816;
+	const yTop = 16;
+	const yMid = 104;
+	const yBase = 192;
+	const plotH = 176;
+	const slotW = plotW / Math.max(1, model.spanDays);
+	const barW = Math.max(6, Math.min(22, Math.floor(slotW * .62)));
+	const gap = 1.5;
+	const bars = [];
+	for (const day of model.days) {
+		if (!day.segments.length) continue;
+		const x = +(plotLeft + (day.dayNum - .5) * slotW - barW / 2).toFixed(2);
+		let cursorY = yBase;
+		for (let i = 0; i < day.segments.length; i++) {
+			const seg = day.segments[i];
+			const rawH = seg.tokens / model.yMax * plotH;
+			const h = Math.max(2, +(rawH - (i > 0 ? gap : 0)).toFixed(2));
+			const y = +(cursorY - h).toFixed(2);
+			cursorY = +(y - gap).toFixed(2);
+			const tip = `${day.iso} — ${seg.label}: ${fmtUsageTokens(seg.tokens)} tokens`;
+			bars.push(`<rect class="usage-bar-seg usage-c-${seg.colorIdx}" x="${x}" y="${y}" width="${barW}" height="${h}" rx="2"><title>${escapeHtml(tip)}</title></rect>`);
+		}
+	}
+	const xLabels = model.ticks.map((t) => {
+		return `<text class="usage-axis-lbl" x="${+(plotLeft + (t - .5) * slotW).toFixed(2)}" y="214" text-anchor="middle">${t}</text>`;
+	}).join("");
+	return `<div class="usage-viz">
+      <div class="usage-legend" aria-label="Models shown in chart">${legendItems}</div>
+      <div class="usage-chart-wrap">
+        <svg class="usage-chart" viewBox="0 0 880 228" role="img" aria-label="Daily token usage since ${escapeHtml(sinceMonthLabel(u.month_key).replace(/^Since /, ""))}">
+          <line class="usage-grid-line" x1="${plotLeft}" y1="${yTop}" x2="${plotRight}" y2="${yTop}" />
+          <line class="usage-grid-line" x1="${plotLeft}" y1="${yMid}" x2="${plotRight}" y2="${yMid}" />
+          <line class="usage-axis-base" x1="${plotLeft}" y1="${yBase}" x2="${plotRight}" y2="${yBase}" />
+          <text class="usage-axis-lbl" x="46" y="20" text-anchor="end">${escapeHtml(fmtUsageTokens(model.yMax))}</text>
+          <text class="usage-axis-lbl" x="46" y="108" text-anchor="end">${escapeHtml(fmtUsageTokens(model.yMax / 2))}</text>
+          <text class="usage-axis-lbl" x="46" y="196" text-anchor="end">0</text>
+          ${bars.join("")}
+          ${xLabels}
+        </svg>
+      </div>
+    </div>`;
+}
+function modelsTabHtml(u, model) {
+	const rows = u.month_by_model ?? u.by_model ?? [];
+	const agg = /* @__PURE__ */ new Map();
+	for (const r of rows) {
+		const k = r.model || "unknown";
+		const cur = agg.get(k) || {
+			label: k,
+			requests: 0,
+			inputTokens: 0,
+			outputTokens: 0,
+			totalTokens: 0
+		};
+		cur.requests += Number(r.requests || 0);
+		cur.inputTokens += Number(r.input_tokens || 0);
+		cur.outputTokens += Number(r.output_tokens || 0);
+		cur.totalTokens += Number(r.total_tokens || 0);
+		agg.set(k, cur);
+	}
+	const list = [...agg.values()].sort((a, b) => b.totalTokens - a.totalTokens || a.label.localeCompare(b.label));
+	return `<div class="usage-table-wrap">
+      <table class="usage-table">
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            <th scope="col" class="num">Requests</th>
+            <th scope="col" class="num">Input</th>
+            <th scope="col" class="num">Output</th>
+            <th scope="col" class="num">Total</th>
+          </tr>
+        </thead>
+        <tbody>
+          ${list.length ? list.map((m) => {
+		return `<tr>
+                  <td><span class="usage-model-cell"><span class="usage-swatch usage-c-${model.colorByModel.get(m.label) ?? 0}" aria-hidden="true"></span><span>${escapeHtml(m.label)}</span></span></td>
+                  <td class="num">${fmtInt$1(m.requests)}</td>
+                  <td class="num">${fmtUsageTokens(m.inputTokens)}</td>
+                  <td class="num">${fmtUsageTokens(m.outputTokens)}</td>
+                  <td class="num usage-total-cell">${fmtUsageTokens(m.totalTokens)}</td>
+                </tr>`;
+	}).join("") : `<tr><td colspan="5" class="usage-empty-row">No assistant usage recorded this month yet.</td></tr>`}
+        </tbody>
+      </table>
+    </div>`;
+}
+function servicesTabHtml(u) {
+	const providers = u.by_provider || [];
+	const r = u.research;
+	const cached = Number(r.cached_entries || 0);
+	const webValue = r.configured && r.enabled ? r.daily_limit > 0 ? `${fmtInt$1(r.used)} of ${fmtInt$1(r.daily_limit)} today` : `${fmtInt$1(r.used)} today` : r.configured ? "Paused" : "Turned off";
+	return `<div class="usage-services-panel">
+      <div class="usage-table-wrap">
+        <table class="usage-table">
+          <thead>
+            <tr>
+              <th scope="col">Service</th>
+              <th scope="col" class="num">Requests</th>
+              <th scope="col" class="num">Input</th>
+              <th scope="col" class="num">Output</th>
+              <th scope="col" class="num">Total</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${providers.length ? providers.map((p) => `<tr>
+                  <td>${escapeHtml(providerName(p.provider))}</td>
+                  <td class="num">${fmtInt$1(p.requests)}</td>
+                  <td class="num">${fmtUsageTokens(p.input_tokens)}</td>
+                  <td class="num">${fmtUsageTokens(p.output_tokens)}</td>
+                  <td class="num usage-total-cell">${fmtUsageTokens(p.total_tokens)}</td>
+                </tr>`).join("") : `<tr><td colspan="5" class="usage-empty-row">No service activity recorded yet.</td></tr>`}
+          </tbody>
+        </table>
+      </div>
+      <div class="set-status-list usage-research-list">
+        <div class="set-status-row"><span class="set-control-label">Perplexity web research</span><span class="set-status-val">${escapeHtml(webValue)}</span></div>
+        <div class="set-status-row"><span class="set-control-label">Lookups (last 30 days)</span><span class="set-status-val">${fmtInt$1(r.billable_30d)}</span></div>
+        <div class="set-status-row"><span class="set-control-label">Saved web responses</span><span class="set-status-val">${fmtInt$1(cached)}</span></div>
+      </div>
+      <div class="set-inline-acts">
+        ${canManage() && cached > 0 ? `<button type="button" class="btn btn-sm" data-usage-clear-cache>Clear saved lookups (${fmtInt$1(cached)})</button>` : ""}
+        <a class="btn btn-sm" href="#/settings/keys">${icon("key")} Manage connections</a>
+      </div>
+      <p class="key-feedback" id="usage-cache-msg" aria-live="polite"></p>
+    </div>`;
+}
+function limitsTabHtml(u) {
+	const b = u.budget;
+	const presets = (kind, items, cur) => `<div class="usage-presets" role="group" aria-label="${kind} allowance presets">${items.map(([v, label]) => `<button type="button" class="btn btn-sm${v === cur ? " is-preset-on" : ""}" data-usage-preset="${kind}" data-val="${v}">${label}</button>`).join("")}</div>`;
+	const hostedNote = b.hosted_platform_cap > 0 ? `<p class="dr-note">Server allowance: ${fmtInt$1(b.hosted_platform_cap)} tokens per month (requests using your personal key are uncapped).</p>` : "";
+	return `<div class="usage-limits-panel">
+      <form class="key-form" data-usage-budget-form novalidate>
+        <div class="key-field">
+          <label class="key-label" for="usage-daily-cap">Daily allowance (tokens)</label>
+          <div class="key-input-row">
+            <input id="usage-daily-cap" name="daily_token_cap" class="key-input usage-cap-input" type="number" min="0" max="1000000000" step="1000" placeholder="No limit" value="${b.daily_cap > 0 ? b.daily_cap : ""}">
+            ${presets("daily", DAILY_PRESETS, b.daily_cap)}
+          </div>
+          ${b.daily_cap > 0 ? `<div class="usage-meter" role="progressbar" aria-valuenow="${b.daily_pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Daily allowance used"><span style="width:${b.daily_pct}%"></span></div>` : ""}
+        </div>
+        <div class="key-field">
+          <label class="key-label" for="usage-monthly-cap">Monthly allowance (tokens)</label>
+          <div class="key-input-row">
+            <input id="usage-monthly-cap" name="monthly_token_cap" class="key-input usage-cap-input" type="number" min="0" max="1000000000" step="10000" placeholder="No limit" value="${b.monthly_cap > 0 ? b.monthly_cap : ""}">
+            ${presets("monthly", MONTHLY_PRESETS, b.monthly_cap)}
+          </div>
+          ${b.monthly_cap > 0 ? `<div class="usage-meter" role="progressbar" aria-valuenow="${b.monthly_pct}" aria-valuemin="0" aria-valuemax="100" aria-label="Monthly allowance used"><span style="width:${b.monthly_pct}%"></span></div>` : ""}
+        </div>
+        <div class="set-control-row">
+          <div class="set-control-copy">
+            <span class="pref-label-wrap"><label class="set-control-label" for="usage-cap-mode">When an allowance is reached</label>${helpTipBtn("When an allowance is reached", "A quiet reminder lets you keep asking questions with a small notice; pausing stops new questions until the next day or month begins.")}</span>
+          </div>
+          <select id="usage-cap-mode" name="cap_mode" class="key-select">
+            <option value="soft"${b.cap_mode === "soft" ? " selected" : ""}>Show a quiet reminder</option>
+            <option value="hard"${b.cap_mode === "hard" ? " selected" : ""}>Pause new questions until next period</option>
+          </select>
+        </div>
+        ${hostedNote}
+        <div class="set-inline-acts">
+          <button type="submit" class="btn btn-accent">Save limits</button>
+        </div>
+        <p class="key-feedback" id="usage-budget-msg" aria-live="polite"></p>
+      </form>
+    </div>`;
+}
+function settingsUsageHtml() {
+	if (state.assistantUsageLoading && !state.assistantUsage) return skeletonHtml("list", "Loading usage…");
+	const u = state.assistantUsage;
+	if (!u) return `<div class="usage-page" id="usage-root">
+        <p class="dr-note">Usage data could not be loaded right now. Try refreshing the page.</p>
+      </div>`;
+	const hasRows = (u.all_time.requests || 0) > 0 || (u.all_time.total_tokens || 0) > 0;
+	const chartModel = buildMonthlyChartModel(u);
+	const tab = state.usageSubTab || "models";
+	const panelHtml = tab === "services" ? servicesTabHtml(u) : tab === "limits" ? limitsTabHtml(u) : modelsTabHtml(u, chartModel);
+	return `<div class="usage-page" id="usage-root">
+      <div class="usage-head">
+        <div class="usage-head-left">
+          <h2 class="usage-section-title">Activity</h2>
+          <span class="usage-since">${escapeHtml(sinceMonthLabel(u.month_key))}</span>
+        </div>
+        <div class="usage-head-acts">
+          <a class="btn btn-sm" href="/api/assistant/usage/export?format=csv" download>${icon("download")} Export CSV</a>
+          <button type="button" class="btn btn-sm" data-usage-reset${hasRows ? "" : " disabled"}>Clear history</button>
+        </div>
+      </div>
+      <p class="key-feedback" id="usage-reset-msg" aria-live="polite"></p>
+      ${calloutHtml(u)}
+      <div class="usage-kpis" aria-label="Monthly usage totals">
+        <div class="usage-kpi">
+          <span class="pref-label-wrap"><span class="usage-kpi-label">Total tokens</span>${helpTipBtn("Total tokens", "Tokens are small pieces of words — about 750 words equal 1,000 tokens. Both your question and the assistant’s reply count toward the total.")}</span>
+          <span class="usage-kpi-val">${fmtUsageTokens(u.month.total_tokens)}</span>
+        </div>
+        <div class="usage-kpi">
+          <span class="usage-kpi-label">Requests</span>
+          <span class="usage-kpi-val">${fmtInt$1(u.month.requests)}</span>
+        </div>
+        <div class="usage-kpi">
+          <span class="usage-kpi-label">Today</span>
+          <span class="usage-kpi-val">${fmtUsageTokens(u.today.total_tokens)}</span>
+        </div>
+      </div>
+      ${chartHtml(u, chartModel)}
+      <div class="usage-sub-section">
+        <div class="usage-subtabs" role="tablist" aria-label="Usage breakdown">
+          <button type="button" role="tab" class="usage-subtab${tab === "models" ? " is-active" : ""}" aria-selected="${tab === "models"}" data-usage-subtab="models">Models</button>
+          <button type="button" role="tab" class="usage-subtab${tab === "services" ? " is-active" : ""}" aria-selected="${tab === "services"}" data-usage-subtab="services">Services</button>
+          <button type="button" role="tab" class="usage-subtab${tab === "limits" ? " is-active" : ""}" aria-selected="${tab === "limits"}" data-usage-subtab="limits">Limits</button>
+        </div>
+        <div class="usage-subpanel" role="tabpanel">${panelHtml}</div>
+      </div>
+    </div>`;
+}
+async function loadSettingsUsage() {
+	const seq = state.routeSeq;
+	const signal = state.routeAbort?.signal;
+	state.assistantUsageLoading = true;
+	try {
+		const res = await getJSON("/api/assistant/usage", { signal });
+		if (seq !== state.routeSeq) return;
+		state.assistantUsage = res;
+		if (res.settings) state.assistantSettings = res.settings;
+	} catch {
+		if (seq !== state.routeSeq) return;
+	} finally {
+		if (seq === state.routeSeq) state.assistantUsageLoading = false;
+	}
+}
+function rerenderUsage() {
+	const root = document.getElementById("usage-root");
+	if (!root) return;
+	root.outerHTML = settingsUsageHtml();
+}
+onView("click", (ev) => {
+	const t = ev.target;
+	if (!t?.closest("#usage-root")) return;
+	const subtab = t.closest("[data-usage-subtab]");
+	if (subtab?.dataset.usageSubtab) {
+		const next = subtab.dataset.usageSubtab;
+		if (next === "models" || next === "services" || next === "limits") {
+			state.usageSubTab = next;
+			rerenderUsage();
+		}
+		return;
+	}
+	const preset = t.closest("[data-usage-preset]");
+	if (preset) {
+		const kind = preset.dataset.usagePreset;
+		const val = Number(preset.dataset.val || 0);
+		const inp = document.getElementById(kind === "daily" ? "usage-daily-cap" : "usage-monthly-cap");
+		if (inp) inp.value = val > 0 ? String(val) : "";
+		const group = preset.closest(".usage-presets");
+		if (group) for (const b of group.querySelectorAll("button")) b.classList.toggle("is-preset-on", b === preset);
+		return;
+	}
+	const clearBtn = t.closest("[data-usage-clear-cache]");
+	if (clearBtn) {
+		clearBtn.disabled = true;
+		getJSON("/api/assistant/research-cache", { method: "DELETE" }).then(async (res) => {
+			await loadSettingsUsage();
+			rerenderUsage();
+			setFeedback("usage-cache-msg", `Cleared ${res.removed} saved lookup${res.removed === 1 ? "" : "s"}.`, "ok");
+		}).catch((err) => {
+			clearBtn.disabled = false;
+			setFeedback("usage-cache-msg", err instanceof Error ? err.message : "Could not clear saved lookups.", "err");
+		});
+		return;
+	}
+	const resetBtn = t.closest("[data-usage-reset]");
+	if (resetBtn) {
+		if (resetBtn.dataset.armed !== "1") {
+			resetBtn.dataset.armed = "1";
+			resetBtn.textContent = "Click again to clear";
+			return;
+		}
+		resetBtn.disabled = true;
+		getJSON("/api/assistant/usage", { method: "DELETE" }).then(async () => {
+			await loadSettingsUsage();
+			rerenderUsage();
+			setFeedback("usage-reset-msg", "Activity history cleared.", "ok");
+		}).catch((err) => {
+			resetBtn.disabled = false;
+			delete resetBtn.dataset.armed;
+			resetBtn.textContent = "Clear history";
+			showToast(err instanceof Error ? err.message : "Could not clear activity history.", 5e3);
+		});
+	}
+});
+onView("submit", (ev) => {
+	const form = ev.target?.closest("[data-usage-budget-form]");
+	if (!form) return;
+	ev.preventDefault();
+	const dailyInp = form.querySelector("#usage-daily-cap");
+	const monthlyInp = form.querySelector("#usage-monthly-cap");
+	const modeSel = form.querySelector("#usage-cap-mode");
+	const btn = form.querySelector("button[type=\"submit\"]");
+	const patch = {
+		daily_token_cap: Math.max(0, Math.floor(Number(dailyInp?.value || 0))),
+		monthly_token_cap: Math.max(0, Math.floor(Number(monthlyInp?.value || 0))),
+		cap_mode: modeSel?.value === "hard" ? "hard" : "soft"
+	};
+	if (btn) btn.disabled = true;
+	setFeedback("usage-budget-msg", "Saving limits…");
+	getJSON("/api/assistant/settings", {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(patch)
+	}).then(async (res) => {
+		state.assistantSettings = res.settings;
+		await loadSettingsUsage();
+		rerenderUsage();
+		setFeedback("usage-budget-msg", "Limits saved.", "ok");
+	}).catch((err) => {
+		setFeedback("usage-budget-msg", err instanceof Error ? err.message : "Could not save limits.", "err");
+	}).finally(() => {
+		if (btn) btn.disabled = false;
+	});
 });
 // src/core/calendar_model.ts
 /** Reading order of the kinds wherever they share a day or a legend. */
@@ -14444,6 +17713,1746 @@ function deadlineRows(items, limit = 3) {
 	}
 	return rows;
 }
+// src/core/preferences.ts
+var CALENDAR_PREFS_KEY = "fw.calendarPrefs";
+var NOTIFICATION_PREFS_KEY = "fw.notificationPrefs";
+var FAVORITE_MODELS_KEY = "fw.favoriteModels";
+var VALID_SOURCES = [
+	"fr",
+	"pi",
+	"agenda",
+	"plaw"
+];
+var VALID_LEAD_DAYS = [
+	0,
+	3,
+	7,
+	14
+];
+var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function defaultCalendarPrefs() {
+	return {
+		defaultView: "month",
+		defaultPreset: "all",
+		defaultSources: [...DEFAULT_CALENDAR_SOURCES],
+		reminderLeadDays: 7
+	};
+}
+function defaultNotificationPrefs(fallbackEmail = "") {
+	return {
+		triggers: {
+			followedUpdates: true,
+			commentDeadlines: true,
+			effectiveDates: true
+		},
+		email: {
+			enabled: false,
+			address: fallbackEmail.trim(),
+			cadence: "daily"
+		},
+		sms: {
+			enabled: false,
+			phone: "",
+			scope: "urgent",
+			quietHours: true
+		},
+		push: {
+			enabled: false,
+			scope: "deadlines"
+		}
+	};
+}
+function normalizeSources(raw) {
+	if (!Array.isArray(raw)) return [...DEFAULT_CALENDAR_SOURCES];
+	const out = /* @__PURE__ */ new Set();
+	for (const item of raw) if (typeof item === "string" && VALID_SOURCES.includes(item)) out.add(item);
+	if (!out.size) return [...DEFAULT_CALENDAR_SOURCES];
+	if (out.has("fr") && !out.has("pi")) out.add("pi");
+	if (out.has("pi") && !out.has("fr")) out.add("fr");
+	return VALID_SOURCES.filter((s) => out.has(s));
+}
+function hasSavedCalendarPrefs() {
+	return lsGet(CALENDAR_PREFS_KEY) !== null;
+}
+function loadCalendarPrefs() {
+	const base = defaultCalendarPrefs();
+	const raw = lsGetJSON(CALENDAR_PREFS_KEY, null);
+	if (!raw || typeof raw !== "object") return base;
+	const defaultView = raw.defaultView === "radar" ? "radar" : "month";
+	const defaultPreset = raw.defaultPreset === "installed" || raw.defaultPreset === "workspaces" ? raw.defaultPreset : "all";
+	const lead = Number(raw.reminderLeadDays);
+	const reminderLeadDays = VALID_LEAD_DAYS.includes(lead) ? lead : base.reminderLeadDays;
+	return {
+		defaultView,
+		defaultPreset,
+		defaultSources: normalizeSources(raw.defaultSources),
+		reminderLeadDays
+	};
+}
+function saveCalendarPrefs(patch) {
+	const cur = loadCalendarPrefs();
+	const next = {
+		defaultView: patch.defaultView === "radar" ? "radar" : patch.defaultView === "month" ? "month" : cur.defaultView,
+		defaultPreset: patch.defaultPreset === "all" || patch.defaultPreset === "installed" || patch.defaultPreset === "workspaces" ? patch.defaultPreset : cur.defaultPreset,
+		defaultSources: patch.defaultSources ? normalizeSources(patch.defaultSources) : cur.defaultSources,
+		reminderLeadDays: patch.reminderLeadDays !== void 0 && VALID_LEAD_DAYS.includes(patch.reminderLeadDays) ? patch.reminderLeadDays : cur.reminderLeadDays
+	};
+	lsSetJSON(CALENDAR_PREFS_KEY, next);
+	return next;
+}
+/**
+* Fill calendar URL defaults from saved preferences only when the query omits each key,
+* so deep links and explicit toolbar filters always win over saved defaults.
+*/
+function applyCalendarPrefsToParams(params, prefs = loadCalendarPrefs()) {
+	const next = new URLSearchParams(params);
+	if (!next.has("view") && prefs.defaultView !== "month") next.set("view", prefs.defaultView);
+	if (!next.has("preset") && prefs.defaultPreset !== "all") next.set("preset", prefs.defaultPreset);
+	if (!next.has("source")) {
+		if (!(prefs.defaultSources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((s) => prefs.defaultSources.includes(s)))) next.set("source", prefs.defaultSources.join(","));
+	}
+	return next;
+}
+/** Export link for the next 90 days using the user's preferred calendar sources. */
+function calendarPrefsExportHref(prefs = loadCalendarPrefs(), now = /* @__PURE__ */ new Date()) {
+	const iso = (d) => d.toISOString().slice(0, 10);
+	const start = iso(now);
+	const end = iso(new Date(now.getTime() + 7776e6));
+	const sources = prefs.defaultSources.length ? prefs.defaultSources : [...DEFAULT_CALENDAR_SOURCES];
+	return exportHref({
+		start,
+		end,
+		filters: {
+			types: defaultKindsForSources(sources),
+			sources,
+			agency: "",
+			title: "",
+			part: "",
+			doctype: ""
+		}
+	});
+}
+function loadNotificationPrefs(fallbackEmail = "") {
+	const base = defaultNotificationPrefs(fallbackEmail);
+	const raw = lsGetJSON(NOTIFICATION_PREFS_KEY, null);
+	if (!raw || typeof raw !== "object") return base;
+	const triggers = raw.triggers && typeof raw.triggers === "object" ? raw.triggers : void 0;
+	const email = raw.email && typeof raw.email === "object" ? raw.email : void 0;
+	const sms = raw.sms && typeof raw.sms === "object" ? raw.sms : void 0;
+	const push = raw.push && typeof raw.push === "object" ? raw.push : void 0;
+	const emailAddress = typeof email?.address === "string" && email.address.trim() ? email.address.trim() : base.email.address;
+	return {
+		triggers: {
+			followedUpdates: triggers?.followedUpdates !== void 0 ? Boolean(triggers.followedUpdates) : base.triggers.followedUpdates,
+			commentDeadlines: triggers?.commentDeadlines !== void 0 ? Boolean(triggers.commentDeadlines) : base.triggers.commentDeadlines,
+			effectiveDates: triggers?.effectiveDates !== void 0 ? Boolean(triggers.effectiveDates) : base.triggers.effectiveDates
+		},
+		email: {
+			enabled: Boolean(email?.enabled),
+			address: emailAddress,
+			cadence: email?.cadence === "immediate" || email?.cadence === "weekly" ? email.cadence : "daily"
+		},
+		sms: {
+			enabled: Boolean(sms?.enabled),
+			phone: typeof sms?.phone === "string" ? sms.phone.trim() : "",
+			scope: sms?.scope === "all" ? "all" : "urgent",
+			quietHours: sms?.quietHours !== void 0 ? Boolean(sms.quietHours) : base.sms.quietHours
+		},
+		push: {
+			enabled: Boolean(push?.enabled),
+			scope: push?.scope === "all" ? "all" : "deadlines"
+		}
+	};
+}
+function saveNotificationPrefs(prefs) {
+	lsSetJSON(NOTIFICATION_PREFS_KEY, prefs);
+	return prefs;
+}
+function validateNotificationEmail(raw) {
+	const value = raw.trim();
+	if (!value) return "Enter an email address, for example name@example.com.";
+	if (!EMAIL_RE.test(value)) return "That email address looks incomplete. Write it as name@example.com.";
+	return "";
+}
+function validateNotificationPhone(raw) {
+	const value = raw.trim();
+	if (!value) return "Enter a mobile number with area code, for example +1 202 555 0143.";
+	const digits = value.replace(/\D/g, "");
+	if (digits.length < 7 || digits.length > 15) return "Enter a valid phone number (7 to 15 digits, including country code if outside the U.S.).";
+	if (!/^[+\d().\s-]+$/.test(value)) return "Use only digits, spaces, parentheses, hyphens, or a leading +.";
+	return "";
+}
+function normalizeFavoriteModelIds(raw) {
+	if (!Array.isArray(raw)) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const item of raw) {
+		if (typeof item !== "string") continue;
+		const trimmed = item.trim();
+		if (!trimmed || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push(trimmed);
+	}
+	return out;
+}
+function loadFavoriteModels() {
+	return normalizeFavoriteModelIds(lsGetJSON(FAVORITE_MODELS_KEY, []));
+}
+function saveFavoriteModels(ids) {
+	const normalized = normalizeFavoriteModelIds(ids);
+	lsSetJSON(FAVORITE_MODELS_KEY, normalized);
+	return normalized;
+}
+function toggleFavoriteModel(id, current = loadFavoriteModels()) {
+	const trimmed = id.trim();
+	if (!trimmed) return normalizeFavoriteModelIds(current);
+	const normalized = normalizeFavoriteModelIds(current);
+	const idx = normalized.indexOf(trimmed);
+	if (idx >= 0) normalized.splice(idx, 1);
+	else normalized.push(trimmed);
+	return saveFavoriteModels(normalized);
+}
+// src/components/model_modal.ts
+var modalEl = null;
+var dialogEl = null;
+var onSelectCallback = null;
+function currentSelectedModelId() {
+	return state.assistantSettings?.default_model || state.chatConfig.controller?.default_model || "";
+}
+function currentProviderPriority() {
+	return state.assistantSettings?.provider_priority || state.chatConfig.controller?.provider_priority || "ollama_first";
+}
+function modelPickerTriggerLabel(models, defaultModelId, autoDefaultId) {
+	if (!defaultModelId) return `Automatic (${autoDefaultId || "best available"})`;
+	const found = findModel(models, defaultModelId);
+	return found ? found.name : defaultModelId;
+}
+function modelPickerTriggerHtml(opts) {
+	const id = opts.id || "set-claude-model";
+	const ariaLabel = opts.ariaLabel || "Default model";
+	const label = modelPickerTriggerLabel(opts.models, opts.defaultModel, opts.autoDefault);
+	return `<button type="button" id="${escapeHtml(id)}" class="key-select model-picker-trigger" data-open-model-picker aria-haspopup="dialog" aria-expanded="${state.modelPickerOpen ? "true" : "false"}" aria-label="${escapeHtml(ariaLabel)}">
+    <span class="model-picker-trigger-text">${escapeHtml(label)}</span>
+  </button>`;
+}
+function modelRowHtml(m, opts) {
+	const isSelected = opts.selectedId === m.id;
+	const isFav = opts.favSet.has(m.id);
+	const ctxLabel = formatContextWindow(m.context_window);
+	const tags = [];
+	if (opts.showProvider) tags.push(`<span>${escapeHtml(providerDisplayName(m))}</span>`);
+	if (ctxLabel) tags.push(`<span>${escapeHtml(ctxLabel)}</span>`);
+	if (m.key_source === "byok") tags.push("<span>Your key</span>");
+	const metaHtml = tags.length ? `<span class="model-row-tags">${tags.join("")}</span>` : "";
+	const favAria = isFav ? `Remove ${m.name} from favorites` : `Favorite ${m.name}`;
+	return `<div class="model-row${isSelected ? " is-selected" : ""}" data-model-row="${escapeHtml(m.id)}">
+    <button type="button" class="model-row-pick" data-model-pick="${escapeHtml(m.id)}" aria-pressed="${isSelected ? "true" : "false"}">
+      <span class="model-row-main">
+        <span class="model-row-title">${escapeHtml(m.name)}</span>
+        ${metaHtml}
+      </span>
+      ${isSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
+    </button>
+    <button type="button" class="model-row-fav${isFav ? " is-fav" : ""}" data-model-fav="${escapeHtml(m.id)}" data-model-fav-group="${escapeHtml(opts.groupKey)}" aria-pressed="${isFav ? "true" : "false"}" aria-label="${escapeHtml(favAria)}">${icon(isFav ? "starFilled" : "star")}</button>
+  </div>`;
+}
+function groupSectionHtml(opts) {
+	const expanded = !(!opts.searching && state.modelPickerCollapsed.includes(opts.groupKey));
+	const titleHtml = opts.isFavorites ? `${icon("starFilled", "model-group-star")} ${escapeHtml(opts.label)}` : escapeHtml(opts.label);
+	return `<section class="model-group" data-model-group="${escapeHtml(opts.groupKey)}"${opts.isFavorites ? "" : ` data-provider-section="${escapeHtml(opts.groupKey)}"`}>
+    <button type="button" class="model-group-head" data-model-group-toggle="${escapeHtml(opts.groupKey)}" aria-expanded="${expanded ? "true" : "false"}">
+      ${icon("chevronDown", "model-group-chev")}
+      <span class="model-group-title">${titleHtml}</span>
+      <span class="model-group-count">${escapeHtml(opts.countLabel)}</span>
+    </button>
+    <div class="model-group-body"${expanded ? "" : " hidden"}>
+      ${opts.models.map((m) => modelRowHtml(m, {
+		selectedId: opts.selectedId,
+		favSet: opts.favSet,
+		showProvider: opts.showProvider,
+		groupKey: opts.groupKey
+	})).join("")}
+    </div>
+  </section>`;
+}
+function syncToolbarAndFooter() {
+	if (!dialogEl) return;
+	const selectedId = currentSelectedModelId();
+	const deselectBtn = dialogEl.querySelector("[data-model-deselect]");
+	if (deselectBtn) deselectBtn.disabled = !selectedId;
+	const footStatus = dialogEl.querySelector("#model-picker-foot-status");
+	if (footStatus) {
+		if (selectedId) {
+			const found = findModel(state.chatConfig.models, selectedId);
+			footStatus.textContent = `Selected: ${found ? found.name : selectedId}`;
+		} else footStatus.textContent = "Using Automatic model selection";
+	}
+}
+function renderResults() {
+	if (!dialogEl) return;
+	const listEl = dialogEl.querySelector("#model-picker-results");
+	if (!listEl) return;
+	const selectedId = currentSelectedModelId();
+	const autoDefault = state.chatConfig.default || "best available";
+	const query = state.modelPickerQuery;
+	const qLower = query.trim().toLowerCase();
+	const searching = qLower.length > 0;
+	const favSet = new Set(state.favoriteModels);
+	const grouped = groupModelsForPicker(state.chatConfig.models, {
+		query,
+		favorites: favSet,
+		providerPriority: currentProviderPriority()
+	});
+	const parts = [];
+	if (!searching || `automatic ${autoDefault}`.toLowerCase().includes(qLower)) {
+		const autoSelected = !selectedId;
+		parts.push(`<button type="button" id="model-picker-auto" class="model-auto-row${autoSelected ? " is-selected" : ""}" data-model-pick="" aria-pressed="${autoSelected ? "true" : "false"}">
+      <span class="model-row-main">
+        <span class="model-row-title">Automatic</span>
+        <span class="model-row-tags"><span>Uses ${escapeHtml(autoDefault)} from your preferred service</span></span>
+      </span>
+      ${autoSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
+    </button>`);
+	}
+	if (grouped.favorites.length > 0) parts.push(groupSectionHtml({
+		groupKey: "favorites",
+		label: "Favorites",
+		countLabel: String(grouped.favorites.length),
+		models: grouped.favorites,
+		selectedId,
+		favSet,
+		showProvider: true,
+		isFavorites: true,
+		searching
+	}));
+	for (const g of grouped.groups) parts.push(groupSectionHtml({
+		groupKey: g.provider,
+		label: g.label,
+		countLabel: plural(g.models.length, "model"),
+		models: g.models,
+		selectedId,
+		favSet,
+		showProvider: false,
+		searching
+	}));
+	if (grouped.totalMatched === 0) parts.push(`<div class="model-empty">
+      <p>No models match “${escapeHtml(query.trim())}”.</p>
+      <button type="button" class="btn btn-sm" data-model-clear-query>Clear filter</button>
+    </div>`);
+	listEl.innerHTML = parts.join("");
+	syncToolbarAndFooter();
+}
+function setTriggerExpanded(expanded) {
+	const trigger = document.getElementById("set-claude-model");
+	if (trigger) trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+}
+function handleBackdropClick(e) {
+	const t = e.target;
+	if (!t || !modalEl) return;
+	if (t === modalEl || t.closest("[data-model-modal-close]")) {
+		closeModelPickerModal(true);
+		return;
+	}
+	const toggleBtn = t.closest("[data-model-group-toggle]");
+	if (toggleBtn?.dataset.modelGroupToggle) {
+		const key = toggleBtn.dataset.modelGroupToggle;
+		const idx = state.modelPickerCollapsed.indexOf(key);
+		if (idx >= 0) state.modelPickerCollapsed.splice(idx, 1);
+		else state.modelPickerCollapsed.push(key);
+		renderResults();
+		dialogEl?.querySelector(`[data-model-group-toggle="${CSS.escape(key)}"]`)?.focus();
+		return;
+	}
+	const favBtn = t.closest("[data-model-fav]");
+	if (favBtn?.dataset.modelFav) {
+		const modelId = favBtn.dataset.modelFav;
+		const groupKey = favBtn.dataset.modelFavGroup || "";
+		state.favoriteModels = toggleFavoriteModel(modelId, state.favoriteModels);
+		renderResults();
+		((groupKey ? dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"][data-model-fav-group="${CSS.escape(groupKey)}"]`) : null) || dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"]`) || dialogEl?.querySelector("#model-picker-search"))?.focus();
+		return;
+	}
+	if (t.closest("[data-model-deselect]")) {
+		onSelectCallback?.("");
+		renderResults();
+		(dialogEl?.querySelector("#model-picker-auto") || dialogEl?.querySelector("#model-picker-search"))?.focus();
+		return;
+	}
+	if (t.closest("[data-model-clear-query]")) {
+		state.modelPickerQuery = "";
+		const search = dialogEl?.querySelector("#model-picker-search");
+		if (search) {
+			search.value = "";
+			search.focus();
+		}
+		renderResults();
+		return;
+	}
+	const pickBtn = t.closest("[data-model-pick]");
+	if (pickBtn) {
+		const pickedId = pickBtn.dataset.modelPick ?? "";
+		const curId = currentSelectedModelId();
+		if (pickedId !== "" && pickedId === curId) {
+			onSelectCallback?.("");
+			renderResults();
+			(dialogEl?.querySelector(`[data-model-pick="${CSS.escape(pickedId)}"]`) || dialogEl?.querySelector("#model-picker-auto"))?.focus();
+			return;
+		}
+		onSelectCallback?.(pickedId);
+		closeModelPickerModal(true);
+	}
+}
+function handleSearchInput(e) {
+	const input = e.target;
+	if (!input || input.id !== "model-picker-search") return;
+	state.modelPickerQuery = input.value;
+	renderResults();
+}
+function handleKeydown(e) {
+	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
+	if (e.key === "Escape") {
+		e.preventDefault();
+		e.stopPropagation();
+		closeModelPickerModal(true);
+		return;
+	}
+	trapFocusKeydown(dialogEl, e);
+}
+function ensureModalMounted() {
+	if (typeof document === "undefined") return;
+	if (modalEl && dialogEl && document.body.contains(modalEl)) return;
+	modalEl = document.createElement("div");
+	modalEl.id = "model-picker-modal";
+	modalEl.className = "modal-backdrop";
+	modalEl.hidden = true;
+	modalEl.innerHTML = `<div class="modal-dialog model-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="model-picker-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="model-picker-title" class="modal-title">Default model</h2>
+        <p class="model-modal-sub">Pick a preferred model across your connected services, star favorites, or leave on Automatic.</p>
+      </div>
+      <button type="button" class="icon-btn" data-model-modal-close aria-label="Close model picker">${icon("close")}</button>
+    </div>
+    <div class="model-modal-toolbar">
+      <div class="model-search-wrap">
+        ${icon("search")}
+        <input id="model-picker-search" class="key-input model-search-input" type="search" placeholder="Filter by model or provider…" autocomplete="off" spellcheck="false" aria-label="Filter models">
+      </div>
+      <button type="button" class="btn btn-sm model-deselect-btn" data-model-deselect>Deselect</button>
+    </div>
+    <div id="model-picker-results" class="model-modal-list"></div>
+    <div class="modal-foot model-modal-foot">
+      <span id="model-picker-foot-status" class="model-modal-foot-status" aria-live="polite"></span>
+      <button type="button" class="btn" data-model-modal-close>Done</button>
+    </div>
+  </div>`;
+	dialogEl = modalEl.querySelector(".modal-dialog");
+	modalEl.addEventListener("click", handleBackdropClick);
+	modalEl.addEventListener("input", handleSearchInput);
+	document.body.appendChild(modalEl);
+	document.addEventListener("keydown", handleKeydown);
+}
+function openModelPickerModal(onSelect, returnFocusEl) {
+	ensureModalMounted();
+	if (!modalEl || !dialogEl) return;
+	onSelectCallback = onSelect;
+	state.modelPickerReturnFocus = returnFocusEl || document.activeElement;
+	state.favoriteModels = loadFavoriteModels();
+	state.modelPickerQuery = "";
+	state.modelPickerOpen = true;
+	const search = dialogEl.querySelector("#model-picker-search");
+	if (search) search.value = "";
+	renderResults();
+	modalEl.hidden = false;
+	setTriggerExpanded(true);
+	setModalBackgroundInert(true);
+	requestAnimationFrame(() => {
+		search?.focus();
+	});
+}
+function closeModelPickerModal(restoreFocus = true) {
+	if (!modalEl || modalEl.hidden) {
+		state.modelPickerOpen = false;
+		return;
+	}
+	const returnRef = state.modelPickerReturnFocus;
+	const returnId = returnRef instanceof HTMLElement && returnRef.id ? returnRef.id : "set-claude-model";
+	modalEl.hidden = true;
+	state.modelPickerOpen = false;
+	state.modelPickerReturnFocus = null;
+	setTriggerExpanded(false);
+	const envModal = document.getElementById("env-modal");
+	if (!envModal || envModal.hidden) setModalBackgroundInert(false);
+	if (restoreFocus) (returnRef && document.contains(returnRef) ? returnRef : document.getElementById(returnId))?.focus?.();
+}
+function refreshModelPickerModalIfOpen() {
+	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
+	renderResults();
+}
+// src/panels/settings_panel.ts
+var SET_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
+var SHELL_ATTR = "data-settings-shell";
+state.navStorage = null;
+state.navNewsStatus = null;
+state.navEnvStatus = null;
+state.favoriteModels = loadFavoriteModels();
+function visibleSettingsTabIds() {
+	return isHosted() && !isHostedAdmin() ? [
+		"general",
+		"keys",
+		"usage"
+	] : [
+		"general",
+		"keys",
+		"usage",
+		"sources",
+		"downloads",
+		"integrity"
+	];
+}
+function activeDownloadCountLabel() {
+	const count = (state.jobs.current ? 1 : 0) + state.jobs.queued.length;
+	return count > 0 ? String(count) : void 0;
+}
+function settingsTitleFor(tab) {
+	switch (tab) {
+		case "keys": return "Connections — Settings — FRAMEWORK";
+		case "usage": return "Usage — Settings — FRAMEWORK";
+		case "sources": return "Library & storage — Settings — FRAMEWORK";
+		case "downloads": return "Downloads — Settings — FRAMEWORK";
+		case "integrity": return "Verification — Settings — FRAMEWORK";
+		default: return "Preferences — Settings — FRAMEWORK";
+	}
+}
+function settingsTabsHtml(active) {
+	const allTabs = [
+		{
+			id: "general",
+			label: "Preferences",
+			abbr: "Prefs",
+			sub: "Reading comfort, assistant defaults, calendar, notifications, and keyboard shortcuts",
+			href: "#/settings"
+		},
+		{
+			id: "keys",
+			label: "Connections",
+			abbr: "Links",
+			sub: "Research services, external web lookup, enforcement records, and Newsroom updates",
+			href: "#/settings/keys"
+		},
+		{
+			id: "usage",
+			label: "Usage",
+			abbr: "Usage",
+			sub: "Monthly activity chart, model breakdown, and token limits",
+			href: "#/settings/usage"
+		},
+		{
+			id: "sources",
+			label: "Library & storage",
+			abbr: "Library",
+			sub: "Offline federal collections, update schedules, and disk space",
+			href: "#/settings/sources"
+		},
+		{
+			id: "downloads",
+			label: "Downloads",
+			abbr: "Queue",
+			sub: "Active transfers, waiting download queue, and recent installs",
+			href: "#/settings/downloads",
+			countLabel: activeDownloadCountLabel()
+		},
+		{
+			id: "integrity",
+			label: "Verification",
+			abbr: "Verify",
+			sub: "Official edition provenance and completeness checks",
+			href: "#/settings/integrity"
+		}
+	];
+	const allowed = new Set(visibleSettingsTabIds());
+	return switchboardHtml({
+		id: "set-tabs",
+		idPrefix: "set-tab",
+		dataAttr: "set-tab",
+		panelId: "set-tab-body",
+		label: "Settings sections",
+		active,
+		tabs: allTabs.filter((t) => allowed.has(t.id))
+	});
+}
+function hasFocusedInputInBody() {
+	const body = document.getElementById("set-tab-body");
+	const active = document.activeElement;
+	if (!body || !active || !body.contains(active)) return false;
+	return active.matches("input, select, textarea");
+}
+function syncSettingsTabBar(active) {
+	const nav = document.getElementById("set-tabs");
+	if (!nav) return;
+	for (const el of nav.querySelectorAll("[data-set-tab]")) {
+		const on = el.dataset.setTab === active;
+		el.classList.toggle("is-active", on);
+		el.setAttribute("aria-selected", String(on));
+		el.setAttribute("tabindex", on ? "0" : "-1");
+	}
+	const body = document.getElementById("set-tab-body");
+	if (body) body.setAttribute("aria-labelledby", `set-tab-${active}`);
+	syncDownloadsTabBadge();
+}
+function syncDownloadsTabBadge() {
+	const tab = document.getElementById("set-tab-downloads");
+	if (!tab) return;
+	const right = tab.querySelector(".pg-tab-right");
+	if (!right) return;
+	const label = activeDownloadCountLabel();
+	const existing = right.querySelector(".pg-tab-count");
+	if (label) {
+		if (existing) existing.textContent = label;
+		else {
+			const span = document.createElement("span");
+			span.className = "pg-tab-count";
+			span.textContent = label;
+			right.appendChild(span);
+		}
+	} else if (existing) existing.remove();
+}
+/**
+* Mount the invariant Settings masthead + tab bar once per Settings visit so switching
+* between tabs never shifts `#set-tabs` vertically or replays `enterView()`.
+*/
+function paintSettingsShell(tab, bodyHtml, opts = {}) {
+	const prevTab = state.settingsTab;
+	state.settingsTab = tab;
+	document.title = settingsTitleFor(tab);
+	if (dom.view.querySelector(`.settings-front[${SHELL_ATTR}="1"]`)) {
+		syncSettingsTabBar(tab);
+		const body = document.getElementById("set-tab-body");
+		if (body) body.innerHTML = bodyHtml;
+		if (opts.tabChanged && prevTab !== tab && dom.main) dom.main.scrollTop = 0;
+		return;
+	}
+	dom.view.innerHTML = `<div class="settings-front pg" ${SHELL_ATTR}="1">
+      ${pageMastheadHtml({
+		folioLeftHtml: `<a href="#/">Home</a>${SET_SEP}<span>Settings</span>`,
+		title: "Settings",
+		subHtml: "Reading comfort, deadline alerts, research services, and offline federal collections.",
+		actionsHtml: "",
+		tabsHtml: settingsTabsHtml(tab)
+	})}
+      <div id="set-tab-body" class="pg-tab-body" role="tabpanel" aria-labelledby="set-tab-${tab}">${bodyHtml}</div>
+    </div>`;
+	if (opts.enter) enterView();
+}
+async function loadEnvStatus() {
+	if (isHosted() && !isHostedAdmin()) {
+		state.navEnvStatus = null;
+		return;
+	}
+	try {
+		state.navEnvStatus = await getJSON("/api/settings/env");
+	} catch {
+		state.navEnvStatus = null;
+	}
+	if (state.navEnvStatus) refreshSettingsViews();
+}
+function timeUntil(iso) {
+	if (!iso) return "";
+	const s = (Date.parse(iso) - Date.now()) / 1e3;
+	if (Number.isNaN(s)) return "";
+	if (s <= 60) return "any moment";
+	if (s < 3600) return `in ${Math.round(s / 60)}m`;
+	if (s < 86400) return `in ${Math.round(s / 3600)}h`;
+	return `in ${Math.round(s / 86400)}d`;
+}
+var settingSeg = (name, value, opts, disabled = false) => segmentedHtml({
+	label: name,
+	value,
+	cls: "seg",
+	dataAttr: `data-set="${escapeHtml(name)}" data-value`,
+	items: opts.map(([v, label]) => ({
+		value: v,
+		label,
+		attrs: disabled ? "disabled" : ""
+	}))
+});
+function settingsKeysHtml() {
+	const mod = isMac ? "⌘" : "Ctrl ";
+	return `<dl class="set-keys">${[
+		[`${mod} K`, "Search or jump to a section"],
+		["/", "Search"],
+		[">", "Commands, in search"],
+		[`${mod} B`, "Toggle sidebar or framework drawer"],
+		[`${mod} J`, "Open Assistant"],
+		[`${mod} D`, "Pin section to a workspace"],
+		["G H", "Home"],
+		["G P", "Workspaces"],
+		["G N", "Newsroom"],
+		["G L", "Library"],
+		["G S", "Settings"],
+		["G T", "Framework start"],
+		["G C", "Framework contents"],
+		[isMac ? "⌥ 1–7" : "Alt 1–7", "Main pages & framework shortcuts"],
+		["Esc", "Close the floating drawer"]
+	].map(([k, v]) => `<div><dt>${k.split(" ").map((x) => `<kbd>${escapeHtml(x)}</kbd>`).join("")}</dt><dd>${escapeHtml(v)}</dd></div>`).join("")}</dl>`;
+}
+function pushPermissionState() {
+	if (typeof Notification === "undefined") return "unsupported";
+	return Notification.permission;
+}
+function pushPermissionLabel(perm) {
+	switch (perm) {
+		case "granted": return "Allowed in this browser";
+		case "denied": return "Blocked in browser settings";
+		case "default": return "Permission not asked yet";
+		default: return "Not supported in this window";
+	}
+}
+function cadenceLabel(cadence) {
+	if (cadence === "immediate") return "Immediate";
+	if (cadence === "weekly") return "Weekly summary";
+	return "Daily summary";
+}
+var PREF_CATEGORIES = [
+	{
+		id: "appearance",
+		label: "Appearance",
+		iconName: "eye"
+	},
+	{
+		id: "assistant",
+		label: "Assistant",
+		iconName: "sparkle"
+	},
+	{
+		id: "calendar",
+		label: "Calendar",
+		iconName: "calendar"
+	},
+	{
+		id: "notifications",
+		label: "Notifications",
+		iconName: "bell",
+		soon: true
+	},
+	{
+		id: "keyboard",
+		label: "Keyboard",
+		iconName: "list"
+	}
+];
+var helpPopCtrl = null;
+function getHelpPop() {
+	if (typeof document === "undefined") return null;
+	if (helpPopCtrl) return helpPopCtrl;
+	let el = document.getElementById("set-help-pop");
+	if (!el) {
+		el = document.createElement("div");
+		el.id = "set-help-pop";
+		el.className = "set-help-pop";
+		el.setAttribute("role", "tooltip");
+		el.hidden = true;
+		document.body.appendChild(el);
+	}
+	helpPopCtrl = createPopover({
+		el,
+		triggerSelector: "[data-help-tip]",
+		placement: "auto",
+		offset: 8,
+		closeOnRoute: true,
+		scrollContainer: dom.main,
+		onClose: () => {
+			state.settingsHelpPinned = false;
+			el.dataset.justClosed = "1";
+			setTimeout(() => {
+				delete el.dataset.justClosed;
+			}, 0);
+		}
+	});
+	return helpPopCtrl;
+}
+function openHelpTip(btn, pinned) {
+	const pop = getHelpPop();
+	if (!pop) return;
+	const title = btn.dataset.helpTitle || "";
+	const tip = btn.dataset.helpTip || "";
+	state.settingsHelpPinned = pinned;
+	pop.open(btn, `<div class="set-help-pop-title">${escapeHtml(title)}</div><p class="set-help-pop-body">${escapeHtml(tip)}</p>`, {
+		interactive: pinned,
+		returnFocus: pinned ? btn : null
+	});
+}
+function closeHelpTip(returnFocus = false) {
+	state.settingsHelpPinned = false;
+	helpPopCtrl?.close(returnFocus);
+}
+function appearanceStageHtml() {
+	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Appearance</h2>
+      <p class="pref-stage-desc">Customize how laws, rules, and menus look while you read.</p>
+    </div>
+    <div class="pref-list">
+      <div class="pref-row-stack">
+        <div class="pref-row-top set-control-row set-col-mobile">
+          <span class="pref-label-wrap"><label class="set-control-label" for="set-size">Text size</label>${helpTipBtn("Text size", "Changes the font size inside legal texts, sections, and citations. Menus and toolbars stay at their standard size.")}</span>
+          <div class="set-size-controls">
+            <input type="range" class="set-range" id="set-size" min="13" max="24" step="1" value="${size}">
+            <span class="set-quick-size" role="group" aria-label="Reading text size">
+              <button type="button" data-set-act="font-dec" aria-label="Smaller text">A−</button>
+              <span class="set-val" id="set-size-val" data-size-val>${size} px</span>
+              <button type="button" data-set-act="font-inc" aria-label="Larger text">A+</button>
+            </span>
+          </div>
+        </div>
+        <p class="set-reading-preview" id="set-reading-preview">Each employer shall furnish a place of employment free from recognized hazards.</p>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Table of contents panel</span>${helpTipBtn("Table of contents panel", "Keep open leaves the chapter and section outline beside your reading pane. Auto-hide tucks it away and closes it after you pick a section.")}</span>
+        ${settingSeg("mode", mqMobile.matches ? "flyout" : navState.mode, [["pinned", "Keep open"], ["flyout", "Auto-hide"]], mqMobile.matches)}
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Interface animation</span>${helpTipBtn("Interface animation", "Controls page transitions and menu motion. Choose Reduced for gentle fades, or Off for instant screen changes.")}</span>
+        ${settingSeg("motion", getMotionLevel(), [
+		["none", "Off"],
+		["less", "Reduced"],
+		["full", "Standard"]
+	])}
+      </div>
+    </div>`;
+}
+function assistantStageHtml() {
+	const models = toolCapableModels(state.chatConfig.models);
+	const ctrl = state.assistantSettings || state.chatConfig.controller || {
+		provider_priority: "ollama_first",
+		default_model: "",
+		auto_fallback: true,
+		max_tool_rounds: 10,
+		max_output_tokens: 8e3,
+		max_context_chars: 12e4,
+		max_history_turns: 20,
+		overflow_strategy: "compact",
+		include_open_document: true,
+		include_workspace_pins: false,
+		daily_token_cap: 0,
+		monthly_token_cap: 0,
+		cap_mode: "soft"
+	};
+	const depth = researchDepthFor(ctrl);
+	const modelControl = state.chatConfig.configured && models.length ? modelPickerTriggerHtml({
+		id: "set-claude-model",
+		ariaLabel: "Default model",
+		defaultModel: ctrl.default_model,
+		models,
+		autoDefault: state.chatConfig.default
+	}) : `<a class="btn btn-sm" href="#/settings/keys">${icon("key")} Connect a service</a>`;
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Assistant</h2>
+      <p class="pref-stage-desc">Choose how the research assistant answers your questions.</p>
+    </div>
+    <div class="pref-list">
+      <div class="pref-row">
+        <span class="pref-label-wrap"><label class="set-control-label" for="set-claude-model">Default model</label>${helpTipBtn("Default model", "Automatic picks a capable model from your connected services. You can also lock in a specific model whenever you prefer.")}</span>
+        ${modelControl}
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Answer depth</span>${helpTipBtn("Answer depth", "Brief gives quick, concise answers. Balanced checks related sections for everyday reading. Thorough reads deeper across cross-references and long agency preambles.")}</span>
+        ${segmentedHtml({
+		label: "Answer depth",
+		value: depth,
+		cls: "seg",
+		dataAttr: "data-set-depth",
+		items: [
+			{
+				value: "brief",
+				label: "Brief"
+			},
+			{
+				value: "balanced",
+				label: "Balanced"
+			},
+			{
+				value: "thorough",
+				label: "Thorough"
+			}
+		]
+	})}
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Preferred service</span>${helpTipBtn("Preferred service", "When both Ollama Cloud and OpenRouter are connected, this chooses which service answers first when Default model is Automatic.")}</span>
+        ${segmentedHtml({
+		label: "Preferred service",
+		value: ctrl.provider_priority,
+		cls: "seg",
+		dataAttr: "data-ctrl-seg=\"provider_priority\" data-value",
+		items: [{
+			value: "ollama_first",
+			label: "Ollama Cloud"
+		}, {
+			value: "openrouter_first",
+			label: "OpenRouter"
+		}]
+	})}
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Try backup service automatically</span>${helpTipBtn("Backup service", "If your preferred service is temporarily unavailable, FRAMEWORK automatically retries on your other connected service.")}</span>
+        <label class="ds-switch">
+          <input type="checkbox" role="switch" data-ctrl-toggle="auto_fallback"${ctrl.auto_fallback ? " checked" : ""} aria-label="Try backup service automatically">
+          <span class="ds-switch-ui" aria-hidden="true"></span>
+        </label>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Share the page open on screen</span>${helpTipBtn("Share open page", "Lets the assistant read the section or filing currently open on screen so you can ask follow-up questions without copying and pasting.")}</span>
+        <label class="ds-switch">
+          <input type="checkbox" role="switch" data-ctrl-toggle="include_open_document"${ctrl.include_open_document ? " checked" : ""} aria-label="Share the page open on screen">
+          <span class="ds-switch-ui" aria-hidden="true"></span>
+        </label>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Share pinned workspace citations</span>${helpTipBtn("Share pinned citations", "Lets the assistant see which section numbers are pinned in your active workspace. Your private workspace notes are never sent.")}</span>
+        <label class="ds-switch">
+          <input type="checkbox" role="switch" data-ctrl-toggle="include_workspace_pins"${ctrl.include_workspace_pins ? " checked" : ""} aria-label="Share pinned workspace citations">
+          <span class="ds-switch-ui" aria-hidden="true"></span>
+        </label>
+      </div>
+    </div>
+    <p class="key-feedback" id="set-ctrl-msg" aria-live="polite"></p>`;
+}
+function calendarStageHtml() {
+	const prefs = loadCalendarPrefs();
+	const frOn = prefs.defaultSources.includes("fr") || prefs.defaultSources.includes("pi");
+	const agendaOn = prefs.defaultSources.includes("agenda");
+	const plawOn = prefs.defaultSources.includes("plaw");
+	const exportUrl = calendarPrefsExportHref(prefs);
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Calendar</h2>
+      <p class="pref-stage-desc">Choose what appears first when you open the Deadlines Calendar.</p>
+    </div>
+    <div class="pref-list">
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Opening view</span>${helpTipBtn("Opening view", "Month grid shows a traditional monthly calendar. 90-day radar lists upcoming comment deadlines and effective dates in order.")}</span>
+        ${segmentedHtml({
+		label: "Opening view",
+		value: prefs.defaultView,
+		cls: "seg",
+		dataAttr: "data-cal-pref=\"view\" data-value",
+		items: [{
+			value: "month",
+			label: "Month grid"
+		}, {
+			value: "radar",
+			label: "90-day radar"
+		}]
+	})}
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><label class="set-control-label" for="set-cal-preset">Show deadlines for</label>${helpTipBtn("Show deadlines for", "Filter the calendar automatically to every federal deadline, only titles downloaded on this computer, or only sections pinned in your workspaces.")}</span>
+        <select id="set-cal-preset" class="key-select" data-cal-pref-select="preset">
+          <option value="all"${prefs.defaultPreset === "all" ? " selected" : ""}>All federal deadlines</option>
+          <option value="installed"${prefs.defaultPreset === "installed" ? " selected" : ""}>My downloaded titles</option>
+          <option value="workspaces"${prefs.defaultPreset === "workspaces" ? " selected" : ""}>My pinned sections</option>
+        </select>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><label class="set-control-label" for="set-cal-lead">Early reminder window</label>${helpTipBtn("Early reminder window", "How far ahead of a closing date or effective date you want upcoming deadlines highlighted.")}</span>
+        <select id="set-cal-lead" class="key-select" data-cal-pref-select="lead">
+          <option value="0"${prefs.reminderLeadDays === 0 ? " selected" : ""}>On the due date</option>
+          <option value="3"${prefs.reminderLeadDays === 3 ? " selected" : ""}>3 days early</option>
+          <option value="7"${prefs.reminderLeadDays === 7 ? " selected" : ""}>1 week early</option>
+          <option value="14"${prefs.reminderLeadDays === 14 ? " selected" : ""}>2 weeks early</option>
+        </select>
+      </div>
+      <div class="pref-row-stack">
+        <span class="pref-label-wrap"><span class="set-control-label">Included date feeds</span>${helpTipBtn("Included date feeds", "Choose which official schedules appear on your calendar: Federal Register comment and effective dates, upcoming agency plans in the Unified Agenda, and newly signed Public Laws.")}</span>
+        <fieldset class="set-check-group">
+          <label class="ds-check"><input type="checkbox" data-cal-pref-source="fr"${frOn ? " checked" : ""}> Federal Register &amp; public inspection</label>
+          <label class="ds-check"><input type="checkbox" data-cal-pref-source="agenda"${agendaOn ? " checked" : ""}> Unified Agenda milestones</label>
+          <label class="ds-check"><input type="checkbox" data-cal-pref-source="plaw"${plawOn ? " checked" : ""}> Public Laws enacted</label>
+        </fieldset>
+      </div>
+    </div>
+    <div class="set-inline-acts">
+      <a class="btn btn-sm" href="#/calendar">${icon("calendar")} Open calendar</a>
+      <a class="btn btn-sm" href="${escapeHtml(exportUrl)}" download>${icon("download")} Add to external calendar (.ics)</a>
+    </div>`;
+}
+function notificationsStageHtml() {
+	const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+	const perm = pushPermissionState();
+	const open = state.settingsOpenNotif;
+	const emailConfigured = Boolean(prefs.email.address);
+	const emailMeta = emailConfigured ? `${escapeHtml(prefs.email.address)} — ${cadenceLabel(prefs.email.cadence)}${prefs.email.enabled ? "" : " (paused)"}` : "Get an immediate alert or a daily/weekly summary";
+	const smsConfigured = Boolean(prefs.sms.phone);
+	const smsMeta = smsConfigured ? `${escapeHtml(prefs.sms.phone)} — ${prefs.sms.scope === "all" ? "All enabled alerts" : "Urgent deadlines only"}${prefs.sms.enabled ? "" : " (paused)"}` : "Short text reminders before important deadlines close";
+	const pushConfigured = prefs.push.enabled || perm === "granted";
+	const pushMeta = `${prefs.push.scope === "all" ? "All enabled alerts" : "Deadlines only"} — ${escapeHtml(pushPermissionLabel(perm))}`;
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Notifications</h2>
+      <p class="pref-stage-desc">Save how and when you want to be alerted about new rules and deadlines.</p>
+    </div>
+    <div class="pref-notice" role="note">
+      <strong>Alerts are coming soon.</strong> Live email, text, and browser alerts aren’t active yet — save your contact details and choices now so they are ready as soon as alerts turn on.
+    </div>
+    <div class="pref-group-block">
+      <span class="pref-label-wrap"><h3 class="pref-subhead">What to notify me about</h3>${helpTipBtn("Alert topics", "Choose which regulatory events should trigger an alert once live notifications turn on.")}</span>
+      <fieldset class="set-check-group">
+        <label class="ds-check"><input type="checkbox" data-notif-trigger="followedUpdates"${prefs.triggers.followedUpdates ? " checked" : ""}> Updates to titles I follow</label>
+        <label class="ds-check"><input type="checkbox" data-notif-trigger="commentDeadlines"${prefs.triggers.commentDeadlines ? " checked" : ""}> Public comment closing dates</label>
+        <label class="ds-check"><input type="checkbox" data-notif-trigger="effectiveDates"${prefs.triggers.effectiveDates ? " checked" : ""}> Dates when new rules take effect</label>
+      </fieldset>
+    </div>
+    <div class="pref-group-block">
+      <span class="pref-label-wrap"><h3 class="pref-subhead">Where to send alerts</h3>${helpTipBtn("Delivery channels", "Turn on one or more ways to receive alerts. Saving an address or phone number here stores it privately for launch — nothing is sent today.")}</span>
+      <div class="notif-channels">
+        <div class="notif-channel" data-notif-channel="email">
+          <div class="notif-channel-head">
+            <div class="notif-channel-summary">
+              <div class="notif-channel-title">${icon("mail")}<span>Email</span></div>
+              <span class="notif-channel-meta">${emailMeta}</span>
+            </div>
+            <div class="notif-channel-controls">
+              <button type="button" class="btn btn-sm" data-notif-edit="email" aria-expanded="${open === "email"}">${open === "email" ? "Done" : emailConfigured ? "Edit" : "Set up"}</button>
+              <label class="ds-switch">
+                <input type="checkbox" role="switch" data-notif-toggle="email"${prefs.email.enabled ? " checked" : ""} aria-label="Enable email alerts">
+                <span class="ds-switch-ui" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+          ${open === "email" ? `<form class="notif-fields" data-notif-form="email" data-endpoint="" novalidate>
+            <div class="key-field">
+              <label class="key-label" for="notif-email-input">Email address</label>
+              <div class="key-input-row">
+                <input id="notif-email-input" class="key-input" name="notif_email" type="email" autocomplete="email" placeholder="name@example.com" value="${escapeHtml(prefs.email.address)}" aria-describedby="notif-email-msg">
+                <select id="notif-email-cadence" class="key-select" name="notif_email_cadence" aria-label="Email summary timing">
+                  <option value="immediate"${prefs.email.cadence === "immediate" ? " selected" : ""}>Immediate</option>
+                  <option value="daily"${prefs.email.cadence === "daily" ? " selected" : ""}>Daily summary</option>
+                  <option value="weekly"${prefs.email.cadence === "weekly" ? " selected" : ""}>Weekly summary</option>
+                </select>
+                <button type="submit" class="btn">Save email</button>
+              </div>
+              <p class="key-feedback" id="notif-email-msg" aria-live="polite">Saved privately for when alerts launch — no emails are sent yet.</p>
+            </div>
+          </form>` : ""}
+        </div>
+
+        <div class="notif-channel" data-notif-channel="sms">
+          <div class="notif-channel-head">
+            <div class="notif-channel-summary">
+              <div class="notif-channel-title">${icon("phone")}<span>Text message</span></div>
+              <span class="notif-channel-meta">${smsMeta}</span>
+            </div>
+            <div class="notif-channel-controls">
+              <button type="button" class="btn btn-sm" data-notif-edit="sms" aria-expanded="${open === "sms"}">${open === "sms" ? "Done" : smsConfigured ? "Edit" : "Set up"}</button>
+              <label class="ds-switch">
+                <input type="checkbox" role="switch" data-notif-toggle="sms"${prefs.sms.enabled ? " checked" : ""} aria-label="Enable text message alerts">
+                <span class="ds-switch-ui" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+          ${open === "sms" ? `<form class="notif-fields" data-notif-form="sms" data-endpoint="" novalidate>
+            <div class="key-field">
+              <label class="key-label" for="notif-sms-input">Mobile number</label>
+              <div class="key-input-row">
+                <input id="notif-sms-input" class="key-input" name="notif_phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="+1 202 555 0143" value="${escapeHtml(prefs.sms.phone)}" aria-describedby="notif-sms-msg">
+                <select id="notif-sms-scope" class="key-select" name="notif_sms_scope" aria-label="Text alert scope">
+                  <option value="urgent"${prefs.sms.scope === "urgent" ? " selected" : ""}>Urgent deadlines only</option>
+                  <option value="all"${prefs.sms.scope === "all" ? " selected" : ""}>All enabled alerts</option>
+                </select>
+                <button type="submit" class="btn">Save number</button>
+              </div>
+              <span class="pref-label-wrap notif-sub-check"><label class="ds-check"><input type="checkbox" data-notif-sms-quiet${prefs.sms.quietHours ? " checked" : ""}> Quiet hours (9 pm to 8 am)</label>${helpTipBtn("Quiet hours", "Holds non-urgent text messages overnight between 9 pm and 8 am in your local time zone.")}</span>
+              <p class="key-feedback" id="notif-sms-msg" aria-live="polite">Saved privately for when alerts launch — no texts are sent yet.</p>
+            </div>
+          </form>` : ""}
+        </div>
+
+        <div class="notif-channel" data-notif-channel="push">
+          <div class="notif-channel-head">
+            <div class="notif-channel-summary">
+              <div class="notif-channel-title">${icon("bell")}<span>Browser alerts</span></div>
+              <span class="notif-channel-meta">${pushMeta}</span>
+            </div>
+            <div class="notif-channel-controls">
+              <button type="button" class="btn btn-sm" data-notif-edit="push" aria-expanded="${open === "push"}">${open === "push" ? "Done" : pushConfigured ? "Edit" : "Set up"}</button>
+              <label class="ds-switch">
+                <input type="checkbox" role="switch" data-notif-toggle="push"${prefs.push.enabled ? " checked" : ""} aria-label="Enable browser alerts">
+                <span class="ds-switch-ui" aria-hidden="true"></span>
+              </label>
+            </div>
+          </div>
+          ${open === "push" ? `<div class="notif-fields">
+            <div class="set-control-row">
+              <div class="set-control-copy">
+                <label class="set-control-label" for="notif-push-scope">Alert scope</label>
+                <span class="set-control-sub" id="notif-push-perm">${escapeHtml(pushPermissionLabel(perm))}</span>
+              </div>
+              <select id="notif-push-scope" class="key-select" data-notif-push-scope aria-label="Browser alert scope">
+                <option value="deadlines"${prefs.push.scope === "deadlines" ? " selected" : ""}>Deadlines only</option>
+                <option value="all"${prefs.push.scope === "all" ? " selected" : ""}>All enabled alerts</option>
+              </select>
+            </div>
+            <div class="set-inline-acts">
+              ${perm === "default" ? `<button type="button" class="btn btn-sm" data-notif-push-req>${icon("bell")} Allow in browser</button>` : ""}
+            </div>
+            <p class="key-feedback" id="notif-push-msg" aria-live="polite">Shows a pop-up banner while FRAMEWORK is open in your browser. No alerts are sent yet.</p>
+          </div>` : ""}
+        </div>
+      </div>
+    </div>`;
+}
+function keyboardStageHtml() {
+	return `<div class="pref-stage-head">
+      <h2 class="pref-stage-title">Keyboard shortcuts</h2>
+      <p class="pref-stage-desc">Move between frameworks, search, and your workspaces without leaving the keyboard.</p>
+    </div>
+    ${settingsKeysHtml()}`;
+}
+function generalBodyHtml() {
+	const sec = state.preferencesSection || "appearance";
+	const stage = sec === "assistant" ? assistantStageHtml() : sec === "calendar" ? calendarStageHtml() : sec === "notifications" ? notificationsStageHtml() : sec === "keyboard" ? keyboardStageHtml() : appearanceStageHtml();
+	return `<div class="pref-shell settings-bands">
+      <div class="pref-side">
+        <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Preference categories">
+          ${PREF_CATEGORIES.map((c) => {
+		const active = c.id === sec;
+		return `<button type="button" role="tab" class="pref-nav-btn${active ? " is-active" : ""}" id="pref-tab-${c.id}" data-pref-sec="${c.id}" aria-selected="${active}" aria-controls="pref-stage" tabindex="${active ? "0" : "-1"}">${icon(c.iconName)}<span>${escapeHtml(c.label)}</span>${c.soon ? "<span class=\"pref-soon-tag\">Soon</span>" : ""}</button>`;
+	}).join("")}
+        </nav>
+        <p class="pref-nav-foot">Connect services for Claude, Newsroom updates, and web lookups in <a class="dr-inline-link" href="#/settings/keys">Connections</a>${isHosted() ? "" : " or <button type=\"button\" class=\"dr-inline-btn\" data-open-env=\"\">key setup</button>"}.</p>
+      </div>
+      <div class="pref-stage" id="pref-stage" role="tabpanel" aria-labelledby="pref-tab-${sec}">
+        ${stage}
+      </div>
+    </div>`;
+}
+async function ensureSettingsOverviewData() {
+	const needsStorage = !state.navStorage;
+	const needsNews = !state.navNewsStatus;
+	const needsEnv = !state.navEnvStatus && !(isHosted() && !isHostedAdmin());
+	const needsCtrl = !state.assistantSettings;
+	if (!needsStorage && !needsNews && !needsEnv && !needsCtrl) return;
+	state.settingsBooting = true;
+	const tasks = [];
+	if (needsCtrl) tasks.push(getJSON("/api/assistant/settings").then((res) => {
+		state.assistantSettings = res.settings;
+	}).catch(() => {}));
+	if (needsStorage) tasks.push(getJSON("/api/library/storage").then((res) => {
+		state.navStorage = res;
+	}).catch(() => {
+		state.navStorage = {
+			titles: [],
+			legacy_bytes: 0,
+			temp_files: 0,
+			temp_bytes: 0,
+			total_bytes: 0
+		};
+	}));
+	if (needsNews) tasks.push(getJSON("/api/news/status").then((res) => {
+		state.navNewsStatus = res;
+	}).catch(() => {
+		state.navNewsStatus = {
+			sync_enabled: false,
+			sources: {},
+			dol_configured: false
+		};
+	}));
+	if (needsEnv) tasks.push(getJSON("/api/settings/env").then((res) => {
+		state.navEnvStatus = res;
+	}).catch(() => {
+		state.navEnvStatus = null;
+	}));
+	await Promise.all(tasks);
+	state.settingsBooting = false;
+	refreshSettingsViews();
+}
+function renderSettingsPanel() {
+	const size = parseInt(lsGet("fontSize") || "", 10) || 16;
+	const envKeys = state.navEnvStatus && state.navEnvStatus.keys;
+	const configuredKeysCount = envKeys ? (envKeys.OLLAMA_API_KEY?.configured ? 1 : 0) + (envKeys.OPENROUTER_API_KEY?.configured ? 1 : 0) + (envKeys.PERPLEXITY_API_KEY?.configured ? 1 : 0) + (envKeys.DOL_API_KEY?.configured ? 1 : 0) : null;
+	const settingsMeta = configuredKeysCount == null ? "Preferences — Connections — Library" : `${configuredKeysCount} of 4 optional services connected`;
+	setPanel("settings", `
+    <section class="dr-sec">${drLabel("Quick settings")}
+      <div class="set-row"><span class="set-name">Reading text</span>
+        <span class="set-quick-size" role="group" aria-label="Reading text size">
+          <button type="button" data-set-act="font-dec" aria-label="Smaller text">A−</button>
+          <span class="set-val" data-size-val>${size} px</span>
+          <button type="button" data-set-act="font-inc" aria-label="Larger text">A+</button>
+        </span></div>
+      <div class="set-row"><span class="set-name">Drawer${mqMobile.matches ? "<span class=\"set-sub\">Overlay on narrow screens</span>" : ""}</span>${settingSeg("mode", mqMobile.matches ? "flyout" : navState.mode, [["pinned", "Pinned"], ["flyout", "Overlay"]], mqMobile.matches)}</div>
+      <div class="set-row"><span class="set-name">Motion</span>${settingSeg("motion", getMotionLevel(), [
+		["none", "No"],
+		["less", "Less"],
+		["full", "Full"]
+	])}</div>
+    </section>
+    <section class="dr-sec">${drLabel("Quick actions")}
+      <div class="set-quick-acts">
+        <a class="dr-act" href="#/settings/keys">${icon("key")} Connections</a>
+        <a class="dr-act" href="#/settings/usage">${icon("sliders")} Usage</a>
+        ${canManage() ? `<a class="dr-act" href="#/settings/downloads">${icon("download")} Downloads</a>` : ""}
+        ${canManage() ? `<button type="button" class="dr-act" data-set-act="news-refresh">${icon("news")} Check for Newsroom updates</button>` : ""}
+      </div>
+    </section>
+    <a class="dr-cta" href="#/settings">
+      <span class="dr-cta-text"><span class="dr-cta-title">Open settings</span><span class="dr-cta-meta">${escapeHtml(settingsMeta)}</span></span>${icon("chevronRight")}
+    </a>`);
+	if (!state.navEnvStatus && !(isHosted() && !isHostedAdmin())) loadEnvStatus();
+}
+async function renderSettingsKeysPage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "keys";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	state.settingsBooting = !isHosted() && !state.navEnvStatus;
+	paintSettingsShell("keys", keysAndConnectionsHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	await loadSettingsKeys();
+	state.settingsBooting = false;
+	if (state.settingsTab === "keys" && onSettingsKeysPage()) {
+		const active = document.activeElement;
+		const preserve = active && active.closest("#keys-root") && active.matches("input") && active.id ? {
+			id: active.id,
+			value: active.value,
+			start: active.selectionStart,
+			end: active.selectionEnd
+		} : null;
+		paintSettingsShell("keys", keysAndConnectionsHtml());
+		if (preserve) {
+			const next = document.getElementById(preserve.id);
+			if (next) {
+				next.value = preserve.value;
+				next.focus();
+				if (preserve.start != null && preserve.end != null && next.setSelectionRange) try {
+					next.setSelectionRange(preserve.start, preserve.end);
+				} catch {}
+			}
+		}
+	}
+}
+async function renderSettingsUsagePage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "usage";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	paintSettingsShell("usage", settingsUsageHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	await loadSettingsUsage();
+	if (state.settingsTab === "usage" && onSettingsUsagePage()) paintSettingsShell("usage", settingsUsageHtml());
+}
+async function renderDataSourcesPage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "sources";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	paintSettingsShell("sources", dataSourcesHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	try {
+		await loadDataSources();
+	} catch (err) {
+		showToast(err instanceof Error ? err.message : "Could not load data sources", 5e3);
+	}
+	if (state.settingsTab === "sources" && onDataSourcesPage()) {
+		const body = document.getElementById("set-tab-body");
+		if (body) body.innerHTML = dataSourcesHtml();
+	}
+}
+/** Settings → Data integrity (FT-07): the integrity report per framework. */
+async function renderIntegrityPage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "integrity";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	const run = loadIntegrity(Boolean(opts.online));
+	paintSettingsShell("integrity", integrityHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	await run;
+	if (state.settingsTab === "integrity" && onIntegrityPage()) paintSettingsShell("integrity", integrityHtml());
+}
+function renderSettingsPage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "general";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	paintSettingsShell("general", generalBodyHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	ensureSettingsOverviewData();
+}
+async function renderSettingsDownloadsPage(opts = {}) {
+	const fromOtherTab = state.settingsTab !== "downloads";
+	state.currentSection = null;
+	state.currentPart = null;
+	clearTreeSelection();
+	updateChatContext();
+	setViewHead("");
+	paintSettingsShell("downloads", settingsDownloadsHtml(), {
+		enter: opts.enter,
+		tabChanged: fromOtherTab
+	});
+	await loadSettingsDownloads();
+	if (state.settingsTab === "downloads" && onSettingsDownloadsPage()) syncSettingsDownloadsInPlace();
+}
+var onSettingsPage = () => state.activeRoute === "/settings" || state.activeRoute === "/settings/";
+var onSettingsKeysPage = () => /^\/settings\/keys\/?$/.test(state.activeRoute);
+var onSettingsUsagePage = () => /^\/settings\/usage\/?$/.test(state.activeRoute);
+var onDataSourcesPage = () => /^\/settings\/sources\/?$/.test(state.activeRoute);
+var onSettingsDownloadsPage = () => /^\/settings\/downloads\/?$/.test(state.activeRoute);
+var onIntegrityPage = () => /^\/settings\/integrity\/?$/.test(state.activeRoute);
+function refreshSettingsViews() {
+	refreshModelPickerModalIfOpen();
+	if (navState.panel === "settings") renderSettingsPanel();
+	if (hasFocusedInputInBody()) return;
+	if (onSettingsPage()) paintSettingsShell("general", generalBodyHtml());
+	else if (onSettingsKeysPage()) paintSettingsShell("keys", keysAndConnectionsHtml());
+	else if (onSettingsUsagePage()) paintSettingsShell("usage", settingsUsageHtml());
+	else if (onDataSourcesPage()) renderDataSourcesPage();
+}
+function setMotionSetting(level) {
+	applyMotionLevel(level);
+	refreshSettingsViews();
+}
+async function runSettingsAction(btn) {
+	const act = btn.dataset.setAct;
+	if (act === "font-dec") adjustFontSize(-1);
+	else if (act === "font-inc") adjustFontSize(1);
+	else if (act === "news-refresh") emit("news:refresh");
+	else if (act === "prune") {
+		btn.disabled = true;
+		try {
+			const res = await getJSON("/api/library/storage/prune", { method: "POST" });
+			showToast(res.removed ? `Removed ${plural(res.removed, "temporary file")} (${fmtBytes(res.freed_bytes)})` : "Nothing to clean up");
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Prune failed", 5e3);
+		}
+		state.navStorage = null;
+		await loadStorage();
+		refreshSettingsViews();
+	}
+}
+function setNotifFeedback(id, msg, kind = "") {
+	const el = document.getElementById(id);
+	if (!el) return;
+	el.textContent = msg;
+	el.classList.toggle("is-ok", kind === "ok");
+	el.classList.toggle("is-err", kind === "err");
+}
+function saveAssistantPatch(patch) {
+	setNotifFeedback("set-ctrl-msg", "Saving…");
+	getJSON("/api/assistant/settings", {
+		method: "PUT",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify(patch)
+	}).then((res) => {
+		state.assistantSettings = res.settings;
+		emit("models:updated");
+		paintSettingsShell("general", generalBodyHtml());
+		setNotifFeedback("set-ctrl-msg", "Assistant settings saved.", "ok");
+	}).catch((err) => {
+		setNotifFeedback("set-ctrl-msg", err instanceof Error ? err.message : "Could not save assistant settings.", "err");
+	});
+}
+function applyDefaultModelSelection(modelId) {
+	state.assistantSettings = {
+		...state.assistantSettings || state.chatConfig.controller || {
+			provider_priority: "ollama_first",
+			default_model: "",
+			auto_fallback: true,
+			max_tool_rounds: 10,
+			max_output_tokens: 8e3,
+			max_context_chars: 12e4,
+			max_history_turns: 20,
+			overflow_strategy: "compact",
+			include_open_document: true,
+			include_workspace_pins: false,
+			daily_token_cap: 0,
+			monthly_token_cap: 0,
+			cap_mode: "soft"
+		},
+		default_model: modelId
+	};
+	if (modelId) {
+		dom.modelSelect.value = modelId;
+		dom.modelSelect.dispatchEvent(new Event("change"));
+	} else if (state.chatConfig.default) {
+		dom.modelSelect.value = state.chatConfig.default;
+		dom.modelSelect.dispatchEvent(new Event("change"));
+	}
+	if (onSettingsPage()) paintSettingsShell("general", generalBodyHtml());
+	refreshModelPickerModalIfOpen();
+	saveAssistantPatch({ default_model: modelId });
+}
+function handleSettingsClick(e) {
+	const t = e.target;
+	const pickerTrigger = t?.closest("[data-open-model-picker]");
+	if (pickerTrigger) {
+		closeHelpTip(false);
+		openModelPickerModal((modelId) => applyDefaultModelSelection(modelId), pickerTrigger);
+		return;
+	}
+	const helpBtn = t?.closest("[data-help-tip]");
+	if (helpBtn) {
+		const pop = getHelpPop();
+		if (pop?.isOpen() && pop.getAnchor() === helpBtn && state.settingsHelpPinned) closeHelpTip(true);
+		else openHelpTip(helpBtn, true);
+		return;
+	}
+	if (t?.closest("[data-conn-sec], [data-ds-sec], [data-int-sec]")) {
+		closeHelpTip(false);
+		return;
+	}
+	const prefBtn = t?.closest("[data-pref-sec]");
+	if (prefBtn?.dataset.prefSec) {
+		const next = prefBtn.dataset.prefSec;
+		if (PREF_CATEGORIES.some((c) => c.id === next)) {
+			closeHelpTip(false);
+			state.preferencesSection = next;
+			paintSettingsShell("general", generalBodyHtml());
+			document.getElementById(`pref-tab-${next}`)?.focus();
+		}
+		return;
+	}
+	const set = t?.closest("[data-set]");
+	if (set) {
+		if (set.dataset.set === "mode" && set.dataset.value) setNavMode(set.dataset.value);
+		else if (set.dataset.set === "motion") setMotionSetting(set.dataset.value);
+		return;
+	}
+	const depthBtn = t?.closest("[data-set-depth]");
+	if (depthBtn?.dataset.setDepth) {
+		const d = depthBtn.dataset.setDepth;
+		if (d === "brief" || d === "balanced" || d === "thorough") saveAssistantPatch(researchDepthPatch(d));
+		return;
+	}
+	const ctrlSeg = t?.closest("[data-ctrl-seg]");
+	if (ctrlSeg && ctrlSeg.dataset.ctrlSeg && ctrlSeg.dataset.value) {
+		const k = ctrlSeg.dataset.ctrlSeg;
+		if (k === "provider_priority" || k === "overflow_strategy") saveAssistantPatch({ [k]: ctrlSeg.dataset.value });
+		return;
+	}
+	const calPref = t?.closest("[data-cal-pref]");
+	if (calPref && calPref.dataset.calPref === "view" && calPref.dataset.value) {
+		saveCalendarPrefs({ defaultView: calPref.dataset.value === "radar" ? "radar" : "month" });
+		paintSettingsShell("general", generalBodyHtml());
+		return;
+	}
+	const notifEdit = t?.closest("[data-notif-edit]");
+	if (notifEdit && (notifEdit.dataset.notifEdit === "email" || notifEdit.dataset.notifEdit === "sms" || notifEdit.dataset.notifEdit === "push")) {
+		const ch = notifEdit.dataset.notifEdit;
+		state.settingsOpenNotif = state.settingsOpenNotif === ch ? null : ch;
+		paintSettingsShell("general", generalBodyHtml());
+		if (state.settingsOpenNotif === "email") document.getElementById("notif-email-input")?.focus();
+		else if (state.settingsOpenNotif === "sms") document.getElementById("notif-sms-input")?.focus();
+		else if (state.settingsOpenNotif === "push") document.getElementById("notif-push-scope")?.focus();
+		return;
+	}
+	const pushReq = t?.closest("[data-notif-push-req]");
+	if (pushReq) {
+		if (typeof Notification === "undefined" || !Notification.requestPermission) {
+			setNotifFeedback("notif-push-msg", "Browser notifications are not supported in this window.", "err");
+			return;
+		}
+		pushReq.disabled = true;
+		Notification.requestPermission().then((perm) => {
+			const permEl = document.getElementById("notif-push-perm");
+			if (permEl) permEl.textContent = pushPermissionLabel(perm);
+			const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+			if (perm === "denied") {
+				prefs.push.enabled = false;
+				saveNotificationPrefs(prefs);
+			}
+			paintSettingsShell("general", generalBodyHtml());
+			setNotifFeedback("notif-push-msg", perm === "granted" ? "Allowed in this browser. Live alerts are coming soon — nothing is sent yet." : perm === "denied" ? "Blocked in your browser settings. Allow notifications there to turn browser alerts on." : "Permission prompt dismissed.", perm === "denied" ? "err" : "");
+		});
+		return;
+	}
+	const setAct = t?.closest("[data-set-act]");
+	if (setAct) runSettingsAction(setAct);
+	const intAct = t?.closest("[data-int-act]");
+	if (intAct && onIntegrityPage()) renderIntegrityPage({ online: intAct.dataset.intAct === "online" });
+}
+onView("click", handleSettingsClick);
+dom.view?.addEventListener("pointerover", (e) => {
+	if (e.pointerType !== "mouse" || state.settingsHelpPinned) return;
+	const btn = e.target?.closest("[data-help-tip]");
+	if (btn) openHelpTip(btn, false);
+});
+dom.view?.addEventListener("pointerout", (e) => {
+	if (state.settingsHelpPinned) return;
+	const btn = e.target?.closest("[data-help-tip]");
+	if (!btn) return;
+	const rel = e.relatedTarget;
+	if (rel && (btn.contains(rel) || document.getElementById("set-help-pop")?.contains(rel))) return;
+	closeHelpTip(false);
+});
+dom.view?.addEventListener("focusin", (e) => {
+	if (state.settingsHelpPinned) return;
+	if (document.getElementById("set-help-pop")?.dataset.justClosed === "1") return;
+	const btn = e.target?.closest("[data-help-tip]");
+	if (btn) openHelpTip(btn, false);
+});
+dom.view?.addEventListener("focusout", (e) => {
+	if (state.settingsHelpPinned) return;
+	if (e.target?.closest("[data-help-tip]")) closeHelpTip(false);
+});
+if (typeof document !== "undefined") document.addEventListener("keydown", (e) => {
+	if (e.key === "Escape" && helpPopCtrl?.isOpen()) {
+		e.preventDefault();
+		e.stopPropagation();
+		closeHelpTip(true);
+	}
+});
+onView("keydown", (e) => {
+	const ev = e;
+	const tab = ev.target?.closest("[data-pref-sec]");
+	if (!tab) return;
+	const idx = PREF_CATEGORIES.findIndex((c) => c.id === tab.dataset.prefSec);
+	if (idx < 0) return;
+	let nextIdx = -1;
+	if (ev.key === "ArrowDown" || ev.key === "ArrowRight") nextIdx = (idx + 1) % PREF_CATEGORIES.length;
+	else if (ev.key === "ArrowUp" || ev.key === "ArrowLeft") nextIdx = (idx - 1 + PREF_CATEGORIES.length) % PREF_CATEGORIES.length;
+	else if (ev.key === "Home") nextIdx = 0;
+	else if (ev.key === "End") nextIdx = PREF_CATEGORIES.length - 1;
+	if (nextIdx < 0) return;
+	ev.preventDefault();
+	const next = PREF_CATEGORIES[nextIdx].id;
+	closeHelpTip(false);
+	state.preferencesSection = next;
+	paintSettingsShell("general", generalBodyHtml());
+	document.getElementById(`pref-tab-${next}`)?.focus();
+});
+onView("input", (e) => {
+	const t = e.target;
+	if (t?.id === "set-size") {
+		applyFontSize(t.value);
+		const preview = document.getElementById("set-reading-preview");
+		if (preview) preview.style.fontSize = `${t.value}px`;
+	}
+});
+onView("change", (e) => {
+	const t = e.target;
+	if (!t) return;
+	if (t.matches("[data-set-model]")) {
+		if (t.value) {
+			dom.modelSelect.value = t.value;
+			dom.modelSelect.dispatchEvent(new Event("change"));
+		}
+		saveAssistantPatch({ default_model: t.value });
+		return;
+	}
+	if (t.matches("[data-ctrl-toggle]")) {
+		const key = t.dataset.ctrlToggle;
+		if (key === "auto_fallback" || key === "include_open_document" || key === "include_workspace_pins") saveAssistantPatch({ [key]: t.checked });
+		return;
+	}
+	if (t.matches("[data-ctrl-select]")) {
+		const key = t.dataset.ctrlSelect;
+		if (key === "max_tool_rounds" || key === "max_output_tokens" || key === "max_history_turns" || key === "max_context_chars") saveAssistantPatch({ [key]: Number(t.value) });
+		return;
+	}
+	if (t.matches("[data-cal-pref-select=\"preset\"]")) {
+		saveCalendarPrefs({ defaultPreset: t.value === "installed" || t.value === "workspaces" ? t.value : "all" });
+		return;
+	}
+	if (t.matches("[data-cal-pref-select=\"lead\"]")) {
+		const lead = Number(t.value);
+		if (lead === 0 || lead === 3 || lead === 7 || lead === 14) saveCalendarPrefs({ reminderLeadDays: lead });
+		return;
+	}
+	if (t.matches("[data-cal-pref-source]")) {
+		const src = t.dataset.calPrefSource;
+		const cur = new Set(loadCalendarPrefs().defaultSources);
+		const checked = t.checked;
+		if (src === "fr") {
+			if (checked) {
+				cur.add("fr");
+				cur.add("pi");
+			} else {
+				cur.delete("fr");
+				cur.delete("pi");
+			}
+		} else if (src === "agenda" || src === "plaw") {
+			if (checked) cur.add(src);
+			else cur.delete(src);
+		}
+		if (!cur.size) {
+			t.checked = true;
+			showToast("Keep at least one calendar source enabled.");
+			return;
+		}
+		saveCalendarPrefs({ defaultSources: [...cur] });
+		const expLink = document.querySelector(".pref-stage a[download]");
+		if (expLink) expLink.href = calendarPrefsExportHref(loadCalendarPrefs());
+		return;
+	}
+	if (t.matches("[data-notif-trigger]")) {
+		const key = t.dataset.notifTrigger;
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		prefs.triggers[key] = t.checked;
+		saveNotificationPrefs(prefs);
+		return;
+	}
+	if (t.matches("[data-notif-toggle]")) {
+		const channel = t.dataset.notifToggle;
+		const checked = t.checked;
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		if (channel === "email") {
+			if (checked) {
+				const err = validateNotificationEmail(prefs.email.address);
+				if (err) {
+					t.checked = false;
+					state.settingsOpenNotif = "email";
+					paintSettingsShell("general", generalBodyHtml());
+					const inp = document.getElementById("notif-email-input");
+					inp?.setAttribute("aria-invalid", "true");
+					setNotifFeedback("notif-email-msg", err, "err");
+					inp?.focus();
+					return;
+				}
+			}
+			prefs.email.enabled = checked;
+			saveNotificationPrefs(prefs);
+			paintSettingsShell("general", generalBodyHtml());
+			if (state.settingsOpenNotif === "email") setNotifFeedback("notif-email-msg", checked ? "Saved privately for when alerts launch — no emails are sent yet." : "Email alerts turned off.");
+		} else if (channel === "sms") {
+			if (checked) {
+				const err = validateNotificationPhone(prefs.sms.phone);
+				if (err) {
+					t.checked = false;
+					state.settingsOpenNotif = "sms";
+					paintSettingsShell("general", generalBodyHtml());
+					const inp = document.getElementById("notif-sms-input");
+					inp?.setAttribute("aria-invalid", "true");
+					setNotifFeedback("notif-sms-msg", err, "err");
+					inp?.focus();
+					return;
+				}
+			}
+			prefs.sms.enabled = checked;
+			saveNotificationPrefs(prefs);
+			paintSettingsShell("general", generalBodyHtml());
+			if (state.settingsOpenNotif === "sms") setNotifFeedback("notif-sms-msg", checked ? "Saved privately for when alerts launch — no texts are sent yet." : "Text message alerts turned off.");
+		} else if (channel === "push") {
+			prefs.push.enabled = checked;
+			saveNotificationPrefs(prefs);
+			paintSettingsShell("general", generalBodyHtml());
+			if (state.settingsOpenNotif === "push") setNotifFeedback("notif-push-msg", checked ? "Saved privately for when alerts launch — no alerts are sent yet." : "Browser alerts turned off.");
+		}
+		return;
+	}
+	if (t.matches("[data-notif-sms-quiet]")) {
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		prefs.sms.quietHours = t.checked;
+		saveNotificationPrefs(prefs);
+		return;
+	}
+	if (t.matches("[data-notif-push-scope]")) {
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		prefs.push.scope = t.value === "all" ? "all" : "deadlines";
+		saveNotificationPrefs(prefs);
+		return;
+	}
+	if (t.matches("#notif-email-cadence")) {
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		prefs.email.cadence = t.value === "immediate" || t.value === "weekly" ? t.value : "daily";
+		saveNotificationPrefs(prefs);
+		return;
+	}
+	if (t.matches("#notif-sms-scope")) {
+		const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+		prefs.sms.scope = t.value === "all" ? "all" : "urgent";
+		saveNotificationPrefs(prefs);
+	}
+});
+onView("submit", (e) => {
+	const form = e.target?.closest("[data-notif-form]");
+	if (!form) return;
+	e.preventDefault();
+	const kind = form.dataset.notifForm;
+	const prefs = loadNotificationPrefs(state.hostedSession?.user?.email || "");
+	if (kind === "email") {
+		const inp = form.querySelector("#notif-email-input");
+		const cadence = form.querySelector("#notif-email-cadence");
+		const err = validateNotificationEmail(inp?.value || "");
+		if (err) {
+			inp?.setAttribute("aria-invalid", "true");
+			setNotifFeedback("notif-email-msg", err, "err");
+			inp?.focus();
+			return;
+		}
+		inp?.removeAttribute("aria-invalid");
+		prefs.email.address = (inp?.value || "").trim();
+		prefs.email.cadence = cadence?.value === "immediate" || cadence?.value === "weekly" ? cadence.value : "daily";
+		prefs.email.enabled = true;
+		saveNotificationPrefs(prefs);
+		paintSettingsShell("general", generalBodyHtml());
+		setNotifFeedback("notif-email-msg", "Email saved for when alerts launch. Nothing was sent.");
+		return;
+	}
+	if (kind === "sms") {
+		const inp = form.querySelector("#notif-sms-input");
+		const scope = form.querySelector("#notif-sms-scope");
+		const err = validateNotificationPhone(inp?.value || "");
+		if (err) {
+			inp?.setAttribute("aria-invalid", "true");
+			setNotifFeedback("notif-sms-msg", err, "err");
+			inp?.focus();
+			return;
+		}
+		inp?.removeAttribute("aria-invalid");
+		prefs.sms.phone = (inp?.value || "").trim();
+		prefs.sms.scope = scope?.value === "all" ? "all" : "urgent";
+		prefs.sms.enabled = true;
+		saveNotificationPrefs(prefs);
+		paintSettingsShell("general", generalBodyHtml());
+		setNotifFeedback("notif-sms-msg", "Phone number saved for when alerts launch. Nothing was sent.");
+	}
+});
+dom.sidebar?.addEventListener("click", handleSettingsClick);
+dom.sidebar?.addEventListener("input", (e) => {
+	const t = e.target;
+	if (t?.id === "set-size") applyFontSize(t.value);
+});
+dom.sidebar?.addEventListener("change", (e) => {
+	const t = e.target;
+	if (t?.matches("[data-set-model]")) {
+		dom.modelSelect.value = t.value;
+		dom.modelSelect.dispatchEvent(new Event("change"));
+	}
+});
+registerDrawerPanel("settings", renderSettingsPanel);
+bindSwitchboardKeys("#set-tabs", "set-tab", () => visibleSettingsTabIds(), (id) => {
+	window.location.hash = id === "general" ? "#/settings" : `#/settings/${id}`;
+	requestAnimationFrame(() => document.getElementById(`set-tab-${id}`)?.focus());
+});
+on$1("models:updated", () => refreshModelPickerModalIfOpen());
+on$1("jobs:updated", () => {
+	syncDownloadsTabBadge();
+	if (onSettingsDownloadsPage()) syncSettingsDownloadsInPlace();
+});
+on$1("nav:mode-changed", () => refreshSettingsViews());
+on$1("env:saved", () => refreshSettingsViews());
+on$1("jobs:finished", () => {
+	if (drawerShown() || onSettingsPage() || onSettingsKeysPage()) refreshSettingsViews();
+});
 // src/panels/library_panel.ts
 var navLib = {
 	data: null,
@@ -15106,7 +20115,7 @@ async function renderCalendar(params) {
 	updateChatContext();
 	setViewHead("");
 	document.title = "Calendar — FRAMEWORK";
-	const query = decodeCalendarQuery(params);
+	const query = decodeCalendarQuery(hasSavedCalendarPrefs() ? applyCalendarPrefsToParams(params) : params);
 	state.calendarView = query.view;
 	state.calendarFilters = query.filters;
 	state.calendarPreset = query.preset;
@@ -15585,12 +20594,13 @@ function keyRowHtml(k, encryption) {
   </form>`;
 }
 function keysCard(keys, encryption) {
-	const note = "<p class=\"hg-hint\">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>";
-	if (!keys) return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
+	const note = "<p class=\"hg-hint\">Use your own Ollama Cloud or OpenRouter key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>";
+	const visible = keys ? keys.filter((k) => k.provider !== "anthropic") : null;
+	if (!visible) return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
 	return `<section class="hg-card" data-byok-card>
     <h2 class="hg-card-label">API keys (BYOK)</h2>
     ${note}${encryption ? "" : "<p class=\"hg-key-warn\">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>"}
-    <div class="hg-key-list">${keys.map((k) => keyRowHtml(k, encryption)).join("")}</div>
+    <div class="hg-key-list">${visible.map((k) => keyRowHtml(k, encryption)).join("")}</div>
   </section>`;
 }
 async function renderHostedAccount(params) {
@@ -23939,6 +28949,7 @@ async function renderChatHome() {
 		shell.research = researchStatus && researchStatus.enabled && researchStatus.configured ? researchStatus : null;
 		shell.threads = list.threads || [];
 		shell.models = toolCapableModels(cfg?.models || []);
+		if (cfg?.controller) state.assistantSettings = cfg.controller;
 		shell.configured = Boolean(cfg?.configured);
 		shell.defaultModel = cfg?.default || null;
 		const chosenModel = findModel(shell.models, shell.model) || findModel(shell.models, shell.defaultModel) || shell.models[0] || null;
@@ -24165,190 +29176,6 @@ async function renderFeed() {
 	if (seq !== state.routeSeq) return;
 	await loadFeed(root);
 }
-// src/views/help.ts
-var HELP_LOGOS = {
-	dol: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <path d="M32 8 52 16v14c0 13.5-8.6 22.8-20 26-11.4-3.2-20-12.5-20-26V16L32 8Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M32 18v24M21 24h22" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
-    <path d="m21 24-4 9h8l-4-9Zm22 0-4 9h8l-4-9Z" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>
-    <path d="M25 44h14" stroke="currentColor" stroke-width="2.2" stroke-linecap="round"/>
-  </svg>`,
-	anthropic: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <rect x="8" y="8" width="48" height="48" rx="14" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M25.5 44 33 20l7.5 24M28.2 36.5h9.6" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round"/>
-    <path d="M18.5 44 26 20h3.5" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" opacity=".75"/>
-  </svg>`,
-	fr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <rect x="10" y="10" width="44" height="44" rx="10" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <circle cx="22" cy="42" r="3.2" fill="var(--accent)"/>
-    <path d="M20 31.5a12.5 12.5 0 0 1 12.5 12.5M20 22a22 22 0 0 1 22 22" stroke="var(--accent)" stroke-width="2.6" stroke-linecap="round"/>
-    <path d="M36 18h10M36 24h10" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" opacity=".7"/>
-  </svg>`,
-	ecfr: `<svg class="help-logo-svg" viewBox="0 0 64 64" fill="none" aria-hidden="true">
-    <path d="M12 18c0-2.2 1.8-4 4-4h13c2.2 0 3 1.2 3 3v31c0-1.5-1.3-2.5-3-2.5H16c-2.2 0-4 1.8-4 4V18Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M52 18c0-2.2-1.8-4-4-4H35c-2.2 0-3 1.2-3 3v31c0-1.5 1.3-2.5 3-2.5h13c2.2 0 4 1.8 4 4V18Z" stroke="currentColor" stroke-width="2.2" fill="currentColor" fill-opacity=".06"/>
-    <path d="M18 23h8M18 29h8M38 23h8M38 29h8" stroke="var(--accent)" stroke-width="2.2" stroke-linecap="round"/>
-  </svg>`
-};
-var FR_RSS_FEEDS = [{
-	label: "OSHA Published Documents RSS",
-	desc: "Final Rules, Proposed Rules, and Notices from the Federal Register.",
-	url: "https://www.federalregister.gov/api/v1/documents.rss?conditions%5Bagencies%5D%5B%5D=occupational-safety-and-health-administration"
-}, {
-	label: "OSHA Public Inspection RSS",
-	desc: "Pre-publication filings scheduled to appear in tomorrow’s Federal Register.",
-	url: "https://www.federalregister.gov/api/v1/public-inspection-documents.rss?conditions%5Bagencies%5D%5B%5D=occupational-safety-and-health-administration"
-}];
-async function loadHelp() {
-	const seq = state.routeSeq;
-	state.currentSection = null;
-	state.currentPart = null;
-	clearTreeSelection();
-	updateChatContext();
-	setViewHead("");
-	document.title = "Connections & keys — FRAMEWORK";
-	if (!state.navEnvStatus) {
-		dom.view.innerHTML = skeletonHtml("cards", "Loading setup guide…");
-		enterView();
-	}
-	try {
-		const [env, newsSt] = await Promise.all([getJSON("/api/settings/env"), getJSON("/api/news/status").catch(() => null)]);
-		if (seq !== state.routeSeq) return;
-		state.navEnvStatus = env;
-		if (newsSt) state.navNewsStatus = newsSt;
-		renderHelp(env, { enter: true });
-	} catch {
-		if (seq !== state.routeSeq) return;
-		renderHelp(state.navEnvStatus || {
-			env_exists: false,
-			env_file: "reader/.env",
-			keys: {}
-		}, { enter: true });
-	}
-}
-function renderHelp(env, opts = {}) {
-	const keys = env && env.keys || {};
-	const dol = keys.DOL_API_KEY || {};
-	const ant = keys.ANTHROPIC_API_KEY || {};
-	const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
-	const retDays = Number(keys.NEWS_RETENTION_DAYS ? keys.NEWS_RETENTION_DAYS.value : 365);
-	const titleCount = state.installedTitles.length;
-	const titlesWord = `${titleCount} ${titleCount === 1 ? "title" : "titles"}`;
-	const chip = (target, chipState, label) => `
-    <button type="button" class="help-status-chip" data-help-jump="${target}">
-      <span class="stat-dot is-${chipState}" aria-hidden="true"></span>${escapeHtml(label)}</button>`;
-	const statusStrip = `
-    <nav class="help-status" aria-label="Connection status">
-      ${chip("federal-register", syncOn ? "synced" : "stale", syncOn ? "Federal Register — On" : "Federal Register — Sync off")}
-      ${chip("ecfr", titleCount ? "synced" : "uninstalled", `CFR Library — ${titlesWord}`)}
-      ${chip("dol", dol.configured ? "synced" : "uninstalled", `DOL enforcement — ${dol.configured ? "On" : "Off"}`)}
-      ${chip("anthropic", ant.configured ? "synced" : "uninstalled", `Claude assistant — ${ant.configured ? "On" : "Off"}`)}
-    </nav>`;
-	const optionalCards = [{
-		id: "dol",
-		logo: HELP_LOGOS.dol,
-		provider: "U.S. Department of Labor — Free key",
-		title: "DOL Enforcement Data",
-		pill: dol.configured ? statPill("synced", `On (${dol.masked || "key saved"})`) : statPill("uninstalled", "Off"),
-		body: `
-        <p><strong>What this key allows:</strong> Shows the <em>Enforcement &amp; Penalties</em> tab in <a href="#/news?cat=enforcement">News</a> and adds workplace inspection citations to the regulation timeline inside Title 29 sections.</p>
-        <p>You’ll see cited companies, city/state locations, violation severity (Willful, Repeat, Serious), cited 29 CFR standards, and current penalty totals directly from <code>apiprod.dol.gov/v4</code>.</p>`,
-		actions: `
-        <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon("key")} ${dol.configured ? "Update DOL key" : "Add DOL key"}</button>
-        <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener">${icon("external")} Get a free DOL key</a>`
-	}, {
-		id: "anthropic",
-		logo: HELP_LOGOS.anthropic,
-		provider: "Anthropic — Paid key",
-		title: "Claude Regulatory Assistant",
-		pill: ant.configured ? statPill("synced", `On (${ant.masked || "key saved"})`) : statPill("uninstalled", "Off"),
-		body: `
-        <p><strong>What this key allows:</strong> Turns on the <em>Ask Claude</em> side panel so you can ask plain-English compliance questions, summarize long sections, and trace requirements across your installed CFR titles.</p>
-        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it—this key is only for the AI assistant.</p>`,
-		actions: `
-        <button type="button" class="btn btn-accent" data-open-env="anthropic_api_key">${icon("key")} ${ant.configured ? "Update Anthropic key" : "Add Anthropic key"}</button>
-        <a class="btn" href="https://console.anthropic.com" target="_blank" rel="noopener">${icon("external")} Get an Anthropic key</a>`
-	}];
-	const includedCards = [{
-		id: "federal-register",
-		logo: HELP_LOGOS.fr,
-		provider: "Federal Register — No key needed",
-		title: "Federal Register Rulemaking Feeds",
-		pill: syncOn ? statPill("synced", `On — ${retDays}d history`) : statPill("stale", "Sync off"),
-		body: `
-        <p><strong>What this source allows:</strong> Keeps the <a href="#/news">Newsroom</a> updated on business days with Final Rules, Proposed Rules, Notices, and Public Inspection filings from the agencies in <code>NEWS_AGENCIES</code> (default: OSHA)—automatically, with no key or setup.</p>
-        <div class="help-rss-list">${FR_RSS_FEEDS.map((f) => `
-          <div class="help-rss-row">
-            <div class="help-rss-text"><strong>${escapeHtml(f.label)}</strong><span>${escapeHtml(f.desc)}</span></div>
-            <div class="help-rss-btns">
-              <button type="button" class="btn btn-sm" data-copy-url="${escapeHtml(f.url)}">${icon("copy")} Copy RSS URL</button>
-              <a class="btn btn-sm" href="${escapeHtml(f.url)}" target="_blank" rel="noopener">${icon("rss")} Open</a>
-            </div>
-          </div>`).join("")}
-        </div>
-        <p class="help-fineprint">The same updates, as official Federal Register feeds for any external RSS reader. FRAMEWORK itself reads the richer JSON API and skips <code>osha.gov/rss</code>, which rejects automated readers.</p>`,
-		actions: `
-        <button type="button" class="btn" data-open-env="news_sync">${icon("key")} Sync settings</button>
-        <a class="btn" href="#/news">${icon("news")} Open Newsroom</a>`
-	}, {
-		id: "ecfr",
-		logo: HELP_LOGOS.ecfr,
-		provider: "eCFR — No key needed",
-		title: "Federal Regulations Library (Titles 1–50)",
-		pill: titleCount ? statPill("synced", `On — ${titlesWord} installed`) : statPill("uninstalled", "Off"),
-		body: `
-        <p><strong>What this source allows:</strong> Downloads full Code of Federal Regulations titles, parts, or individual sections directly from <code>ecfr.gov</code> into your local SQLite library for fast offline reading and search.</p>`,
-		actions: `
-        <a class="btn" href="#/library">${icon("book")} Browse CFR Library</a>`
-	}];
-	const cardHtml = (c) => `
-    <article class="help-card" id="help-${c.id}">
-      <div class="help-logo" aria-hidden="true">${c.logo}</div>
-      <div class="help-body">
-        <div class="help-card-top">
-          <span class="help-provider">${escapeHtml(c.provider)}</span>
-          ${c.pill}
-        </div>
-        <h3 class="help-card-title">${escapeHtml(c.title)}</h3>
-        <div class="help-card-copy">${c.body}</div>
-        <div class="help-actions">${c.actions}</div>
-      </div>
-    </article>`;
-	dom.view.innerHTML = `
-    <div class="help-front">
-      <header class="help-head">
-        <div>
-          <div class="doc-kicker">FRAMEWORK Help</div>
-          <h1 class="doc-title">Connections &amp; keys</h1>
-          <p class="help-lead">Reading and search work offline. The optional keys below add live enforcement data and the AI assistant — each is saved locally and applies instantly, with no restart.</p>
-        </div>
-        <div class="help-head-actions">
-          <button type="button" class="btn" data-open-env="">${icon("key")} Edit API keys</button>
-        </div>
-      </header>
-      ${statusStrip}
-      <section class="help-group" aria-labelledby="help-group-optional">
-        <h2 class="help-group-label" id="help-group-optional">Optional keys</h2>
-        ${optionalCards.map(cardHtml).join("")}
-      </section>
-      <section class="help-group" aria-labelledby="help-group-included">
-        <h2 class="help-group-label" id="help-group-included">Included with FRAMEWORK</h2>
-        ${includedCards.map(cardHtml).join("")}
-      </section>
-      <footer class="help-footnote">
-        <p>Keys are stored in <code>reader/.env</code>, a private plain-text file on your computer—never shared or uploaded. ${env && env.env_exists ? "Yours exists and is active." : "It’s created the first time you save a key here."}</p>
-        <details class="help-env-details">
-          <summary>What is a .env file?</summary>
-          <p>A <strong>.env</strong> file holds environment settings—API keys and preferences—as plain <code>KEY=value</code> lines. Normally, setting one up means copying example files in a terminal; here, <em>Edit API keys</em> creates and updates <code>reader/.env</code> for you, and changes take effect right away with no restart.</p>
-          <button type="button" class="btn btn-sm" data-open-env="">${icon("key")} Open the editor</button>
-        </details>
-      </footer>
-    </div>`;
-	if (opts.enter) enterView();
-}
-on$1("env:saved", () => {
-	if (state.activeRoute === "/help" || state.activeRoute === "/help/") renderHelp(state.navEnvStatus);
-});
 // src/views/library_usc.ts
 var LIB_SEP$1 = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 var libJoinSep$1 = (xs) => xs.filter(Boolean).join(LIB_SEP$1);
@@ -29806,7 +34633,7 @@ async function handleRoute() {
 			applyNav();
 			return;
 		}
-		if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
+		if (!isHostedAdmin() && /^\/settings\/(sources|downloads|integrity)\/?$/.test(path)) {
 			history.replaceState(null, "", "#/settings");
 			state.activeRoute = "/settings";
 			emit("route:changed", { path: "/settings" });
@@ -30036,9 +34863,18 @@ async function handleRoute() {
 	} else if (!titleMatch && (checkPath === "/settings" || checkPath === "/settings/")) {
 		hideMainTabs();
 		renderSettingsPage({ enter: true });
+	} else if (!titleMatch && /^\/settings\/keys\/?$/.test(checkPath)) {
+		hideMainTabs();
+		await renderSettingsKeysPage({ enter: true });
+	} else if (!titleMatch && /^\/settings\/usage\/?$/.test(checkPath)) {
+		hideMainTabs();
+		await renderSettingsUsagePage({ enter: true });
 	} else if (!titleMatch && /^\/settings\/sources\/?$/.test(checkPath)) {
 		hideMainTabs();
 		await renderDataSourcesPage({ enter: true });
+	} else if (!titleMatch && /^\/settings\/downloads\/?$/.test(checkPath)) {
+		hideMainTabs();
+		await renderSettingsDownloadsPage({ enter: true });
 	} else if (!titleMatch && /^\/settings\/integrity\/?$/.test(checkPath)) {
 		hideMainTabs();
 		await renderIntegrityPage({ enter: true });
@@ -30139,7 +34975,7 @@ function commandList() {
 			`${mod}B`
 		],
 		[
-			"Ask Claude",
+			"Assistant",
 			"cmd:chat",
 			`${mod}J`
 		],

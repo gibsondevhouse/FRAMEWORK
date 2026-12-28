@@ -18,6 +18,10 @@ export interface ChatStreamEvent {
   message?: string;
   open?: { urri: string; citation: string; edition?: string | null; fetched_at?: string | null } | null;
   workspace_notes_sent?: boolean;
+  compacted_turns?: number;
+  workspace_pins_sent?: number;
+  fallback_provider?: string;
+  budget_warning?: string;
   usage?: Record<string, unknown>;
   cards?: ChatCard[];
 }
@@ -30,6 +34,7 @@ export interface ChatTurnOptions {
   open?: ChatStreamOpen | null;
   threadId?: string | null;
   provider?: string | null;
+  includeWorkspacePins?: boolean;
   signal?: AbortSignal;
 }
 
@@ -80,6 +85,7 @@ export async function* streamChatTurn(opts: ChatTurnOptions): AsyncGenerator<Cha
       model: opts.model,
       ...(opts.provider ? { provider: opts.provider } : {}),
       ...(opts.threadId ? { thread_id: opts.threadId } : {}),
+      ...(opts.includeWorkspacePins !== undefined ? { include_workspace_pins: opts.includeWorkspacePins } : {}),
     }),
   });
   if (!res.ok) {

@@ -331,7 +331,9 @@ class Milestone3BrowserTests(HermeticTestCase):
         page.wait_for_selector("#ds-root", timeout=10000)
         self.assertIn("#/settings/sources", page.url)
 
-        # Untick the news feed: a sticky bar offers Review changes.
+        # Untick the news feed (under Rulemaking & news): a sticky bar offers Review changes.
+        page.locator("[data-ds-sec='rulemaking']").click()
+        page.wait_for_selector("[data-ds-enable='news']", timeout=5000)
         news = page.locator("[data-ds-enable='news']")
         was_on = news.is_checked()
         news.click()
@@ -365,15 +367,61 @@ class Milestone3BrowserTests(HermeticTestCase):
         page.route("**/api/titles", titles)
         page.goto(f"{self.base_url}/#/settings/integrity", wait_until="networkidle")
         page.wait_for_selector("#set-tab-integrity[aria-selected='true']", timeout=10000)
-        page.wait_for_selector(".int-card:has-text('Code of Federal Regulations')", timeout=10000)
-        cfr = page.text_content(".int-card[aria-label='Code of Federal Regulations']")   # OK stores start folded
-        self.assertIn("title 29", cfr)
-        self.assertIn("Edition", cfr)                                   # provenance rows
-        self.assertIn("Unified Agenda", page.inner_text(".int-absent"))  # not installed: one line, no card
+        page.wait_for_selector(".pref-shell [data-int-sec='overview']", timeout=10000)
+        self.assertIn("Unified Agenda", page.inner_text(".int-absent"))  # not installed: one line in rail footer
         self.assertEqual(page.locator("#set-tab-body .stat-pill").count(), 0)   # statPill stays sync-only
         self.assertIn("stayed offline", page.inner_text(".int-lead"))
         page.click("[data-int-act='offline']")
         page.wait_for_selector(".int-sum", timeout=10000)
+        page.locator("#int-tab-cfr").click()
+        page.wait_for_selector(".int-card[aria-label='Code of Federal Regulations']", timeout=10000)
+        cfr_card = page.locator(".int-card[aria-label='Code of Federal Regulations']")
+        cfr_card.locator(".int-target-sum").first.click()
+        cfr = cfr_card.inner_text()
+        self.assertIn("Title 29", cfr)
+        self.assertIn("Edition", cfr)                                   # provenance rows
+
+        # Mock an actionable update on Title 29 -> clicking Fix queues it and flips to Open downloads.
+        stale_report = {
+            "status": "WARN",
+            "summary": {"OK": 1, "WARN": 1, "FAIL": 0, "INFO": 0},
+            "online": True,
+            "items": [
+                {"corpus": "cfr", "target": "title 29", "check": "database", "status": "OK", "detail": "title-29.sqlite3: ok"},
+                {"corpus": "cfr", "target": "title 29", "check": "upstream", "status": "WARN", "detail": "edition 2026-11-01, eCFR has 2026-12-20"},
+            ],
+        }
+        queued_calls = []
+
+        def fulfill_integrity(route):
+            route.fulfill(status=200, content_type="application/json", json=stale_report)
+
+        def fulfill_update(route):
+            queued_calls.append(route.request.url)
+            route.fulfill(status=200, content_type="application/json", json={
+                "id": 77, "title": 29, "kind": "update", "label": "Update Title 29",
+                "state": "queued", "phase": "Waiting",
+            })
+
+        def fulfill_jobs_with_29(route):
+            route.fulfill(status=200, content_type="application/json", json={
+                "current": None,
+                "queued": [{"id": 77, "title": 29, "kind": "update", "label": "Update Title 29", "state": "queued", "phase": "Waiting"}],
+                "recent": [],
+            })
+
+        page.route("**/api/integrity**", fulfill_integrity)
+        page.route("**/api/library/29/update", fulfill_update)
+        page.route("**/api/library/jobs", fulfill_jobs_with_29)
+        page.locator("[data-int-sec='overview']").click()
+        page.locator("[data-int-act='online']").click()
+        page.wait_for_selector("[data-int-fix='cfr:29']", timeout=10000)
+        page.locator("[data-int-fix='cfr:29']").click()
+        page.wait_for_selector(".int-issue-acts a[href='#/settings/downloads']", timeout=10000)
+        self.assertTrue(queued_calls)
+        page.unroute("**/api/integrity**", fulfill_integrity)
+        page.unroute("**/api/library/29/update", fulfill_update)
+        page.unroute("**/api/library/jobs", fulfill_jobs_with_29)
 
         page.goto(f"{self.base_url}/#/title/40/", wait_until="networkidle")
         page.wait_for_selector(".ts-incomplete", timeout=10000)
@@ -390,11 +438,15 @@ class Milestone3BrowserTests(HermeticTestCase):
         page.goto(f"{self.base_url}/#/settings/sources", wait_until="networkidle")
         page.wait_for_selector("#ds-root", timeout=10000)
 
-        # Import is a real, focusable button (the file input itself stays hidden).
+        # Import is a real, focusable button under Presets & backup (the file input stays hidden).
+        page.locator("[data-ds-sec='presets']").click()
+        page.wait_for_selector("[data-ds-act='import']", timeout=5000)
         imp = page.locator("[data-ds-act='import']")
         self.assertEqual(imp.evaluate("el => el.tagName"), "BUTTON")
 
         # An unapplied edit keeps the bar on screen while scrolled to the top of the page.
+        page.locator("[data-ds-sec='rulemaking']").click()
+        page.wait_for_selector("[data-ds-enable='news']", timeout=5000)
         page.locator("[data-ds-enable='news']").click()
         page.wait_for_selector(".ds-bar [data-ds-act='review']", timeout=5000)
         page.evaluate("() => { document.querySelector('#main').scrollTop = 0; }")
@@ -406,9 +458,13 @@ class Milestone3BrowserTests(HermeticTestCase):
         page.locator(".ds-bar [data-ds-act='discard']").click()
 
         # Using a template fills the checklist itself, then reviews it under the template's name.
+        page.locator("[data-ds-sec='presets']").click()
+        page.wait_for_selector("[data-menu-select-for='ds-template-select']", timeout=5000)
         options = page.eval_on_selector_all("[data-ds-template] option", "els => els.map(e => [e.value, e.textContent])")
         minimal = next(v for v, label in options if label.startswith("Minimal"))
-        page.select_option("[data-ds-template]", minimal)
+        page.locator("[data-menu-select-for='ds-template-select']").click()
+        page.wait_for_selector("#ui-select-pop:not([hidden])", timeout=5000)
+        page.locator(f"#ui-select-pop [data-menu-opt='{minimal}']").click()
         page.locator("[data-ds-act='use-template']").click()
         page.wait_for_selector("#ds-review", timeout=10000)
         self.assertIn("Minimal", page.locator("#ds-review .ds-title").inner_text())
@@ -418,14 +474,344 @@ class Milestone3BrowserTests(HermeticTestCase):
         }}""")
         self.assertTrue(tpl)
         checked = 0
-        for sid, choice in tpl["selection"]["sources"].items():
-            sw = page.locator(f"[data-ds-enable='{sid}']")
-            if sw.count():
-                self.assertEqual(sw.is_checked(), bool(choice["enabled"]), sid)
-                checked += 1
+        for sec_id in ("laws", "rulemaking"):
+            page.locator(f"[data-ds-sec='{sec_id}']").click()
+            for sid, choice in tpl["selection"]["sources"].items():
+                sw = page.locator(f"[data-ds-enable='{sid}']")
+                if sw.count():
+                    self.assertEqual(sw.is_checked(), bool(choice["enabled"]), sid)
+                    checked += 1
         self.assertGreater(checked, 0)
         self.assertEqual(page._page_errors, [])
         self.assertEqual(self.external, [])
+
+    def test_settings_four_tabs_stable_header_inline_keys_and_notifications(self):
+        import tempfile
+        from pathlib import Path
+        from app import config
+
+        tmp_root = Path(tempfile.mkdtemp(prefix="fw-settings-e2e-"))
+        self.addCleanup(lambda: __import__("shutil").rmtree(tmp_root, ignore_errors=True))
+        page = self._new_page()
+
+        with mock.patch.object(config, "ROOT_DIR", tmp_root), \
+             mock.patch.object(news_worker, "is_syncing", return_value=False), \
+             mock.patch.object(news_worker, "request_sync", return_value=[]):
+            page.goto(f"{self.base_url}/#/settings", wait_until="networkidle")
+            page.wait_for_selector("#set-tabs", timeout=10000)
+
+            # All six tabs render and the tab bar Y-position stays locked across switches.
+            tab_hrefs = page.eval_on_selector_all("#set-tabs a", "els => els.map(e => e.getAttribute('href'))")
+            self.assertEqual(
+                tab_hrefs,
+                ["#/settings", "#/settings/keys", "#/settings/usage", "#/settings/sources", "#/settings/downloads", "#/settings/integrity"],
+            )
+            top_general = page.evaluate("() => document.getElementById('set-tabs').getBoundingClientRect().top")
+
+            for href, ready in [
+                ("#/settings/keys", "#keys-root"),
+                ("#/settings/usage", "#usage-root"),
+                ("#/settings/sources", "#ds-root"),
+                ("#/settings/downloads", "#downloads-root"),
+                ("#/settings/integrity", ".int-lead"),
+                ("#/settings", ".settings-bands"),
+            ]:
+                page.locator(f"#set-tabs a[href='{href}']").click()
+                page.wait_for_selector(ready, timeout=10000)
+                top_now = page.evaluate("() => document.getElementById('set-tabs').getBoundingClientRect().top")
+                self.assertAlmostEqual(top_general, top_now, delta=1.0, msg=f"#set-tabs shifted on {href}")
+
+            # Preferences uses a calm 2-column category layout with contextual `?` help popovers.
+            page.locator("#set-tabs a[href='#/settings']").click()
+            page.wait_for_selector(".pref-shell [data-help-tip]", timeout=10000)
+            page.locator(".pref-shell [data-help-tip]").first.click()
+            page.wait_for_selector("#set-help-pop:not([hidden])", timeout=5000)
+            self.assertIn("font size", page.inner_text("#set-help-pop").lower())
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#set-help-pop[hidden]", timeout=5000, state="attached")
+
+            # Assistant category sets plain-language answer depth.
+            page.locator("[data-pref-sec='assistant']").click()
+            page.wait_for_selector("[data-set-depth='thorough']", timeout=10000)
+            page.locator("[data-set-depth='thorough']").click()
+            page.wait_for_function(
+                "() => document.getElementById('set-ctrl-msg')?.textContent?.includes('saved')",
+                timeout=10000,
+            )
+
+            # Overlay model picker modal: collapsible provider sections, favorites, selection & deselect.
+            mock_models_payload = {
+                "configured": True,
+                "default": "ollama:kimi-k2.7-code",
+                "models": [
+                    {"id": "ollama:kimi-k2.7-code", "name": "kimi-k2.7-code", "provider": "ollama", "provider_label": "Ollama Cloud", "tools": True, "context_window": 131072, "key_source": "byok"},
+                    {"id": "ollama:deepseek-v4", "name": "deepseek-v4", "provider": "ollama", "provider_label": "Ollama Cloud", "tools": True, "context_window": 200000, "key_source": "byok"},
+                    {"id": "openrouter:claude-sonnet", "name": "Claude Sonnet 4", "provider": "openrouter", "provider_label": "OpenRouter", "tools": True, "context_window": 200000, "key_source": "byok"},
+                ],
+                "providers": [
+                    {"provider": "ollama", "label": "Ollama Cloud", "configured": True, "source": "byok"},
+                    {"provider": "openrouter", "label": "OpenRouter", "configured": True, "source": "byok"},
+                ],
+            }
+
+            def fulfill_models(route):
+                route.fulfill(status=200, content_type="application/json", json=mock_models_payload)
+
+            page.route("**/models", fulfill_models)
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("[data-pref-sec='assistant']", timeout=10000)
+            page.locator("[data-pref-sec='assistant']").click()
+            page.wait_for_selector("#set-claude-model", timeout=10000)
+            self.assertIn("Automatic (ollama:kimi-k2.7-code)", page.inner_text("#set-claude-model"))
+            page.locator("#set-claude-model").click()
+            page.wait_for_selector("#model-picker-modal:not([hidden])", timeout=5000)
+            self.assertEqual(page.locator("[data-provider-section='ollama']").count(), 1)
+            self.assertEqual(page.locator("[data-provider-section='openrouter']").count(), 1)
+
+            # Collapse OpenRouter section and verify its body hides.
+            page.locator("[data-model-group-toggle='openrouter']").click()
+            self.assertEqual(page.locator("[data-model-group-toggle='openrouter']").get_attribute("aria-expanded"), "false")
+            self.assertTrue(page.locator("[data-provider-section='openrouter'] .model-group-body").is_hidden())
+            page.locator("[data-model-group-toggle='openrouter']").click()
+            self.assertEqual(page.locator("[data-model-group-toggle='openrouter']").get_attribute("aria-expanded"), "true")
+
+            # Star a favorite -> Favorites section appears.
+            page.locator("[data-provider-section='openrouter'] [data-model-fav='openrouter:claude-sonnet']").click()
+            page.wait_for_selector("[data-model-group='favorites']", timeout=5000)
+            self.assertIn("Claude Sonnet 4", page.inner_text("[data-model-group='favorites']"))
+
+            # Select a model -> modal closes, trigger updates, persisted on server.
+            page.locator("[data-provider-section='openrouter'] [data-model-pick='openrouter:claude-sonnet']").click()
+            page.wait_for_selector("#model-picker-modal[hidden]", timeout=5000, state="attached")
+            self.assertIn("Claude Sonnet 4", page.inner_text("#set-claude-model"))
+            page.wait_for_function(
+                "() => document.getElementById('set-ctrl-msg')?.textContent?.includes('saved')",
+                timeout=10000,
+            )
+
+            # Re-open and Deselect -> returns to Automatic; Escape closes cleanly.
+            page.locator("#set-claude-model").click()
+            page.wait_for_selector("#model-picker-modal:not([hidden])", timeout=5000)
+            page.locator("[data-model-deselect]").click()
+            page.wait_for_function(
+                "() => document.getElementById('set-claude-model')?.textContent?.includes('Automatic')",
+                timeout=5000,
+            )
+            page.keyboard.press("Escape")
+            page.wait_for_selector("#model-picker-modal[hidden]", timeout=5000, state="attached")
+            page.unroute("**/models", fulfill_models)
+
+            # Usage tab matches the clean analytics layout: period header, 3 hero figures,
+            # daily stacked SVG chart, and underline sub-tabs (Models | Services | Limits).
+            page.locator("#set-tabs a[href='#/settings/usage']").click()
+            page.wait_for_selector("svg.usage-chart", timeout=10000)
+            self.assertIn("Since ", page.inner_text("#usage-root"))
+            self.assertEqual(page.locator(".usage-kpi").count(), 3)
+            models_head = page.inner_text(".usage-table thead")
+            for col in ("Model", "Requests", "Input", "Output", "Total"):
+                self.assertIn(col, models_head)
+            self.assertIn("Export CSV", page.inner_text("#usage-root"))
+            page.locator("[data-usage-subtab='limits']").click()
+            page.wait_for_selector("#usage-daily-cap", timeout=10000)
+            page.fill("#usage-daily-cap", "250000")
+            page.select_option("#usage-cap-mode", "hard")
+            page.locator("[data-usage-budget-form] button[type='submit']").click()
+            page.wait_for_function(
+                "() => document.getElementById('usage-budget-msg')?.textContent?.includes('saved')",
+                timeout=10000,
+            )
+            self.assertEqual(page.input_value("#usage-daily-cap"), "250000")
+
+            # Library & storage tab mirrors Preferences/Connections 2-column section tabs
+            # (Statutes & codes, Rulemaking & news, Presets & backup, Disk space) with
+            # segmented schedule switches and an interactive grouped Storage Map.
+            page.locator("#set-tabs a[href='#/settings/sources']").click()
+            page.wait_for_selector("#ds-root [data-ds-sec='laws']", timeout=10000)
+            ds_tabs = page.eval_on_selector_all(
+                "#ds-root [data-ds-sec]", "els => els.map(e => e.getAttribute('data-ds-sec'))"
+            )
+            self.assertEqual(ds_tabs, ["laws", "rulemaking", "presets", "storage"])
+            page.locator("[data-ds-schedule-btn='cfr'][data-value='daily']").click()
+            self.assertEqual(
+                page.locator("[data-ds-schedule-btn='cfr'][data-value='daily']").get_attribute("aria-pressed"),
+                "true",
+            )
+            page.wait_for_selector(".ds-bar [data-ds-act='discard']", timeout=5000)
+            page.locator(".ds-bar [data-ds-act='discard']").click()
+
+            page.locator("[data-ds-sec='storage']").click()
+            page.wait_for_selector("#ds-storage-map .storage-bar .storage-seg", timeout=10000)
+            self.assertIn("Disk space on this computer", page.inner_text(".ds-storage-band"))
+            self.assertIn("Code of Federal Regulations", page.inner_text("[data-storage-toggle='cfr']"))
+            self.assertIn("2 titles", page.inner_text("[data-storage-toggle='cfr']"))
+            page.locator("[data-storage-toggle='cfr']").click()
+            self.assertEqual(page.locator("[data-storage-toggle='cfr']").get_attribute("aria-expanded"), "true")
+            drawer_text = page.inner_text("#storage-drawer-cfr")
+            self.assertIn("Title 29", drawer_text)
+            self.assertIn("Title 40", drawer_text)
+
+            # Floating transfer dock offers "Open downloads" instead of "Cancel", navigates to
+            # #/settings/downloads, and hides its corner card while the Downloads tab is open.
+            mock_jobs = {
+                "current": {
+                    "id": 101, "title": 5, "kind": "title", "label": "Title 5",
+                    "state": "running", "phase": "Downloading contents", "done": None, "total": None,
+                },
+                "queued": [
+                    {"id": 102, "title": 6, "kind": "title", "label": "Title 6", "state": "queued", "phase": "Waiting"},
+                    {"id": 103, "title": 7, "kind": "title", "label": "Title 7", "state": "queued", "phase": "Waiting"},
+                ],
+                "recent": [
+                    {"id": 99, "title": 29, "kind": "title", "label": "Title 29", "state": "done", "phase": "Done"},
+                ],
+            }
+
+            def fulfill_jobs(route):
+                route.fulfill(status=200, content_type="application/json", json=mock_jobs)
+
+            page.route("**/api/library/jobs", fulfill_jobs)
+            page.goto(f"{self.base_url}/#/settings")
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("#transfer-dock:not([hidden]) [data-dock='open']", timeout=10000)
+            self.assertEqual(page.locator("#transfer-dock [data-dock='cancel']").count(), 0)
+            self.assertIn("Open downloads", page.inner_text("#transfer-dock"))
+            page.locator("#transfer-dock [data-dock='open']").click()
+            page.wait_for_selector("#downloads-root .dl-active", timeout=10000)
+            self.assertIn("#/settings/downloads", page.url)
+            self.assertIn("Title 5", page.inner_text("#downloads-root .dl-active"))
+            self.assertIn("Title 6", page.inner_text("#dl-queue-results"))
+            self.assertIn("Title 7", page.inner_text("#dl-queue-results"))
+            page.locator("[data-dl-subtab='recent']").click()
+            self.assertIn("Completed", page.inner_text("#downloads-root"))
+            page.wait_for_function(
+                "() => document.getElementById('transfer-dock')?.hasAttribute('hidden')",
+                timeout=5000,
+            )
+            page.unroute("**/api/library/jobs", fulfill_jobs)
+
+            # Provider-neutral Assistant chrome, context meter, and quick controller tray.
+            self.assertEqual(page.inner_text("#chat-toggle .btn-label").strip(), "Assistant")
+            page.click("#chat-toggle")
+            page.wait_for_selector("#chat:not([hidden])", timeout=10000)
+            page.click("#chat-controller-btn")
+            page.wait_for_selector("#chat-controller:not([hidden])", timeout=10000)
+            self.assertIn("Provider priority", page.inner_text("#chat-controller"))
+            self.assertIn("tok", page.inner_text("#chat-context-meter"))
+            page.click("#chat-close")
+
+            # Connections tab mirrors Preferences' 2-column section tabs (Research assistant,
+            # Web research, Newsroom & feeds, Official sources, Workspace apps) with no Anthropic
+            # card and collapsed connected service rows.
+            page.locator("#set-tabs a[href='#/settings/keys']").click()
+            page.wait_for_selector(".pref-shell [data-conn-sec='assistant']", timeout=10000)
+            conn_tabs = page.eval_on_selector_all(
+                "#keys-root [data-conn-sec]", "els => els.map(e => e.getAttribute('data-conn-sec'))"
+            )
+            self.assertEqual(conn_tabs, ["assistant", "web", "newsroom", "official", "integrations"])
+            page.wait_for_selector("#set-key-ollama", timeout=10000)
+            self.assertEqual(page.locator("[data-key-form='anthropic']").count(), 0)
+            self.assertNotIn("anthropic api key", page.inner_text("#keys-root").lower())
+
+            page.fill("#set-key-ollama", "ollama-inline-test-1111")
+            page.locator("[data-key-form='ollama'] button[type='submit']").click()
+            page.wait_for_selector("[data-key-remove='ollama']", timeout=10000)
+            self.assertEqual(page.locator("#set-key-ollama").count(), 0)
+            self.assertTrue(page.locator("[data-key-edit='ollama']").is_visible())
+            page.locator("[data-key-edit='ollama']").click()
+            page.wait_for_selector("#set-key-ollama", timeout=10000)
+            page.locator("[data-key-cancel='ollama']").click()
+            self.assertEqual(page.locator("#set-key-ollama").count(), 0)
+            self.assertTrue(page.locator("#env-modal").get_attribute("hidden") is not None)
+            self.assertEqual(config.ollama_key(), "ollama-inline-test-1111")
+
+            page.fill("#set-key-openrouter", "sk-or-v1-inline-2222")
+            page.locator("[data-key-form='openrouter'] button[type='submit']").click()
+            page.wait_for_selector("[data-key-remove='openrouter']", timeout=10000)
+            self.assertEqual(config.openrouter_key(), "sk-or-v1-inline-2222")
+
+            page.locator("[data-conn-sec='web']").click()
+            page.wait_for_selector("#set-key-perplexity", timeout=10000)
+            page.fill("#set-key-perplexity", "pplx-inline-3333")
+            page.locator("[data-key-form='perplexity'] button[type='submit']").click()
+            page.wait_for_selector("[data-key-remove='perplexity']", timeout=10000)
+            self.assertEqual(config.perplexity_api_key(), "pplx-inline-3333")
+            self.assertTrue(config.perplexity_enabled())
+            self.assertTrue(page.locator("[data-key-perplexity-toggle]").is_checked())
+
+            page.locator("[data-conn-sec='newsroom']").click()
+            page.wait_for_selector("#set-key-dol", timeout=10000)
+            self.assertTrue(page.locator("[data-key-sync-toggle]").is_visible())
+            page.locator("[data-conn-sec='official']").click()
+            page.wait_for_selector(".keys-feed-list", timeout=10000)
+            page.locator("[data-conn-sec='integrations']").click()
+            page.wait_for_selector(".pref-notice", timeout=10000)
+            self.assertIn("linear", page.inner_text("#conn-stage").lower())
+            self.assertNotIn("anthropic api key", page.inner_text("#conn-stage").lower())
+
+            page.locator("[data-conn-sec='web']").click()
+            page.wait_for_selector("[data-key-remove='perplexity']", timeout=10000)
+            page.locator("[data-key-remove='perplexity']").click()
+            page.wait_for_function("() => !document.querySelector('[data-key-remove=\"perplexity\"]')", timeout=10000)
+            page.locator("[data-conn-sec='assistant']").click()
+            page.wait_for_selector("[data-key-remove='ollama']", timeout=10000)
+            page.locator("[data-key-remove='ollama']").click()
+            page.wait_for_function("() => !document.querySelector('[data-key-remove=\"ollama\"]')", timeout=10000)
+            page.locator("[data-key-remove='openrouter']").click()
+            page.wait_for_function("() => !document.querySelector('[data-key-remove=\"openrouter\"]')", timeout=10000)
+            self.assertIsNone(config.ollama_key())
+            self.assertIsNone(config.openrouter_key())
+            self.assertIsNone(config.perplexity_api_key())
+            self.assertFalse(config.perplexity_enabled())
+
+            # Notification channels live in their own category, explain upcoming alerts plainly
+            # (zero "gateway" / "dispatch" jargon), and save locally without fake sends.
+            page.locator("#set-tabs a[href='#/settings']").click()
+            page.wait_for_selector("[data-pref-sec='notifications']", timeout=10000)
+            page.locator("[data-pref-sec='notifications']").click()
+            page.wait_for_selector("[data-notif-edit='email']", timeout=10000)
+            notif_text = page.inner_text("#pref-stage").lower()
+            self.assertIn("alerts are coming soon", notif_text)
+            self.assertNotIn("gateway", notif_text)
+            self.assertNotIn("dispatch", notif_text)
+            self.assertEqual(page.locator("#notif-email-input").count(), 0)
+            page.locator("[data-notif-edit='email']").click()
+            page.wait_for_selector("#notif-email-input", timeout=10000)
+            page.fill("#notif-email-input", "bad-email")
+            page.locator("[data-notif-form='email'] button[type='submit']").click()
+            self.assertEqual(page.locator("#notif-email-input").get_attribute("aria-invalid"), "true")
+            page.fill("#notif-email-input", "counsel@example.gov")
+            page.locator("[data-notif-form='email'] button[type='submit']").click()
+            email_msg = page.inner_text("#notif-email-msg").lower()
+            self.assertIn("nothing was sent", email_msg)
+            self.assertNotIn("verification sent", email_msg)
+
+            page.locator("[data-notif-edit='sms']").click()
+            page.wait_for_selector("#notif-sms-input", timeout=10000)
+            page.fill("#notif-sms-input", "+1 202 555 0143")
+            page.locator("[data-notif-form='sms'] button[type='submit']").click()
+            self.assertIn("nothing was sent", page.inner_text("#notif-sms-msg").lower())
+            page.locator("[data-notif-toggle='push']").check()
+
+            page.locator("[data-pref-sec='calendar']").click()
+            page.wait_for_selector("[data-cal-pref='view'][data-value='radar']", timeout=10000)
+            page.locator("[data-cal-pref='view'][data-value='radar']").click()
+
+            page.reload(wait_until="networkidle")
+            page.wait_for_selector("[data-pref-sec='notifications']", timeout=10000)
+            page.locator("[data-pref-sec='notifications']").click()
+            page.wait_for_selector("[data-notif-channel='email']", timeout=10000)
+            self.assertEqual(page.locator("#notif-email-input").count(), 0)
+            self.assertIn("counsel@example.gov", page.inner_text("[data-notif-channel='email']"))
+            self.assertIn("+1 202 555 0143", page.inner_text("[data-notif-channel='sms']"))
+            self.assertTrue(page.locator("[data-notif-toggle='email']").is_checked())
+            self.assertTrue(page.locator("[data-notif-toggle='sms']").is_checked())
+            self.assertTrue(page.locator("[data-notif-toggle='push']").is_checked())
+            page.locator("[data-pref-sec='calendar']").click()
+            page.wait_for_selector("[data-cal-pref='view'][data-value='radar']", timeout=10000)
+            self.assertEqual(page.locator("[data-cal-pref='view'][data-value='radar']").get_attribute("aria-pressed"), "true")
+            self.assertEqual(page._page_errors, [])
+            self.assertEqual(self.external, [])
+
     def test_constitution_library_tab_reader_and_home(self):
         """The Constitution: Library tab (download), the reader with clauses and annotations, Pin, Home's card."""
         constitution.remove()

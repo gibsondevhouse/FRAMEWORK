@@ -23,12 +23,46 @@ import {
   stateName,
   accidentInjuryLine,
 } from '../src/core/news_format';
-import { dockModel, fmtEta } from '../src/components/transfer_dock';
+import { dockHtml, dockModel, fmtEta } from '../src/components/transfer_dock';
+import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/settings_downloads';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
-import { findModel, modelOptionLabel, modelSourceLabel, selectedModel, toolCapableModels } from '../src/core/models';
+import {
+  findModel,
+  formatContextWindow,
+  groupModelsForPicker,
+  modelOptionLabel,
+  modelSourceLabel,
+  providerDisplayName,
+  selectedModel,
+  toolCapableModels,
+} from '../src/core/models';
 import { EXTERNAL_WEB_LABEL, externalWebResultHtml } from '../src/components/external_web';
+import {
+  applyCalendarPrefsToParams,
+  defaultCalendarPrefs,
+  defaultNotificationPrefs,
+  loadCalendarPrefs,
+  loadFavoriteModels,
+  loadNotificationPrefs,
+  saveCalendarPrefs,
+  saveFavoriteModels,
+  saveNotificationPrefs,
+  toggleFavoriteModel,
+  validateNotificationEmail,
+  validateNotificationPhone,
+} from '../src/core/preferences';
+import { compactClientHistory, estimateContextBudget, formatTokenCount } from '../src/core/assistant_context';
+import { buildStorageBreakdown } from '../src/components/storage_meter';
+import { shortScheduleLabel } from '../src/views/data_sources';
+import {
+  buildMonthlyChartModel,
+  fmtUsageTokens,
+  researchDepthFor,
+  researchDepthPatch,
+  sinceMonthLabel,
+} from '../src/views/settings_usage';
 import {
   allSystemFrameworks, authorityForCorpus, corpusHashFor,
   FOUNDATIONAL_ADMIN_STATUTES, parseCorpusPath, refTierForCorpus,
@@ -674,7 +708,16 @@ test('Accident injury lines name the degree and the fall, skipping blanks (FT-28
   assert.equal(accidentInjuryLine({}), 'Injury');
 });
 
-import { groupIntegrity, incompleteTitleNotice, provenanceRows, shortHash, statusWord, worstStatus } from '../src/core/integrity';
+import {
+  assessIntegrityTarget,
+  groupIntegrity,
+  incompleteTitleNotice,
+  mergeCorpusIntegrityReport,
+  provenanceRows,
+  shortHash,
+  statusWord,
+  worstStatus,
+} from '../src/core/integrity';
 
 test('The integrity report groups by framework and store, worst status first (FT-07)', () => {
   const report = {
@@ -709,6 +752,72 @@ test('An incomplete CFR title says how many sections are missing (FT-08)', () =>
   assert.equal(incompleteTitleNotice({ missing_sections: 1, missing_sample: ['1910.999'] }),
     '1 section listed in eCFR’s table of contents had no text in this download (for example §\u00a01910.999), so it isn’t in this copy.');
   assert.match(incompleteTitleNotice({ missing_sections: 12, missing_sample: ['1', '2', '3', '4'] }), /^12 sections .*\(for example §\u00a01, §\u00a02, §\u00a03\), so they aren’t/);
+});
+
+test('integrity triage separates real repairs/updates from parser notes and builds fix actions', () => {
+  const healthyWithNoise = assessIntegrityTarget('cfr', 'Code of Federal Regulations', {
+    target: 'title 29',
+    status: 'WARN',
+    checks: [
+      { corpus: 'cfr', target: 'title 29', check: 'database', status: 'OK', detail: 'title-29.sqlite3: ok' },
+      { corpus: 'cfr', target: 'title 29', check: 'unknown_tags', status: 'WARN', detail: '{"FOO": 2}' },
+      { corpus: 'cfr', target: 'title 29', check: 'source_xml', status: 'INFO', detail: 'title-29.xml.tmp not cached on disk; nothing to re-hash' },
+    ],
+    provenance: { edition: '2026-12-10' },
+  }, new Map([[29, 'Labor']]));
+  assert.equal(healthyWithNoise.health, 'healthy');
+  assert.equal(healthyWithNoise.displayLabel, 'Title 29 — Labor');
+  assert.equal(healthyWithNoise.editionLabel, 'Edition 2026-12-10');
+  assert.equal(healthyWithNoise.fix, null);
+  assert.equal(healthyWithNoise.technicalNotes.length, 2);
+
+  const staleTitle = assessIntegrityTarget('cfr', 'Code of Federal Regulations', {
+    target: 'title 29',
+    status: 'WARN',
+    checks: [
+      { corpus: 'cfr', target: 'title 29', check: 'upstream', status: 'WARN', detail: 'edition 2026-11-01, eCFR has 2026-12-20' },
+    ],
+    provenance: { edition: '2026-11-01' },
+  });
+  assert.equal(staleTitle.health, 'update');
+  assert.equal(staleTitle.fix?.url, '/api/library/29/update');
+  assert.equal(staleTitle.fix?.jobTitleKey, 29);
+
+  const corruptTitle = assessIntegrityTarget('cfr', 'Code of Federal Regulations', {
+    target: 'title 40',
+    status: 'WARN',
+    checks: [
+      { corpus: 'cfr', target: 'title 40', check: 'missing_leaves', status: 'WARN', detail: '2 structure leaves had no XML text, e.g. 261.4' },
+    ],
+    provenance: null,
+  });
+  assert.equal(corruptTitle.health, 'repair');
+  assert.equal(corruptTitle.fix?.url, '/api/library/download');
+  assert.deepEqual(corruptTitle.fix?.body, { title: 40 });
+
+  const merged = mergeCorpusIntegrityReport(
+    {
+      status: 'OK',
+      summary: { OK: 1 },
+      items: [
+        { corpus: 'cfr', target: 'title 29', check: 'database', status: 'OK', detail: 'ok' },
+        { corpus: 'fr', target: 'corpus', check: 'database', status: 'OK', detail: 'ok' },
+      ],
+    },
+    {
+      status: 'WARN',
+      summary: { WARN: 1 },
+      items: [
+        { corpus: 'cfr', target: 'title 29', check: 'upstream', status: 'WARN', detail: 'edition 2026-11-01, eCFR has 2026-12-20' },
+      ],
+      online: true,
+    },
+    'cfr',
+  );
+  assert.equal(merged.status, 'WARN');
+  assert.equal(merged.summary.OK, 1);
+  assert.equal(merged.summary.WARN, 1);
+  assert.equal(merged.items.length, 2);
 });
 
 import { DEFAULT_TIER, mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
@@ -1291,4 +1400,258 @@ test('external web results carry the non-corpus banner and only safe http citati
   assert.ok(html.includes('Cached'));
   assert.ok(html.includes('state law &lt;respirator&gt;'));
   assert.equal(externalWebResultHtml(null), '');
+});
+
+test('calendar and notification preferences validate input and apply defaults without overriding URL params', () => {
+  const calDefaults = defaultCalendarPrefs();
+  assert.equal(calDefaults.defaultView, 'month');
+  assert.equal(calDefaults.defaultPreset, 'all');
+  assert.deepEqual(calDefaults.defaultSources, ['fr', 'pi']);
+  assert.equal(calDefaults.reminderLeadDays, 7);
+
+  const filled = applyCalendarPrefsToParams(new URLSearchParams(''), {
+    defaultView: 'radar',
+    defaultPreset: 'installed',
+    defaultSources: ['agenda'],
+    reminderLeadDays: 3,
+  });
+  assert.equal(filled.get('view'), 'radar');
+  assert.equal(filled.get('preset'), 'installed');
+  assert.equal(filled.get('source'), 'agenda');
+
+  // Explicit URL params must always win over saved defaults.
+  const kept = applyCalendarPrefsToParams(new URLSearchParams('view=month&preset=workspaces&source=plaw'), {
+    defaultView: 'radar',
+    defaultPreset: 'installed',
+    defaultSources: ['agenda'],
+    reminderLeadDays: 14,
+  });
+  assert.equal(kept.get('view'), 'month');
+  assert.equal(kept.get('preset'), 'workspaces');
+  assert.equal(kept.get('source'), 'plaw');
+
+  // In Node without localStorage, loaders fall back cleanly and savers do not throw.
+  assert.deepEqual(loadCalendarPrefs(), calDefaults);
+  const savedCal = saveCalendarPrefs({ defaultView: 'radar', reminderLeadDays: 14 });
+  assert.equal(savedCal.defaultView, 'radar');
+  assert.equal(savedCal.reminderLeadDays, 14);
+  const notifs = defaultNotificationPrefs('legal@example.gov');
+  assert.equal(notifs.email.address, 'legal@example.gov');
+  assert.equal(notifs.email.enabled, false);
+  assert.equal(notifs.sms.enabled, false);
+  assert.equal(notifs.push.enabled, false);
+  assert.deepEqual(loadNotificationPrefs('legal@example.gov'), notifs);
+  assert.equal(saveNotificationPrefs(notifs).sms.quietHours, true);
+
+  assert.equal(validateNotificationEmail(''), 'Enter an email address, for example name@example.com.');
+  assert.equal(validateNotificationEmail('not-an-email'), 'That email address looks incomplete. Write it as name@example.com.');
+  assert.equal(validateNotificationEmail('policy@example.gov'), '');
+
+  assert.equal(validateNotificationPhone(''), 'Enter a mobile number with area code, for example +1 202 555 0143.');
+  assert.equal(validateNotificationPhone('1234'), 'Enter a valid phone number (7 to 15 digits, including country code if outside the U.S.).');
+  assert.equal(validateNotificationPhone('+1 202 555 0143'), '');
+});
+
+test('assistant context estimator and compaction preserve recent turns and legal citations', () => {
+  const messages = [
+    { role: 'user' as const, content: 'Explain 29 CFR § 1910.134 respirator medical evaluation.' },
+    { role: 'assistant' as const, content: 'Under 29 CFR § 1910.134, evaluation is required before fit testing.' },
+    { role: 'user' as const, content: 'How does 42 U.S.C. § 655 relate?' },
+    { role: 'assistant' as const, content: 'It authorizes standards.' },
+    { role: 'user' as const, content: 'What about training?' },
+    { role: 'assistant' as const, content: 'Annual training is mandatory.' },
+  ];
+  const est = estimateContextBudget({
+    messages,
+    openChars: 8000,
+    maxContextChars: 120000,
+    maxHistoryTurns: 4,
+    includeOpen: true,
+    includePins: true,
+    pinsCount: 2,
+    contextWindow: 10000,
+  });
+  assert.equal(est.willTrim, true);
+  assert.ok(est.estimatedTokens > 2000);
+  assert.equal(est.pct !== null && est.pct > 0, true);
+  assert.equal(formatTokenCount(12500), '13k');
+  assert.equal(formatTokenCount(1200), '1.2k');
+
+  const compacted = compactClientHistory(messages, 2);
+  assert.equal(compacted.dropped, 4);
+  assert.equal(compacted.messages.length, 4);
+  assert.equal(compacted.messages[0]?.role, 'user');
+  assert.ok(compacted.messages[0]?.content.includes('29 CFR § 1910.134'));
+  assert.ok(compacted.messages[0]?.content.includes('42 U.S.C. § 655'));
+  assert.equal(compacted.messages[2]?.content, 'What about training?');
+});
+
+test('research depth presets map cleanly between plain-language labels and assistant limits', () => {
+  for (const depth of ['brief', 'balanced', 'thorough'] as const) {
+    const patch = researchDepthPatch(depth);
+    const classified = researchDepthFor({
+      max_tool_rounds: patch.max_tool_rounds ?? 10,
+      max_output_tokens: patch.max_output_tokens ?? 8000,
+      max_context_chars: patch.max_context_chars ?? 120000,
+    });
+    assert.equal(classified, depth);
+  }
+});
+
+test('usage formatter and monthly chart model build stacked series with exact day ticks', () => {
+  assert.equal(fmtUsageTokens(229), '229');
+  assert.equal(fmtUsageTokens(6889), '6,889');
+  assert.equal(fmtUsageTokens(577_500_000), '577.5M');
+  assert.equal(fmtUsageTokens(1_400_000_000), '1.4B');
+  assert.equal(sinceMonthLabel('2026-12'), 'Since December 1');
+
+  const model = buildMonthlyChartModel({
+    day: '2026-12-26',
+    month_key: '2026-12',
+    month_by_model: [
+      { provider: 'ollama', model: 'deepseek-v4', key_source: 'platform', requests: 10, tool_calls: 0, input_tokens: 400_000, output_tokens: 100_000, total_tokens: 500_000 },
+      { provider: 'openrouter', model: 'claude-sonnet', key_source: 'platform', requests: 5, tool_calls: 0, input_tokens: 200_000, output_tokens: 50_000, total_tokens: 250_000 },
+    ],
+    by_model: [],
+    daily_by_model: [
+      { day: '2026-12-21', provider: 'ollama', model: 'deepseek-v4', requests: 4, tool_calls: 0, input_tokens: 200_000, output_tokens: 50_000, total_tokens: 250_000 },
+      { day: '2026-12-21', provider: 'openrouter', model: 'claude-sonnet', requests: 2, tool_calls: 0, input_tokens: 100_000, output_tokens: 20_000, total_tokens: 120_000 },
+      { day: '2026-12-26', provider: 'ollama', model: 'deepseek-v4', requests: 6, tool_calls: 0, input_tokens: 200_000, output_tokens: 50_000, total_tokens: 250_000 },
+    ],
+    daily: [],
+  });
+  assert.equal(model.spanDays, 26);
+  assert.deepEqual(model.ticks, [1, 6, 11, 16, 21, 26]);
+  assert.equal(model.series.length, 2);
+  const d21 = model.days.find(d => d.dayNum === 21)!;
+  assert.equal(d21.segments.length, 2);
+  assert.equal(d21.total, 370_000);
+  assert.equal(model.yMax, 500_000);
+});
+
+test('model picker groups by provider priority, extracts favorites, filters multi-token queries, and formats context windows', () => {
+  assert.equal(providerDisplayName({ provider: 'ollama', provider_label: '' }), 'Ollama Cloud');
+  assert.equal(providerDisplayName({ provider: 'openrouter', provider_label: '' }), 'OpenRouter');
+  assert.equal(providerDisplayName({ provider: 'ollama', provider_label: 'Custom Ollama' }), 'Custom Ollama');
+
+  assert.equal(formatContextWindow(null), '');
+  assert.equal(formatContextWindow(0), '');
+  assert.equal(formatContextWindow(128_000), '128k context');
+  assert.equal(formatContextWindow(131_072), '128k context');
+  assert.equal(formatContextWindow(1_000_000), '1M context');
+
+  const catalog = [
+    { id: 'ollama:kimi-k2.7-code', name: 'kimi-k2.7-code', provider: 'ollama', provider_label: 'Ollama Cloud', tools: true, context_window: 131_072 },
+    { id: 'ollama:deepseek-v4', name: 'deepseek-v4', provider: 'ollama', provider_label: 'Ollama Cloud', tools: true, context_window: 200_000 },
+    { id: 'openrouter:claude-sonnet', name: 'Claude Sonnet 4', provider: 'openrouter', provider_label: 'OpenRouter', tools: true, context_window: 200_000, key_source: 'byok' },
+    { id: 'openrouter:no-tools', name: 'No Tools Model', provider: 'openrouter', provider_label: 'OpenRouter', tools: false },
+  ];
+
+  const ollamaFirst = groupModelsForPicker(catalog, {
+    favorites: new Set(['openrouter:claude-sonnet']),
+    providerPriority: 'ollama_first',
+  });
+  assert.equal(ollamaFirst.totalAvailable, 3);
+  assert.equal(ollamaFirst.totalMatched, 3);
+  assert.deepEqual(ollamaFirst.groups.map(g => g.provider), ['ollama', 'openrouter']);
+  assert.deepEqual(ollamaFirst.favorites.map(m => m.id), ['openrouter:claude-sonnet']);
+
+  const openrouterFirst = groupModelsForPicker(catalog, {
+    favorites: ['ollama:deepseek-v4'],
+    providerPriority: 'openrouter_first',
+  });
+  assert.deepEqual(openrouterFirst.groups.map(g => g.provider), ['openrouter', 'ollama']);
+  assert.deepEqual(openrouterFirst.favorites.map(m => m.id), ['ollama:deepseek-v4']);
+
+  const filtered = groupModelsForPicker(catalog, {
+    query: 'openrouter claude',
+    favorites: new Set(['openrouter:claude-sonnet', 'ollama:deepseek-v4']),
+  });
+  assert.equal(filtered.totalMatched, 1);
+  assert.deepEqual(filtered.groups.map(g => g.provider), ['openrouter']);
+  assert.deepEqual(filtered.favorites.map(m => m.id), ['openrouter:claude-sonnet']);
+
+  // In Node without localStorage, favorite helpers normalize cleanly and do not throw.
+  assert.deepEqual(loadFavoriteModels(), []);
+  assert.deepEqual(saveFavoriteModels(['  a ', 'a', '', 'b']), ['a', 'b']);
+  assert.deepEqual(toggleFavoriteModel('b', ['a', 'b']), ['a']);
+  assert.deepEqual(toggleFavoriteModel('c', ['a']), ['a', 'c']);
+});
+
+test('storage breakdown groups CFR and U.S.C. titles without double-counting and shortens schedule labels', () => {
+  assert.equal(shortScheduleLabel('auto', 'As soon as it is published'), 'On publish');
+  assert.equal(shortScheduleLabel('daily', 'Once a day'), 'Daily');
+  assert.equal(shortScheduleLabel('weekly', 'Once a week'), 'Weekly');
+  assert.equal(shortScheduleLabel('manual', 'Only when I ask'), 'Manual');
+  assert.equal(shortScheduleLabel('custom', 'Custom label'), 'Custom label');
+
+  const bd = buildStorageBreakdown({
+    storage: {
+      titles: [
+        { title: 8, bytes: 20_000_000 },
+        { title: 29, bytes: 100_000_000 },
+      ],
+      usc: [
+        { title: 29, bytes: 50_000_000 },
+        { title: 42, bytes: 150_000_000 },
+      ],
+      legacy_bytes: 5_000_000,
+      temp_files: 2,
+      temp_bytes: 1_000_000,
+      total_bytes: 326_000_000,
+    },
+    sources: [
+      { id: 'cfr', label: 'Code of Federal Regulations', status: { installed: true, bytes: 120_000_000 } },
+      { id: 'usc', label: 'United States Code', status: { installed: true, bytes: 200_000_000 } },
+      { id: 'fr', label: 'Federal Register archive', status: { installed: true, bytes: 700_000_000, documents: 4200 } },
+      { id: 'constitution', label: 'U.S. Constitution', status: { installed: true, bytes: 950_000 } },
+    ],
+    cfrMeta: [{ title: 8, name: 'Aliens' }, { title: 29, name: 'Labor' }],
+    uscMeta: [{ title: 29, name: 'Labor' }, { title: 42, name: 'Public Health' }],
+  });
+
+  // Total sums each group exactly once (no double counting CFR/USC from sources[]).
+  assert.equal(bd.totalBytes, 700_000_000 + 200_000_000 + 125_000_000 + 950_000 + 1_000_000);
+  assert.equal(bd.collectionCount, 4);
+  assert.deepEqual(bd.groups.map(g => g.id), ['fr', 'usc', 'cfr', 'temp', 'constitution']);
+  const cfr = bd.groups.find(g => g.id === 'cfr')!;
+  assert.equal(cfr.countLabel, '2 titles');
+  assert.equal(cfr.children.length, 3);
+  assert.equal(cfr.children[0]!.label, 'Title 29 — Labor');
+  assert.equal(cfr.children[0]!.shareWithinGroup, 1);
+  const constGrp = bd.groups.find(g => g.id === 'constitution')!;
+  assert.equal(constGrp.pctLabel, '<1%');
+});
+
+test('transfer dock offers Open downloads link instead of Cancel, and downloads helpers format job routes', () => {
+  const job = {
+    id: 42,
+    title: 5,
+    kind: 'title' as const,
+    label: 'Title 5',
+    state: 'running' as const,
+    phase: 'Downloading contents',
+    done: null,
+    total: null,
+  };
+  const html = dockHtml(job, dockModel(job));
+  assert.ok(html.includes('href="#/settings/downloads"'));
+  assert.ok(html.includes('data-dock="open"'));
+  assert.ok(html.includes('Open downloads'));
+  assert.ok(!html.includes('data-dock="cancel"'));
+
+  assert.equal(jobFrameworkLabel(job), 'Code of Federal Regulations');
+  assert.equal(jobOperationLabel(job), 'Full collection');
+  assert.equal(jobOpenHref(job), '#/title/5/');
+
+  assert.equal(jobFrameworkLabel({ kind: 'usc-update', title: 1029 }), 'U.S. Code');
+  assert.equal(jobOperationLabel({ kind: 'usc-update' }), 'Edition update');
+  assert.equal(jobOpenHref({ kind: 'usc-title', title: 1029, target: { usc_title: 29 } }), '#/usc/29/');
+
+  assert.equal(jobFrameworkLabel({ kind: 'fr-build', title: 0 }), 'Federal Register');
+  assert.equal(jobOpenHref({ kind: 'fr-build', title: 0 }), '#/news');
+  assert.equal(jobOpenHref({ kind: 'constitution-build', title: 2000 }), '#/constitution');
+  assert.equal(jobOpenHref({ kind: 'plaw-build', title: 3000 }), '#/library/plaw');
+  assert.equal(jobOpenHref({ kind: 'agenda-build', title: 4000 }), '#/news?cat=agenda');
+  assert.equal(jobOpenHref({ kind: 'section', title: 29, target: { id: '1910.134' } }), '#/title/29/section/1910.134');
 });

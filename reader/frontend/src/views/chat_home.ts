@@ -769,6 +769,7 @@ export async function renderChatHome(): Promise<void> {
       ? researchStatus : null;
     shell.threads = list.threads || [];
     shell.models = toolCapableModels(cfg?.models || []);
+    if (cfg?.controller) state.assistantSettings = cfg.controller;
     shell.configured = Boolean(cfg?.configured);
     shell.defaultModel = cfg?.default || null;
     const chosenModel = findModel(shell.models, shell.model)

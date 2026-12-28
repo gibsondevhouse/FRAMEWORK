@@ -26,6 +26,23 @@
       "default": true,
       "raw": "1",
       "value": true
+    },
+    "OLLAMA_API_KEY": {
+      "configured": false,
+      "masked": null
+    },
+    "OPENROUTER_API_KEY": {
+      "configured": false,
+      "masked": null
+    },
+    "PERPLEXITY_API_KEY": {
+      "configured": false,
+      "masked": null
+    },
+    "PERPLEXITY_ENABLED": {
+      "default": false,
+      "raw": "0",
+      "value": false
     }
   }
 }

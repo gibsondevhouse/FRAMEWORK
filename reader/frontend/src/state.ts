@@ -3,6 +3,8 @@
 
 import type { CalendarFilters, CalendarPreset, CalendarView, CalendarViewState } from './core/calendar_model';
 
+import type { IntegrityReport } from './core/integrity';
+
 export type AuthorityTier =
   | 'federal-constitution'
   | 'federal-statute'
@@ -243,6 +245,84 @@ export interface ResearchResult {
   task?: string;
 }
 
+export interface AssistantSettings {
+  provider_priority: 'ollama_first' | 'openrouter_first';
+  default_model: string;
+  auto_fallback: boolean;
+  max_tool_rounds: number;
+  max_output_tokens: number;
+  max_context_chars: number;
+  max_history_turns: number;
+  overflow_strategy: 'compact' | 'sliding_window';
+  include_open_document: boolean;
+  include_workspace_pins: boolean;
+  daily_token_cap: number;
+  monthly_token_cap: number;
+  cap_mode: 'soft' | 'hard';
+}
+
+export interface AssistantUsageBucket {
+  requests: number;
+  tool_calls: number;
+  input_tokens: number;
+  output_tokens: number;
+  total_tokens: number;
+}
+
+export interface AssistantUsageProviderRow extends AssistantUsageBucket {
+  provider: string;
+}
+
+export interface AssistantUsageModelRow extends AssistantUsageBucket {
+  provider: string;
+  model: string;
+  key_source: string;
+}
+
+export interface AssistantUsageDailyRow extends AssistantUsageBucket {
+  day: string;
+}
+
+export interface AssistantUsageDailyModelRow extends AssistantUsageBucket {
+  day: string;
+  provider: string;
+  model: string;
+}
+
+export type UsageSubTab = 'models' | 'services' | 'limits';
+export type PreferencesSection = 'appearance' | 'assistant' | 'calendar' | 'notifications' | 'keyboard';
+export type ConnectionsSection = 'assistant' | 'web' | 'newsroom' | 'official' | 'integrations';
+export type SourcesSection = 'laws' | 'rulemaking' | 'presets' | 'storage';
+export type VerificationSection = 'overview' | 'cfr' | 'usc' | 'fr' | 'constitution' | 'plaw' | 'agenda';
+
+export interface AssistantUsageSnapshot {
+  day: string;
+  month_key: string;
+  today: AssistantUsageBucket;
+  month: AssistantUsageBucket;
+  all_time: AssistantUsageBucket;
+  by_provider: AssistantUsageProviderRow[];
+  by_model: AssistantUsageModelRow[];
+  month_by_model?: AssistantUsageModelRow[];
+  daily: AssistantUsageDailyRow[];
+  daily_by_model?: AssistantUsageDailyModelRow[];
+  threads_count: number;
+  research: ResearchStatus & { cached_entries?: number; billable_30d?: number };
+  settings: AssistantSettings;
+  budget: {
+    daily_cap: number;
+    daily_used: number;
+    daily_pct: number;
+    daily_exceeded: boolean;
+    monthly_cap: number;
+    monthly_used: number;
+    monthly_pct: number;
+    monthly_exceeded: boolean;
+    cap_mode: 'soft' | 'hard';
+    hosted_platform_cap: number;
+  };
+}
+
 export interface ChatConfig {
   configured: boolean;
   models: ChatModelOption[];
@@ -250,6 +330,7 @@ export interface ChatConfig {
   selected?: string | null;
   error?: string;
   providers?: ChatProviderStatus[];
+  controller?: AssistantSettings;
 }
 
 export interface ChatMessage {
@@ -512,6 +593,9 @@ export interface TransferJob {
   total?: number | null;
   error?: string | null;
   cancelling?: boolean;
+  queued_at?: number | null;
+  started_at?: number | null;
+  finished_at?: number | null;
 }
 
 export interface JobsSnapshot {
@@ -639,9 +723,12 @@ export interface TreeFilterState {
 
 export interface StorageSnapshot {
   titles: Array<{ title: number; bytes: number }>;
+  usc?: Array<{ title: number; bytes: number }>;
   legacy_bytes: number;
   temp_files: number;
   temp_bytes: number;
+  resumable_files?: number;
+  resumable_bytes?: number;
   total_bytes: number;
 }
 
@@ -691,6 +778,10 @@ export interface EnvStatusSnapshot {
   env_file: string;
   keys: {
     DOL_API_KEY?: EnvKeyEntry;
+    OLLAMA_API_KEY?: EnvKeyEntry;
+    OPENROUTER_API_KEY?: EnvKeyEntry;
+    PERPLEXITY_API_KEY?: EnvKeyEntry;
+    PERPLEXITY_ENABLED?: EnvKeyEntry;
     ANTHROPIC_API_KEY?: EnvKeyEntry;
     ANTHROPIC_MODEL?: EnvKeyEntry;
     NEWS_SYNC?: EnvKeyEntry;
@@ -884,6 +975,9 @@ export interface HostedInvite {
   revoked: boolean;
 }
 
+export type SettingsTab = 'general' | 'keys' | 'usage' | 'sources' | 'downloads' | 'integrity';
+export type DownloadsSubTab = 'queued' | 'recent';
+
 export interface AppState {
   currentTitle: number;
   activeCorpusId: string;
@@ -981,6 +1075,51 @@ export interface AppState {
   hostedSession: HostedSession | null;
   /** The invitation code just created on the admin page, shown once until dismissed. */
   hostedInviteCode: string | null;
+  /** Active tab inside `#/settings` so the persistent shell stays mounted without jumpiness. */
+  settingsTab: SettingsTab;
+  /** Active category inside `#/settings` Preferences two-column view. */
+  preferencesSection: PreferencesSection;
+  /** Active category inside `#/settings/keys` Connections two-column view. */
+  connectionsSection: ConnectionsSection;
+  /** Active category inside `#/settings/sources` Library & storage two-column view. */
+  sourcesSection: SourcesSection;
+  /** Expanded collection group IDs inside the Disk space storage map (`components/storage_meter.ts`). */
+  storageExpandedGroups: string[];
+  /** Verification workbench state (`views/integrity.ts`). */
+  integrityReport: IntegrityReport | null;
+  integrityLoading: boolean;
+  integrityVerifyingCorpus: string | null;
+  integrityError: string;
+  verificationSection: VerificationSection;
+  integrityFilter: string;
+  integrityOnlyIssues: boolean;
+  /** Whether the Settings contextual help popover is pinned open by click. */
+  settingsHelpPinned: boolean;
+  /** Expanded notification delivery channel editor on `#/settings`. */
+  settingsOpenNotif: 'email' | 'sms' | 'push' | null;
+  /** Connected service key id currently open for inline replacement on `#/settings/keys`. */
+  settingsEditingKey: string | null;
+  /** Hosted BYOK account keys rendered inline on `#/settings/keys`. */
+  settingsAccountKeys: AccountKeyStatus[] | null;
+  settingsKeysEncryption: boolean;
+  settingsKeysLoading: boolean;
+  /** True while the first overview fetch on `#/settings` is in flight. */
+  settingsBooting: boolean;
+  /** Server-persisted Assistant controller & context settings (`GET /api/assistant/settings`). */
+  assistantSettings: AssistantSettings | null;
+  /** Server-persisted Assistant usage ledger (`GET /api/assistant/usage`). */
+  assistantUsage: AssistantUsageSnapshot | null;
+  assistantUsageLoading: boolean;
+  usageSubTab: UsageSubTab;
+  downloadsSubTab: DownloadsSubTab;
+  downloadsFilter: string;
+  chatControllerOpen: boolean;
+  /** Overlay model picker dialog state and local starred favorites (`components/model_modal.ts`). */
+  modelPickerOpen: boolean;
+  modelPickerQuery: string;
+  modelPickerCollapsed: string[];
+  favoriteModels: string[];
+  modelPickerReturnFocus: Element | null;
 }
 
 export const state: AppState = {
@@ -1087,4 +1226,35 @@ export const state: AppState = {
   refsCache: new Map(),
   hostedSession: null,
   hostedInviteCode: null,
+  settingsTab: 'general',
+  preferencesSection: 'appearance',
+  connectionsSection: 'assistant',
+  sourcesSection: 'laws',
+  storageExpandedGroups: [],
+  integrityReport: null,
+  integrityLoading: false,
+  integrityVerifyingCorpus: null,
+  integrityError: '',
+  verificationSection: 'overview',
+  integrityFilter: '',
+  integrityOnlyIssues: false,
+  settingsHelpPinned: false,
+  settingsOpenNotif: null,
+  settingsEditingKey: null,
+  settingsAccountKeys: null,
+  settingsKeysEncryption: true,
+  settingsKeysLoading: false,
+  settingsBooting: false,
+  assistantSettings: null,
+  assistantUsage: null,
+  assistantUsageLoading: false,
+  usageSubTab: 'models',
+  downloadsSubTab: 'queued',
+  downloadsFilter: '',
+  chatControllerOpen: false,
+  modelPickerOpen: false,
+  modelPickerQuery: '',
+  modelPickerCollapsed: [],
+  favoriteModels: [],
+  modelPickerReturnFocus: null,
 };
