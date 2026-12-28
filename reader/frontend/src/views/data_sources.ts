@@ -1,16 +1,19 @@
 import { getJSON } from '../api/client';
 import { pollJobs } from '../api/jobs';
-import { state } from '../state';
+import { SourcesSection, StorageSnapshot, state } from '../state';
+import { canManage } from '../core/hosted';
 import { onView } from '../core/view_dispatch';
-import { escapeHtml, icon, showToast } from '../dom';
-import { flagHtml, tabLeadHtml } from '../components/page_shell';
-import { fmtBytes } from '../components/ui';
+import { escapeHtml, icon, IconName, plural, showToast, skeletonHtml } from '../dom';
+import { fmtBytes, helpTipBtn, segmentedHtml } from '../components/ui';
+import { menuSelectHtml } from '../components/select_menu';
+import { buildStorageBreakdown, setActiveStorageGroup, storageMeterHtml } from '../components/storage_meter';
 import { dom } from '../state_init';
 import { timeAgo } from '../usage';
 
-// Settings → Data sources: a plain-language checklist over the source registry
-// (GET /api/sources, /api/sources/selection, /api/sources/templates; see API.md "Sources").
-// Edits stay in a local draft until the person reviews the plan and applies it.
+// Settings → Library & storage (#/settings/sources).
+// Two-column .pref-shell matching Preferences and Connections: vertical section tabs
+// (Statutes & codes, Rulemaking & news, Presets & backup, Disk space) with single-column
+// hairline collection rows and a sticky draft review bar across all tabs.
 
 type ScopeValue = string | number | boolean | Array<string | number>;
 
@@ -85,12 +88,14 @@ function sizeLabel(e?: Estimate | null): string {
 // ---------- Loading ----------
 
 export async function loadDataSources(): Promise<void> {
-  const [data, tpl] = await Promise.all([
+  const [data, tpl, storage] = await Promise.all([
     getJSON<SourcesResponse>(SOURCES_URL),
     getJSON<{ templates: Template[] }>(`${SOURCES_URL}/templates`),
+    getJSON<StorageSnapshot>('/api/library/storage').catch(() => null),
   ]);
   ds.data = data;
   ds.templates = tpl.templates || [];
+  if (storage) state.navStorage = storage;
   if (!ds.dirty || !ds.draft) {
     ds.draft = clone(data.selection);
     ds.dirty = false;
@@ -106,37 +111,125 @@ function choiceFor(id: string): SourceChoice {
   return d.sources[id];
 }
 
-function templateBarHtml(): string {
+const DS_CATEGORIES: ReadonlyArray<{ id: SourcesSection; label: string; iconName: IconName }> = [
+  { id: 'laws', label: 'Statutes & codes', iconName: 'book' },
+  { id: 'rulemaking', label: 'Rulemaking & news', iconName: 'news' },
+  { id: 'presets', label: 'Presets & backup', iconName: 'layers' },
+  { id: 'storage', label: 'Disk space', iconName: 'folder' },
+];
+
+const LAWS_ORDER = ['constitution', 'usc', 'public_laws', 'cfr'];
+const RULEMAKING_ORDER = ['fr', 'unified_agenda', 'news', 'dol_enforcement'];
+
+function sortByOrder(list: SourceDecl[], order: string[]): SourceDecl[] {
+  return [...list].sort((a, b) => {
+    const ai = order.indexOf(a.id);
+    const bi = order.indexOf(b.id);
+    if (ai >= 0 && bi >= 0) return ai - bi;
+    if (ai >= 0) return -1;
+    if (bi >= 0) return 1;
+    return a.label.localeCompare(b.label);
+  });
+}
+
+function partitionSources(sources: SourceDecl[]): { laws: SourceDecl[]; rulemaking: SourceDecl[] } {
+  const laws: SourceDecl[] = [];
+  const rulemaking: SourceDecl[] = [];
+  for (const s of sources) {
+    if (s.category === 'Statutes' || s.category === 'Regulations') laws.push(s);
+    else rulemaking.push(s);
+  }
+  return {
+    laws: sortByOrder(laws, LAWS_ORDER),
+    rulemaking: sortByOrder(rulemaking, RULEMAKING_ORDER),
+  };
+}
+
+function dsTagHtml(label: string, isOn = false): string {
+  if (!label) return '';
+  return `<span class="pref-soon-tag${isOn ? ' is-on' : ''}">${escapeHtml(label)}</span>`;
+}
+
+function shortScheduleLabel(value: string, fallback: string): string {
+  if (value === 'auto') return 'On publish';
+  if (value === 'daily') return 'Daily';
+  if (value === 'weekly') return 'Weekly';
+  if (value === 'manual') return 'Manual';
+  return fallback;
+}
+
+export { shortScheduleLabel };
+
+function dsNavTag(id: SourcesSection, groups: { laws: SourceDecl[]; rulemaking: SourceDecl[] }): { label: string; isOn: boolean } {
+  if (id === 'laws' || id === 'rulemaking') {
+    const list = groups[id];
+    const onCount = list.filter(s => s.available && choiceFor(s.id).enabled).length;
+    return onCount > 0 ? { label: `${onCount} on`, isOn: true } : { label: 'Off', isOn: false };
+  }
+  if (id === 'presets') {
+    const savedCount = ds.templates.filter(t => !t.builtin).length;
+    return savedCount > 0 ? { label: `${savedCount} saved`, isOn: false } : { label: '', isOn: false };
+  }
+  if (!state.navStorage) return { label: '', isOn: false };
+  const bd = buildStorageBreakdown({
+    storage: state.navStorage,
+    sources: ds.data?.sources,
+    cfrMeta: state.installedTitles,
+    uscMeta: state.installedUscTitles.map(u => ({ title: u.title, name: u.title_name })),
+  });
+  return bd.totalBytes > 0 ? { label: fmtBytes(bd.totalBytes), isOn: false } : { label: '', isOn: false };
+}
+
+function presetsStageHtml(): string {
   const groups = new Map<string, Template[]>();
   for (const t of ds.templates) {
     const g = t.builtin ? (t.group || 'Presets') : 'My templates';
     if (!groups.has(g)) groups.set(g, []);
     groups.get(g)!.push(t);
   }
-  const opts = [...groups].map(([g, list]) => `<optgroup label="${escapeHtml(g)}">${list.map(t =>
-    `<option value="${escapeHtml(t.id)}"${t.id === ds.templateId ? ' selected' : ''}>${escapeHtml(t.name)}${t.default ? ' (default)' : ''}</option>`).join('')}</optgroup>`).join('');
   const cur = ds.templates.find(t => t.id === ds.templateId);
   const desc = cur?.description ? escapeHtml(cur.description) : '';
   const needs = cur?.needs_keys?.length ? ` <span class="ds-key-note">${icon('key')} Needs a free key for ${escapeHtml(cur.needs_keys.join(', '))}</span>` : '';
   const saved = ds.templates.filter(t => !t.builtin);
-  return tabLeadHtml({
-    kickerHtml: 'Templates',
-    title: 'Start from a template or pick sources yourself',
-    subHtml: 'A template fills in the choices below. Nothing downloads until you review the changes and apply them. Turning a source off stops updates; data already on this computer stays until you remove it.',
-    actionsHtml: `<button type="button" class="btn" data-ds-act="export"${saved.length ? '' : ' disabled'}>Export my templates</button>
-      <button type="button" class="btn" data-ds-act="import">Import</button>
-      <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">`,
-    id: 'ds-templates',
-  }) + `<div class="ds-tpl-row">
-      <label class="ds-tpl-pick"><span class="set-name">Template</span>
-        <select class="set-select" data-ds-template aria-label="Template">${opts}</select></label>
-      <button type="button" class="btn btn-accent" data-ds-act="use-template">Use this template</button>
-      ${cur && !cur.builtin ? `<button type="button" class="btn" data-ds-act="delete-template" data-id="${escapeHtml(cur.id)}">Delete</button>` : ''}
+  return `<div class="pref-stage-head">
+      <span class="pref-label-wrap"><h2 class="pref-stage-title">Presets &amp; backup</h2>${helpTipBtn('Presets & backup', 'Presets fill in collection switches and filters in one click. Nothing downloads until you review and apply the plan.')}</span>
+      <p class="pref-stage-desc">Start from a ready-made setup, save your own combination, or move custom presets between computers.</p>
     </div>
-    ${desc || needs ? `<p class="dr-note ds-tpl-desc">${desc}${needs}</p>` : ''}
-    <div class="ds-tpl-row">
-      <input type="text" class="set-input" data-ds-template-name maxlength="80" placeholder="Name for your checklist, e.g. My EPA desk" aria-label="Template name">
-      <button type="button" class="btn" data-ds-act="save-template">Save my checklist as a template</button>
+    <div class="pref-list" id="ds-templates">
+      <div class="pref-row-stack">
+        <label class="set-control-label" for="ds-template-select-btn">Starter preset</label>
+        <div class="key-input-row">
+          ${menuSelectHtml({
+            id: 'ds-template-select',
+            label: 'Template',
+            value: ds.templateId,
+            groups: [...groups].map(([g, list]) => ({
+              label: g,
+              options: list.map(t => ({ value: t.id, label: `${t.name}${t.default ? ' (default)' : ''}` })),
+            })),
+            selectAttrs: 'data-ds-template aria-label="Template"',
+            cls: 'ds-preset-select',
+          })}
+          <button type="button" class="btn btn-accent" data-ds-act="use-template">Use this template</button>
+          ${cur && !cur.builtin ? `<button type="button" class="btn" data-ds-act="delete-template" data-id="${escapeHtml(cur.id)}">Delete</button>` : ''}
+        </div>
+        ${desc || needs ? `<p class="dr-note ds-tpl-desc">${desc}${needs}</p>` : ''}
+      </div>
+      <div class="pref-row-stack">
+        <label class="set-control-label" for="ds-template-name-input">Save current selection as a preset</label>
+        <div class="key-input-row">
+          <input id="ds-template-name-input" type="text" class="key-input" data-ds-template-name maxlength="80" placeholder="Name, for example Environmental desk" aria-label="Template name">
+          <button type="button" class="btn" data-ds-act="save-template">Save preset</button>
+        </div>
+      </div>
+      <div class="pref-row">
+        <span class="pref-label-wrap"><span class="set-control-label">Backup custom presets</span>${helpTipBtn('Backup custom presets', 'Export your saved custom presets to a JSON file or import presets saved from another computer.')}</span>
+        <div class="set-inline-acts">
+          <button type="button" class="btn btn-sm" data-ds-act="import">Import</button>
+          <button type="button" class="btn btn-sm" data-ds-act="export"${saved.length ? '' : ' disabled'}>Export</button>
+          <input type="file" accept="application/json,.json" data-ds-import hidden tabindex="-1" aria-hidden="true">
+        </div>
+      </div>
     </div>`;
 }
 
@@ -153,12 +246,12 @@ function statusLine(s: SourceDecl): string {
   return `<p class="ds-status">${escapeHtml(bits.join(' — '))}${st.last_error ? ` <span class="ds-err">Last update failed: ${escapeHtml(st.last_error)}</span>` : ''}</p>`;
 }
 
-// Keys the in-app .env editor (env_modal.ts) can set; others get written guidance instead.
-const MODAL_KEYS = new Set(['dol_api_key', 'anthropic_api_key']);
+// Keys the in-app key editor (env_modal.ts) can set; others get plain-language guidance.
+const MODAL_KEYS = new Set(['dol_api_key', 'ollama_api_key', 'openrouter_api_key', 'perplexity_api_key']);
 function addKeyHtml(env: string | null): string {
   const k = (env || '').toLowerCase();
-  if (MODAL_KEYS.has(k)) return `<button type="button" class="btn btn-sm" data-open-env="${escapeHtml(k)}">Add key</button>`;
-  return env ? `<span class="ds-key-how">Add <code>${escapeHtml(env)}=…</code> to <code>reader/.env</code>, then restart.</span>` : '';
+  if (MODAL_KEYS.has(k)) return `<button type="button" class="btn btn-sm" data-open-env="${escapeHtml(k)}">Connect</button>`;
+  return env ? `<span class="ds-key-how">Optional registration key (configured outside the app if needed).</span>` : '';
 }
 
 function keyHtml(s: SourceDecl): string {
@@ -238,38 +331,66 @@ function filterHtml(s: SourceDecl, f: SourceFilter, choice: SourceChoice): strin
       <span class="ds-number-in"><input type="number" class="set-input" data-ds-number="${escapeHtml(key)}" min="${f.min ?? ''}" max="${f.max ?? ''}" value="${escapeHtml(String(value ?? ''))}"> ${escapeHtml(f.unit || '')}</span>
       ${f.description ? `<span class="dr-note">${escapeHtml(f.description)}</span>` : ''}</label>`;
   }
-  return `<label class="ds-filter"><span class="set-name">${escapeHtml(f.label)}</span>
-    <select class="set-select" data-ds-choice="${escapeHtml(key)}">${(f.options || []).map(o =>
-      `<option value="${escapeHtml(String(o.value))}"${String(o.value) === String(value) ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></label>`;
+  return `<div class="ds-filter"><span class="set-name">${escapeHtml(f.label)}</span>
+    ${menuSelectHtml({
+      id: `ds-choice-${s.id}-${f.id}`,
+      label: f.label,
+      value: String(value ?? ''),
+      options: (f.options || []).map(o => ({ value: String(o.value), label: o.label })),
+      selectAttrs: `data-ds-choice="${escapeHtml(key)}"`,
+    })}</div>`;
 }
 
-function sourceCardHtml(s: SourceDecl): string {
+function sourceRowHtml(s: SourceDecl): string {
+  const tip = `${s.description} Official source: ${s.provider}.`;
   if (!s.available) {
-    return `<section class="set-card ds-card is-soon" data-ds-source="${escapeHtml(s.id)}">
-      <div class="ds-card-head"><span class="ds-abbr">${escapeHtml(s.short || s.id)}</span>
-        <h3 class="ds-title">${escapeHtml(s.label)}</h3><span class="ds-soon">Coming soon</span></div>
-      <p class="ds-desc">${escapeHtml(s.description)}</p></section>`;
+    return `<section class="ds-item is-soon" data-ds-source="${escapeHtml(s.id)}">
+      <div class="ds-item-head">
+        <div class="ds-item-copy">
+          <div class="service-title-row">
+            <h3 class="service-title">${escapeHtml(s.label)}</h3>
+            ${helpTipBtn(s.label, tip)}
+            <span class="pref-soon-tag">Soon</span>
+          </div>
+          <p class="service-desc">${escapeHtml(s.description)}</p>
+        </div>
+      </div>
+    </section>`;
   }
   const c = choiceFor(s.id);
   const open = ds.open.has(s.id);
   const sched = s.schedule_options.find(o => o.value === c.schedule);
-  return `<section class="set-card ds-card${c.enabled ? '' : ' is-off'}" data-ds-source="${escapeHtml(s.id)}">
-      <div class="ds-card-head">
+  return `<section class="ds-item${c.enabled ? '' : ' is-off'}" data-ds-source="${escapeHtml(s.id)}">
+      <div class="ds-item-head">
+        <div class="ds-item-copy">
+          <div class="service-title-row">
+            <h3 class="service-title">${escapeHtml(s.label)}</h3>
+            ${helpTipBtn(s.label, tip)}
+          </div>
+          <p class="service-desc">${escapeHtml(s.description)}</p>
+          ${statusLine(s)}
+        </div>
         <label class="ds-switch"><input type="checkbox" role="switch" data-ds-enable="${escapeHtml(s.id)}"${c.enabled ? ' checked' : ''} aria-label="Keep ${escapeHtml(s.label)} up to date"><span class="ds-switch-ui" aria-hidden="true"></span></label>
-        <span class="ds-abbr">${escapeHtml(s.short || s.id)}</span>
-        <h3 class="ds-title">${escapeHtml(s.label)}</h3>
       </div>
-      <p class="ds-desc">${escapeHtml(s.description)} <span class="ds-provider">From ${escapeHtml(s.provider)}.</span></p>
-      ${statusLine(s)}
-      ${keyHtml(s)}
-      <div class="ds-row">
-        <label class="ds-sched"><span class="set-name">Check for updates</span>
-          <select class="set-select" data-ds-schedule="${escapeHtml(s.id)}"${c.enabled ? '' : ' disabled'}>${s.schedule_options.map(o =>
-            `<option value="${escapeHtml(o.value)}"${o.value === c.schedule ? ' selected' : ''}>${escapeHtml(o.label)}</option>`).join('')}</select></label>
-        ${sched?.description ? `<span class="dr-note">${escapeHtml(sched.description)}</span>` : ''}
-      </div>
-      ${s.filters.length ? `<button type="button" class="ds-more" data-ds-toggle-open="${escapeHtml(s.id)}" aria-expanded="${open}">${open ? 'Hide' : 'Choose'} what to collect ${icon('chevronRight')}</button>
-        ${open ? `<div class="ds-filters">${s.filters.map(f => filterHtml(s, f, c)).join('')}</div>` : ''}` : ''}
+      ${c.enabled ? keyHtml(s) : ''}
+      ${c.enabled ? `<div class="ds-controls-bar">
+        <div class="ds-sched-inline">
+          <span class="pref-label-wrap"><span class="set-control-label">Check for updates</span>${sched?.description ? helpTipBtn('Update schedule', sched.description) : ''}</span>
+          ${segmentedHtml({
+            label: `Update schedule for ${s.label}`,
+            cls: 'seg seg-md',
+            value: c.schedule,
+            dataAttr: `data-ds-schedule-btn="${escapeHtml(s.id)}" data-value`,
+            items: s.schedule_options.map(o => ({
+              value: o.value,
+              label: escapeHtml(shortScheduleLabel(o.value, o.label)),
+              attrs: o.description ? `title="${escapeHtml(o.description)}"` : '',
+            })),
+          })}
+        </div>
+        ${s.filters.length ? `<button type="button" class="ds-more" data-ds-toggle-open="${escapeHtml(s.id)}" aria-expanded="${open}">${open ? 'Hide' : 'Choose'} what to collect ${icon('chevronRight')}</button>` : ''}
+      </div>` : ''}
+      ${c.enabled && s.filters.length && open ? `<div class="ds-filters">${s.filters.map(f => filterHtml(s, f, c)).join('')}</div>` : ''}
     </section>`;
 }
 
@@ -302,15 +423,88 @@ function reviewHtml(): string {
     </div>` : '';
 }
 
+function storageStageHtml(): string {
+  const st = state.navStorage;
+  if (!st) {
+    return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
+        <div class="pref-stage-head">
+          <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
+          <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+        </div>
+        <p class="dr-note">Measuring disk usage…</p>
+      </div>`;
+  }
+  const breakdown = buildStorageBreakdown({
+    storage: st,
+    sources: ds.data?.sources,
+    cfrMeta: state.installedTitles,
+    uscMeta: state.installedUscTitles.map(u => ({ title: u.title, name: u.title_name })),
+  });
+  const expanded = new Set(state.storageExpandedGroups);
+
+  return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
+      <div class="pref-stage-head">
+        <h2 class="pref-stage-title" id="ds-h-storage">Disk space on this computer</h2>
+        <p class="pref-stage-desc">Space used by your downloaded federal collections and temporary download files.</p>
+      </div>
+      ${storageMeterHtml(breakdown, expanded)}
+      <div class="pref-list">
+        <div class="pref-row">
+          <div class="set-control-copy">
+            <span class="set-control-label">Temporary download files</span>
+            <span class="set-control-sub">${st.temp_files ? `${plural(st.temp_files, 'file')} from unfinished downloads` : 'None left over'}</span>
+          </div>
+          ${canManage() ? `<button type="button" class="btn btn-sm" data-set-act="prune"${st.temp_files ? '' : ' disabled'}>${st.temp_files ? `Clean up ${fmtBytes(st.temp_bytes)}` : 'Clean'}</button>` : ''}
+        </div>
+      </div>
+      <div class="set-inline-acts"><a class="btn btn-sm" href="#/library">${icon('book')} Open Library</a></div>
+    </div>`;
+}
+
 export function dataSourcesHtml(): string {
-  if (!ds.data || !ds.draft) return '<p class="dr-note">Loading data sources…</p>';
-  const cats = ds.data.categories;
-  const byCat = (c: string) => ds.data!.sources.filter(s => s.category === c);
+  if (!ds.data || !ds.draft) return skeletonHtml('list', 'Loading library collections…');
+  const groups = partitionSources(ds.data.sources);
+  const sec: SourcesSection = DS_CATEGORIES.some(c => c.id === state.sourcesSection)
+    ? state.sourcesSection
+    : 'laws';
+
+  let stageHtml = '';
+  if (sec === 'laws') {
+    stageHtml = `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Statutes &amp; codes</h2>
+        <p class="pref-stage-desc">Choose which permanent federal laws and agency regulations stay available offline on this computer.</p>
+      </div>
+      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">Following what is already downloaded on this computer. Toggle any collection below, then review and apply.</p>' : ''}
+      <div class="pref-list ds-list">${groups.laws.map(sourceRowHtml).join('')}</div>`;
+  } else if (sec === 'rulemaking') {
+    stageHtml = `<div class="pref-stage-head">
+        <h2 class="pref-stage-title">Rulemaking &amp; news</h2>
+        <p class="pref-stage-desc">Daily Federal Register filings, upcoming agency agendas, Newsroom updates, and workplace enforcement records.</p>
+      </div>
+      <div class="pref-list ds-list">${groups.rulemaking.map(sourceRowHtml).join('')}</div>`;
+  } else if (sec === 'presets') {
+    stageHtml = presetsStageHtml();
+  } else {
+    stageHtml = storageStageHtml();
+  }
+
   return `<div class="ds" id="ds-root">
-      ${templateBarHtml()}
-      ${!ds.data.saved && !ds.dirty ? '<p class="dr-note ds-derived">You haven\'t saved a checklist yet, so the app follows what is already on this computer. Pick a template or change a source below, then review and apply.</p>' : ''}
-      ${cats.map(c => byCat(c).length ? `${flagHtml(c)}<div class="ds-grid">${byCat(c).map(sourceCardHtml).join('')}</div>` : '').join('')}
-      <div id="ds-review-slot">${reviewHtml()}</div>
+      <div class="pref-shell settings-bands">
+        <div class="pref-side">
+          <nav class="pref-nav" role="tablist" aria-orientation="vertical" aria-label="Library and storage categories">
+            ${DS_CATEGORIES.map(c => {
+              const active = c.id === sec;
+              const tag = dsNavTag(c.id, groups);
+              return `<button type="button" role="tab" class="pref-nav-btn${active ? ' is-active' : ''}" id="ds-tab-${c.id}" data-ds-sec="${c.id}" aria-selected="${active}" aria-controls="ds-stage" tabindex="${active ? '0' : '-1'}">${icon(c.iconName)}<span>${escapeHtml(c.label)}</span>${dsTagHtml(tag.label, tag.isOn)}</button>`;
+            }).join('')}
+          </nav>
+          <p class="pref-nav-foot">Changes stay in a draft until you review and apply them. Browse downloaded titles in <a class="dr-inline-link" href="#/library">Library</a>.</p>
+        </div>
+        <div class="pref-stage" id="ds-stage" role="tabpanel" aria-labelledby="ds-tab-${sec}">
+          ${stageHtml}
+          <div id="ds-review-slot">${reviewHtml()}</div>
+        </div>
+      </div>
     </div>`;
 }
 
@@ -492,6 +686,53 @@ const inDs = (t: Element | null) => Boolean(t?.closest('#ds-root'));
 onView('click', (e) => {
   const t = e.target as Element | null;
   if (!inDs(t)) return;
+  const secBtn = t?.closest<HTMLElement>('[data-ds-sec]');
+  if (secBtn?.dataset.dsSec) {
+    const next = secBtn.dataset.dsSec as SourcesSection;
+    if (DS_CATEGORIES.some(c => c.id === next)) {
+      state.sourcesSection = next;
+      rerender(`#ds-tab-${next}`);
+    }
+    return;
+  }
+  const schedBtn = t?.closest<HTMLButtonElement>('[data-ds-schedule-btn]');
+  if (schedBtn?.dataset.dsScheduleBtn && schedBtn.dataset.value) {
+    const sid = schedBtn.dataset.dsScheduleBtn;
+    const val = schedBtn.dataset.value;
+    if (choiceFor(sid).schedule !== val) {
+      choiceFor(sid).schedule = val;
+      markDirty();
+      rerender(`[data-ds-schedule-btn="${CSS.escape(sid)}"][data-value="${CSS.escape(val)}"]`);
+    }
+    return;
+  }
+  const storageToggle = t?.closest<HTMLButtonElement>('[data-storage-toggle]');
+  if (storageToggle?.dataset.storageToggle) {
+    const gid = storageToggle.dataset.storageToggle;
+    const drawer = document.getElementById(`storage-drawer-${gid}`);
+    const idx = state.storageExpandedGroups.indexOf(gid);
+    const nextOpen = idx < 0;
+    if (nextOpen) state.storageExpandedGroups.push(gid);
+    else state.storageExpandedGroups.splice(idx, 1);
+    storageToggle.setAttribute('aria-expanded', nextOpen ? 'true' : 'false');
+    if (drawer) {
+      drawer.classList.toggle('is-open', nextOpen);
+      if (nextOpen) drawer.removeAttribute('inert');
+      else drawer.setAttribute('inert', '');
+    }
+    return;
+  }
+  const storageSeg = t?.closest<HTMLButtonElement>('[data-storage-seg]');
+  if (storageSeg?.dataset.storageSeg) {
+    const gid = storageSeg.dataset.storageSeg;
+    const row = document.getElementById(`storage-row-${gid}`);
+    if (row) {
+      if (row.hasAttribute('data-storage-toggle')) row.click();
+      row.focus();
+      setActiveStorageGroup(document.getElementById('ds-storage-map'), gid);
+    }
+    return;
+  }
   const act = t?.closest<HTMLButtonElement>('[data-ds-act]');
   if (act) {
     const a = act.dataset.dsAct;
@@ -592,4 +833,52 @@ onView('input', (e) => {
   list?.querySelectorAll<HTMLLIElement>('li').forEach(li => {
     li.hidden = Boolean(q) && !(li.dataset.hay || '').includes(q);
   });
+});
+
+onView('keydown', (e) => {
+  const ev = e as KeyboardEvent;
+  const tab = (ev.target as Element | null)?.closest<HTMLElement>('[data-ds-sec]');
+  if (!tab || !inDs(tab)) return;
+  const idx = DS_CATEGORIES.findIndex(c => c.id === tab.dataset.dsSec);
+  if (idx < 0) return;
+  let nextIdx = -1;
+  if (ev.key === 'ArrowDown' || ev.key === 'ArrowRight') nextIdx = (idx + 1) % DS_CATEGORIES.length;
+  else if (ev.key === 'ArrowUp' || ev.key === 'ArrowLeft') nextIdx = (idx - 1 + DS_CATEGORIES.length) % DS_CATEGORIES.length;
+  else if (ev.key === 'Home') nextIdx = 0;
+  else if (ev.key === 'End') nextIdx = DS_CATEGORIES.length - 1;
+  if (nextIdx < 0) return;
+  ev.preventDefault();
+  const next = DS_CATEGORIES[nextIdx]!.id;
+  state.sourcesSection = next;
+  rerender(`#ds-tab-${next}`);
+});
+
+dom.view?.addEventListener('pointerover', (e) => {
+  const mapEl = (e.target as Element | null)?.closest<HTMLElement>('#ds-storage-map');
+  if (!mapEl) return;
+  const target = (e.target as Element | null)?.closest<HTMLElement>('[data-storage-group]');
+  if (target?.dataset.storageGroup) setActiveStorageGroup(mapEl, target.dataset.storageGroup);
+});
+
+dom.view?.addEventListener('pointerout', (e) => {
+  const mapEl = (e.target as Element | null)?.closest<HTMLElement>('#ds-storage-map');
+  if (!mapEl) return;
+  const rel = (e as PointerEvent).relatedTarget as Element | null;
+  if (rel?.closest?.('#ds-storage-map [data-storage-group]')) return;
+  setActiveStorageGroup(mapEl, null);
+});
+
+dom.view?.addEventListener('focusin', (e) => {
+  const mapEl = (e.target as Element | null)?.closest<HTMLElement>('#ds-storage-map');
+  if (!mapEl) return;
+  const target = (e.target as Element | null)?.closest<HTMLElement>('[data-storage-group]');
+  if (target?.dataset.storageGroup) setActiveStorageGroup(mapEl, target.dataset.storageGroup);
+});
+
+dom.view?.addEventListener('focusout', (e) => {
+  const mapEl = (e.target as Element | null)?.closest<HTMLElement>('#ds-storage-map');
+  if (!mapEl) return;
+  const rel = (e as FocusEvent).relatedTarget as Element | null;
+  if (rel?.closest?.('#ds-storage-map [data-storage-group]')) return;
+  setActiveStorageGroup(mapEl, null);
 });

@@ -984,14 +984,25 @@ backed by a 10-minute server TTL cache (`cached: true`).
 ## Settings (reader/.env)
 
 ### `GET /api/settings/env`
-Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"DOL_API_KEY": {"configured", "masked"}, "ANTHROPIC_API_KEY": {…}}, …}`. Masked previews show only the key's tail (e.g. `sk-ant-••••1234`). `Cache-Control: no-store`. In hosted mode this route is administrator-only.
+Status of `reader/.env` without exposing secrets: `{"env_exists", "env_file", "keys": {"DOL_API_KEY": {"configured", "masked"}, "OLLAMA_API_KEY": {…}, "OPENROUTER_API_KEY": {…}, "PERPLEXITY_API_KEY": {…}, "ANTHROPIC_API_KEY": {…}}, …}`. Masked previews show only the key's tail (e.g. `sk-ant-••••1234`). `Cache-Control: no-store`. In hosted mode this route is administrator-only.
 
 ### `POST /api/settings/env`
-Create or update `reader/.env` and apply the change live (no restart). Body fields, all optional: `dol_api_key`, `clear_dol_api_key`, `anthropic_api_key`, `clear_anthropic_api_key`, `anthropic_model`, `news_sync` (bool), `news_retention_days` (1–3650). Values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — setting a DOL key queues a news sync when one isn't already running. In hosted mode this route answers `403`: configuration comes from the deployment's environment (`hosted.env`), not the UI.
+Create or update `reader/.env` and apply the change live (no restart). Unknown fields are rejected (`extra="forbid"`). Body fields, all optional: `dol_api_key`, `clear_dol_api_key`, `ollama_api_key`, `clear_ollama_api_key`, `openrouter_api_key`, `clear_openrouter_api_key`, `perplexity_api_key`, `clear_perplexity_api_key`, `perplexity_enabled` (bool), `anthropic_api_key`, `clear_anthropic_api_key`, `anthropic_model`, `news_sync` (bool), `news_retention_days` (1–3650). Values containing newlines are rejected with `400`. Returns `{"status": <the GET payload>, "news_sync_queued": [sources]}` — setting a DOL key queues a news sync when one isn't already running. In hosted mode this route answers `403`: configuration comes from the deployment's environment (`hosted.env`), not the UI.
 
 ---
 
-## Claude assistant
+## Assistant
+
+### Assistant controller & usage (`/api/assistant/*`)
+
+Per-account assistant routing preferences, context budgets, and token/request usage live in `data/chats.sqlite3` (schema v2: `assistant_settings` and `assistant_usage`). Reads never create the database. In hosted mode every unsafe method requires `X-CSRF-Token`, and all responses on this prefix carry `Cache-Control: no-store`.
+
+- **`GET /api/assistant/settings`** — Returns `{"settings": {...}, "defaults": {...}}` for the caller (`local` in local mode).
+- **`PUT /api/assistant/settings`** — Merges a validated `AssistantSettingsPatch` (`extra="forbid"`): `provider_priority` (`ollama_first|openrouter_first`), `default_model`, `auto_fallback`, `max_tool_rounds` (1–20), `max_output_tokens` (512–16384), `max_context_chars` (10000–240000), `max_history_turns` (2–60), `overflow_strategy` (`compact|sliding_window`), `include_open_document`, `include_workspace_pins`, `daily_token_cap`, `monthly_token_cap`, `cap_mode` (`soft|hard`). Returns `{"settings": {...}}`.
+- **`GET /api/assistant/usage`** — Aggregated ledger for the caller: `day`, `month_key`, `today`, `month`, `all_time`, `by_provider`, `by_model`, `month_by_model`, `daily`, `daily_by_model`, `threads_count`, `research` (Perplexity quota + cache stats from `research.sqlite3`), `settings`, and `budget`.
+- **`GET /api/assistant/usage/export?format=csv|json`** — Downloads the caller's usage ledger as `framework-assistant-usage.csv` or `.json` (`Content-Disposition: attachment`; `422` for other formats). CSV string cells starting with `=`, `+`, `-`, `@`, `\t`, or `\r` are escaped with a leading `'`.
+- **`DELETE /api/assistant/usage`** — Clears the caller's `assistant_usage` rows; returns `{"reset": true, "removed": N}`.
+- **`DELETE /api/assistant/research-cache`** — Clears the shared Perplexity response cache in `research.sqlite3`; returns `{"cleared": true, "removed": N}`. Administrator-only (`403`) in hosted mode.
 
 ### `GET /api/{title}/models`
 Tool-capable models across every provider the caller can use — platform keys (`OLLAMA_API_KEY`,

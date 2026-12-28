@@ -94,7 +94,6 @@ export function dockHtml(j: TransferJob | null | undefined, m: DockModel): strin
       <span class="dock-mini-pct" data-f="pct">${pctText}</span>${icon('chevronUp')}</button>`;
   }
   const cancelling = Boolean(j && j.cancelling);
-  const locked = Boolean(j && j.phase === 'Installing');
   const steps = DOCK_STEPS.map((_, i) => `<span class="${i < m.step ? 'is-done' : i === m.step ? 'is-now' : ''}"></span>`).join('');
   const queued = state.jobs.queued;
   return `<section class="dock-card" aria-label="Downloads">
@@ -114,7 +113,7 @@ export function dockHtml(j: TransferJob | null | undefined, m: DockModel): strin
       <span class="dock-queue">${queued.length ? `<span class="dock-queue-count">+${queued.length} queued</span>${escapeHtml(queued.map(q => q.label).join(', '))}` : 'Nothing queued'}</span>
       <span class="dock-acts">
         ${queued.length ? '<button type="button" class="lib-act" data-dock="clear">Clear queue</button>' : ''}
-        ${j ? `<button type="button" class="lib-act is-danger" data-dock="cancel" data-id="${j.id}"${cancelling || locked ? ' disabled' : ''}${locked ? ' title="Installing: almost done"' : ''}>${cancelling ? 'Cancelling' : 'Cancel'}</button>` : ''}
+        <a class="lib-act" href="#/settings/downloads" data-dock="open">Open downloads</a>
       </span>
     </div>
   </section>`;
@@ -124,13 +123,19 @@ export function updateDock(): void {
   const el = dock.el;
   if (!el) return;
   const j = state.jobs.current;
-  const active = Boolean(j || state.jobs.queued.length);
+  const onDownloadsPage = /^\/settings\/downloads\/?$/.test(state.activeRoute);
+  const active = !onDownloadsPage && Boolean(j || state.jobs.queued.length);
   if (!active) {
     if (!el.hidden && !dock.hideT) {
       el.classList.remove('is-visible');
       dock.hideT = setTimeout(() => {
         dock.hideT = null;
-        if (!state.jobs.current && !state.jobs.queued.length) { el.hidden = true; el.innerHTML = ''; dock.key = ''; }
+        const stillOnDownloads = /^\/settings\/downloads\/?$/.test(state.activeRoute);
+        if (stillOnDownloads || (!state.jobs.current && !state.jobs.queued.length)) {
+          el.hidden = true;
+          el.innerHTML = '';
+          dock.key = '';
+        }
       }, 260);
     }
     return;
@@ -169,13 +174,14 @@ export function updateDock(): void {
 
 if (dock.el) {
   dock.el.addEventListener('click', (e) => {
-    const btn = (e.target as Element | null)?.closest<HTMLButtonElement>('[data-dock]');
-    if (btn) onDockAction(btn);
+    const btn = (e.target as Element | null)?.closest<HTMLElement>('[data-dock]');
+    if (btn) void onDockAction(btn);
   });
 }
 
-export async function onDockAction(btn: HTMLButtonElement): Promise<void> {
+export async function onDockAction(btn: HTMLElement): Promise<void> {
   const act = btn.dataset.dock;
+  if (act === 'open') return;
   if (act === 'minimize' || act === 'expand') {
     dock.min = act === 'minimize';
     lsSet('dockMinimized', dock.min ? '1' : '0');
@@ -184,10 +190,11 @@ export async function onDockAction(btn: HTMLButtonElement): Promise<void> {
     dock.el?.querySelector<HTMLElement>('[data-dock]')?.focus();
     return;
   }
-  btn.disabled = true;
+  const el = btn as HTMLButtonElement;
+  el.disabled = true;
   try {
     if (act === 'cancel') {
-      await getJSON(`/api/library/jobs/${btn.dataset.id}/cancel`, { method: 'POST' });
+      await getJSON(`/api/library/jobs/${el.dataset.id}/cancel`, { method: 'POST' });
     } else if (act === 'clear') {
       const res = await getJSON<{ cancelled?: Array<{ id: number }>; count?: number }>('/api/library/jobs/clear', { method: 'POST' });
       for (const j of res.cancelled || []) state.jobsSeenActive.delete(j.id);
@@ -196,7 +203,7 @@ export async function onDockAction(btn: HTMLButtonElement): Promise<void> {
     await pollJobs();
   } catch (err) {
     showToast(err instanceof Error ? err.message : 'Action failed', 5000);
-    btn.disabled = false;
+    el.disabled = false;
   }
 }
 
@@ -240,3 +247,4 @@ export async function refreshTitles(changed: number[] = []): Promise<void> {
 
 registerTitleRefresher(refreshTitles);
 on('jobs:updated', () => updateDock());
+on('route:changed', () => updateDock());

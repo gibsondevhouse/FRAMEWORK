@@ -37,6 +37,7 @@ class ChatRequest(BaseModel):
     model: str = Field(min_length=1, max_length=120)
     thread_id: str | None = Field(default=None, max_length=64)
     provider: str | None = Field(default=None, max_length=32)
+    include_workspace_pins: bool | None = None
 
 
 def require_key() -> None:

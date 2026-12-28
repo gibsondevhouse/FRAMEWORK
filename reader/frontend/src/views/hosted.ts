@@ -327,15 +327,16 @@ function keyRowHtml(k: AccountKeyStatus, encryption: boolean): string {
 }
 
 function keysCard(keys: AccountKeyStatus[] | null, encryption: boolean): string {
-  const note = '<p class="hg-hint">Use your own provider key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>';
-  if (!keys) {
+  const note = '<p class="hg-hint">Use your own Ollama Cloud or OpenRouter key for the assistant. BYOK usage does not count against the monthly limit; keys are encrypted at rest and only the last four characters are shown.</p>';
+  const visible = keys ? keys.filter(k => k.provider !== 'anthropic') : null;
+  if (!visible) {
     return `<section class="hg-card" data-byok-card><h2 class="hg-card-label">API keys (BYOK)</h2>${note}<p class="hg-hint">Key settings are unavailable right now. Refresh to try again.</p></section>`;
   }
   const warning = encryption ? '' : '<p class="hg-key-warn">BYOK key storage is not configured on this server yet. Ask the administrator to set <code>BYOK_ENCRYPTION_KEY</code>.</p>';
   return `<section class="hg-card" data-byok-card>
     <h2 class="hg-card-label">API keys (BYOK)</h2>
     ${note}${warning}
-    <div class="hg-key-list">${keys.map(k => keyRowHtml(k, encryption)).join('')}</div>
+    <div class="hg-key-list">${visible.map(k => keyRowHtml(k, encryption)).join('')}</div>
   </section>`;
 }
 

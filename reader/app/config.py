@@ -362,9 +362,10 @@ def mail_configured() -> bool:
     return bool(smtp_settings()["host"])
 
 
-ENV_SECRET_KEYS = ("DOL_API_KEY", "ANTHROPIC_API_KEY")
+ENV_SECRET_KEYS = ("DOL_API_KEY", "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "PERPLEXITY_API_KEY", "ANTHROPIC_API_KEY")
 ENV_DEFAULTS = {
     "ANTHROPIC_MODEL": "claude-sonnet-5-5",
+    "PERPLEXITY_ENABLED": "0",
     "NEWS_AGENCIES": "occupational-safety-and-health-administration",
     "NEWS_SYNC": "1",
     "NEWS_RETENTION_DAYS": "365",
@@ -391,6 +392,10 @@ def mask_secret(value: str | None) -> str | None:
         return "••••"
     if v.startswith("sk-ant-") and len(v) > 12:
         return f"sk-ant-••••{v[-4:]}"
+    if v.startswith("sk-or-") and len(v) > 12:
+        return f"sk-or-••••{v[-4:]}"
+    if v.startswith("pplx-") and len(v) > 10:
+        return f"pplx-••••{v[-4:]}"
     return f"{v[:4]}••••{v[-4:]}" if len(v) >= 12 else f"••••{v[-4:]}"
 
 
@@ -404,12 +409,24 @@ def _retention_days_env() -> int:
 def env_status() -> dict:
     """Read-only snapshot of reader/.env presence and masked/effective settings."""
     dol = dol_api_key()
+    ollama = ollama_key()
+    openrouter = openrouter_key()
+    pplx = perplexity_api_key()
     ant = anthropic_key()
     return {
         "env_exists": env_path().exists(),
         "env_file": "reader/.env",
         "keys": {
             "DOL_API_KEY": {"configured": dol is not None, "masked": mask_secret(dol)},
+            "OLLAMA_API_KEY": {"configured": ollama is not None, "masked": mask_secret(ollama)},
+            "OPENROUTER_API_KEY": {"configured": openrouter is not None, "masked": mask_secret(openrouter)},
+            "PERPLEXITY_API_KEY": {"configured": pplx is not None, "masked": mask_secret(pplx)},
+            "PERPLEXITY_ENABLED": {
+                "value": perplexity_enabled(),
+                "raw": os.getenv("PERPLEXITY_ENABLED", ENV_DEFAULTS["PERPLEXITY_ENABLED"]).strip()
+                or ENV_DEFAULTS["PERPLEXITY_ENABLED"],
+                "default": False,
+            },
             "ANTHROPIC_API_KEY": {"configured": ant is not None, "masked": mask_secret(ant)},
             "ANTHROPIC_MODEL": {
                 "value": os.getenv("ANTHROPIC_MODEL", "").strip(),
@@ -530,9 +547,10 @@ def write_env_updates(updates: dict[str, str | None]) -> dict:
 # default, but one `logging.basicConfig(level=logging.INFO)` anywhere would. So every log
 # record made in this process has its keys removed before any handler sees it.
 
-LOG_SECRET_KEYS = (*ENV_SECRET_KEYS, "OLLAMA_API_KEY", "OPENROUTER_API_KEY", "BYOK_ENCRYPTION_KEY",
-                   "PERPLEXITY_API_KEY", "GOVINFO_API_KEY", "STRIPE_SECRET_KEY",
-                   "STRIPE_WEBHOOK_SECRET", "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL")
+LOG_SECRET_KEYS = tuple(dict.fromkeys((
+    *ENV_SECRET_KEYS, "BYOK_ENCRYPTION_KEY", "GOVINFO_API_KEY", "STRIPE_SECRET_KEY",
+    "STRIPE_WEBHOOK_SECRET", "SMTP_PASSWORD", "INGEST_HEARTBEAT_URL",
+)))
 REDACTED = "[redacted]"
 MIN_SECRET_CHARS = 8          # shorter values are not keys, and replacing them would mangle text
 # The lookahead skips a value that is already the marker, so redacting twice changes nothing

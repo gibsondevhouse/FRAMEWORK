@@ -86,7 +86,10 @@ interface HelpCardSpec {
 export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { enter?: boolean } = {}) {
   const keys = (env && env.keys) || {};
   const dol = keys.DOL_API_KEY || {};
-  const ant = keys.ANTHROPIC_API_KEY || {};
+  const ollama = keys.OLLAMA_API_KEY || {};
+  const openrouter = keys.OPENROUTER_API_KEY || {};
+  const pplx = keys.PERPLEXITY_API_KEY || {};
+  const pplxOn = Boolean(pplx.configured && keys.PERPLEXITY_ENABLED?.value);
   const syncOn = keys.NEWS_SYNC ? Boolean(keys.NEWS_SYNC.value) : true;
   const retDays = Number(keys.NEWS_RETENTION_DAYS ? keys.NEWS_RETENTION_DAYS.value : 365);
   const titleCount = state.installedTitles.length;
@@ -99,11 +102,51 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
     <nav class="help-status" aria-label="Connection status">
       ${chip('federal-register', syncOn ? 'synced' : 'stale', syncOn ? 'Federal Register — On' : 'Federal Register — Sync off')}
       ${chip('ecfr', titleCount ? 'synced' : 'uninstalled', `CFR Library — ${titlesWord}`)}
+      ${chip('ollama', ollama.configured ? 'synced' : 'uninstalled', `Ollama Cloud — ${ollama.configured ? 'On' : 'Off'}`)}
+      ${chip('openrouter', openrouter.configured ? 'synced' : 'uninstalled', `OpenRouter — ${openrouter.configured ? 'On' : 'Off'}`)}
+      ${chip('perplexity', pplxOn ? 'synced' : pplx.configured ? 'stale' : 'uninstalled', `Perplexity — ${pplxOn ? 'Active' : pplx.configured ? 'Paused' : 'Off'}`)}
       ${chip('dol', dol.configured ? 'synced' : 'uninstalled', `DOL enforcement — ${dol.configured ? 'On' : 'Off'}`)}
-      ${chip('anthropic', ant.configured ? 'synced' : 'uninstalled', `Claude assistant — ${ant.configured ? 'On' : 'Off'}`)}
     </nav>`;
 
   const optionalCards: HelpCardSpec[] = [
+    {
+      id: 'ollama',
+      logo: HELP_LOGOS.anthropic,
+      provider: 'Ollama Cloud — OpenAI-compatible key',
+      title: 'Ollama Cloud Assistant',
+      pill: ollama.configured ? statPill('synced', `On (${ollama.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
+      body: `
+        <p><strong>What this key allows:</strong> Connects tool-capable models hosted on <code>ollama.com/v1</code> for research questions, summaries, and cross-framework lookups.</p>
+        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it.</p>`,
+      actions: `
+        <button type="button" class="btn btn-accent" data-open-env="ollama_api_key">${icon('key')} ${ollama.configured ? 'Update Ollama key' : 'Add Ollama key'}</button>
+        <a class="btn" href="https://ollama.com/settings/keys" target="_blank" rel="noopener noreferrer">${icon('external')} Get an Ollama Cloud key</a>`,
+    },
+    {
+      id: 'openrouter',
+      logo: HELP_LOGOS.anthropic,
+      provider: 'OpenRouter — Pay-per-use key',
+      title: 'OpenRouter Assistant',
+      pill: openrouter.configured ? statPill('synced', `On (${openrouter.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
+      body: `
+        <p><strong>What this key allows:</strong> Routes assistant questions through tool-capable models on <code>openrouter.ai/api/v1</code>.</p>
+        <p>Combine with Ollama Cloud or use whichever provider you prefer.</p>`,
+      actions: `
+        <button type="button" class="btn btn-accent" data-open-env="openrouter_api_key">${icon('key')} ${openrouter.configured ? 'Update OpenRouter key' : 'Add OpenRouter key'}</button>
+        <a class="btn" href="https://openrouter.ai/keys" target="_blank" rel="noopener noreferrer">${icon('external')} Get an OpenRouter key</a>`,
+    },
+    {
+      id: 'perplexity',
+      logo: HELP_LOGOS.fr,
+      provider: 'Perplexity — Opt-in external web research',
+      title: 'Perplexity Web Research',
+      pill: pplxOn ? statPill('synced', `Active (${pplx.masked || 'key saved'})`) : pplx.configured ? statPill('stale', 'Paused') : statPill('uninstalled', 'Off'),
+      body: `
+        <p><strong>What this key allows:</strong> Adds opt-in external web research clearly labeled outside your installed FRAMEWORK corpus. Never called automatically during normal corpus chat.</p>`,
+      actions: `
+        <button type="button" class="btn btn-accent" data-open-env="perplexity_api_key">${icon('key')} ${pplx.configured ? 'Update Perplexity key' : 'Add Perplexity key'}</button>
+        <a class="btn" href="https://www.perplexity.ai/settings/api" target="_blank" rel="noopener noreferrer">${icon('external')} Get a Perplexity key</a>`,
+    },
     {
       id: 'dol',
       logo: HELP_LOGOS.dol,
@@ -115,20 +158,7 @@ export function renderHelp(env: EnvStatusSnapshot | null | undefined, opts: { en
         <p>You’ll see cited companies, city/state locations, violation severity (Willful, Repeat, Serious), cited 29 CFR standards, and current penalty totals directly from <code>apiprod.dol.gov/v4</code>.</p>`,
       actions: `
         <button type="button" class="btn btn-accent" data-open-env="dol_api_key">${icon('key')} ${dol.configured ? 'Update DOL key' : 'Add DOL key'}</button>
-        <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener">${icon('external')} Get a free DOL key</a>`,
-    },
-    {
-      id: 'anthropic',
-      logo: HELP_LOGOS.anthropic,
-      provider: 'Anthropic — Paid key',
-      title: 'Claude Regulatory Assistant',
-      pill: ant.configured ? statPill('synced', `On (${ant.masked || 'key saved'})`) : statPill('uninstalled', 'Off'),
-      body: `
-        <p><strong>What this key allows:</strong> Turns on the <em>Ask Claude</em> side panel so you can ask plain-English compliance questions, summarize long sections, and trace requirements across your installed CFR titles.</p>
-        <p>Reading regulations, full-text search, projects, and Federal Register news all work without it—this key is only for the AI assistant.</p>`,
-      actions: `
-        <button type="button" class="btn btn-accent" data-open-env="anthropic_api_key">${icon('key')} ${ant.configured ? 'Update Anthropic key' : 'Add Anthropic key'}</button>
-        <a class="btn" href="https://console.anthropic.com" target="_blank" rel="noopener">${icon('external')} Get an Anthropic key</a>`,
+        <a class="btn" href="https://dataportal.dol.gov/registration" target="_blank" rel="noopener noreferrer">${icon('external')} Get a free DOL key</a>`,
     },
   ];
 

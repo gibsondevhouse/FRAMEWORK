@@ -72,6 +72,8 @@ def is_admin_path(method: str, path: str) -> bool:
         return True
     if path == "/api/admin" or path.startswith("/api/admin/"):
         return True
+    if path == "/api/assistant/research-cache":
+        return True
     if method.upper() in UNSAFE_METHODS:
         if path.startswith("/api/auth/") or path.startswith("/api/billing/"):
             return False
@@ -84,6 +86,8 @@ def is_admin_path(method: str, path: str) -> bool:
         if path == "/api/account" or path.startswith("/api/account/"):
             return False
         if path == "/api/research" or path.startswith("/api/research/"):
+            return False
+        if path.startswith("/api/assistant/"):
             return False
         return not (_USER_CHAT.match(path) or _FR_BODY.match(path))
     return False

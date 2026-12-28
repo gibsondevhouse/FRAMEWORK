@@ -7,7 +7,7 @@ import { renderCorpusStaging, renderNotFound } from './components/title_switcher
 import { hideMainTabs } from './components/reader_tabs';
 import { setViewHead } from './components/view_head';
 import { applyNav, renderCorpusDrawer, syncNavToRoute } from './nav';
-import { renderDataSourcesPage, renderIntegrityPage, renderSettingsPage } from './panels/settings_panel';
+import { renderDataSourcesPage, renderIntegrityPage, renderSettingsDownloadsPage, renderSettingsKeysPage, renderSettingsPage, renderSettingsUsagePage } from './panels/settings_panel';
 import { isHostedAdmin } from './core/hosted';
 import { dom } from './state_init';
 import { renderCalendar } from './views/calendar';
@@ -144,7 +144,7 @@ export async function handleRoute(): Promise<void> {
       applyNav();
       return;
     }
-    if (!isHostedAdmin() && /^\/settings\/(sources|integrity)\/?$/.test(path)) {
+    if (!isHostedAdmin() && /^\/settings\/(sources|downloads|integrity)\/?$/.test(path)) {
       history.replaceState(null, '', '#/settings');
       state.activeRoute = '/settings';
       emit('route:changed', { path: '/settings' });
@@ -361,9 +361,18 @@ export async function handleRoute(): Promise<void> {
   } else if (!titleMatch && (checkPath === '/settings' || checkPath === '/settings/')) {
     hideMainTabs();
     renderSettingsPage({ enter: true });
+  } else if (!titleMatch && /^\/settings\/keys\/?$/.test(checkPath)) {
+    hideMainTabs();
+    await renderSettingsKeysPage({ enter: true });
+  } else if (!titleMatch && /^\/settings\/usage\/?$/.test(checkPath)) {
+    hideMainTabs();
+    await renderSettingsUsagePage({ enter: true });
   } else if (!titleMatch && /^\/settings\/sources\/?$/.test(checkPath)) {
     hideMainTabs();
     await renderDataSourcesPage({ enter: true });
+  } else if (!titleMatch && /^\/settings\/downloads\/?$/.test(checkPath)) {
+    hideMainTabs();
+    await renderSettingsDownloadsPage({ enter: true });
   } else if (!titleMatch && /^\/settings\/integrity\/?$/.test(checkPath)) {
     hideMainTabs();
     await renderIntegrityPage({ enter: true });

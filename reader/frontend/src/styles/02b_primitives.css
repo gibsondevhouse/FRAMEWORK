@@ -35,11 +35,47 @@
   -webkit-appearance: none; appearance: none; height: 28px; padding: 0 var(--space-6) 0 var(--space-2);
   border-radius: var(--r-6); border: 1px solid var(--line);
   background: var(--field) var(--chevron) no-repeat right var(--space-2) center; color: var(--fg);
-  font: var(--w-medium) 12px/1 var(--sans); cursor: pointer;
+  font: var(--w-medium) 12px/26px var(--sans); cursor: pointer;
   transition: border-color var(--t-quick) var(--ease), background-color var(--t-quick) var(--ease);
 }
+.ui-select::picker-icon { display: none; }
 .ui-select:hover { border-color: var(--line-strong); background-image: var(--chevron-hover); }
 .ui-select:focus-visible { outline: none; border-color: var(--line-strong); box-shadow: var(--field-focus); background-image: var(--chevron-hover); }
+
+/* Reusable custom popover select (components/select_menu.ts) */
+.ui-menu-select { position: relative; display: inline-flex; min-width: 0; max-width: 100%; }
+.ui-menu-select-btn {
+  display: inline-flex; align-items: center; width: 100%; min-width: 180px; text-align: left;
+}
+.ui-menu-select-btn[aria-expanded="true"] {
+  background-color: var(--panel); background-image: var(--chevron-hover); border-color: var(--line-strong);
+}
+.ui-menu-select-label {
+  min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.ui-select-pop {
+  position: fixed; z-index: var(--z-pop); max-width: min(420px, calc(100vw - 16px)); max-height: min(320px, 60dvh);
+  overflow-y: auto; padding: var(--space-1); border-radius: var(--r-8);
+  background: var(--pop); border: 0; box-shadow: var(--shadow-menu);
+  animation: pop-in var(--t-quick) var(--ease-out);
+}
+.ui-select-pop[hidden] { display: none; }
+.ui-select-group-lbl {
+  padding: var(--space-2) var(--space-3) var(--space-1);
+  font: var(--w-medium) 11.5px/1.3 var(--sans); color: var(--fg-3);
+}
+.ui-select-opt {
+  display: flex; align-items: center; justify-content: space-between; gap: var(--space-3);
+  width: 100%; min-height: 32px; padding: var(--space-1) var(--space-3);
+  border: 0; border-radius: var(--r-6); background: transparent;
+  color: var(--fg-2); font: var(--w-regular) 13px/1.35 var(--sans); text-align: left; cursor: pointer;
+  transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease);
+}
+.ui-select-opt:hover { background: var(--hover); color: var(--fg-strong); }
+.ui-select-opt.is-selected { background: var(--active); color: var(--fg-strong); font-weight: var(--w-medium); }
+.ui-select-opt:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
+.ui-select-opt-lbl { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ui-select-opt-check { width: 14px; height: 14px; color: var(--accent); flex: none; }
 
 /* Segmented control (canonical .seg; .lib-seg, .search-scope, .search-view-toggle are layout hooks) */
 .seg {
@@ -47,12 +83,15 @@
   border-radius: var(--r-8); border: 1px solid var(--line); background: var(--raise);
 }
 .seg button, .seg a {
+  position: relative; isolation: isolate;
   display: inline-flex; align-items: center; justify-content: center; gap: var(--space-1);
   height: 24px; padding: 0 var(--space-2); border: 0; border-radius: var(--r-6);
   background: transparent; color: var(--fg-3); box-shadow: none;
   font: var(--w-medium) 12px/1 var(--sans); cursor: pointer; white-space: nowrap; text-decoration: none;
   transition: background-color var(--t-ui) var(--ease-calm), color var(--t-quick) var(--ease-calm), box-shadow var(--t-ui) var(--ease-calm), transform var(--t-quick) var(--ease-tactile);
 }
+.seg.seg-md { padding: var(--space-1); gap: var(--space-1); border-radius: var(--r-8); }
+.seg.seg-md button, .seg.seg-md a { height: 28px; padding: 0 var(--space-3); font-size: 12.5px; }
 .seg button:active, .seg a:active { transform: scale(.96); }
 .seg button:hover, .seg a:hover {
   color: var(--fg-strong); text-decoration: none;
@@ -60,10 +99,20 @@
 .seg button[aria-pressed="true"], .seg button.is-on, .seg a.is-on, .seg a.scope-on {
   background: var(--active); color: var(--fg-strong); box-shadow: var(--shadow-sm);
 }
+.seg button.is-gliding, .seg a.is-gliding { background: transparent; box-shadow: none; }
+.seg-glide {
+  position: absolute; inset: 0; z-index: -1; border-radius: inherit;
+  background: var(--active); box-shadow: var(--shadow-sm);
+  pointer-events: none; transform-origin: left center;
+}
 .seg button:focus-visible, .seg a:focus-visible {
   outline: 2px solid var(--focus); outline-offset: 1px;
 }
 .seg button:disabled { opacity: .5; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .ui-select-pop { animation: none; }
+  .ui-select-opt { transition: none; }
+}
 
 /* Raised surface card */
 .surface-card {

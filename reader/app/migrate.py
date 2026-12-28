@@ -191,6 +191,11 @@ def _migrate_workspaces_v3(con: sqlite3.Connection) -> None:
     workspaces_store.migrate_v3(con)
 
 
+def _migrate_chats_v2(con: sqlite3.Connection) -> None:
+    from . import chats_store
+    script(con, chats_store.MIGRATION_2_SQL)
+
+
 def _migrate_accounts_v2(con: sqlite3.Connection) -> None:
     script(con, "ALTER TABLE users ADD COLUMN accepted_terms_at TEXT NOT NULL DEFAULT ''")
 
@@ -278,7 +283,8 @@ MIGRATIONS: dict[str, list[Migration]] = {
                  Migration(3, "stripe_event_at on users (webhook ordering)", _migrate_accounts_v3),
                  Migration(4, "account_keys (BYOK) and BYOK usage columns", _migrate_accounts_v4)],
     "changes": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("changes"))],
-    "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats"))],
+    "chats": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("chats")),
+              Migration(2, "Per-account assistant usage ledger and controller settings", _migrate_chats_v2)],
     "follows": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("follows"))],
     "research": [Migration(1, "Baseline (schema version 1)", _adopt_with_schema("research"))],
 }

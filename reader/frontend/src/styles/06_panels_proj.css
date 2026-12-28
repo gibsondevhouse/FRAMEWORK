@@ -112,10 +112,12 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .set-val { font-size: 12px; color: var(--fg-3); font-variant-numeric: tabular-nums; }
 .set-range { width: 100%; margin: 0; accent-color: var(--brand); }
 .set-select {
+  -webkit-appearance: none; appearance: none;
   width: calc(100% - 16px); height: 28px; margin: 0 var(--space-2); padding: 0 28px 0 9px; border-radius: var(--r-6);
   border: 1px solid var(--line); background: var(--field) var(--chevron) no-repeat right 6px center; color: var(--fg);
-  font: 13px/1 var(--sans); appearance: none; -webkit-appearance: none; cursor: pointer;
+  font: 13px/26px var(--sans); cursor: pointer;
 }
+.set-select::picker-icon { display: none; }
 .set-select:hover { border-color: var(--line-strong); background-image: var(--chevron-hover); }
 .set-select:focus-visible { outline: none; border-color: var(--line-strong); box-shadow: var(--field-focus); background-image: var(--chevron-hover); }
 .set-total { display: flex; align-items: baseline; gap: var(--space-2); padding: 2px var(--space-2) 6px; }

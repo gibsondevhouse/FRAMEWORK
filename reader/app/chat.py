@@ -13,7 +13,7 @@ from typing import Any, AsyncIterator, Callable
 
 import anthropic
 
-from . import changes_store, config, corpus_packs, follows, ids, llm, news_store, retrieval, store
+from . import changes_store, config, corpus_packs, follows, ids, llm, news_store, retrieval, store, workspaces_store
 
 logger = logging.getLogger("framework.chat")
 
@@ -639,9 +639,128 @@ def _chunked(doc: retrieval.Document, offset: int) -> str:
     return "\n".join(header) + "\n\n" + chunk
 
 
-# Tags that mark retrieved material in what Claude sees. Text from a store may not close or
-# open one of them itself: any such tag inside the material is defused (SEC-009).
-_FENCE_TAGS = re.compile(r"<\s*(/?)\s*(retrieved|open_section|open_document)\b", re.IGNORECASE)
+# Tags that mark retrieved material in what the assistant sees. Text from a store may not close
+# or open one of them itself: any such tag inside the material is defused (SEC-009).
+_FENCE_TAGS = re.compile(
+    r"<\s*(/?)\s*(retrieved|open_section|open_document|workspace_pins|earlier_conversation_summary)\b",
+    re.IGNORECASE,
+)
+
+_CITE_SNIP_RE = re.compile(
+    r"\b(?:\d{1,2}\s+CFR\s+(?:§\s*)?[0-9]+\.[0-9A-Za-z-]+|\d{1,2}\s+U\.S\.C\.\s*(?:§\s*)?[0-9A-Za-z–-]+|"
+    r"Pub\.\s*L\.\s*\d+-\d+|\d+\s+FR\s+\d+|RIN\s+[0-9A-Za-z-]+)\b",
+    re.IGNORECASE,
+)
+
+
+def manage_conversation_context(
+    messages: list[dict[str, Any]],
+    *,
+    max_turns: int = 20,
+    max_chars: int = MAX_CONTEXT_CHARS,
+    strategy: str = "compact",
+) -> tuple[list[dict[str, Any]], str | None, int]:
+    """Trim conversation history to fit `max_turns` and `max_chars`.
+
+    Always preserves the last user message and keeps the retained window aligned to start on
+    a `user` turn. When older messages are dropped and `strategy == "compact"`, returns a
+    deterministic, `defuse()`-sanitized `<earlier_conversation_summary>` block listing dropped
+    user topics and any legal citations mentioned."""
+    cleaned: list[dict[str, Any]] = [
+        {"role": m["role"], "content": m["content"]} for m in messages if m.get("content")
+    ]
+    if not cleaned:
+        return [], None, 0
+
+    turn_limit = max(2, min(60, int(max_turns or 20)))
+    char_limit = max(10_000, min(240_000, int(max_chars or MAX_CONTEXT_CHARS)))
+
+    # Keep newest suffix within both turn and character budgets.
+    kept_rev: list[dict[str, Any]] = []
+    used_chars = 0
+    for msg in reversed(cleaned):
+        content_len = len(str(msg.get("content") or ""))
+        if kept_rev and (len(kept_rev) >= turn_limit or used_chars + content_len > char_limit):
+            break
+        kept_rev.append(msg)
+        used_chars += content_len
+    kept = list(reversed(kept_rev))
+
+    # Align start of retained history on a user turn (unless only one message remains).
+    while len(kept) > 1 and kept[0].get("role") != "user":
+        kept.pop(0)
+
+    dropped_count = len(cleaned) - len(kept)
+    if dropped_count <= 0:
+        return kept, None, 0
+    if strategy != "compact":
+        return kept, None, dropped_count
+
+    dropped = cleaned[:dropped_count]
+    user_topics: list[str] = []
+    citations: list[str] = []
+    seen_cites: set[str] = set()
+    for msg in dropped:
+        txt = str(msg.get("content") or "")
+        if msg.get("role") == "user":
+            one_line = " ".join(txt.split())[:140]
+            if one_line:
+                user_topics.append(one_line)
+        for m in _CITE_SNIP_RE.findall(txt):
+            key = " ".join(m.split()).lower()
+            if key not in seen_cites and len(citations) < 24:
+                seen_cites.add(key)
+                citations.append(" ".join(m.split()))
+
+    lines = [f"Earlier conversation condensed ({dropped_count} older message(s) omitted to fit context budget)."]
+    if user_topics:
+        lines.append("Earlier user questions:")
+        lines.extend(f"- {defuse(q)}" for q in user_topics[-8:])
+    if citations:
+        lines.append("Citations mentioned earlier: " + defuse(", ".join(citations)))
+    summary_block = "<earlier_conversation_summary>\n" + "\n".join(lines) + "\n</earlier_conversation_summary>"
+    return kept, summary_block, dropped_count
+
+
+def build_workspace_pins_block(owner: str = "local", max_pins: int = 60) -> tuple[str | None, int]:
+    """Citation-only summary of pinned workspace sections (private free-text notes are NEVER sent)."""
+    try:
+        workspaces = workspaces_store.load(owner)
+    except Exception:
+        return None, 0
+    groups: list[str] = []
+    count = 0
+    for ws in workspaces:
+        if count >= max_pins:
+            break
+        secs = ws.get("sections") or []
+        if not isinstance(secs, list) or not secs:
+            continue
+        lines: list[str] = []
+        for s in secs:
+            if count >= max_pins:
+                break
+            if not isinstance(s, dict):
+                continue
+            label = str(s.get("label") or s.get("id") or "").strip()
+            heading = str(s.get("heading") or "").strip()
+            tier = str(s.get("tier") or "").strip()
+            title_num = s.get("title")
+            prefix = f"{title_num} CFR " if tier in ("", "cfr", "federal-reg") and title_num else ""
+            if label:
+                entry = f"- {prefix}{label}" + (f": {heading}" if heading and heading != label else "")
+                lines.append(defuse(entry))
+                count += 1
+        if lines:
+            ws_name = defuse(str(ws.get("name") or "Workspace").strip())
+            groups.append(f"Workspace: {ws_name}\n" + "\n".join(lines))
+    if not groups or count == 0:
+        return None, 0
+    block = (
+        "Pinned framework citations from the user's workspaces (titles and citations only; private notes excluded):\n"
+        "<workspace_pins>\n" + "\n\n".join(groups) + "\n</workspace_pins>"
+    )
+    return block, count
 
 
 def defuse(text: str) -> str:
@@ -681,8 +800,16 @@ def open_ref(open_item: dict | None) -> ids.Ref | None:
     return None if ref.corpus == "cfr" else ref
 
 
-def build_system(section_id: str | None, title: int | None = None,
-                 open_item: ids.Ref | None = None) -> list[dict]:
+def build_system(
+    section_id: str | None,
+    title: int | None = None,
+    open_item: ids.Ref | None = None,
+    *,
+    max_context_chars: int = MAX_CONTEXT_CHARS,
+    workspace_pins_block: str | None = None,
+    compacted_block: str | None = None,
+) -> list[dict]:
+    ctx_limit = max(10_000, min(240_000, int(max_context_chars or MAX_CONTEXT_CHARS)))
     have_cfr = title is not None and title in config.installed_titles()
     active = ""
     if have_cfr and title is not None:
@@ -701,11 +828,11 @@ def build_system(section_id: str | None, title: int | None = None,
         except (FileNotFoundError, sqlite3.Error):
             sec = None
         if sec:
-            text = sec["text"][:MAX_CONTEXT_CHARS]
+            text = sec["text"][:ctx_limit]
             note = ""
-            if len(sec["text"]) > MAX_CONTEXT_CHARS:
-                note = (f"\n[Truncated at {MAX_CONTEXT_CHARS} characters; use read_section with "
-                        f"offset={MAX_CONTEXT_CHARS} for the rest.]")
+            if len(sec["text"]) > ctx_limit:
+                note = (f"\n[Truncated at {ctx_limit} characters; use read_section with "
+                        f"offset={ctx_limit} for the rest.]")
             try:
                 meta = store.meta(title)
             except (FileNotFoundError, sqlite3.Error):
@@ -729,11 +856,11 @@ def build_system(section_id: str | None, title: int | None = None,
         except (retrieval.NotInstalled, sqlite3.Error):
             doc = None
         if doc is not None:
-            text = doc.text[:MAX_CONTEXT_CHARS]
+            text = doc.text[:ctx_limit]
             note = ""
-            if len(doc.text) > MAX_CONTEXT_CHARS:
-                note = (f"\n[Truncated at {MAX_CONTEXT_CHARS} characters; use read_provision with "
-                        f"offset={MAX_CONTEXT_CHARS} for the rest.]")
+            if len(doc.text) > ctx_limit:
+                note = (f"\n[Truncated at {ctx_limit} characters; use read_provision with "
+                        f"offset={ctx_limit} for the rest.]")
             facts = "".join(f"\n{k}: {v}" for k, v in doc.facts)
             blocks.append({
                 "type": "text",
@@ -744,6 +871,10 @@ def build_system(section_id: str | None, title: int | None = None,
                          + "\n</open_document>"),
                 "cache_control": {"type": "ephemeral"},
             })
+    if workspace_pins_block:
+        blocks.append({"type": "text", "text": workspace_pins_block})
+    if compacted_block:
+        blocks.append({"type": "text", "text": compacted_block})
     return blocks
 
 
@@ -787,36 +918,120 @@ async def stream_chat(
     provider: str | None = None,
     api_key: str | None = None,
     key_source: str = "platform",
+    *,
+    max_tool_rounds: int = MAX_TOOL_ROUNDS,
+    max_output_tokens: int = 8000,
+    max_context_chars: int = MAX_CONTEXT_CHARS,
+    max_history_turns: int = 20,
+    overflow_strategy: str = "compact",
+    include_workspace_pins: bool = False,
+    fallback_target: tuple[str, str, str, str] | None = None,
+    budget_warning: str | None = None,
+    on_turn_complete: Callable[[str, str, str, int, int, int], None] | None = None,
 ) -> AsyncIterator[str]:
     """Stream one assistant turn through the provider adapter layer (`app/llm/`).
 
     The SSE contract is provider-independent and unchanged: `context_manifest`, `text`,
-    `tool`, `tool_result` (with optional `cards`), `done` (with usage) and `error`. When
-    `provider` is None the legacy Anthropic path is used (`chat.client()`)."""
-    convo: list[dict[str, Any]] = [
-        {"role": m["role"], "content": m["content"]} for m in messages if m.get("content")
-    ]
+    `tool`, `tool_result` (with optional `cards`), `done` (with usage) and `error`. Optional
+    `context_manifest` fields (`compacted_turns`, `workspace_pins_sent`, `fallback_provider`,
+    `budget_warning`) are omitted when empty/zero so baseline SSE snapshots remain identical."""
+    convo, compacted_block, compacted_turns = manage_conversation_context(
+        messages,
+        max_turns=max_history_turns,
+        max_chars=max_context_chars,
+        strategy=overflow_strategy,
+    )
+    pins_block: str | None = None
+    pins_count = 0
+    if include_workspace_pins:
+        pins_block, pins_count = await asyncio.to_thread(build_workspace_pins_block, owner)
+
+    actual_provider = provider or "anthropic"
+    actual_model = model
+    actual_key = api_key
+    actual_key_source = key_source
     total_in = 0
     total_out = 0
+    tool_calls_count = 0
     adapter: Any = None
+    rounds_limit = max(1, min(20, int(max_tool_rounds or MAX_TOOL_ROUNDS)))
+    out_limit = max(512, min(16384, int(max_output_tokens or 8000)))
     try:
         open_ref_item = open_ref(open_item)
-        system = await asyncio.to_thread(build_system, section_id, title=title, open_item=open_ref_item)
-        yield sse({
+        bs_kwargs: dict[str, Any] = {"title": title, "open_item": open_ref_item}
+        try:
+            bs_params = inspect.signature(build_system).parameters
+            has_var_kw = any(p.kind == inspect.Parameter.VAR_KEYWORD for p in bs_params.values())
+            for k, v in (
+                ("max_context_chars", max_context_chars),
+                ("workspace_pins_block", pins_block),
+                ("compacted_block", compacted_block),
+            ):
+                if has_var_kw or k in bs_params:
+                    bs_kwargs[k] = v
+        except (TypeError, ValueError):
+            pass
+        system = await asyncio.to_thread(build_system, section_id, **bs_kwargs)
+        manifest: dict[str, Any] = {
             "type": "context_manifest",
             "open": _open_provenance(section_id, title, open_ref_item),
             "workspace_notes_sent": False,
-        })
-        adapter = llm.get_adapter(provider or "anthropic", api_key=api_key)
-        for _ in range(MAX_TOOL_ROUNDS):
+        }
+        if compacted_turns:
+            manifest["compacted_turns"] = compacted_turns
+        if pins_count:
+            manifest["workspace_pins_sent"] = pins_count
+        if budget_warning:
+            manifest["budget_warning"] = budget_warning
+        yield sse(manifest)
+
+        adapter = llm.get_adapter(actual_provider, api_key=actual_key)
+        used_fallback = False
+        for round_idx in range(rounds_limit):
             final: dict[str, Any] | None = None
-            async for event in adapter.stream_turn(
-                model=model, system=system, messages=convo, tools=TOOLS, max_tokens=8000,
-            ):
-                if event.get("type") == "text":
-                    yield sse({"type": "text", "text": str(event.get("text") or "")})
-                elif event.get("type") == "final":
-                    final = event
+            emitted_any = False
+            try:
+                async for event in adapter.stream_turn(
+                    model=actual_model, system=system, messages=convo, tools=TOOLS, max_tokens=out_limit,
+                ):
+                    if event.get("type") == "text":
+                        emitted_any = True
+                        yield sse({"type": "text", "text": str(event.get("text") or "")})
+                    elif event.get("type") == "final":
+                        final = event
+            except Exception:
+                if round_idx == 0 and not emitted_any and not used_fallback and fallback_target is not None:
+                    old_adapter = adapter
+                    fb_prov, fb_model, fb_key, fb_src = fallback_target
+                    actual_provider, actual_model, actual_key, actual_key_source = fb_prov, fb_model, fb_key, fb_src
+                    used_fallback = True
+                    close_old = getattr(old_adapter, "aclose", None)
+                    if callable(close_old):
+                        try:
+                            await close_old()
+                        except Exception:
+                            pass
+                    adapter = llm.get_adapter(actual_provider, api_key=actual_key)
+                    fb_manifest: dict[str, Any] = {
+                        "type": "context_manifest",
+                        "open": manifest["open"],
+                        "workspace_notes_sent": False,
+                        "fallback_provider": actual_provider,
+                    }
+                    if compacted_turns:
+                        fb_manifest["compacted_turns"] = compacted_turns
+                    if pins_count:
+                        fb_manifest["workspace_pins_sent"] = pins_count
+                    yield sse(fb_manifest)
+                    async for event in adapter.stream_turn(
+                        model=actual_model, system=system, messages=convo, tools=TOOLS, max_tokens=out_limit,
+                    ):
+                        if event.get("type") == "text":
+                            yield sse({"type": "text", "text": str(event.get("text") or "")})
+                        elif event.get("type") == "final":
+                            final = event
+                else:
+                    raise
             if final is None:
                 raise llm.ProviderError("The assistant provider returned no response.")
             usage_obj = final.get("usage")
@@ -842,6 +1057,7 @@ async def stream_chat(
                 name = str(block.get("name") or "")
                 raw_input = block.get("input")
                 tool_input: dict[str, Any] = raw_input if isinstance(raw_input, dict) else {}
+                tool_calls_count += 1
                 yield sse({"type": "tool", "name": name, "input": tool_input})
                 try:
                     output, summary, cards = await asyncio.to_thread(
@@ -874,3 +1090,8 @@ async def stream_chat(
                 on_usage(total_in, total_out)
             except Exception as exc:  # metering must never break the stream
                 logger.warning("chat usage metering failed: %s", type(exc).__name__)
+        if on_turn_complete is not None and (total_in or total_out or tool_calls_count):
+            try:
+                on_turn_complete(actual_provider, actual_model, actual_key_source, total_in, total_out, tool_calls_count)
+            except Exception as exc:
+                logger.warning("assistant usage ledger update failed: %s", type(exc).__name__)

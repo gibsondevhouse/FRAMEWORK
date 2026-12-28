@@ -190,3 +190,41 @@ def consume_quota(user_id: str | int, day: str, limit: int) -> bool:
         except Exception:
             con.rollback()
             raise
+
+
+def usage_stats(user_id: str | int, now: datetime | str | None = None) -> dict[str, int]:
+    """Read-only cache count and 30-day billable research call count (never creates the file)."""
+    moment = utcnow(datetime.fromisoformat(now) if isinstance(now, str) else now)
+    now_iso = _iso(moment)
+    cutoff_day = (moment - timedelta(days=29)).strftime("%Y-%m-%d")
+    cached_entries = 0
+    billable_30d = 0
+    with read_con() as con:
+        if con is not None:
+            try:
+                c_row = con.execute(
+                    "SELECT COUNT(*) AS n FROM research_cache WHERE expires_at > ?",
+                    (now_iso,),
+                ).fetchone()
+                cached_entries = int(c_row["n"]) if c_row is not None else 0
+                q_row = con.execute(
+                    "SELECT COALESCE(SUM(count), 0) AS n FROM research_quota WHERE user_id = ? AND day >= ?",
+                    (str(user_id), cutoff_day),
+                ).fetchone()
+                billable_30d = int(q_row["n"]) if q_row is not None else 0
+            except sqlite3.Error:
+                return {"cached_entries": 0, "billable_30d": 0}
+    return {"cached_entries": cached_entries, "billable_30d": billable_30d}
+
+
+def clear_cache() -> int:
+    """Delete all cached external-web research responses; no-op when the store is absent."""
+    if not db_path().exists():
+        return 0
+    con = connect()
+    if con is None:
+        return 0
+    with WRITE_LOCK, closing(con):
+        n = con.execute("DELETE FROM research_cache").rowcount
+        con.commit()
+        return int(n)

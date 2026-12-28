@@ -30,7 +30,7 @@ export function commandList(): Array<[string, string, string]> {
     ['Connections & API keys', '#/help', ''],
     ['Edit API keys', 'cmd:env-modal', ''],
     ['Toggle sidebar / framework drawer', 'cmd:drawer', `${mod}B`],
-    ['Ask Claude', 'cmd:chat', `${mod}J`],
+    ['Assistant', 'cmd:chat', `${mod}J`],
     ...loadProjects().map((p): [string, string, string] => [`Workspace: ${p.name}`, `#/projects/${encodeURIComponent(p.id)}`, '']),
     ...cfrCommands,
   ];

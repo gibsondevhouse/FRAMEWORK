@@ -98,9 +98,9 @@ STORES: dict[str, dict[str, str]] = {
                  "app.ingest_schedule`): the first build of a unit writes only its baseline.",
     },
     "chats": {
-        "about": "Per-account assistant threads for the chat-first shell: one row per thread and one "
-                 "row per turn. Included in critical backups and deleted with the account.",
-        "built": "Created on the first thread write; reads never create the file.",
+        "about": "Per-account assistant threads, controller/context settings, and token usage ledger "
+                 "by provider and model. Included in critical backups and deleted with the account.",
+        "built": "Created on the first thread, controller-setting, or usage write; reads never create the file.",
     },
     "follows": {
         "about": "Per-account whole-title follows (`cfr` / `usc` title or the Constitution) and the "
@@ -228,6 +228,10 @@ TABLES: dict[str, dict[str, str]] = {
                          "kind (`chat` | `digest`), pinned flag, context JSON and timestamps.",
         "chat_messages": "One row per turn: thread id (cascade-deleted with the thread), role "
                          "(`user` | `assistant`), content, metadata JSON and timestamp.",
+        "assistant_usage": "Per-account daily token and request ledger keyed by `(user_id, day, provider, "
+                           "model, key_source)` for both local and hosted deployments.",
+        "assistant_settings": "Per-account validated assistant controller, context management, and budget "
+                              "settings JSON.",
     },
     "follows": {
         "follows": "One row per followed whole title: `user_id` (`local` or the account id), corpus "

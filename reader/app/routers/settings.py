@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Response
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 
 from .. import chat, config, news_store, news_worker
 
@@ -10,8 +10,16 @@ router = APIRouter(prefix="/api/settings")
 
 
 class EnvUpdateRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
     dol_api_key: str | None = Field(default=None, max_length=500)
     clear_dol_api_key: bool = False
+    ollama_api_key: str | None = Field(default=None, max_length=500)
+    clear_ollama_api_key: bool = False
+    openrouter_api_key: str | None = Field(default=None, max_length=500)
+    clear_openrouter_api_key: bool = False
+    perplexity_api_key: str | None = Field(default=None, max_length=500)
+    clear_perplexity_api_key: bool = False
+    perplexity_enabled: bool | None = None
     anthropic_api_key: str | None = Field(default=None, max_length=500)
     clear_anthropic_api_key: bool = False
     anthropic_model: str | None = Field(default=None, max_length=120)
@@ -42,6 +50,24 @@ def update_settings_env(req: EnvUpdateRequest, response: Response) -> dict:
     elif req.dol_api_key is not None and req.dol_api_key.strip():
         updates["DOL_API_KEY"] = req.dol_api_key.strip()
 
+    if req.clear_ollama_api_key:
+        updates["OLLAMA_API_KEY"] = None
+    elif req.ollama_api_key is not None and req.ollama_api_key.strip():
+        updates["OLLAMA_API_KEY"] = req.ollama_api_key.strip()
+
+    if req.clear_openrouter_api_key:
+        updates["OPENROUTER_API_KEY"] = None
+    elif req.openrouter_api_key is not None and req.openrouter_api_key.strip():
+        updates["OPENROUTER_API_KEY"] = req.openrouter_api_key.strip()
+
+    if req.clear_perplexity_api_key:
+        updates["PERPLEXITY_API_KEY"] = None
+    elif req.perplexity_api_key is not None and req.perplexity_api_key.strip():
+        updates["PERPLEXITY_API_KEY"] = req.perplexity_api_key.strip()
+
+    if req.perplexity_enabled is not None:
+        updates["PERPLEXITY_ENABLED"] = "1" if req.perplexity_enabled else "0"
+
     if req.clear_anthropic_api_key:
         updates["ANTHROPIC_API_KEY"] = None
     elif req.anthropic_api_key is not None and req.anthropic_api_key.strip():
@@ -59,7 +85,7 @@ def update_settings_env(req: EnvUpdateRequest, response: Response) -> dict:
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
 
-    if "ANTHROPIC_API_KEY" in updates:
+    if any(k in updates for k in ("OLLAMA_API_KEY", "OPENROUTER_API_KEY", "ANTHROPIC_API_KEY")):
         chat.clear_models_cache()
 
     now_sync = config.news_sync_enabled()

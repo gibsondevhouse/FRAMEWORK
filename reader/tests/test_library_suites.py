@@ -3,8 +3,11 @@
 No network and nothing from reader/data: eCFR's title list, install state and the version
 history are patched, and every queue here is a fresh `library.Queue` whose jobs are faked.
 """
+import shutil
+import tempfile
 import threading
 import unittest
+from pathlib import Path
 from unittest import mock
 
 from fastapi.testclient import TestClient
@@ -27,6 +30,14 @@ def inst(edition, scope=None):
 
 
 class SuiteCatalogTests(HermeticTestCase):
+    def setUp(self):
+        super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="fw-suites-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        p = mock.patch.object(config, "DATA_DIR", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
+
     def test_suites_are_well_formed(self):
         suites = library.suites()
         self.assertEqual(suites["ehs"]["titles"], [29, 40, 49])
@@ -71,9 +82,12 @@ class BatchTests(HermeticTestCase):
 
     def setUp(self):
         super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="fw-suites-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
         self.q = library.Queue()
         self.q._ensure_worker = lambda: None  # keep jobs pending
         self.patches = [
+            mock.patch.object(config, "DATA_DIR", self.tmp),
             mock.patch.object(library, "queue", self.q),
             mock.patch.object(library, "ecfr_titles", lambda refresh=False: FAKE_ECFR),
         ]

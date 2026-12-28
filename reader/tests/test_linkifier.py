@@ -1,6 +1,11 @@
 """Test cross-title and internal citation linkifier regex and rules."""
+import shutil
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
+from app import config
 from app.render import clean_label, make_linkifier
 from app.render.linkifier import SEMANTIC_XREF_CLASSES
 from tests.base import HermeticTestCase
@@ -10,6 +15,11 @@ from tests.frontend_sources import combined_css
 class TestLinkifier(HermeticTestCase):
     def setUp(self):
         super().setUp()
+        self.tmp = Path(tempfile.mkdtemp(prefix="fw-linkifier-"))
+        self.addCleanup(shutil.rmtree, self.tmp, ignore_errors=True)
+        p = mock.patch.object(config, "DATA_DIR", self.tmp)
+        p.start()
+        self.addCleanup(p.stop)
         # Known IDs fixture
         known_sections = {
             29: {"1910.120", "1910.134", "1910.401", "541.100", "4.6", "4.7", "4.9", "0.735-1"},
