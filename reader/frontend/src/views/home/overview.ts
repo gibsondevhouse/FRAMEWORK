@@ -1,19 +1,16 @@
-import { type CorpusSummary, type NewsStatusSnapshot, state, type TitleSnapshotRow } from '../../state';
-import { isStale } from '../../core/library_meta';
+import { type NewsStatusSnapshot, state, type TitleSnapshotRow } from '../../state';
 import { titleInstalled } from '../../core/news_format';
 import { projDot, type WorkspaceRecord, CONST_TIER, USC_TIER } from '../../core/projects_store';
-import { HOME_CONTENT } from '../../data/home_content';
 import { plural } from '../../components/sidebar';
-import { escapeHtml, icon } from '../../dom';
+import { escapeHtml, icon, lsGetJSON } from '../../dom';
 import { loadCalendarSummary } from '../../nav';
 import { countdownLabel, deadlineRows } from '../../core/calendar_model';
-import { fmt, timeAgo, titleHref, type UsageStore } from '../../usage';
-import { deskFilterRibbonHtml, mapRawDeskToId, syncCorporaState, SYSTEM_TIERS, TIER_META } from '../../components/corpora';
+import { fmt, loadRecentProvisions, mergedRecentProvisions, timeAgo, type UsageStore } from '../../usage';
 import { uscCite } from '../../core/usc_label';
-import { CONST_LIB_HREF, constCached, constHref } from '../../core/constitution';
+import { CONST_LIB_HREF, CONST_START_HREF, constCached, constHref } from '../../core/constitution';
 import { cfrSectionHref, uscSectionHref } from '../../core/routes';
-import { sectionLinkHref, type RecentSectionItem } from '../../components/home_hero';
-import { HM_SEP, hmJoinSep, cfrCardHtml, extraFrameworkCardHtml } from './shared';
+import { RECENT_FW_STORAGE_KEY } from '../../core/framework_switcher';
+import { HM_SEP, hmJoinSep } from './shared';
 
 export function workFootprintHtml(
   titles: TitleSnapshotRow[],
@@ -55,8 +52,6 @@ export function workFootprintHtml(
       </div>
     </div>` : '';
 
-  // Only the metrics with real activity: zero counters are noise, and no activity at all
-  // drops the whole block instead of printing a row of zeros on Home.
   const stats = [
     { n: totalRead, label: totalRead === 1 ? 'Section read' : 'Sections read' },
     { n: partsExplored, label: partsExplored === 1 ? 'Part explored' : 'Parts explored' },
@@ -76,142 +71,139 @@ export function workFootprintHtml(
       ${distHtml}
     </div>`;
 }
-export function resumeCardHtml(
-  recent: RecentSectionItem[],
+
+function cleanHeading(s: string | null | undefined): string {
+  return (s || '').replace(/\.\s*$/, '').trim();
+}
+
+function preferredCfrHref(
+  titles: TitleSnapshotRow[],
+  merged: ReturnType<typeof mergedRecentProvisions>,
+): string {
+  if (!titles.length) return '#/library/cfr';
+  const installedSet = new Set(titles.map(t => t.title));
+  const recentFw = lsGetJSON<string[]>(RECENT_FW_STORAGE_KEY) || [];
+  for (const key of recentFw) {
+    const m = /^cfr:(\d+)$/.exec(String(key));
+    if (m) {
+      const n = Number(m[1]);
+      if (installedSet.has(n)) return `#/title/${n}/`;
+    }
+  }
+  for (const item of merged) {
+    if (item.cfrTitle && installedSet.has(item.cfrTitle)) return `#/title/${item.cfrTitle}/`;
+  }
+  if (titles.length <= 8) return `#/title/${titles[0]!.title}/`;
+  return '#/library/cfr';
+}
+
+function preferredUscHref(
+  uscList: Array<{ title: number }>,
+  merged: ReturnType<typeof mergedRecentProvisions>,
+): string {
+  if (!uscList.length) return '#/library/usc';
+  const installedSet = new Set(uscList.map(u => u.title));
+  const recentFw = lsGetJSON<string[]>(RECENT_FW_STORAGE_KEY) || [];
+  for (const key of recentFw) {
+    const m = /^usc:(\d+)$/.exec(String(key));
+    if (m) {
+      const n = Number(m[1]);
+      if (installedSet.has(n)) return `#/usc/${n}/`;
+    }
+  }
+  for (const item of merged) {
+    const m = /^#\/usc\/(\d+)(?:\/|$)/.exec(item.href);
+    if (m) {
+      const n = Number(m[1]);
+      if (installedSet.has(n)) return `#/usc/${n}/`;
+    }
+  }
+  if (uscList.length <= 6) return `#/usc/${uscList[0]!.title}/`;
+  return '#/library/usc';
+}
+
+function mergedForInstalled(titles: TitleSnapshotRow[], usage: UsageStore) {
+  const installedCfr = new Set(titles.map(t => t.title));
+  const installedUsc = new Set((state.installedUscTitles || []).map(u => u.title));
+  const constInstalled = Boolean(constCached()?.installed || state.installedFrameworks.constitution);
+  const plawInstalled = Boolean(state.installedFrameworks.plaw);
+  return mergedRecentProvisions({
+    recent: loadRecentProvisions(),
+    usage,
+    installedCfr,
+    installedUsc,
+    constInstalled,
+    plawInstalled,
+  });
+}
+
+export function yourDeskPanelHtml(
   titles: TitleSnapshotRow[],
   usage: UsageStore,
   projects: WorkspaceRecord[],
-  totalRead: number,
 ): string {
-  const footprint = workFootprintHtml(titles, usage, projects, totalRead);
+  const titleNameByNum = new Map(titles.map(t => [t.title, t.name]));
+  const merged = mergedForInstalled(titles, usage);
 
-  if (recent.length) {
-    const last = recent[0]!;
-    const href = sectionLinkHref(last);
+  let resumeBody: string;
+  if (merged.length) {
+    const last = merged[0]!;
     const expanded = Boolean(state.homeHistoryExpanded);
-    const trail = expanded ? recent.slice(1, 13) : recent.slice(1, 4);
-    const hasMore = recent.length > 4;
+    const trail = expanded ? merged.slice(1, 9) : merged.slice(1, 3);
+    const hasMore = merged.length > 3;
+    const cfrName = last.cfrTitle ? titleNameByNum.get(last.cfrTitle) : undefined;
+    const heading = cleanHeading(last.heading);
+    const fullTitle = heading ? `${last.label} — ${heading}` : last.label;
 
-    return `
-      <section class="hm-resume" aria-label="Continue reading">
-        <div class="hm-card-top">
-          <span class="hm-kicker">Continue reading</span>
-          <span class="hm-time">${escapeHtml(timeAgo(last.t || 0))}</span>
-        </div>
-        <div class="hm-resume-loc">
-          <span class="hm-loc-tier" data-ref-tier="cfr">${last.ti} CFR</span>
-          ${last.p ? `${HM_SEP}<a href="${titleHref(last.ti, 'part/' + encodeURIComponent(last.p))}">Part ${escapeHtml(last.p)}</a>` : ''}
-          ${last.ul ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.ul)}</span>` : ''}
-        </div>
-        <a class="hm-resume-title" href="${href}">${escapeHtml(last.l)} ${escapeHtml(last.h || '')}</a>
-        <div class="hm-resume-acts">
-          <a class="btn btn-sm btn-accent" href="${href}">Resume reading ${icon('chevronRight')}</a>
-          ${last.p ? `<a class="hm-inline-link hm-part-link" href="${titleHref(last.ti, 'part/' + encodeURIComponent(last.p))}">Open Part ${escapeHtml(last.p)} ${icon('chevronRight')}</a>` : ''}
-          <button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.ti}" data-section="${escapeHtml(last.id)}"${last.u ? ` data-unit="${escapeHtml(last.u)}"` : ''}>${icon('stack')} Side-by-side</button>
-        </div>
-        ${footprint}
-        ${trail.length ? `
-          <div class="hm-trail">
-            <div class="hm-trail-head">
-              <span class="hm-kicker">Recently opened</span>
-              ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? 'Show less' : `Show all (${recent.length - 1})`}</button>` : ''}
-            </div>
-            <div class="hm-trail-list">
-              ${trail.map(e => `
-                <a class="hm-trail-row" href="${sectionLinkHref(e)}">
-                  <span class="hm-tag" data-ref-tier="cfr">${e.ti} CFR</span>
-                  <span class="hm-row-num">${escapeHtml(String(e.l || e.id).replace(/^§\s*/, ''))}</span>
-                  <span class="hm-row-text">${escapeHtml(e.h || '')}</span>
-                  <span class="hm-row-val">${escapeHtml(timeAgo(e.t || 0))}</span>
-                </a>`).join('')}
-            </div>
-          </div>` : ''}
-      </section>`;
+    resumeBody = `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Continue reading</span>
+        <span class="hm-time">${escapeHtml(timeAgo(last.visitedAt || 0))}</span>
+      </div>
+      <div class="hm-resume-loc">
+        ${cfrName ? `<span class="hm-loc-name">${escapeHtml(cfrName)}</span>${HM_SEP}` : ''}
+        <span class="hm-loc-tier" data-ref-tier="${last.refTier}">${escapeHtml(last.frameworkLabel)}</span>
+        ${last.parentLabel ? `${HM_SEP}${last.parentHref ? `<a href="${escapeHtml(last.parentHref)}">${escapeHtml(last.parentLabel)}</a>` : `<span>${escapeHtml(last.parentLabel)}</span>`}` : ''}
+        ${last.unitLabel ? `${HM_SEP}<span class="hm-unit-badge">${escapeHtml(last.unitLabel)}</span>` : ''}
+      </div>
+      <a class="hm-resume-title" href="${escapeHtml(last.href)}">${escapeHtml(fullTitle)}</a>
+      <div class="hm-resume-acts">
+        <a class="btn btn-sm btn-accent" href="${escapeHtml(last.href)}">Continue</a>
+        ${last.parentLabel && last.parentHref ? `<a class="hm-inline-link hm-part-link" href="${escapeHtml(last.parentHref)}">Browse ${escapeHtml(last.parentLabel)}</a>` : ''}
+        ${last.cfrTitle && last.cfrSection ? `<button type="button" class="hm-inline-link" data-hm-act="resume-split" data-title="${last.cfrTitle}" data-section="${escapeHtml(last.cfrSection)}"${last.cfrUnit ? ` data-unit="${escapeHtml(last.cfrUnit)}"` : ''}>${icon('stack')} Side-by-side</button>` : ''}
+      </div>
+      ${trail.length ? `
+        <div class="hm-trail">
+          <div class="hm-trail-head">
+            <span class="hm-kicker">Recently read</span>
+            ${hasMore ? `<button type="button" class="hm-inline-link" data-hm-act="toggle-history">${expanded ? 'Show less' : `Show all (${merged.length - 1})`}</button>` : ''}
+          </div>
+          <div class="hm-trail-list">
+            ${trail.map(e => {
+              const rowHeading = cleanHeading(e.heading) || e.label;
+              const citeNum = String(e.label || '').replace(/^§\s*/, '');
+              const citeText = e.frameworkLabel && citeNum ? `${e.frameworkLabel} ${citeNum}` : (e.frameworkLabel || e.label);
+              return `
+                <a class="hm-trail-row" href="${escapeHtml(e.href)}">
+                  <span class="hm-row-text">${escapeHtml(rowHeading)}</span>
+                  <span class="hm-row-cite">${escapeHtml(citeText)}</span>
+                  <span class="hm-row-val">${escapeHtml(timeAgo(e.visitedAt || 0))}</span>
+                </a>`;
+            }).join('')}
+          </div>
+        </div>` : ''}`;
+  } else {
+    resumeBody = `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Continue reading</span>
+      </div>
+      <p class="hm-desk-empty">Sections and notices you open will appear here so you can pick right back up.</p>`;
   }
 
-  const starters: Array<{ ti: number; part: string; kicker: string; title: string }> = [];
-  for (const t of titles) {
-    if (t.partial && t.scope_parts && t.scope_parts.length) {
-      for (const p of t.scope_parts.slice(0, 2)) {
-        starters.push({ ti: t.title, part: p, kicker: `${t.title} CFR`, title: `Part ${p}` });
-        if (starters.length >= 4) break;
-      }
-    } else {
-      const c = HOME_CONTENT[t.title];
-      if (c) {
-        for (const card of c.cards.slice(0, 2)) {
-          starters.push({ ti: t.title, part: card.part, kicker: `${t.title} CFR — ${card.kicker}`, title: card.title });
-          if (starters.length >= 4) break;
-        }
-      }
-    }
-    if (starters.length >= 4) break;
-  }
-
-  return `
-    <section class="hm-resume" aria-label="Start reading">
-      <div class="hm-card-top">
-        <span class="hm-kicker">Start here</span>
-      </div>
-      <div class="hm-resume-title is-static">Open a federal code or rulemaking feed</div>
-      <p class="hm-muted">Open a framework from the tabs above, check the Federal Register, or search across every installed framework from the top bar.</p>
-      ${starters.length ? `
-        <div class="hm-starter-grid">
-          ${starters.map(s => `
-            <a class="hm-starter" href="${titleHref(s.ti, 'part/' + encodeURIComponent(s.part))}">
-              <span class="hm-starter-kicker">${escapeHtml(s.kicker)}</span>
-              <span class="hm-starter-name">${escapeHtml(s.title)}</span>
-            </a>`).join('')}
-        </div>` : ''}
-      ${footprint}
-    </section>`;
-}
-
-const deadlineDaysText = (days: number): string => {
-  if (days === 0) return 'Closes today';
-  if (days === 1) return 'Closes tomorrow';
-  return `Closes in ${days} days`;
-};
-
-/** The next comment deadlines, or nothing: the card is absent when there are none. */
-export function deadlinesCardHtml(): string {
-  const summary = state.calendarSummary;
-  if (!summary) {
-    // The same request feeds the sidebar pill; its `calendar:summary` event repaints this slot.
-    void loadCalendarSummary();
-    return '';
-  }
-  const rows = deadlineRows(summary.upcoming);
-  if (!rows.length) return '';
-  return `
-    <section class="hm-ws hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
-      <div class="hm-panel-head">
-        <h2 class="hm-panel-title">Upcoming deadlines <span class="hm-count">${rows.length}</span></h2>
-        <a class="hm-inline-link" href="#/calendar">Open calendar ${icon('chevronRight')}</a>
-      </div>
-      <div class="hm-trail-list">
-        ${rows.map(row => {
-          const countdown = countdownLabel(row.date, summary.reference_date);
-          const when = countdown && countdown.state !== 'past' ? deadlineDaysText(countdown.days) : '';
-          const meta = hmJoinSep([escapeHtml(row.agency), when]);
-          return `
-            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
-              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
-              <span class="hm-dead-body">
-                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
-                <span class="hm-dead-meta">${meta}</span>
-              </span>
-            </a>`;
-        }).join('')}
-      </div>
-    </section>`;
-}
-
-export function workspacesCardHtml(projects: WorkspaceRecord[]): string {
-  const sorted = [...projects].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 3);
-  const body = sorted.length ? `
+  const sortedWs = [...projects].sort((a, b) => (b.updated_at || '').localeCompare(a.updated_at || '')).slice(0, 3);
+  const wsBody = sortedWs.length ? `
     <div class="hm-ws-list">
-      ${sorted.map(p => {
+      ${sortedWs.map(p => {
         const chips = (p.sections || []).slice(0, 3).map(s => {
           const tier = s.tier || 'federal-reg';
           const label = escapeHtml(s.label || '§ ' + s.id);
@@ -234,14 +226,11 @@ export function workspacesCardHtml(projects: WorkspaceRecord[]): string {
         const extra = (p.sections || []).length - 3;
         const tasks = p.projects || [];
         const openTasks = tasks.filter(x => x.status !== 'done').length;
-        const cases = (p.cases || []).length;
         const tabGroups = p.tab_groups || [];
         const firstGroup = tabGroups[0];
         const metaParts = [
           plural(p.sections.length, 'section'),
-          tasks.length ? `${openTasks}/${tasks.length} open tasks` : '',
-          cases ? plural(cases, 'case') : '',
-          tabGroups.length ? plural(tabGroups.length, 'tab group') : '',
+          tasks.length ? `${openTasks}/${tasks.length} open` : '',
           escapeHtml(timeAgo(Date.parse(p.updated_at) || Date.now())),
         ];
         return `
@@ -250,112 +239,116 @@ export function workspacesCardHtml(projects: WorkspaceRecord[]): string {
               <a class="hm-ws-name" href="#/projects/${encodeURIComponent(p.id)}">${projDot(p)}<span>${escapeHtml(p.name)}</span></a>
               <span class="hm-ws-meta">${hmJoinSep(metaParts)}</span>
             </div>
-            ${p.description ? `<p class="hm-ws-desc">${escapeHtml(p.description)}</p>` : ''}
             ${(chips || firstGroup) ? `<div class="hm-ws-chips">
               ${chips}
               ${extra > 0 ? `<a class="hm-more-chip" href="#/projects/${encodeURIComponent(p.id)}">+${extra}</a>` : ''}
-              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs ${icon('chevronRight')}</button>` : ''}
+              ${firstGroup ? `<button type="button" class="hm-more-chip is-action" data-hm-act="restore-tabgroup" data-proj-id="${escapeHtml(p.id)}" data-group-id="${escapeHtml(firstGroup.id)}" title="Restore saved reader tab group: ${escapeHtml(firstGroup.name)}">Restore tabs</button>` : ''}
             </div>` : ''}
           </article>`;
       }).join('')}
     </div>` : `
-    <div class="hm-empty-block">
-      <div class="hm-empty-title">Organize your federal research</div>
-      <p class="hm-muted">Pin provisions, save clips, and keep side-by-side reading sets together.</p>
-      <div class="hm-empty-acts">
-        <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} Create workspace</button>
-      </div>
+    <div class="hm-ws-empty">
+      <span class="hm-desk-empty">Group sections, notes, and side-by-side tabs by topic.</span>
+      <button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} Create workspace</button>
     </div>`;
 
   return `
-    <section class="hm-ws" aria-label="Workspaces">
-      <div class="hm-panel-head">
-        <h2 class="hm-panel-title">Workspaces${projects.length ? ` <span class="hm-count">${projects.length}</span>` : ''}</h2>
+    <section class="hm-panel-well hm-desk-well" aria-label="Your desk">
+      <div class="hm-well-head">
+        <h2 class="hm-panel-title">Your desk</h2>
         <div class="hm-panel-acts">
-          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">+ New</button>
-          <a class="hm-inline-link" href="#/projects">View all</a>
+          <button type="button" class="hm-inline-link" data-hm-act="new-workspace">New workspace</button>
+          <a class="hm-inline-link" href="#/projects">All workspaces</a>
         </div>
       </div>
-      ${body}
+      <section class="hm-resume" aria-label="Continue reading">
+        ${resumeBody}
+      </section>
+      <section class="hm-ws" aria-label="Workspaces">
+        <div class="hm-sub-head">
+          <span class="hm-kicker">Workspaces${projects.length ? ` (${projects.length})` : ''}</span>
+        </div>
+        ${wsBody}
+      </section>
     </section>`;
 }
 
+const deadlineDaysText = (days: number): string => {
+  if (days === 0) return 'Closes today';
+  if (days === 1) return 'Closes tomorrow';
+  return `Closes in ${days} days`;
+};
 
-
-export function titlesBandHtml(
-  titles: TitleSnapshotRow[],
-  allFrameworks: CorpusSummary[],
-  recent: RecentSectionItem[],
-  projects: WorkspaceRecord[],
-  totalSections: number,
-  totalRead: number,
-  status: NewsStatusSnapshot | null,
-  usage: UsageStore,
-): string {
-  const staleSet = new Set(((state.navLibData && state.navLibData.titles) || []).filter(isStale).map(t => t.title));
-  syncCorporaState();
-  const deskId = state.activeDesk || 'all';
-  const tierFilter = state.homeTierFilter || 'all';
-  const snapByTitle = new Map(titles.map(t => [t.title, t]));
-
-  const filteredByTier = tierFilter === 'all'
-    ? allFrameworks
-    : allFrameworks.filter(c => c.tier === tierFilter);
-  const filtered = deskId === 'all'
-    ? filteredByTier
-    : filteredByTier.filter(c => c.tier === 'federal-register' || mapRawDeskToId(c.desk, c.title_num ?? null) === deskId);
-  const shown = filtered.length ? filtered : filteredByTier;
-
-  const tierCounts = new Map<string, number>([['all', allFrameworks.length]]);
-  for (const c of allFrameworks) tierCounts.set(c.tier, (tierCounts.get(c.tier) || 0) + 1);
-
-  const tierTabsHtml = `
-    <div class="hm-tier-tabs" role="group" aria-label="Filter by legal framework system">
-      <button type="button" class="hm-tier-tab${tierFilter === 'all' ? ' is-active' : ''}" data-hm-tier="all" aria-pressed="${tierFilter === 'all'}">
-        <span>All</span><span class="hm-tier-count">${tierCounts.get('all') || 0}</span>
-      </button>
-      ${SYSTEM_TIERS.map(t => {
-        const m = TIER_META[t]!;
-        const cnt = tierCounts.get(t) || 0;
-        const on = tierFilter === t;
-        return `<button type="button" class="hm-tier-tab${on ? ' is-active' : ''}" data-ref-tier="${m.refTier}" data-hm-tier="${escapeHtml(t)}" aria-pressed="${on}">
-          <span>${escapeHtml(m.short)}</span><span class="hm-tier-count">${cnt}</span>
-        </button>`;
-      }).join('')}
+/** The next comment deadlines, or nothing: absent when there are none. */
+export function deadlinesCardHtml(): string {
+  const summary = state.calendarSummary;
+  if (!summary) {
+    void loadCalendarSummary();
+    return '';
+  }
+  const rows = deadlineRows(summary.upcoming);
+  if (!rows.length) return '';
+  return `
+    <div class="hm-deadlines" id="hm-deadlines" aria-label="Upcoming comment deadlines">
+      <div class="hm-sub-head">
+        <span class="hm-kicker">Closing soon</span>
+        <a class="hm-inline-link" href="#/calendar">Calendar</a>
+      </div>
+      <div class="hm-trail-list">
+        ${rows.map(row => {
+          const countdown = countdownLabel(row.date, summary.reference_date);
+          const when = countdown && countdown.state !== 'past' ? deadlineDaysText(countdown.days) : '';
+          const meta = hmJoinSep([escapeHtml(row.agency), when]);
+          return `
+            <a class="hm-trail-row hm-deadline-row" href="${escapeHtml(row.href)}" title="${escapeHtml(`${row.agency} — ${row.title}`)}">
+              <span class="hm-tag" data-ref-tier="fr">${escapeHtml(row.label)}</span>
+              <span class="hm-dead-body">
+                <span class="hm-dead-title">${escapeHtml(row.title)}</span>
+                <span class="hm-dead-meta">${meta}</span>
+              </span>
+            </a>`;
+        }).join('')}
+      </div>
     </div>`;
+}
 
-  const ribbonHtml = deskFilterRibbonHtml(deskId, filteredByTier);
-
-  // Order cards in federal authority order matching Band 1: U.S.C., CFR, Federal Register
-  const orderRank: Record<string, number> = {
-    'federal-statute': 0,
-    'federal-reg': 1,
-    'federal-register': 2,
-    'standard': 3,
-  };
-  const ordered = [...shown].sort((a, b) => (orderRank[a.tier] ?? 9) - (orderRank[b.tier] ?? 9));
-
-  const cards = ordered.map(c => {
-    if (c.tier === 'federal-reg' && c.title_num != null) {
-      const snap = snapByTitle.get(c.title_num);
-      if (snap) return cfrCardHtml(snap, staleSet, recent, projects, usage);
-    }
-    return extraFrameworkCardHtml(c, status);
-  }).join('');
+/** Compact 1-row launch strip for the 6 federal frameworks. */
+export function frameworksShelfHtml(titles: TitleSnapshotRow[], status: NewsStatusSnapshot | null, usage?: UsageStore): string {
+  const constInstalled = Boolean(constCached()?.installed || state.installedFrameworks.constitution);
+  const uscList = state.installedUscTitles || [];
+  const plawInstalled = Boolean(state.installedFrameworks.plaw);
+  const agendaInstalled = Boolean(state.installedFrameworks.agenda);
+  const frArticles = Number(status?.articles || 0);
+  const frReady = Boolean(state.installedFrameworks.fr || frArticles > 0 || status?.sources?.federal_register?.last_ok_at);
+  const merged = usage ? mergedForInstalled(titles, usage) : [];
 
   return `
-    <section class="hm-titles" id="hm-titles" aria-label="Federal frameworks">
-      <div class="hm-sec-flag">
-        <div class="hm-sec-head-left">
-          <h2 class="hm-flag-label">Federal Frameworks</h2>
-          <span class="hm-sec-meta">${hmJoinSep([plural(shown.length, 'framework'), totalSections ? `${fmt(totalSections)} offline sections` : '', totalRead ? `${fmt(totalRead)} read` : ''])}</span>
-        </div>
-        <a class="hm-inline-link" href="#/library">Add or update frameworks ${icon('chevronRight')}</a>
+    <nav class="hm-systems" id="hm-titles" aria-label="Federal frameworks">
+      <div class="hm-sys-strip">
+        <a class="hm-sys-card${constInstalled ? ' is-installed' : ''}" id="hm-sys-const" data-ref-tier="const" data-hm-tier="federal-constitution" href="${constInstalled ? CONST_START_HREF : CONST_LIB_HREF}">
+          <span class="hm-sys-label">Constitution</span>
+          <span class="hm-sys-note">${constInstalled ? 'Installed' : 'Add'}</span>
+        </a>
+        <a class="hm-sys-card${uscList.length ? ' is-installed' : ''}" id="hm-sys-usc" data-ref-tier="usc" data-hm-tier="federal-statute" href="${preferredUscHref(uscList, merged)}">
+          <span class="hm-sys-label">U.S. Code</span>
+          <span class="hm-sys-note">${uscList.length ? fmt(uscList.length) : 'Add'}</span>
+        </a>
+        <a class="hm-sys-card${titles.length ? ' is-installed' : ''}" id="hm-sys-cfr" data-ref-tier="cfr" data-hm-tier="federal-reg" href="${preferredCfrHref(titles, merged)}">
+          <span class="hm-sys-label">Regulations</span>
+          <span class="hm-sys-note">${titles.length ? fmt(titles.length) : 'Add'}</span>
+        </a>
+        <a class="hm-sys-card${plawInstalled ? ' is-installed' : ''}" id="hm-sys-plaw" data-ref-tier="usc" data-hm-tier="federal-plaw" href="#/library/plaw">
+          <span class="hm-sys-label">Public Laws</span>
+          <span class="hm-sys-note">${plawInstalled ? 'Ready' : 'Add'}</span>
+        </a>
+        <a class="hm-sys-card${frReady ? ' is-installed' : ''}" id="hm-sys-fr" data-ref-tier="fr" data-hm-tier="federal-register" href="#/news">
+          <span class="hm-sys-label">Federal Register</span>
+          <span class="hm-sys-note">${frArticles > 0 ? fmt(frArticles) : 'Feed'}</span>
+        </a>
+        <a class="hm-sys-card${agendaInstalled ? ' is-installed' : ''}" id="hm-sys-agenda" data-ref-tier="fr" data-hm-tier="federal-agenda" href="${agendaInstalled ? '#/news?cat=agenda' : '#/settings/sources'}">
+          <span class="hm-sys-label">Unified Agenda</span>
+          <span class="hm-sys-note">${agendaInstalled ? 'Ready' : 'Set up'}</span>
+        </a>
       </div>
-      <div class="hm-filters">
-        ${tierTabsHtml}
-        ${ribbonHtml}
-      </div>
-      <div class="hm-title-grid">${cards}</div>
-    </section>`;
+    </nav>`;
 }

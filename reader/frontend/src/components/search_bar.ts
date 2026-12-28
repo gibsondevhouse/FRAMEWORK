@@ -3,20 +3,16 @@ import { fetchSearchResults, resolveCitation, ResolveResult } from '../api/clien
 import { toggleChat } from '../components/chat';
 import { commandItemsHtml, runCommand } from '../components/palette';
 import { escapeHtml, safeHttpUrl } from '../dom';
-import { FRAMEWORK_ORDER, frameworkGroups, SEARCH_INCLUDE } from '../core/search_frameworks';
+import { FRAMEWORK_ORDER, frameworkGroups, looksLikeCitation, SEARCH_INCLUDE } from '../core/search_frameworks';
+export { looksLikeCitation };
 import type { SearchResponse } from '../state';
 import { dom } from '../state_init';
 
-/** Quick matches with no CFR title installed: up to two rows per installed framework, in
- *  authority-chain order, six at most. (With a CFR title the dropdown stays CFR-only.) */
-const TYPEAHEAD_ROWS = 6;
+/** Quick matches with no CFR title installed: up to three rows per installed framework, in
+ *  authority-chain order, twelve at most. (With a CFR title the dropdown stays CFR-only.) */
+const TYPEAHEAD_ROWS = 12;
 const dolModeFor = (term: string): 'standard' | 'naics' | 'employer' =>
   /^\d{4}\.\d+/.test(term) ? 'standard' : /^\d{2,6}$/.test(term) ? 'naics' : 'employer';
-
-/** Whether a query looks like a citation the strict resolver can answer directly. */
-export function looksLikeCitation(q: string): boolean {
-  return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
-}
 
 /** A resolver row for the live search dropdown: open locally, pick a candidate, or official source. */
 export function resolveHintHtml(res: ResolveResult | null, q: string): string {
@@ -70,7 +66,7 @@ export function frameworkTypeaheadHtml(data: SearchResponse): string {
   for (const k of FRAMEWORK_ORDER) {
     const g = groups.find(x => x.key === k);
     if (!g) continue;
-    for (const r of g.rows.slice(0, 2)) {
+    for (const r of g.rows.slice(0, 3)) {
       if (picked.length >= TYPEAHEAD_ROWS) break;
       const i = picked.length;
       const snip = r.snippet.replace(/[\x02\x03]/g, '');
@@ -85,27 +81,57 @@ export function frameworkTypeaheadHtml(data: SearchResponse): string {
         </a>`);
     }
   }
-  if (!picked.length) return '<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>';
-  return picked.join('') + `<div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+  if (!picked.length) return '<div class="sd-list"><div class="sd-empty">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div></div>';
+  return `<div class="sd-list">${picked.join('')}</div><div class="sd-footer"><kbd>Enter</kbd> All ${total.toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
 }
 
 // --- Live Search Dropdown ---
 state.searchTimer = null;
 state.sdActive = -1;
 let searchAbort: AbortController | null = null;
+let sdCloseTimer: ReturnType<typeof setTimeout> | null = null;
+
+function isDropdownOpen(): boolean {
+  return !dom.searchDropdown.hidden && dom.searchDropdown.classList.contains('is-open');
+}
 
 function setDropdownOpen(open: boolean): void {
-  dom.searchDropdown.hidden = !open;
-  dom.search.setAttribute('aria-expanded', String(Boolean(open)));
-  if (!open) {
-    dom.search.removeAttribute('aria-activedescendant');
-    state.sdActive = -1;
+  if (sdCloseTimer !== null) {
+    clearTimeout(sdCloseTimer);
+    sdCloseTimer = null;
   }
+  if (open) {
+    const wasHidden = dom.searchDropdown.hidden;
+    dom.searchDropdown.hidden = false;
+    dom.search.setAttribute('aria-expanded', 'true');
+    if (wasHidden) void dom.searchDropdown.offsetWidth;
+    document.body.classList.add('search-open');
+    dom.searchDropdown.classList.add('is-open');
+    return;
+  }
+  document.body.classList.remove('search-open');
+  dom.searchDropdown.classList.remove('is-open');
+  dom.search.setAttribute('aria-expanded', 'false');
+  dom.search.removeAttribute('aria-activedescendant');
+  state.sdActive = -1;
+  if (dom.searchDropdown.hidden) return;
+  const noMotion = document.documentElement.dataset.motion === 'none'
+    || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  if (noMotion) {
+    dom.searchDropdown.hidden = true;
+    return;
+  }
+  sdCloseTimer = setTimeout(() => {
+    sdCloseTimer = null;
+    if (!dom.searchDropdown.classList.contains('is-open')) {
+      dom.searchDropdown.hidden = true;
+    }
+  }, 200);
 }
 
 export function moveSdActive(delta: number): void {
   const items = [...dom.searchDropdown.querySelectorAll<HTMLElement>('.sd-item')];
-  if (dom.searchDropdown.hidden || !items.length) return;
+  if (!isDropdownOpen() || !items.length) return;
   const active = state.sdActive ?? -1;
   state.sdActive = (active + delta + items.length) % items.length;
   items.forEach((el, i) => {
@@ -138,14 +164,14 @@ dom.search.addEventListener('input', () => {
     const term = q.slice(4).trim();
     const mode = dolModeFor(term);
     dom.searchDropdown.innerHTML = term
-      ? `<a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
+      ? `<div class="sd-list"><a class="sd-item sd-dol-hint" href="#/news?cat=enforcement&dol_q=${encodeURIComponent(term)}&dol_mode=${mode}">
            <div class="sd-item-top">
              <span class="sd-label">DOL Archive</span>
              <span class="sd-item-title">Search live OSHA inspections for “${escapeHtml(term)}”</span>
            </div>
            <span class="sd-snippet">Press <kbd>Enter</kbd> to query DOL Open Data API v4 (no network calls while typing)</span>
-         </a>`
-      : `<div class="sd-footer">Type an employer, NAICS, or 29 CFR section after <code>dol:</code> and press <kbd>Enter</kbd>.</div>`;
+         </a></div><div class="sd-footer">Press <kbd>Enter</kbd> to run live DOL search</div>`
+      : `<div class="sd-list"><div class="sd-empty">Type an employer, NAICS, or 29 CFR section after <code>dol:</code> and press <kbd>Enter</kbd>.</div></div><div class="sd-footer">DOL Open Data API v4</div>`;
     setDropdownOpen(true);
     return;
   }
@@ -162,16 +188,22 @@ dom.search.addEventListener('input', () => {
         if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
         const resolved = await resolvedPromise;
         if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
-        dom.searchDropdown.innerHTML = resolveHintHtml(resolved, q) + frameworkTypeaheadHtml(data);
+        const hint = resolveHintHtml(resolved, q);
+        const body = frameworkTypeaheadHtml(data);
+        dom.searchDropdown.innerHTML = hint
+          ? body.replace('<div class="sd-list">', `<div class="sd-list">${hint}`)
+          : body;
         setDropdownOpen(true);
         return;
       }
-      const data = await fetchSearchResults(state.currentTitle, q, 6, { signal: ctrl?.signal });
+      const data = await fetchSearchResults(state.currentTitle, q, 12, { signal: ctrl?.signal });
       const resolved = await resolvedPromise;
       if (ctrl?.signal?.aborted || dom.search.value.trim() !== q) return;
       const hint = resolveHintHtml(resolved, q);
       if (!data.results || data.results.length === 0) {
-        dom.searchDropdown.innerHTML = hint || `<div class="sd-footer">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div>`;
+        dom.searchDropdown.innerHTML = hint
+          ? `<div class="sd-list">${hint}</div><div class="sd-footer">Press <kbd>Enter</kbd> to search the full text<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`
+          : `<div class="sd-list"><div class="sd-empty">No quick matches. Press <kbd>Enter</kbd> to search the full text.</div></div><div class="sd-footer"><span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
       } else {
         const items = data.results.map((r, i) => {
           const snip = (r.snippet || '').replace(/[\x02\x03]/g, '');
@@ -187,7 +219,7 @@ dom.search.addEventListener('input', () => {
             </a>
           `;
         }).join('');
-        dom.searchDropdown.innerHTML = hint + items + `<div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
+        dom.searchDropdown.innerHTML = `<div class="sd-list">${hint}${items}</div><div class="sd-footer"><kbd>Enter</kbd> All ${Number(data.total).toLocaleString()} results<span class="sd-hint">Type <kbd>&gt;</kbd> for commands</span></div>`;
       }
       setDropdownOpen(true);
     } catch (e) {
@@ -202,7 +234,7 @@ dom.search.addEventListener('keydown', (e) => {
     e.preventDefault();
     const items = dom.searchDropdown.querySelectorAll<HTMLElement>('.sd-item');
     const active = state.sdActive ?? -1;
-    if (!dom.searchDropdown.hidden && active >= 0 && items[active]) {
+    if (isDropdownOpen() && active >= 0 && items[active]) {
       const cmd = items[active].dataset.cmd;
       setDropdownOpen(false);
       dom.search.blur();
@@ -240,7 +272,7 @@ dom.search.addEventListener('keydown', (e) => {
       window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
     }
   } else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
-    if (!dom.searchDropdown.hidden) {
+    if (isDropdownOpen()) {
       e.preventDefault();
       moveSdActive(e.key === 'ArrowDown' ? 1 : -1);
     }
@@ -259,6 +291,10 @@ dom.searchDropdown.addEventListener('click', (e) => {
   setDropdownOpen(false);
   dom.search.value = '';
   if (item.dataset.cmd) { e.preventDefault(); runCommand(item.dataset.cmd); }
+});
+
+document.getElementById('main-search-scrim')?.addEventListener('click', () => {
+  setDropdownOpen(false);
 });
 
 document.addEventListener('click', (e) => {

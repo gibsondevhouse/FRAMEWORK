@@ -990,6 +990,10 @@ export interface AppState {
   homeTierFilter: 'all' | AuthorityTier;
   homeHistoryExpanded: boolean;
   homeSyncToken: number;
+  homeHeroMode: 'search' | 'ask';
+  homeHeroQuery: string;
+  switcherExpandedGroups: Record<string, boolean>;
+  recentFrameworks: string[];
   corpora: CorpusSummary[];
   extraCorpora: CorpusSummary[];
   installedTitles: InstalledTitleMeta[];
@@ -1134,6 +1138,10 @@ export const state: AppState = {
   homeTierFilter: 'all',
   homeHistoryExpanded: false,
   homeSyncToken: 0,
+  homeHeroMode: 'search',
+  homeHeroQuery: '',
+  switcherExpandedGroups: {},
+  recentFrameworks: [],
   corpora: [],
   extraCorpora: [],
   installedTitles: [],

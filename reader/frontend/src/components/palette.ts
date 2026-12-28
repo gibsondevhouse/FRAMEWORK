@@ -38,13 +38,16 @@ export function commandList(): Array<[string, string, string]> {
 
 export function commandItemsHtml(q: string): string {
   const words = q.toLowerCase().split(/\s+/).filter(Boolean);
-  const hits = commandList().filter(([label]) => words.every(w => label.toLowerCase().includes(w))).slice(0, 12);
-  if (!hits.length) return '<div class="sd-footer">No command matches.</div>';
-  return hits.map(([label, to, keys]) => {
+  const hits = commandList().filter(([label]) => words.every(w => label.toLowerCase().includes(w))).slice(0, 16);
+  if (!hits.length) {
+    return '<div class="sd-list"><div class="sd-empty">No command matches.</div></div><div class="sd-footer">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>';
+  }
+  const rows = hits.map(([label, to, keys]) => {
     const cmd = to.startsWith('cmd:') ? to.slice(4) : '';
     return `<a class="sd-item sd-cmd" href="${cmd ? '#' : escapeHtml(to)}"${cmd ? ` data-cmd="${cmd}"` : ''}>
       <span class="sd-cmd-label">${escapeHtml(label)}</span>${keys ? `<span class="sd-cmd-keys">${keys.split(' ').map(k => `<kbd>${escapeHtml(k)}</kbd>`).join('')}</span>` : ''}</a>`;
-  }).join('') + '<div class="sd-footer">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>';
+  }).join('');
+  return `<div class="sd-list">${rows}</div><div class="sd-footer">Commands — <kbd>↑</kbd><kbd>↓</kbd> to move, <kbd>Enter</kbd> to run</div>`;
 }
 
 export function runCommand(cmd: string): void {

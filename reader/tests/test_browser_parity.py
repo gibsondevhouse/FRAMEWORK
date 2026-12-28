@@ -236,55 +236,25 @@ class BrowserCase(unittest.TestCase):
 
 class BehaviorTests(BrowserCase):
     def test_overview_and_section_routing(self):
-        page = self.open_page("/", ".hm-ticker-hero")
+        page = self.open_page("/", ".hm-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
         self.assertIn("FRAMEWORK", page.title())
-        self.assertIn("Home", page.inner_text("#view h1"))
-        # The ticker covers the 3 peer federal frameworks (U.S.C., CFR, FR) with status
-        # words, not download counts.
+        self.assertIn("What are you looking into", page.inner_text("#view h1"))
+        # Peer federal framework launch strip covers all 6 federal frameworks (no state cards)
         systems_text = page.inner_text(".hm-systems")
-        for sys_lbl in ("U.S.C.", "CFR", "FR"):
+        for sys_lbl in ("Constitution", "U.S. Code", "Regulations", "Public Laws", "Federal Register", "Unified Agenda"):
             self.assertIn(sys_lbl, systems_text)
-        self.assertIn("All editions current", systems_text)
         self.assertEqual(page.locator(".hm-sys-card[data-hm-tier='state']").count(), 0)
+        # Synced status stays out of the way when all editions are current
+        self.assertEqual(page.locator("#hm-updates").count(), 0)
+        # No retired split-flap boards remain on Home
+        self.assertEqual(page.locator(".sf-board, .sf-cell").count(), 0)
         # Topbar framework switcher stays federal-neutral on Home (not locked to 29 CFR)
         self.assertEqual(page.inner_text("#title-select-num").strip(), "Federal")
-        # Update status radar & work footprint are surfaced directly on Home
-        self.assertGreaterEqual(page.locator("#hm-updates").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-footprint").count(), 1)
+        # Work band (Continue reading + Workspaces) and From the Federal Register are on Home
         self.assertIn("Continue reading", page.text_content(".hm-resume"))
-        self.assertIn("federal register pulse", page.inner_text(".hm-news").lower())
-        # Framework tiers switch directly from the ticker rail into their desks.
-        page.locator("[data-hm-tk-tab='usc']").click()
-        page.locator(".hm-ticker-hero [data-hm-tab='usc']").click()
-        page.wait_for_selector(".hm-usc-card .hm-chain-bar", timeout=10000)
-        usc_text = page.inner_text("#hm-tab-body")
-        self.assertIn("United States Code", usc_text)
-        self.assertIn("29 U.S.C. § 655", usc_text)
-        self.assertIn("Administrative Procedure Act", usc_text)
-        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
-        page.locator("[data-hm-tk-tab='cfr']").click()
-        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
-        page.wait_for_selector(".hm-cfr-catalog", timeout=10000)
-        cfr_text = page.inner_text("#hm-tab-body")
-        self.assertIn("Code of Federal Regulations", cfr_text)
-        self.assertIn("High-Frequency Regulatory Parts", cfr_text)
-        self.assertIn("Available in eCFR Catalog", cfr_text)
-        self.assertIn("OSHA", cfr_text)
-        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
-        page.locator("[data-hm-tk-tab='fr']").click()
-        page.locator(".hm-ticker-hero [data-hm-tab='fr']").click()
-        page.wait_for_selector(".hm-fr-cats", timeout=10000)
-        fr_text = page.inner_text("#hm-tab-body")
-        self.assertIn("Federal Register", fr_text)
-        self.assertIn("Effective Dates & Comment Deadlines", fr_text)
-        self.assertEqual(page.locator(".hm-fr-cats [data-hm-fr-cat]").count(), 5)
-        page.click(".hm-fr-cats [data-hm-fr-cat='rulemaking']")
-        self.assertIn("Proposed Rules Dispatches", page.inner_text("#hm-tab-body"))
-        page.click(".hm-fr-cats [data-hm-fr-cat='all']")
-        # The ticker rail stays put while the desk pages replace the tab body.
-        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
-        page.wait_for_selector(".hm-ticker-hero", timeout=10000)
+        self.assertIn("Workspaces", page.inner_text(".hm-ws"))
+        self.assertIn("from the federal register", page.inner_text(".hm-news").lower())
         # Secondary framework drawer is strictly closed on Home (main page)
         self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
         self.assertFalse(page.evaluate("document.documentElement.classList.contains('in-framework')"))
@@ -301,82 +271,41 @@ class BehaviorTests(BrowserCase):
         self.assert_no_external_requests()
 
     def test_home_quick_jump_and_chords(self):
-        page = self.open_page("/", ".hm-ticker-hero")
+        page = self.open_page("/", ".hm-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
-        # The CFR ticker slide leads to the CFR desk; its cards carry the part chips.
-        page.locator("[data-hm-tk-tab='cfr']").click()
-        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
-        page.locator(".hm-title-card[data-ref-tier='cfr'] a.hm-part-chip").first.click()
+        page.locator("#hm-sys-cfr").click()
         page.wait_for_function(
-            "() => /^#\\/title\\/\\d+\\/part\\//.test(location.hash)",
+            "() => /^#\\/title\\/\\d+\\/?$/.test(location.hash)",
             timeout=15000,
         )
-        self.assertRegex(page.evaluate("location.hash"), r"^#/title/\d+/part/")
         page.keyboard.press("g")
         page.keyboard.press("t")
         page.wait_for_selector(".home-hero", timeout=15000)
         self.assertRegex(page.evaluate("location.hash"), r"^#/title/\d+/?$")
         page.keyboard.press("g")
         page.keyboard.press("h")
-        # The CFR desk is still the active Home tab; step back to the overview desk.
-        page.wait_for_selector(".hm-sub-back [data-hm-tab='overview']", timeout=15000)
-        page.locator(".hm-sub-back [data-hm-tab='overview']").click()
-        page.wait_for_selector(".hm-resume", timeout=15000)
+        page.wait_for_selector(".hm-hero", timeout=15000)
         self.assertEqual(page.evaluate("location.hash"), "#/")
         self.assert_no_external_requests()
 
-    def test_hero_dispatch_board_and_roving_tabs(self):
-        page = self.open_page("/", ".hm-ticker-hero")
+    def test_home_hero_search_citation_and_ask_modes(self):
+        page = self.open_page("/", ".hm-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
-        # Numbered index rail: 01-05 tabs on the hairline rail.
-        tabs = page.locator(".hm-tk-tab")
-        self.assertEqual(tabs.count(), 5)
-        rail_text = page.inner_text(".hm-tk-rail")
-        for num in ("01", "02", "03", "04", "05"):
-            self.assertIn(num, rail_text)
-        # Persistent instrument console: flap counter, flip clock, histogram.
-        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-flap]").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-tk-console [data-hm-clock-flap]").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-tk-console .hm-hist-svg").count(), 1)
-        # The ET clock paints a real wall-clock reading into its flap board.
-        clock_text = page.locator(".hm-tk-console .hm-tk-clock-flap .sr-only").inner_text()
-        self.assertRegex(clock_text, r"\d{1,2}:\d{2} (AM|PM)")
-        # Roving tabindex: exactly the open tab is in the Tab order.
-        self.assertEqual(page.locator(".hm-tk-tab[aria-selected='true']").get_attribute("tabindex"), "0")
-        closed = page.locator(".hm-tk-tab[aria-selected='false']")
-        for i in range(closed.count()):
-            self.assertEqual(closed.nth(i).get_attribute("tabindex"), "-1")
-        self.assert_no_external_requests()
-
-    def test_hero_rapid_tab_switching_settles(self):
-        page = self.open_page("/", ".hm-ticker-hero")
-        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
-        # Rapid 01 → 05 inside 300ms: the board must settle on Pulse with no stuck flaps.
-        for key in ("usc", "cfr", "fr", "pulse"):
-            page.locator(f"[data-hm-tk-tab='{key}']").click()
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-slide-key"), "pulse")
-        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
-        page.wait_for_timeout(900)
-        self.assertEqual(page.locator(".sf-cell.is-flip").count(), 0)
-        self.assertEqual(page.locator(".hm-tk-slide.is-active[data-tk-slide='pulse']").count(), 1)
-        self.assert_no_external_requests()
-
-    def test_hero_keyboard_navigation(self):
-        page = self.open_page("/", ".hm-ticker-hero")
-        page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
-        page.locator("[data-hm-tk-tab='overview']").focus()
-        page.keyboard.press("ArrowRight")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
-        page.keyboard.press("End")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "pulse")
-        page.keyboard.press("Home")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
-        # `[` / `]` step the board from anywhere on Home outside inputs.
-        page.keyboard.press("]")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "usc")
-        page.keyboard.press("[")
-        self.assertEqual(page.get_attribute("#hm-updates", "data-active-tier"), "desk")
+        # Typing a citation highlights the Citation pill and opens it directly
+        page.fill("#hm-hero-input", "1910.1200")
+        page.wait_for_selector("#hm-cite-hint:not([hidden])", timeout=5000)
+        self.assertEqual(page.inner_text("#hm-hero-submit").strip(), "Open")
+        page.click("#hm-hero-submit")
+        page.wait_for_selector(".reg-body", timeout=15000)
+        self.assertIn("1910.1200", page.evaluate("location.hash"))
+        # Back to Home, toggle Ask assistant mode and confirm starter prompts appear
+        page.goto(f"{ENV.base_url}/#/")
+        page.wait_for_selector(".hm-hero", timeout=15000)
+        page.click("[data-hm-mode='ask']")
+        self.assertEqual(page.get_attribute("#hm-desk-form", "data-mode"), "ask")
+        self.assertEqual(page.locator("[data-hm-prompt]").count(), 3)
+        page.locator("[data-hm-prompt]").first.click()
+        page.wait_for_selector("#chat:not([hidden])", timeout=5000)
         self.assert_no_external_requests()
 
     def test_home_workspace_and_unit_resume(self):
@@ -955,8 +884,58 @@ class BehaviorTests(BrowserCase):
         page = self.open_page("/", "#search")
         page.click("#search")
         page.keyboard.type(">")
-        page.wait_for_selector("#search-dropdown:not([hidden])", timeout=15000)
+        page.wait_for_selector("#search-dropdown.is-open:not([hidden])", timeout=15000)
+        page.wait_for_timeout(260)
         self.assertIn("Go to", page.inner_text("#search-dropdown"))
+        self.assertTrue(page.evaluate("document.body.classList.contains('search-open')"))
+        # Palette is centered horizontally and vertically over #main-stage
+        geom = page.evaluate("""() => {
+            const st = document.getElementById('main-stage').getBoundingClientRect();
+            const dd = document.getElementById('search-dropdown').getBoundingClientRect();
+            const sc = document.getElementById('main-search-scrim').getBoundingClientRect();
+            return {
+                dx: Math.abs((dd.left + dd.width / 2) - (st.left + st.width / 2)),
+                dy: Math.abs((dd.top + dd.height / 2) - (st.top + st.height / 2)),
+                height: dd.height,
+                scrimLeft: sc.left,
+                stageLeft: st.left,
+            };
+        }""")
+        self.assertLessEqual(geom["dx"], 2)
+        self.assertLessEqual(geom["dy"], 2)
+        self.assertGreaterEqual(geom["height"], 380)
+        self.assertLessEqual(abs(geom["scrimLeft"] - geom["stageLeft"]), 2)
+        page.click("#main-search-scrim", position={"x": 20, "y": 20})
+        page.wait_for_selector("#search-dropdown[hidden]", timeout=15000, state="attached")
+        self.assertFalse(page.evaluate("document.body.classList.contains('search-open')"))
+        self.assert_no_external_requests()
+
+    def test_sidebar_collapse_locks_icon_coordinates(self):
+        page = self.open_page("/library", "#activity-rail")
+        def icon_boxes():
+            return page.evaluate("""() => {
+                const pick = sel => {
+                    const r = document.querySelector(sel).getBoundingClientRect();
+                    return { x: r.x, y: r.y };
+                };
+                return {
+                    home: pick('#activity-rail a[data-target="overview"] .icon'),
+                    library: pick('#activity-rail a[data-target="library"] .icon'),
+                    settings: pick('#activity-rail a[data-target="settings"] .icon'),
+                    sepContent: getComputedStyle(document.querySelector('#activity-rail .ar-sec-head'), '::after').content,
+                };
+            }""")
+        before = icon_boxes()
+        page.click("#nav-toggle")
+        page.wait_for_function("document.documentElement.classList.contains('rail-compact')", timeout=5000)
+        page.wait_for_timeout(320)
+        after = icon_boxes()
+        for key in ("home", "library", "settings"):
+            self.assertLessEqual(abs(before[key]["x"] - after[key]["x"]), 0.5, f"{key} icon X shifted")
+            self.assertLessEqual(abs(before[key]["y"] - after[key]["y"]), 0.5, f"{key} icon Y shifted")
+        self.assertEqual(after["sepContent"], '"-"')
+        page.click("#nav-toggle")
+        page.wait_for_function("!document.documentElement.classList.contains('rail-compact')", timeout=5000)
         self.assert_no_external_requests()
 
     def test_env_modal_from_settings(self):
@@ -1185,7 +1164,7 @@ class BehaviorTests(BrowserCase):
 
         page.route("**/api/search?*", search)
         page.goto(f"{ENV.base_url}/#/")
-        page.wait_for_selector(".hm-ticker-hero", timeout=15000)
+        page.wait_for_selector(".hm-hero", timeout=15000)
         self.assertEqual(page.locator(".welcome").count(), 0)
         self.assertFalse(page.locator("#search").is_disabled())
         # Ask Claude is available with any installed framework (usc + fr here), not only a CFR title.
@@ -1245,21 +1224,21 @@ class BehaviorTests(BrowserCase):
 
         # 4. Library page keeps secondary drawer retracted and displays suite status cleanly.
         page.goto(f"{ENV.base_url}/#/library")
-        page.wait_for_selector(".lib-front .suite-card", timeout=15000)
+        page.wait_for_selector(".lib-front .lib-corpus-row", timeout=15000)
         self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"))
         self.assert_no_external_requests()
 
     def test_dark_newsroom_and_multijurisdiction_ui(self):
         # 1. Dark-mode-only obsidian lock: no theme toggle and #070708 canvas void.
-        page = self.open_page("/", ".hm-ticker-hero")
+        page = self.open_page("/", ".hm-hero")
         self.assertEqual(page.locator("#theme-toggle").count(), 0)
         bg = page.evaluate("getComputedStyle(document.body).backgroundColor")
         self.assertEqual(bg, "rgb(7, 7, 8)")
 
-        # 2. The framework ticker shows every tier with its semantic tier cue.
-        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='cfr']").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='fr']").count(), 1)
-        self.assertGreaterEqual(page.locator(".hm-tk-tab[data-ref-tier='usc']").count(), 1)
+        # 2. The peer library shelf shows every tier with its semantic tier cue.
+        self.assertGreaterEqual(page.locator(".hm-sys-card[data-ref-tier='cfr']").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-sys-card[data-ref-tier='fr']").count(), 1)
+        self.assertGreaterEqual(page.locator(".hm-sys-card[data-ref-tier='usc']").count(), 1)
 
         # 3. Searchable Federal Framework Switcher + #/corpus/ routing (CFR, FR, U.S.C. — no State).
         page.locator("#title-select").click()
@@ -1626,7 +1605,7 @@ class BehaviorTests(BrowserCase):
         # Overview is the default tab: five tabs (Overview, Constitution, U.S. Code, Public Laws, CFR), installed shelf and bundles with statutes.
         self.assertEqual(page.locator("#lib-tabs [data-lib-tab]").count(), 5)
         self.assertEqual(page.get_attribute("#lib-tab-overview", "aria-selected"), "true")
-        self.assertGreaterEqual(page.locator(".lib-bundle .citation-chip[data-ref-tier='uninstalled'], .lib-bundle .citation-chip[data-ref-tier='usc']").count(), 1)
+        self.assertEqual(page.locator(".lib-corpus-row").count(), 4)
         self.assertIn("Federal Register", page.inner_text(".pg-head-acts"))
         # The U.S. Code tab lists every title (53 live + 1 reserved) under topic desks, then the
         # appendix titles (5a, 11a, 18a, 28a live; 50a eliminated, under Reserved).
@@ -1666,7 +1645,7 @@ class ContentSecurityPolicyTests(BrowserCase):
         window.__csp.push(e.effectiveDirective + ' ' + e.blockedURI));
     """
     SCREENS = (                                   # (route, ready selector)
-        ("/", ".hm-ticker-hero"),                                      # Home
+        ("/", ".hm-hero"),                                             # Home
         ("/section/1910.1200", "#view-head"),                          # a section, clause by clause
         ("/section/1910.1200/full", ".reg-figure"),                    # the same section in full, with its figure
         ("/library", "#lib-tabs"),
@@ -1795,13 +1774,9 @@ class AccessTokenTests(unittest.TestCase):
         # The token as the password: the app loads and its own fetch calls carry it by themselves.
         page = self.context(self.token).new_page()
         self.assertEqual(page.goto(f"{self.base}/#/").status, 200)
-        page.wait_for_selector(".hm-ticker-hero", timeout=15000)
+        page.wait_for_selector(".hm-hero", timeout=15000)
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
-        # The CFR desk lists the installed titles with their agencies (OSHA among them).
-        page.locator("[data-hm-tk-tab='cfr']").click()
-        page.locator(".hm-ticker-hero [data-hm-tab='cfr']").click()
-        page.wait_for_selector(".hm-cfr-catalog", timeout=15000)
-        self.assertIn("OSHA", page.inner_text("#hm-tab-body"))
+        self.assertEqual(page.inner_text("#hm-sys-cfr .hm-sys-note").strip(), "3")
         self.assertEqual(page.evaluate("fetch('/api/titles').then(r => r.json()).then(t => t.length)"), 3)
         # A state-changing call from the app's own page passes the origin rule and the token rule.
         self.assertEqual(page.evaluate("fetch('/api/library/jobs/clear', {method: 'POST'}).then(r => r.status)"), 200)
@@ -1849,7 +1824,7 @@ class ScreenshotCase(BrowserCase):
 
 class DarkDesktopScreens(ScreenshotCase):
     def test_overview(self):
-        page = self.open_page("/", ".hm-ticker-hero")
+        page = self.open_page("/", ".hm-hero")
         page.wait_for_selector(".hm-news[data-news-loaded='1']", timeout=15000)
         self.assert_baseline(page, "overview-dark-desktop")
         self.assert_no_external_requests()

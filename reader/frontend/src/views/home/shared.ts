@@ -1,6 +1,6 @@
 import { type CorpusSummary, type HomeTab, type NewsStatusSnapshot, state, type TitleSnapshotRow } from '../../state';
 import { isStale, jobFor, type LibraryTitleRow } from '../../core/library_meta';
-import { fmtMoney, frDocumentNumber, linkifyNewsText, newsKicker, newsPartHref, newsSectionHref, newsStatusPillHtml, titleInstalled } from '../../core/news_format';
+import { newsKicker, newsPartHref, newsSectionHref, titleInstalled } from '../../core/news_format';
 import { projDot, type WorkspaceRecord } from '../../core/projects_store';
 import { HOME_CONTENT } from '../../data/home_content';
 import { plural } from '../../components/sidebar';
@@ -463,13 +463,11 @@ export function pulseChipsHtml(a: HomeNewsItem): string {
   return chips.length ? `<div class="hm-news-chips">${chips.join('')}</div>` : '';
 }
 
-export function newsSkeletonHtml(heading = 'Federal Register Pulse'): string {
+export function newsSkeletonHtml(heading = 'From the Federal Register'): string {
   return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${icon('news')} ${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon('chevronRight')}</a>
-      </div>
+    <div class="hm-sub-head">
+      <span class="hm-kicker">${escapeHtml(heading)}</span>
+      <a class="hm-inline-link" href="#/news">Newsroom</a>
     </div>
     <div class="hm-news-skel" aria-busy="true" aria-label="Loading Federal Register updates…">
       ${[1, 2, 3].map(() => `<div class="hm-news-skel-item">${skeletonHtml('pulse')}</div>`).join('')}
@@ -478,26 +476,12 @@ export function newsSkeletonHtml(heading = 'Federal Register Pulse'): string {
 
 export function newsDispatchCardHtml(a: HomeNewsItem): string {
   const href = articlePrimaryHref(a);
-  const docNum = frDocumentNumber(a);
-  const dateBadge = articleDateNoteHtml(a);
-  const takeaway = a.takeaways?.[0]?.text || a.action || '';
+  const closeText = a.comments_close_on ? `${HM_SEP}Comments close ${escapeHtml(shortDate(a.comments_close_on))}` : '';
   return `
     <article class="hm-news-item">
-      <div class="hm-news-top">
-        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>
-        <span class="hm-news-right">
-          ${a.penalty_usd ? `<span class="hm-news-fig">${escapeHtml(fmtMoney(a.penalty_usd))}</span>` : ''}
-          <time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>
-        </span>
-      </div>
       <a class="hm-news-title" href="${href}">${escapeHtml(a.title)}</a>
-      ${takeaway ? `<p class="hm-news-summary">${linkifyNewsText(takeaway)}</p>` : ''}
-      <div class="hm-news-foot">
-        ${pulseChipsHtml(a)}
-        <div class="hm-news-meta-row">
-          ${dateBadge}
-          <a class="hm-inline-link hm-news-open" href="${href}">${docNum ? 'Read preamble' : 'Open filing'} ${icon('chevronRight')}</a>
-        </div>
+      <div class="hm-news-meta-line">
+        <span class="hm-news-kicker">${escapeHtml(newsKicker(a))}</span>${HM_SEP}<time class="hm-news-date">${escapeHtml(shortDate(a.published_at))}</time>${closeText}
       </div>
     </article>`;
 }
@@ -564,30 +548,27 @@ export function newsSectionHtml(
   opts: { limit?: number; heading?: string } = {},
 ): string {
   const articles = (data && data.articles) || [];
-  const pill = newsStatusPillHtml(status);
   const limit = opts.limit || 3;
-  const heading = opts.heading || 'Federal Register Pulse';
+  const heading = opts.heading || 'From the Federal Register';
   if (!articles.length) {
     const canSync = status?.sync_enabled !== false && canManage();
     const syncing = Boolean(status?.syncing);
     return `
+      <div class="hm-sub-head">
+        <span class="hm-kicker">${escapeHtml(heading)}</span>
+        <a class="hm-inline-link" href="#/news">Newsroom</a>
+      </div>
       <div class="hm-news-quiet">
-        <span class="hm-news-quiet-label">${icon('news')} No Federal Register filings cached yet</span>
-        <div class="hm-panel-acts">
-          ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? ' disabled' : ''}>${syncing ? 'Syncing…' : 'Sync now'}</button>` : ''}
-          <a class="hm-inline-link" href="#/news">Open Newsroom ${icon('chevronRight')}</a>
-        </div>
+        <span class="hm-news-quiet-label">No Federal Register articles yet</span>
+        ${canSync ? `<button type="button" class="btn btn-sm" data-hm-act="sync-fr"${syncing ? ' disabled' : ''}>${syncing ? 'Syncing…' : 'Sync now'}</button>` : ''}
       </div>`;
   }
   const items = articles.slice(0, limit).map(newsDispatchCardHtml).join('');
 
   return `
-    <div class="hm-panel-head">
-      <h2 class="hm-panel-title">${escapeHtml(heading)}</h2>
-      <div class="hm-panel-acts">
-        <span id="hm-news-pill">${pill}</span>
-        <a class="hm-inline-link" href="#/news">Open Newsroom ${icon('chevronRight')}</a>
-      </div>
+    <div class="hm-sub-head">
+      <span class="hm-kicker">${escapeHtml(heading)}</span>
+      <a class="hm-inline-link" href="#/news">Newsroom</a>
     </div>
-    <div class="hm-news-grid">${items}</div>`;
+    <div class="hm-news-list">${items}</div>`;
 }

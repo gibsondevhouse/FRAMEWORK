@@ -3,11 +3,13 @@
   .edition { display: none; }
 }
 @media (max-width: 900px) {
-  .topbar { border-bottom: 1px solid var(--line); }
+  .topbar { grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); border-bottom: 1px solid var(--line); }
+  .search-wrap { width: clamp(148px, 34vw, 240px); }
   /* The primary sidebar becomes a bottom bar; the secondary framework drawer slides over it. */
   .layout, html.in-framework .layout, html.rail-compact .layout, .layout.chat-open { --rail-w: 0px; --drawer-col: 0px; --chat-col: 0px; padding-bottom: var(--bar-h); }
   .main-stage.is-split, .main-stage.is-split.is-split-wide { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) minmax(240px, 46%); gap: var(--space-2); }
   .main, .layout.chat-open .main, html.drawer-fly .main { margin: 0; border: 0; border-radius: 0; }
+  .main-search-scrim { inset: 0; border-radius: 0; }
   .split-pane { margin: 0; border-width: 1px 0 0 0; border-radius: 0; }
   .activity-rail, html.in-framework .activity-rail, html.rail-compact .activity-rail {
     position: fixed; left: 0; right: 0; bottom: 0; z-index: calc(var(--z-rail) + 1); height: var(--bar-h);
@@ -21,12 +23,13 @@
   }
   .ar-sec, html.in-framework .ar-sec, html.rail-compact .ar-sec { flex-direction: row; align-items: center; }
   .ar-group, html.in-framework .ar-group, html.rail-compact .ar-group { flex-direction: row; gap: 2px; }
+  .ar-bottom-sec { display: flex; flex-direction: row; align-items: center; }
   .ar-bottom, html.in-framework .ar-bottom, html.rail-compact .ar-bottom { width: auto; margin-left: 2px; padding-top: 0; border-top: 0; }
-  .ar-sec-label, .ar-label, .ar-pill, .ar-frameworks-sec, .ar-desktop-only { display: none !important; }
-  .ar-fw-rail-group { display: none; }
-  html.in-framework .ar-fw-rail-group { display: flex; }
-  html.in-framework .ar-sep { display: block; width: 1px; height: 18px; margin: 0 var(--space-1); }
-  .ar-btn, html.in-framework .ar-btn, html.rail-compact .ar-btn { display: grid; place-items: center; width: 44px; height: 40px; padding: 0; }
+  .ar-sec-head, .ar-sec-label, .ar-label, .ar-pill, .ar-frameworks-sec, .ar-desktop-only { display: none !important; }
+  .ar-fw-rail-sec, .ar-fw-rail-group { display: none; }
+  html.in-framework .ar-fw-rail-sec, html.in-framework .ar-fw-rail-group { display: flex; flex-direction: row; }
+  html.in-framework .ar-sep { display: block; width: 1px; height: 18px; margin: 0 var(--space-1); background: var(--line); }
+  .ar-btn, html.in-framework .ar-btn, html.rail-compact .ar-btn { display: grid; place-items: center; width: 44px; height: 40px; padding: 0; gap: 0; }
   .ar-btn::before, html.in-framework .ar-btn::before, html.rail-compact .ar-btn::before { left: 50%; top: auto; bottom: -1px; width: 16px; height: 2.5px; border-radius: 2px 2px 0 0; transform: translateX(-50%) scaleX(0); }
   .ar-btn.is-active::before, html.in-framework .ar-btn.is-active::before, html.rail-compact .ar-btn.is-active::before { transform: translateX(-50%) scaleX(1); }
   .ar-btn::after { display: none !important; }
@@ -43,7 +46,7 @@
   .view { padding: var(--space-6) var(--space-4) 96px; }
   .view-head:not([hidden]) + .view { padding-top: var(--space-3); }
   .doc-step { padding: 0 var(--space-3); }
-  .topbar-sep, .btn kbd, .search-kbd { display: none; }
+  .btn kbd, .search-kbd { display: none; }
   .title-select { max-width: 180px; }
   .home-hero h1 { font-size: 24px; }
   .doc-title { font-size: 22px; }
@@ -51,13 +54,18 @@
   .result .result-part { margin-left: 0; padding-left: 0; flex-basis: 100%; }
 }
 @media (max-width: 600px) {
-  .brand-text, #chat-toggle .btn-label { display: none; } /* the wordmark shrinks to the geometric F mark */
-  .brand { padding: 0 var(--space-1); }
-  .topbar { gap: var(--space-1); padding: 0 var(--space-2); }
+  #chat-toggle .btn-label { display: none; }
+  .topbar { grid-template-columns: auto minmax(0, 1fr) auto; gap: var(--space-1); padding: 0 var(--space-2); }
   .title-select { max-width: 132px; }
   .title-select-num { display: none; } /* name only on phones */
   .title-pop { position: fixed; top: calc(var(--topbar-h) + var(--space-1)); left: var(--space-2); right: var(--space-2); width: auto; }
-  .search-wrap { margin: 0 var(--space-1); }
+  .search-wrap { width: 100%; max-width: 196px; margin: 0; }
+  .search-dropdown {
+    position: absolute; top: 50%; left: 50%; right: auto;
+    width: calc(100% - var(--space-4));
+    min-height: min(320px, calc(100% - var(--space-4)));
+    max-height: calc(100% - var(--space-4));
+  }
   #chat-toggle { width: 30px; padding: 0; }
   .doc-step .step-word, .doc-step-sep { display: none; }
 }

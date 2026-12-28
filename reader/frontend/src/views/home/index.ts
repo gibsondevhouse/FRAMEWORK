@@ -1,123 +1,132 @@
-import { type AuthorityTier, type CorpusSummary, type HomeFrCat, type HomeTab, type NewsStatusSnapshot, state, type TickerTabId, type TitleSnapshotRow, type TransferJob } from '../../state';
-import { getJSON } from '../../api/client';
+import { type NewsStatusSnapshot, state, type TitleSnapshotRow, type TransferJob } from '../../state';
+import { getJSON, resolveCitation } from '../../api/client';
 import { pollJobsIfActive, queueBatch, setJobs } from '../../api/jobs';
 import { emit, on } from '../../core/events';
 import { onView } from '../../core/view_dispatch';
 import { newsStatusPillHtml } from '../../core/news_format';
 import { loadProjects, type WorkspaceRecord } from '../../core/projects_store';
-import { updateChatContext } from '../../components/chat';
+import { launchChatPrompt, updateChatContext } from '../../components/chat';
 import { restoreTabGroup } from '../../components/reader_tabs';
+import { looksLikeCitation } from '../../core/search_frameworks';
 import { clearTreeSelection, plural, switchTitle } from '../../components/sidebar';
 import { setViewHead } from '../../components/view_head';
-import { enterView, escapeHtml, icon, lsGetJSON, lsSetJSON, showToast } from '../../dom';
+import { enterView, lsGetJSON, lsSetJSON, showToast } from '../../dom';
 import { routeTarget, updateRailBadge } from '../../nav';
 import { ensureNavLibrary } from '../../panels/library_panel';
 import { dom } from '../../state_init';
-import { fmt, loadUsage, type UsageStore } from '../../usage';
-import { allSystemFrameworks, setActiveDesk } from '../../components/corpora';
-import { shortDate } from '../../components/ui';
+import { loadUsage, type UsageStore } from '../../usage';
 import { startNewWorkspace } from '../../views/projects';
-import { pageMastheadHtml } from '../../components/page_shell';
 import { fetchConstitution } from '../../core/constitution';
-import { destroyHomeHero, mountHomeHero, patchHeroInPlace, stepTickerTab, syncTickerTabState, tickerHeroHtml, type HomeNewsItem, type RecentSectionItem, type UpdateAttentionItem } from '../../components/home_hero';
-import { HOME_NEWS_CACHE, HOME_STATUS_CACHE, HOME_TAB_ORDER, HM_SEP, hmJoinSep, installedFallbackList, recentSectionsFor, readCountForTitle, cachedNewsStatus, frAttentionReason, collectAttentionItems, activeTransfersHtml, cachedNewsArticles, newsSkeletonHtml, newsSectionHtml } from './shared';
-import { resumeCardHtml, deadlinesCardHtml, workspacesCardHtml, titlesBandHtml } from './overview';
-import { renderUscTabHtml } from './usc_tab';
-import { renderCfrTabHtml } from './cfr_tab';
-import { renderFrTabHtml } from './fr_tab';
+import {
+  heroPlaceholderFor, heroQuickChipsHtml, homeHeroHtml,
+  type HomeNewsItem, type UpdateAttentionItem,
+} from '../../components/home_hero';
+import {
+  HOME_NEWS_CACHE, HOME_STATUS_CACHE, installedFallbackList,
+  cachedNewsStatus, frAttentionReason, collectAttentionItems,
+  activeTransfersHtml, cachedNewsArticles, newsSkeletonHtml, newsSectionHtml, updatesBannerHtml,
+} from './shared';
+import { yourDeskPanelHtml, deadlinesCardHtml, frameworksShelfHtml } from './overview';
 
-function renderHomeTabBody(
+function renderHomeBody(
   titles: TitleSnapshotRow[],
-  allFrameworks: CorpusSummary[],
-  recent: RecentSectionItem[],
   projects: WorkspaceRecord[],
   totalSections: number,
-  totalRead: number,
   status: NewsStatusSnapshot | null,
   usage: UsageStore,
   attention: UpdateAttentionItem[],
   articles: HomeNewsItem[],
   hasCachedNews: boolean,
-  frameworkCount?: number,
+  frameworkCount: number,
 ): string {
-  const tab = state.homeTab || 'overview';
-  if (tab === 'usc') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderUscTabHtml(allFrameworks, titles, recent, projects, status, usage, articles)}`;
-  if (tab === 'cfr') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderCfrTabHtml(titles, recent, projects, totalSections, totalRead, status, usage, attention)}`;
-  if (tab === 'fr') return `<div class="hm-sub-back"><button type="button" class="hm-inline-link" data-hm-tab="overview">${icon('chevronLeft')} Back to Home</button></div>${renderFrTabHtml(allFrameworks, projects, status, articles, attention, hasCachedNews)}`;
-
   return `
     ${activeTransfersHtml()}
-    ${tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount ?? homeFrameworkFamilies(status).length)}
-    <div class="hm-top">
-      ${resumeCardHtml(recent, titles, usage, projects, totalRead)}
-      ${workspacesCardHtml(projects)}
+    <div class="hm-stage">
+      ${homeHeroHtml({ titles, attention, totalSections, frameworkCount, status })}
+      ${frameworksShelfHtml(titles, status, usage)}
     </div>
-    ${deadlinesCardHtml()}
-    <section class="hm-news" id="hm-news" aria-label="Federal Register Pulse">
-      ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
-    </section>`;
+    ${attention.length ? updatesBannerHtml(attention, titles) : ''}
+    <div class="hm-top">
+      ${yourDeskPanelHtml(titles, usage, projects)}
+      <section class="hm-panel-well hm-moving-well" aria-label="What’s moving">
+        <div class="hm-well-head">
+          <h2 class="hm-panel-title">What’s moving</h2>
+          <div class="hm-panel-acts">
+            <a class="hm-inline-link" href="#/calendar">Calendar</a>
+            <a class="hm-inline-link" href="#/news">Newsroom</a>
+          </div>
+        </div>
+        <div id="hm-deadlines-slot">${deadlinesCardHtml()}</div>
+        <section class="hm-news" id="hm-news" aria-label="From the Federal Register">
+          ${hasCachedNews ? newsSectionHtml({ articles }, status) : newsSkeletonHtml()}
+        </section>
+      </section>
+    </div>`;
+}
+
+function updateHeroInputHints(): void {
+  const input = document.getElementById('hm-hero-input') as HTMLInputElement | null;
+  const form = document.getElementById('hm-desk-form');
+  const hint = document.getElementById('hm-cite-hint');
+  const submitSpan = document.querySelector('#hm-hero-submit span');
+  const mode = state.homeHeroMode || 'search';
+  const q = input?.value ?? state.homeHeroQuery;
+  state.homeHeroQuery = q;
+  const isCite = mode === 'search' && Boolean(q.trim()) && looksLikeCitation(q);
+  if (form) form.dataset.mode = mode;
+  if (hint) hint.hidden = !isCite;
+  if (submitSpan) submitSpan.textContent = mode === 'ask' ? 'Ask' : (isCite ? 'Open' : 'Search');
 }
 
 function patchHomeDynamicBands(
   titles: TitleSnapshotRow[],
   status: NewsStatusSnapshot | null,
   articles: HomeNewsItem[] = cachedNewsArticles(),
-  replaceBody = false,
 ): void {
   const usage = loadUsage();
-  const installed = new Set(titles.map(t => t.title));
-  const recent = recentSectionsFor(usage, installed);
   const projects = loadProjects();
   const totalSections = titles.reduce((a, t) => a + Number(t.section_count || 0), 0);
-  const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
-  const allFrameworks = allSystemFrameworks(titles, titles, status);
   const attention = collectAttentionItems(titles, status);
-
   const frameworkCount = homeFrameworkFamilies(status).length;
-  const folioRight = document.querySelector<HTMLElement>('.hm .pg-folio-right');
-  if (folioRight) folioRight.innerHTML = homeFolioRightHtml(status);
 
-  const activeTab = state.homeTab || 'overview';
+  const typingInHero = document.activeElement?.id === 'hm-hero-input';
   const tabBody = document.getElementById('hm-tab-body');
-  if (tabBody && activeTab === 'overview') {
-    tabBody.setAttribute('aria-label', 'Home desk');
-  }
+  if (!tabBody) return;
 
-  if (replaceBody || activeTab !== 'overview' || !document.getElementById('hm-updates')) {
-    if (tabBody) {
-      const prevSnapLoaded = document.getElementById('hm-titles')?.dataset.snapshotLoaded;
-      const prevNewsLoaded = document.getElementById('hm-news')?.dataset.newsLoaded;
-      tabBody.innerHTML = renderHomeTabBody(
-        titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage, attention, articles, true, frameworkCount,
-      );
-      mountHomeHero();
-      const nextTitles = document.getElementById('hm-titles');
-      if (nextTitles && prevSnapLoaded) nextTitles.dataset.snapshotLoaded = prevSnapLoaded;
-      const nextNews = document.getElementById('hm-news');
-      if (nextNews && prevNewsLoaded) nextNews.dataset.newsLoaded = prevNewsLoaded;
-    }
+  if (!typingInHero && !document.getElementById('hm-hero')) {
+    tabBody.innerHTML = renderHomeBody(
+      titles, projects, totalSections, status, usage, attention, articles, true, frameworkCount,
+    );
     return;
   }
 
-  const updEl = document.getElementById('hm-updates');
-  if (updEl) {
-    // Patch in place so the console's flap instances, ET clock, live-cycle
-    // state and histogram survive background refreshes.
-    const patched = patchHeroInPlace(
-      allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount,
-    );
-    if (!patched) {
-      updEl.outerHTML = tickerHeroHtml(allFrameworks, titles, status, attention, articles, recent, totalSections, totalRead, projects.length, frameworkCount);
-      mountHomeHero();
-    }
+  // Patch sections in place so typing focus in the hero input is never disturbed.
+  const chipsEl = document.getElementById('hm-hero-chips');
+  if (chipsEl && !typingInHero) {
+    chipsEl.hidden = state.homeHeroMode !== 'ask';
+    chipsEl.innerHTML = heroQuickChipsHtml(titles);
   }
 
-  const box = document.getElementById('hm-titles');
-  if (box) {
-    const loaded = box.dataset.snapshotLoaded;
-    box.outerHTML = titlesBandHtml(titles, allFrameworks, recent, projects, totalSections, totalRead, status, usage);
-    const nextBox = document.getElementById('hm-titles');
-    if (nextBox && loaded) nextBox.dataset.snapshotLoaded = loaded;
+  const updBanner = document.querySelector('#hm-tab-body > .hm-updates.is-attention');
+  if (attention.length) {
+    const html = updatesBannerHtml(attention, titles);
+    if (updBanner) updBanner.outerHTML = html;
+    else document.querySelector('.hm-stage')?.insertAdjacentHTML('afterend', html);
+  } else if (updBanner) {
+    updBanner.remove();
+  }
+
+  const shelfEl = document.getElementById('hm-titles');
+  if (shelfEl) {
+    const loaded = shelfEl.dataset.snapshotLoaded;
+    shelfEl.outerHTML = frameworksShelfHtml(titles, status, usage);
+    const nextShelf = document.getElementById('hm-titles');
+    if (nextShelf && loaded) nextShelf.dataset.snapshotLoaded = loaded;
+  }
+
+  const deskEl = document.querySelector('.hm-desk-well');
+  if (deskEl && !deskEl.contains(document.activeElement)) {
+    deskEl.outerHTML = yourDeskPanelHtml(titles, usage, projects);
   }
 }
 
@@ -152,7 +161,7 @@ async function hydrateHome(seq: number): Promise<void> {
       lsSetJSON(HOME_NEWS_CACHE, { t: Date.now(), data: { articles: freshArticles.slice(0, 30), total: data.total, offset: 0 } });
     }
     const box = document.getElementById('hm-news');
-    if (box && (state.homeTab || 'overview') === 'overview') {
+    if (box) {
       box.innerHTML = newsSectionHtml(data, enrichedStatus);
     }
     const titles = state.homeSnapshot?.titles || installedFallbackList();
@@ -167,7 +176,6 @@ async function hydrateHome(seq: number): Promise<void> {
     if (el && seq === state.routeSeq) el.dataset.newsLoaded = '1';
   });
 
-  // Silently check eCFR catalog staleness (cached 60s; gracefully ignored if offline)
   const libPromise = ensureNavLibrary().then(() => {
     if (seq !== state.routeSeq) return;
     updateRailBadge();
@@ -184,9 +192,6 @@ async function hydrateHome(seq: number): Promise<void> {
   await Promise.allSettled([titlesPromise, newsPromise, libPromise, constPromise]);
 }
 
-/** Framework families the app can actually open here, used by the Home folio and the Desk
- *  tab so both show one number. The Federal Register counts once the Newsroom feed has any
- *  status or cached filings, even before the search archive is built. */
 function homeFrameworkFamilies(status: NewsStatusSnapshot | null): string[] {
   const fw = state.installedFrameworks;
   const cached = lsGetJSON<{ data?: { articles?: HomeNewsItem[] } } | null>(HOME_NEWS_CACHE);
@@ -202,11 +207,6 @@ function homeFrameworkFamilies(status: NewsStatusSnapshot | null): string[] {
   ].filter(Boolean);
 }
 
-function homeFolioRightHtml(status: NewsStatusSnapshot | null): string {
-  const codes = homeFrameworkFamilies(status);
-  return `<span>${escapeHtml(plural(codes.length, 'federal framework'))}</span>${HM_SEP}<span>${codes.length ? escapeHtml(codes.join(' / ')) : 'Nothing installed yet'}</span>`;
-}
-
 export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): void {
   state.currentSection = null;
   state.currentPart = null;
@@ -214,48 +214,25 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
   updateChatContext();
   document.title = 'Home — FRAMEWORK';
   setViewHead('');
-  destroyHomeHero();
 
   const usage = loadUsage();
   const titles = installedFallbackList();
-  const installed = new Set(titles.map(t => t.title));
-  const recent = recentSectionsFor(usage, installed);
   const projects = loadProjects();
   const totalSections = titles.reduce((a, t) => a + Number(t.section_count || 0), 0);
-  const totalRead = titles.reduce((a, t) => a + readCountForTitle(t.title, usage), 0);
 
   const cachedNews = lsGetJSON<{ data?: { articles?: HomeNewsItem[] } } | null>(HOME_NEWS_CACHE);
   const status = cachedNewsStatus();
-  const allFrameworks = allSystemFrameworks(titles, titles, status);
   const attention = collectAttentionItems(titles, status);
 
-  const sub = hmJoinSep([
-    'Federal codes, statutes & daily rulemaking',
-    totalRead ? `${fmt(totalRead)} ${totalRead === 1 ? 'section' : 'sections'} studied` : '',
-    projects.length ? escapeHtml(plural(projects.length, 'active workspace')) : '',
-  ]);
-
   const scrollTop = dom.main.scrollTop;
-  const edText = state.metaInfo.edition ? `Edition ${escapeHtml(shortDate(state.metaInfo.edition))}` : 'Local Archive';
   const frameworkCount = homeFrameworkFamilies(status).length;
   dom.view.innerHTML = `
     <div class="hm pg">
-      ${pageMastheadHtml({
-        folioLeftHtml: `<span class="pg-folio-brand">FRAMEWORK</span>${HM_SEP}<span>${edText}</span>`,
-        folioRightHtml: homeFolioRightHtml(status),
-        title: 'Home',
-        subHtml: sub,
-        actionsHtml: `<button type="button" class="btn btn-sm" data-hm-act="new-workspace">${icon('plus')} New workspace</button>
-            <a class="btn btn-sm" href="#/library">${icon('download')} Library</a>`,
-      })}
-      <div id="hm-tab-body" role="tabpanel" aria-label="Home desk">
-        ${renderHomeTabBody(
+      <div id="hm-tab-body" aria-label="Home desk">
+        ${renderHomeBody(
           titles,
-          allFrameworks,
-          recent,
           projects,
           totalSections,
-          totalRead,
           status,
           usage,
           attention,
@@ -266,7 +243,6 @@ export function renderHomeScreen({ enter = true }: { enter?: boolean } = {}): vo
       </div>
     </div>`;
 
-  mountHomeHero();
   if (enter) enterView();
   else dom.main.scrollTop = scrollTop;
   hydrateHome(state.routeSeq);
@@ -297,9 +273,7 @@ function watchHomeNewsSync(seq: number): void {
     }
     updateRailBadge();
     const box = document.getElementById('hm-news');
-    if (box && (state.homeTab || 'overview') === 'overview') {
-      box.innerHTML = newsSectionHtml(data, enrichedStatus);
-    }
+    if (box) box.innerHTML = newsSectionHtml(data, enrichedStatus);
     const titles = state.homeSnapshot?.titles || installedFallbackList();
     patchHomeDynamicBands(titles, enrichedStatus, freshArticles);
     const errReason = Object.values(enrichedStatus.sources || {}).find(s => s && s.enabled && s.last_error)?.last_error;
@@ -354,105 +328,82 @@ export function refreshHomeIfActive(): void {
   }
 }
 
-function activateHomeTab(nextTab: HomeTab, focusTab = false): void {
-  if (!HOME_TAB_ORDER.includes(nextTab)) return;
-  if (nextTab !== state.homeTab) {
-    state.homeTab = nextTab;
-    const titles = state.homeSnapshot?.titles || installedFallbackList();
-    patchHomeDynamicBands(titles, cachedNewsStatus(), cachedNewsArticles(), true);
+onView('input', (e) => {
+  const target = e.target as HTMLInputElement | null;
+  if (target?.id === 'hm-hero-input') {
+    updateHeroInputHints();
   }
-  if (focusTab) {
-    document.getElementById(`hm-tab-${nextTab}`)?.focus();
-  }
-}
+});
 
-onView('keydown', (ev) => {
-  const e = ev as KeyboardEvent;
-  const tkTabBtn = (e.target as Element | null)?.closest<HTMLElement>('.hm-ticker-hero [data-hm-tk-tab]');
-  if (tkTabBtn) {
-    if (e.key === 'Escape' && state.homeTickerTab !== 'overview') {
-      e.preventDefault();
-      state.homeTickerTab = 'overview';
-      syncTickerTabState('overview');
-      return;
-    }
-    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft' || e.key === 'Home' || e.key === 'End') {
-      e.preventDefault();
-      stepTickerTab(e.key);
-      return;
-    }
+onView('submit', (e) => {
+  const form = (e.target as Element | null)?.closest<HTMLFormElement>('#hm-desk-form');
+  if (!form) return;
+  e.preventDefault();
+  const input = document.getElementById('hm-hero-input') as HTMLInputElement | null;
+  const q = (input?.value || '').trim();
+  if (!q) {
+    input?.focus();
+    return;
   }
-  // `[` / `]` step the numbered index tabs from anywhere on Home that isn't typing.
-  if ((e.key === '[' || e.key === ']') && state.homeTab === 'overview' && document.getElementById('hm-updates')) {
-    const el = e.target as Element | null;
-    if (!el?.closest('input, textarea, select, [contenteditable="true"]')) {
-      e.preventDefault();
-      stepTickerTab(e.key);
-      return;
-    }
+  state.homeHeroQuery = q;
+  if (state.homeHeroMode === 'ask') {
+    launchChatPrompt(q, { submit: true });
+    return;
   }
-
-  const tabBtn = (e.target as Element | null)?.closest<HTMLElement>('#hm-tabs [data-hm-tab]');
-  if (!tabBtn) return;
-  const cur = (tabBtn.dataset.hmTab || 'overview') as HomeTab;
-  const idx = HOME_TAB_ORDER.indexOf(cur);
-  if (idx < 0) return;
-
-  let nextIdx = -1;
-  if (e.key === 'ArrowRight') nextIdx = (idx + 1) % HOME_TAB_ORDER.length;
-  else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + HOME_TAB_ORDER.length) % HOME_TAB_ORDER.length;
-  else if (e.key === 'Home') nextIdx = 0;
-  else if (e.key === 'End') nextIdx = HOME_TAB_ORDER.length - 1;
-
-  if (nextIdx >= 0) {
-    e.preventDefault();
-    activateHomeTab(HOME_TAB_ORDER[nextIdx]!, true);
+  if (looksLikeCitation(q)) {
+    void resolveCitation(q, state.currentTitle).then(res => {
+      if (res?.outcome === 'resolved' && res.route) window.location.hash = res.route;
+      else window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    }).catch(() => {
+      window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
+    });
+    return;
   }
+  window.location.hash = `#/search?q=${encodeURIComponent(q)}`;
 });
 
 onView('click', async (e) => {
   if (!dom.view.querySelector('.hm')) return;
   const t = e.target as Element | null;
 
-  const tkTabBtn = t?.closest<HTMLElement>('[data-hm-tk-tab]');
-  if (tkTabBtn) {
-    const clickedTab = (tkTabBtn.dataset.hmTkTab || 'overview') as TickerTabId;
-    const nextTab: TickerTabId = state.homeTickerTab === clickedTab && clickedTab !== 'overview' ? 'overview' : clickedTab;
-    state.homeTickerTab = nextTab;
-    syncTickerTabState(nextTab);
+  const modeBtn = t?.closest<HTMLElement>('[data-hm-mode]');
+  if (modeBtn) {
+    const nextMode = modeBtn.dataset.hmMode === 'ask' ? 'ask' : 'search';
+    if (nextMode !== state.homeHeroMode) {
+      state.homeHeroMode = nextMode;
+      const titles = state.homeSnapshot?.titles || installedFallbackList();
+      document.querySelectorAll<HTMLElement>('[data-hm-mode]').forEach(btn => {
+        const active = btn.dataset.hmMode === nextMode;
+        btn.classList.toggle('active', active);
+        btn.setAttribute('aria-pressed', String(active));
+      });
+      const input = document.getElementById('hm-hero-input') as HTMLInputElement | null;
+      if (input) {
+        input.placeholder = heroPlaceholderFor(nextMode);
+        input.setAttribute('aria-label', nextMode === 'ask' ? 'Ask the assistant a question' : 'Search or enter a citation');
+        input.spellcheck = nextMode === 'ask';
+      }
+      const iconSlot = document.getElementById('hm-desk-icon');
+      if (iconSlot) {
+        iconSlot.innerHTML = nextMode === 'ask'
+          ? '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.25 9.35 6.65 13.75 8 9.35 9.35 8 13.75 6.65 9.35 2.25 8 6.65 6.65Z"/></svg>'
+          : '<svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="7" cy="7" r="4.25"/><path d="m10.2 10.2 3.3 3.3"/></svg>';
+      }
+      const chipsEl = document.getElementById('hm-hero-chips');
+      if (chipsEl) {
+        chipsEl.hidden = nextMode !== 'ask';
+        chipsEl.innerHTML = heroQuickChipsHtml(titles);
+      }
+      updateHeroInputHints();
+      input?.focus();
+    }
     return;
   }
 
-  const tabBtn = t?.closest<HTMLElement>('[data-hm-tab]');
-  if (tabBtn) {
-    const nextTab = (tabBtn.dataset.hmTab || 'overview') as HomeTab;
-    activateHomeTab(nextTab, false);
-    return;
-  }
-
-  const frCatBtn = t?.closest<HTMLElement>('[data-hm-fr-cat]');
-  if (frCatBtn) {
-    const nextCat = (frCatBtn.dataset.hmFrCat || 'all') as HomeFrCat;
-    state.homeFrCat = state.homeFrCat === nextCat && nextCat !== 'all' ? 'all' : nextCat;
-    const titles = state.homeSnapshot?.titles || installedFallbackList();
-    patchHomeDynamicBands(titles, cachedNewsStatus(), cachedNewsArticles(), true);
-    return;
-  }
-
-  const tierBtn = t?.closest<HTMLElement>('[data-hm-tier]');
-  if (tierBtn) {
-    const nextTier = (tierBtn.dataset.hmTier || 'all') as 'all' | AuthorityTier;
-    state.homeTierFilter = state.homeTierFilter === nextTier && nextTier !== 'all' ? 'all' : nextTier;
-    const titles = state.homeSnapshot?.titles || installedFallbackList();
-    patchHomeDynamicBands(titles, cachedNewsStatus());
-    return;
-  }
-
-  const deskBtn = t?.closest<HTMLElement>('[data-desk]');
-  if (deskBtn) {
-    setActiveDesk(deskBtn.dataset.desk || 'all');
-    const titles = state.homeSnapshot?.titles || installedFallbackList();
-    patchHomeDynamicBands(titles, cachedNewsStatus());
+  const promptBtn = t?.closest<HTMLElement>('[data-hm-prompt]');
+  if (promptBtn) {
+    const prompt = promptBtn.dataset.hmPrompt || '';
+    if (prompt) launchChatPrompt(prompt, { submit: true });
     return;
   }
 
@@ -588,14 +539,8 @@ on('projects:changed', ({ quiet }) => { if (!quiet) refreshHomeIfActive(); });
 on('env:saved', () => refreshHomeIfActive());
 on('calendar:summary', () => {
   if (routeTarget() !== 'overview' || !dom.view.querySelector('.hm')) return;
-  const html = deadlinesCardHtml();
-  const slot = document.getElementById('hm-deadlines');
-  if (slot) {
-    if (html) slot.outerHTML = html;
-    else slot.remove();
-  } else if (html) {
-    document.getElementById('hm-news')?.insertAdjacentHTML('beforebegin', html);
-  }
+  const slot = document.getElementById('hm-deadlines-slot');
+  if (slot) slot.innerHTML = deadlinesCardHtml();
 });
 on('jobs:updated', () => {
   if (routeTarget() === 'overview' && dom.view.querySelector('.hm')) {

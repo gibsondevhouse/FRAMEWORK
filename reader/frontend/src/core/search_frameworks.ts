@@ -120,6 +120,30 @@ export function frameworkGroups(data: SearchResponse): FrameworkGroup[] {
   return out;
 }
 
+/** Whether a query looks like a citation the strict resolver can answer directly. */
+export function looksLikeCitation(q: string): boolean {
+  return /^(?:reg:\/\/|(?:title\s*)?\d+\s*(?:C\.?\s*F\.?\s*R\.?|U\.?\s*S\.?\s*C\.?\.?|FR)\b|§\s*\d|pub\.?\s*l\.?\s*\d|art\.?\s+[ivx]+|amend\.?\s+[ivx]+|\d+\.\d+[a-z]?(?:\([a-zA-Z0-9]{1,4}\))*$)/i.test(q.trim());
+}
+
+/** Starter assistant prompts per CFR title (shared by chat welcome & Home hero). */
+export const HOME_PROMPTS: Record<number, string[]> = {
+  29: [
+    'How do overtime exemptions work under Part 541?',
+    'What are OSHA’s main hazard communication rules?',
+    'What are employer responsibilities under FMLA?',
+  ],
+  40: [
+    'What makes a waste “hazardous” under RCRA?',
+    'When does a facility need a Title V operating permit?',
+    'What has to be reported after a chemical spill, and to whom?',
+  ],
+  49: [
+    'What are the placarding rules for hazmat shipments?',
+    'Who needs a CDL, and what disqualifies a driver?',
+    'Which carriers are subject to the FMCSA safety regulations?',
+  ],
+};
+
 /** What `/api/frameworks` said, with the CFR and U.S.C. counts taken from the title lists the
  *  caller fetched itself (they are the fresher source); a failed request leaves the rest false. */
 export function mergeFrameworks(fw: InstalledFrameworks | null, cfrTitles: number, uscTitles: number): InstalledFrameworks {

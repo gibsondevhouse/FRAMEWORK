@@ -9,7 +9,8 @@ import { resultCardsHtml } from './result_cards';
 export { TOOL_LABELS };
 import { OpenItem, openItemFromHash } from '../core/chat_context';
 import { escapeHtml, icon, renderMarkdown, showToast } from '../dom';
-import { anyFrameworkInstalled } from '../core/search_frameworks';
+import { anyFrameworkInstalled, HOME_PROMPTS } from '../core/search_frameworks';
+export { HOME_PROMPTS };
 import { applyNav } from '../nav';
 import { dom } from '../state_init';
 import { legalNoticeHtml } from './legal_notice';
@@ -200,24 +201,6 @@ export function updateChatContext(): void {
 }
 
 on('route:changed', () => updateChatContext());
-
-export const HOME_PROMPTS: Record<number, string[]> = {
-  29: [
-    'How do overtime exemptions work under Part 541?',
-    'What are OSHA’s main hazard communication rules?',
-    'What are employer responsibilities under FMLA?',
-  ],
-  40: [
-    'What makes a waste “hazardous” under RCRA?',
-    'When does a facility need a Title V operating permit?',
-    'What has to be reported after a chemical spill, and to whom?',
-  ],
-  49: [
-    'What are the placarding rules for hazmat shipments?',
-    'Who needs a CDL, and what disqualifies a driver?',
-    'Which carriers are subject to the FMCSA safety regulations?',
-  ],
-};
 
 export function launchChatPrompt(prompt: string, { submit = true }: { submit?: boolean } = {}): void {
   if (!anyFrameworkInstalled(state.installedFrameworks)) return;
