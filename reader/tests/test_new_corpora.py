@@ -283,6 +283,11 @@ class ConstitutionTests(CorpusTestCase):
         d = c.get("/api/constitution").json()
         self.assertTrue(d["installed"])
         self.assertEqual(d["outline"][0]["id"], "preamble")
+        self.assertNotIn("units", d)
+        full = c.get("/api/constitution", params={"full": "true"}).json()
+        self.assertEqual([u["id"] for u in full["units"]],
+                         ["preamble", "art1-s1", "art1-s2", "art5", "amdt1", "amdt14-s1", "amdt14-s5"])
+        self.assertEqual(full["units"][2]["notes"], ["This clause requires election by the people."])
         self.assertEqual(c.get("/api/constitution/unit/amdt1").json()["label"], "Amdt. I")
         self.assertEqual(c.get("/api/constitution/search", params={"q": "religion"}).json()["results"][0]["id"], "amdt1")
         # Global search carries the Constitution (and any other requested corpus) as its own block.

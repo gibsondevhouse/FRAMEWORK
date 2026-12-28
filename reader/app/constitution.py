@@ -313,6 +313,20 @@ def get_unit(uid: str) -> dict | None:
     return {**dict(row), "notes": notes, "prev": prev["id"] if prev else None, "next": nxt["id"] if nxt else None}
 
 
+def all_units() -> list[dict]:
+    """Every unit in reading order, each with its `notes` list (for the full-document reader)."""
+    with read_con() as con:
+        if con is None:
+            return []
+        rows = [dict(r) for r in con.execute("SELECT * FROM units ORDER BY ord")]
+        notes_by_unit: dict[str, list[str]] = {}
+        for r in con.execute("SELECT unit_id, text FROM notes ORDER BY unit_id, ord"):
+            notes_by_unit.setdefault(r["unit_id"], []).append(r["text"])
+    for u in rows:
+        u["notes"] = notes_by_unit.get(u["id"], [])
+    return rows
+
+
 def search(q: str, limit: int = 20, include_notes: bool = False) -> dict:
     from .store import fts_query
     fq = fts_query(q)

@@ -1606,7 +1606,19 @@ class BehaviorTests(BrowserCase):
         self.assertEqual(page.locator("#lib-tabs [data-lib-tab]").count(), 5)
         self.assertEqual(page.get_attribute("#lib-tab-overview", "aria-selected"), "true")
         self.assertEqual(page.locator(".lib-corpus-row").count(), 4)
+        self.assertEqual(page.locator(".lib-corpus-row .lib-fw-info").count(), 4)
+        self.assertEqual(page.locator("#lib-col-const .lib-fw-info").get_attribute("href"), "#/constitution/")
+        self.assertEqual(page.locator("#lib-col-usc .lib-fw-info").get_attribute("href"), "#/usc/")
+        self.assertEqual(page.locator("#lib-col-plaw .lib-fw-info").get_attribute("href"), "#/law/")
+        self.assertEqual(page.locator("#lib-col-cfr .lib-fw-info").get_attribute("href"), "#/cfr/")
         self.assertIn("Federal Register", page.inner_text(".pg-head-acts"))
+        # Each framework Info landing route renders cleanly.
+        for landing_hash, landing_id in [("#/usc/", "#usc-landing"), ("#/law/", "#plaw-landing"), ("#/cfr/", "#cfr-landing")]:
+            page.goto(f"{ENV.base_url}/{landing_hash}")
+            page.wait_for_selector(f"{landing_id}.fw-landing", timeout=10000)
+            self.assertEqual(page.locator(f"{landing_id} .fw-brief-col").count(), 3)
+        page.goto(f"{ENV.base_url}/#/library")
+        page.wait_for_selector("#lib-tabs", timeout=10000)
         # The U.S. Code tab lists every title (53 live + 1 reserved) under topic desks, then the
         # appendix titles (5a, 11a, 18a, 28a live; 50a eliminated, under Reserved).
         page.click("#lib-tab-usc")

@@ -206,11 +206,11 @@ export function storageMeterHtml(
   expandedGroups: ReadonlySet<string>,
 ): string {
   const defaultSpotlight = breakdown.totalBytes > 0
-    ? 'Hover or focus a bar segment or collection to inspect its share.'
-    : 'No federal collections are downloaded on this computer yet.';
+    ? 'Hover or focus a bar segment or framework to inspect its share.'
+    : 'No federal frameworks are downloaded on this computer yet.';
 
   const barHtml = breakdown.totalBytes > 0
-    ? `<div class="storage-bar" role="group" aria-label="Storage distribution across collections">
+    ? `<div class="storage-bar" role="group" aria-label="Storage distribution across frameworks">
         ${breakdown.groups.map((g, i) => {
           const flexWeight = Math.max(g.pct, 2.2).toFixed(2);
           const sz = fmtBytes(g.bytes) || '0 KB';
@@ -270,12 +270,12 @@ export function storageMeterHtml(
       <div class="storage-hero-block">
         <div class="ds-storage-hero">
           <span class="ds-storage-val">${escapeHtml(fmtBytes(breakdown.totalBytes) || '0 KB')}</span>
-          <span class="ds-storage-sub">${breakdown.collectionCount ? `across ${plural(breakdown.collectionCount, 'collection')}` : 'on this computer'}</span>
+          <span class="ds-storage-sub">${breakdown.collectionCount ? `across ${plural(breakdown.collectionCount, 'framework')}` : 'on this computer'}</span>
         </div>
         <p class="storage-spotlight" id="ds-storage-spotlight" data-default-spotlight="${escapeHtml(defaultSpotlight)}">${escapeHtml(defaultSpotlight)}</p>
       </div>
       ${barHtml}
-      ${rowsHtml ? `<div class="storage-list" role="region" aria-label="Storage breakdown by collection">${rowsHtml}</div>` : ''}
+      ${rowsHtml ? `<div class="storage-list" role="region" aria-label="Storage breakdown by framework">${rowsHtml}</div>` : ''}
     </div>`;
 }
 
