@@ -4161,19 +4161,25 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
 .nt-omnibox {
   display: flex; align-items: center; gap: var(--space-2);
   min-height: 44px; padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
-  border: 1px solid var(--line-strong); border-radius: var(--r-10);
-  background: var(--card); box-shadow: var(--shadow-inset-field);
+  border: 1px solid var(--line); border-radius: var(--r-10);
+  background: var(--card); box-shadow: var(--card-top);
   transition: border-color var(--t-ui) var(--ease-out), background-color var(--t-ui) var(--ease-out), box-shadow var(--t-ui) var(--ease-out);
 }
-.nt-omnibox:hover { background: var(--card-hover); }
-.nt-omnibox:focus-within { background: var(--panel); box-shadow: var(--shadow-inset-field), var(--field-focus); }
-.nt-search-icon { display: inline-flex; flex: none; color: var(--fg-3); }
+.nt-omnibox:hover { border-color: color-mix(in oklab, var(--line-strong) 65%, var(--line)); background: var(--card-hover); }
+.nt-omnibox:focus-within {
+  border-color: color-mix(in oklab, var(--line-strong) 82%, var(--line));
+  background: var(--card-hover);
+  box-shadow: var(--card-top);
+}
+.nt-search-icon { display: inline-flex; flex: none; color: var(--fg-3); transition: color var(--t-quick) var(--ease-out); }
+.nt-omnibox:focus-within .nt-search-icon { color: var(--fg-2); }
 .nt-search-icon .icon { width: 15px; height: 15px; }
 .nt-input {
   flex: 1 1 auto; min-width: 0; height: 32px; padding: 0; border: 0; outline: none;
-  background: transparent; color: var(--fg-strong); font: var(--w-regular) 14px/1.4 var(--sans);
+  background: transparent; color: var(--fg-strong); caret-color: var(--fg-2);
+  font: var(--w-regular) 14px/1.4 var(--sans);
 }
-.nt-input:focus-visible { outline: none; }
+.nt-input:focus, .nt-input:focus-visible { outline: none; box-shadow: none; }
 .nt-input::placeholder { color: var(--fg-4); }
 .nt-cite-pill {
   flex: none; padding: 2px var(--space-2); border-radius: var(--r-pill);
@@ -4182,7 +4188,15 @@ a.xref-web:hover, a.xref-web:focus-visible { background: var(--hover); color: va
   color: var(--accent); font: var(--w-medium) 11px/1.2 var(--sans);
 }
 .nt-cite-pill[hidden] { display: none; }
-.nt-submit { flex: none; height: 30px; padding: 0 var(--space-3); }
+.nt-submit {
+  flex: none; height: 30px; padding: 0 var(--space-3);
+  border-color: var(--line); background: var(--hover); color: var(--fg-3);
+  transition: border-color var(--t-quick) var(--ease-out), background-color var(--t-quick) var(--ease-out), color var(--t-quick) var(--ease-out);
+}
+.nt-submit:hover { border-color: var(--line-strong); background: var(--active); color: var(--fg-strong); }
+.nt-omnibox:has(.nt-input:not(:placeholder-shown)) .nt-submit {
+  border-color: var(--line-strong); background: var(--active); color: var(--fg-strong);
+}
 
 .nt-results {
   display: flex; flex-direction: column; gap: 2px;

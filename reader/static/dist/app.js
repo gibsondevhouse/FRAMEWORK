@@ -13394,7 +13394,7 @@ function mountNewTabView(container, opts) {
         <span class="nt-search-icon" aria-hidden="true">${icon("search")}</span>
         <input id="${inputId}" class="nt-input" type="search" placeholder="Search or enter a citation (29 CFR 1910.1200, 42 U.S.C. 1983, Art. I § 8)…" aria-label="Search or enter a citation" autocomplete="off" spellcheck="false">
         <span class="nt-cite-pill" hidden>Citation</span>
-        <button type="submit" class="btn btn-sm btn-accent nt-submit">Search</button>
+        <button type="submit" class="btn btn-sm nt-submit">Search</button>
       </form>
       <div class="nt-results" role="listbox" aria-label="Matching provisions" hidden></div>
       <div class="nt-sections">
