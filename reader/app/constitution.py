@@ -51,6 +51,9 @@ CREATE VIRTUAL TABLE notes_fts USING fts5(unit_id UNINDEXED, text, tokenize='por
 """
 _ROMAN = {"I": 1, "V": 5, "X": 10, "L": 50, "C": 100}
 _WS = re.compile(r"\s+")
+_PUNCT_SPACE = re.compile(r"\s+([.,;:])")
+_HMAN_STARS = re.compile(r"\s*\*(?:\s*\*)+\s*")
+_LEADING_AMDT_NUM = re.compile(r"^\d{1,2}\s+(?!U\.S\.C\.|Stat\.|States\b)(?=[A-Z“\"\[])")
 
 
 def log(msg: str) -> None:
@@ -107,13 +110,21 @@ def _text(el: ET.Element) -> str:
         if e.tail and e is not el:
             parts.append(e.tail)
     walk(el)
-    return _WS.sub(" ", " ".join(parts)).strip()
+    cleaned = _HMAN_STARS.sub(" ", " ".join(parts))
+    return _PUNCT_SPACE.sub(r"\1", _WS.sub(" ", cleaned)).strip()
 
 
-def _notes(el: ET.Element) -> list[str]:
+def _notes(el: ET.Element, *, strip_leading_num: bool = False) -> list[str]:
     out = []
     for n in el.iter(NS + "note"):
-        t = _WS.sub(" ", " ".join(n.itertext())).strip()
+        ps = n.findall(NS + "p")
+        if ps:
+            paras = [_PUNCT_SPACE.sub(r"\1", _WS.sub(" ", " ".join(p.itertext()))).strip() for p in ps]
+            t = "\n\n".join(p for p in paras if p)
+        else:
+            t = _PUNCT_SPACE.sub(r"\1", _WS.sub(" ", " ".join(n.itertext()))).strip()
+        if strip_leading_num and t:
+            t = _LEADING_AMDT_NUM.sub("", t)
         if t:
             out.append(t)
     return out
@@ -133,8 +144,11 @@ def parse(xml_bytes: bytes) -> list[dict]:
         text, num = _text(el), _num(el)
         if num and text.startswith(num):          # "Section 1. All persons …" → "All persons …"
             text = text[len(num):].lstrip(" .")
+        if kind == "amendment" and section is None:
+            text = _LEADING_AMDT_NUM.sub("", text)
         units.append({"id": uid, "ord": len(units) + 1, "kind": kind, "article": article, "amendment": amendment,
-                      "section": section, "label": label, "text": text, "notes": _notes(el)})
+                      "section": section, "label": label, "text": text,
+                      "notes": _notes(el, strip_leading_num=(amendment is not None))})
 
     pre = root.find(f".//{NS}preamble")
     if pre is not None:

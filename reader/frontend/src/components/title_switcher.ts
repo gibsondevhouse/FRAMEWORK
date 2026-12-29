@@ -167,17 +167,21 @@ export function fillTitleSelect(): void {
     dom.titleSelect.dataset.refTier = 'const';
     dom.titleSelect.title = 'U.S. Constitution — switch federal framework';
     if (dom.edition) {
-      dom.edition.textContent = '';
-      dom.edition.title = '';
+      const constEd = state.activeCorpus?.tier === 'federal-constitution' ? (state.activeCorpus.edition || '') : '';
+      dom.edition.textContent = constEd;
+      dom.edition.title = constEd ? 'Constitution edition' : '';
     }
   } else if (kind === 'plaw') {
-    if (numEl) numEl.textContent = 'Pub. L.';
-    if (nameEl) nameEl.textContent = 'Public Laws';
+    const onLaw = /^\/law\/[^/]+/.test((state.activeRoute || '/').split('?')[0] || '') ? state.currentPlaw : null;
+    if (numEl) numEl.textContent = onLaw?.label || 'Pub. L.';
+    if (nameEl) nameEl.textContent = onLaw ? (onLaw.title || 'Public Law') : 'Public Laws';
     dom.titleSelect.dataset.refTier = 'usc';
-    dom.titleSelect.title = 'Public Laws — switch federal framework';
+    dom.titleSelect.title = onLaw
+      ? `${onLaw.label}: ${onLaw.title} — switch federal framework`
+      : 'Public Laws — switch federal framework';
     if (dom.edition) {
-      dom.edition.textContent = '';
-      dom.edition.title = '';
+      dom.edition.textContent = onLaw?.edition || '';
+      dom.edition.title = onLaw?.edition ? `${onLaw.label} session` : '';
     }
   } else if (kind === 'agenda') {
     if (numEl) numEl.textContent = 'Agenda';
@@ -230,8 +234,8 @@ export function fillTitleSelect(): void {
     dom.titleSelect.dataset.refTier = 'cfr';
     dom.titleSelect.title = `${state.currentTitle} CFR${name ? ': ' + name : ''} — switch federal framework`;
     if (dom.edition) {
-      dom.edition.textContent = ed ? `eCFR ${ed}` : '';
-      dom.edition.title = 'eCFR edition loaded for this title';
+      dom.edition.textContent = ed ? `Edition ${shortDate(ed) || ed}` : '';
+      dom.edition.title = ed ? `CFR edition ${ed}` : '';
     }
   } else {
     if (numEl) numEl.textContent = 'Federal';

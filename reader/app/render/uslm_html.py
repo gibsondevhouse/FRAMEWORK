@@ -17,6 +17,7 @@ from html import escape
 from urllib.parse import quote
 
 _USC_REF = re.compile(r"^/us/usc/t(\d+)/s([0-9A-Za-z.\-–]+)")
+_PL_REF = re.compile(r"^/us/pl/(\d+)/(?:(pvt))?(\d+)")
 _LEVEL_TAGS = ("subsection", "paragraph", "subparagraph", "clause", "subclause", "item", "subitem", "subsubitem")
 _BLOCK = {"content": "div", "chapeau": "p", "continuation": "p", "p": "p", "sourceCredit": "p",
           "quotedContent": "blockquote", "note": "section", "notes": "div", "level": "div"}
@@ -64,12 +65,19 @@ def usc_href(title: int | str, section: str) -> tuple[str, bool]:
 
 
 def _ref(el: ET.Element, inner: str) -> str:
-    m = _USC_REF.match(el.get("href") or "")
-    if not m:
-        return f'<span class="usc-ref">{inner}</span>'
-    href, local = usc_href(m.group(1), m.group(2))
-    cls = "xref xref-usc xref-usc-local" if local else "xref xref-usc"
-    return f'<a class="{cls}" target="_blank" rel="noopener noreferrer" href="{escape(href, quote=True)}">{inner}</a>'
+    href_raw = el.get("href") or ""
+    m = _USC_REF.match(href_raw)
+    if m:
+        href, local = usc_href(m.group(1), m.group(2))
+        cls = "xref xref-usc xref-usc-local" if local else "xref xref-usc"
+        return f'<a class="{cls}" target="_blank" rel="noopener noreferrer" href="{escape(href, quote=True)}">{inner}</a>'
+    pm = _PL_REF.match(href_raw)
+    if pm:
+        from .. import plaw
+        lid = plaw.law_id(int(pm.group(1)), "private" if pm.group(2) else "public", int(pm.group(3)))
+        if plaw.has_law(lid):
+            return f'<a class="xref xref-plaw" href="#/law/{escape(lid, quote=True)}">{inner}</a>'
+    return f'<span class="usc-ref">{inner}</span>'
 
 
 def _children(el: ET.Element) -> str:
@@ -122,6 +130,8 @@ def render_element(el: ET.Element) -> str:
             attrs += f' headers="{escape(headers, quote=True)}"'
         if tag == "col":
             return "<col>"
+        if tag == "table":
+            return f'<div class="table-wrap"><table class="reg-table"{attrs}>{_children(el)}</table></div>'
         return f"<{tag}{attrs}>{_children(el)}</{tag}>"
     return f'<span class="usc-{escape(tag, quote=True)}">{_children(el)}</span>'
 
@@ -132,9 +142,6 @@ def _local(el: ET.Element) -> str:
 
 def _block_html(el: ET.Element) -> str:
     """A block that interrupts the paragraph flow (table, quoted text, source credit…)."""
-    if _local(el) == "table":
-        table = render_element(el).replace("<table", '<table class="reg-table"', 1)
-        return f'<div class="table-wrap">{table}</div>'
     return render_element(el)
 
 

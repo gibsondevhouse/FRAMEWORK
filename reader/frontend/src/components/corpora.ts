@@ -10,6 +10,7 @@ const ACTIVE_DESK_KEY = 'framework_desk_v1';
 export const TIER_ORDER = [
   'federal-constitution',
   'federal-statute',
+  'federal-plaw',
   'federal-reg',
   'federal-register',
   'standard',
@@ -43,6 +44,13 @@ export const TIER_META: Record<string, TierMeta> = {
     refTier: 'usc',
     tag: 'U.S.C.',
     subtitle: 'Federal statutory law',
+  },
+  'federal-plaw': {
+    label: 'Public Laws (Statutes at Large)',
+    short: 'Pub. L.',
+    refTier: 'usc',
+    tag: 'Pub. L.',
+    subtitle: 'Enacted session laws',
   },
   'federal-reg': {
     label: 'Code of Federal Regulations (CFR)',

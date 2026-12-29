@@ -196,7 +196,7 @@
 [data-ref-tier="cfr"] { --tier-hue: var(--ref-cfr); }
 [data-ref-tier="cross"] { --tier-hue: var(--ref-cross); }
 [data-ref-tier="uninstalled"] { --tier-hue: var(--ref-uninstalled); }
-[data-ref-tier="usc"] { --tier-hue: var(--ref-usc); }
+[data-ref-tier="usc"], [data-ref-tier="plaw"] { --tier-hue: var(--ref-usc); }
 [data-ref-tier="const"] { --tier-hue: var(--ref-const); }
 [data-ref-tier="fr"] { --tier-hue: var(--ref-fr); }
 [data-ref-tier="ibr"] { --tier-hue: var(--ref-ibr); }

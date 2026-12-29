@@ -26,6 +26,7 @@ import json
 import re
 import sqlite3
 import sys
+import threading
 import time
 import xml.etree.ElementTree as ET
 import zipfile
@@ -66,6 +67,45 @@ CREATE VIRTUAL TABLE IF NOT EXISTS laws_fts USING fts5(id UNINDEXED, title, text
 _WS = re.compile(r"\s+")
 _USC_HREF = re.compile(r"^/us/usc/t(\d+)(a?)/s([0-9A-Za-z.\-–]+)")
 _SIDENOTE = re.compile(r"(\d+)\s*USC\s*(note\s*|prec\.\s*|note\s*prec\.\s*)?([0-9][0-9A-Za-z.\-–]*)(\s*note)?", re.I)
+_known_ids_lock = threading.Lock()
+_known_ids_cache: tuple[tuple[str, int, int], frozenset[str]] | None = None
+
+
+def clear_caches() -> None:
+    global _known_ids_cache
+    with _known_ids_lock:
+        _known_ids_cache = None
+
+
+def known_ids() -> frozenset[str]:
+    """Cached set of installed Public/Private Law ids, invalidated by DB mtime/size or `remove()`."""
+    global _known_ids_cache
+    p = db_path()
+    if not migrate.readable_store(p):
+        return frozenset()
+    try:
+        st = p.stat()
+    except OSError:
+        return frozenset()
+    key = (str(config.DATA_DIR), st.st_mtime_ns, st.st_size)
+    with _known_ids_lock:
+        if _known_ids_cache is not None and _known_ids_cache[0] == key:
+            return _known_ids_cache[1]
+    with read_con() as con:
+        if con is None:
+            return frozenset()
+        try:
+            ids_set = frozenset(r[0] for r in con.execute("SELECT id FROM laws"))
+        except sqlite3.Error:
+            return frozenset()
+    with _known_ids_lock:
+        _known_ids_cache = (key, ids_set)
+    return ids_set
+
+
+def has_law(lid: str) -> bool:
+    """Cheap lookup used when linkifying `/us/pl/...` references inside U.S.C. text."""
+    return lid in known_ids()
 
 
 def log(msg: str) -> None:
@@ -507,12 +547,14 @@ def law_text(lid: str, unit: str | None = None) -> dict | None:
         row = con.execute("SELECT xml_z FROM laws WHERE id = ?", (lid,)).fetchone()
     if row is None:
         return None
-    units = plaw_html.law_units(zlib.decompress(row["xml_z"]))
+    raw = zlib.decompress(row["xml_z"])
+    units = plaw_html.law_units(raw)
     total = sum(u["chars"] for u in units)
     mode = "units" if len(units) >= 2 and total > UNIT_MODE_MIN_CHARS else "page"
     outline = [{k: u[k] for k in ("key", "label", "title", "kind", "group", "group_label", "group_title", "chars")}
                for u in units]
-    out: dict = {"id": lid, "mode": mode, "outline": outline, "chars": total}
+    out: dict = {"id": lid, "mode": mode, "outline": outline, "chars": total,
+                 "short_title": plaw_html.extract_short_title(raw)}
     if mode == "units" and unit is not None:
         keys = [u["key"] for u in units]
         i = keys.index(unit) if unit in keys else (0 if unit == "" else -1)
@@ -572,6 +614,7 @@ def search(q: str, limit: int = 20) -> dict:
 
 def remove() -> bool:
     from . import fsutil
+    clear_caches()
     gone = fsutil.remove_sqlite(db_path())
     fsutil.remove_sidecars(tmp_path())
     tmp_path().unlink(missing_ok=True)

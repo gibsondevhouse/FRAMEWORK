@@ -248,6 +248,7 @@ export function uscSectionRef(
 }
 
 export const CONST_TIER = 'federal-constitution';
+export const PLAW_TIER = 'federal-plaw';
 
 /** A unit of the Constitution as a workspace reference (title 0, tier `federal-constitution`). */
 export function constSectionRef(
@@ -262,7 +263,30 @@ export function constSectionRef(
   };
 }
 
+/** A Public Law as a workspace reference (title = congress number, tier `federal-plaw`). */
+export function plawSectionRef(
+  plaw: {
+    id: string; congress: number; label: string; title?: string;
+    edition?: string | null; fetched_at?: string | null;
+  },
+): WorkspaceSectionRef {
+  return {
+    title: plaw.congress,
+    id: plaw.id,
+    label: plaw.label,
+    heading: plaw.title || '',
+    tier: PLAW_TIER,
+    jurisdiction: 'US',
+    edition: plaw.edition ?? null,
+    fetched_at: plaw.fetched_at ?? null,
+    source_status: 'installed',
+  };
+}
+
 export function currentSectionRef(): WorkspaceSectionRef | null {
+  if (!state.currentSection && !state.currentUscSection && !state.currentConstUnit && state.currentPlaw) {
+    return plawSectionRef(state.currentPlaw);
+  }
   if (!state.currentSection && !state.currentUscSection && state.currentConstUnit) {
     return constSectionRef(state.currentConstUnit);
   }
@@ -308,10 +332,13 @@ export function clipToWorkspace(
   const cleanQuote = String(quote || '').replace(/\s+/g, ' ').trim();
   const tier = sec.tier || DEFAULT_TIER;
   const citePrefix = tier === USC_TIER ? uscCite(sec.title) : tier === CONST_TIER ? 'U.S. Const.' : `${sec.title} C.F.R.`;
-  const clippedCite = cite || `${citePrefix} ${sec.label || '§ ' + sec.id}${para || ''}`;
+  const clippedCite = cite || (tier === PLAW_TIER
+    ? `${sec.label}${para ? `, ${para}` : ''}`
+    : `${citePrefix} ${sec.label || '§ ' + sec.id}${para || ''}`);
   const urriBase = tier === USC_TIER ? `reg://federal/usc/${sec.title}/${encodeURIComponent(sec.id)}`
     : tier === CONST_TIER ? `reg://federal/constitution/${encodeURIComponent(sec.id)}`
-      : `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`;
+      : tier === PLAW_TIER ? `reg://federal/plaw/${encodeURIComponent(sec.id)}`
+        : `reg://federal/cfr/${sec.title}/${encodeURIComponent(sec.id)}`;
   // A clip is a structured, versioned object — never a `[cite] "quote"` line inside the note —
   // so it reopens showing the exact edition it was cut from even after the corpus updates.
   const clip: ClipRecord = {

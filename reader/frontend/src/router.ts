@@ -206,6 +206,10 @@ export async function handleRoute(): Promise<void> {
   if (uscMatch) {
     hideMainTabs();
     clearTreeSelection();
+    state.currentConstUnit = null;
+    state.currentPlaw = null;
+    state.currentSection = null;
+    state.currentPart = null;
     const uscTitle = parseInt(uscMatch[1]!, 10);
     const rest = (uscMatch[2] || '').replace(/^\/+/, '');
     const decodeUsc = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
@@ -230,6 +234,9 @@ export async function handleRoute(): Promise<void> {
   if (constMatch) {
     hideMainTabs();
     clearTreeSelection();
+    state.currentPlaw = null;
+    state.currentSection = null;
+    state.currentPart = null;
     let unitId: string | null;
     try { unitId = constMatch[1] ? decodeURIComponent(constMatch[1]) : null; } catch { unitId = constMatch[1] || null; }
     await loadConstitutionRoute(unitId, params.get('cl'));
@@ -243,12 +250,15 @@ export async function handleRoute(): Promise<void> {
   if (lawMatch) {
     hideMainTabs();
     clearTreeSelection();
+    state.currentSection = null;
+    state.currentPart = null;
     const dec = (s: string): string => { try { return decodeURIComponent(s); } catch { return s; } };
     await loadLawRoute(dec(lawMatch[1]!), lawMatch[2] ? dec(lawMatch[2]) : null);
     applyNav();
     emit('route:changed', { path });
     return;
   }
+  state.currentPlaw = null;
 
   let checkPath = path;
   let titleMatch: RegExpMatchArray | [string, string, string] | null = path.match(/^\/title\/(\d+)(\/.*)?$/);

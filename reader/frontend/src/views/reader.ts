@@ -1,5 +1,6 @@
 import { SectionDocData, state } from '../state';
 import { fetchSectionGraph, fetchSectionRaw } from '../api/client';
+import { cfrSectionEyebrow, cfrSectionSubhead, cleanCfrHeading } from '../core/cfr_text';
 import { currentSectionRef } from '../core/projects_store';
 import { onView } from '../core/view_dispatch';
 import { citePop, renderResolverPage } from '../components/cfr_resolver';
@@ -15,8 +16,9 @@ import { docStepHtml, setViewHead } from '../components/view_head';
 import { cleanInlineLabel, copyText, enterView, escapeHtml, icon, lsGet, lsSet, safeHttpUrl, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { recordSectionUnit, recordSectionVisit } from '../usage';
+import { shortDate } from '../components/ui';
 import {
-  createParaToolsController, enhanceDomAnchors, highlightTarget,
+  createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors, highlightTarget,
   openFigureModal, renderViewError, resolveAnchorTargets, wrapIbrMentions,
 } from './doc_utils';
 
@@ -63,6 +65,22 @@ onView('click', async (e) => {
 
   if (t.closest('#btn-copy-link')) {
     await copyText(window.location.href, 'Link copied', 'Couldn’t copy the link');
+    return;
+  }
+  const histToggle = t.closest<HTMLButtonElement>('[data-cfr-history-toggle]');
+  if (histToggle) {
+    const block = histToggle.closest<HTMLElement>('.cfr-history-block');
+    if (block) {
+      const expanded = block.classList.toggle('is-expanded');
+      histToggle.setAttribute('aria-expanded', String(expanded));
+      histToggle.textContent = expanded ? 'Collapse' : 'Show full history';
+    }
+    return;
+  }
+  const citeBtn = t.closest<HTMLElement>('#cfr-btn-cite[data-cfr-cite]');
+  if (citeBtn) {
+    const cite = citeBtn.dataset.cfrCite || '';
+    if (cite) await copyText(cite, `Copied ${cite}`, 'Couldn’t copy citation');
     return;
   }
   if (t.closest('#font-dec')) { adjustFontSize(-1); return; }
@@ -141,6 +159,7 @@ async function fillSectionGraph(titleNum: number, sectionId: string, seq: number
 export async function loadSection(sectionId: string, params?: URLSearchParams | null, view?: string | null): Promise<void> {
   mainParaTools.hide();
   citePop.close(false);
+  state.currentPlaw = null;
   const knownPart = partForSection(sectionId);
   const prefMode = !view && !params?.get('p') && knownPart ? getPreferredPartMode(state.currentTitle, knownPart) : null;
   const full = view === 'full' || prefMode === 'full';
@@ -178,11 +197,23 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
     const outline = data.outline || [];
     const unitIdx = reading === 'units' ? outline.findIndex(u => u.key === data.unit) : -1;
     const current = unitIdx >= 0 ? outline[unitIdx] : null;
-    const heading = cleanInlineLabel(data.section_title || data.title_label || '');
+    const rawHeading = cleanInlineLabel(data.section_title || data.title_label || '');
+    const heading = cleanCfrHeading(rawHeading) || rawHeading;
     const label = cleanInlineLabel(data.label);
+    const cleanLblNoDot = label.replace(/\.+$/, '').trim();
+    const fullCite = `${state.currentTitle} CFR ${cleanLblNoDot}`;
+    const eyebrow = cfrSectionEyebrow(state.currentTitle, label, data.part, data.kind);
+    const subhead = cfrSectionSubhead({
+      titleNum: state.currentTitle,
+      titleName: state.metaInfo?.name || null,
+      part: data.part,
+      path: data.path,
+      unitCount: outline.length,
+    });
     document.title = `${label}${current ? ' ' + unitShort(current) : ''} — Title ${state.currentTitle}`;
     setViewHead((reading === 'units' ? unitStepHtml(data) : docStepHtml(data.part || '', data.prev, data.next)) + railHtml(data, reading));
 
+    const sep = '<span class="sep" aria-hidden="true">—</span>';
     const partLink = data.part ? `<a href="#/part/${encodeURIComponent(data.part)}">Part ${escapeHtml(data.part)}</a>` : '';
     let unitBannerHtml = '';
     if (current) {
@@ -201,13 +232,27 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
     const unknownNote = unknownNames.length
       ? `<div class="unknown-tags-note" role="note">Unrecognized markup (${unknownNames.map(escapeHtml).join(', ')}) — affected passages render as plain text.</div>`
       : '';
+    const titleName = cleanCfrHeading(state.metaInfo?.name || '');
+    const edShort = data.edition ? (shortDate(data.edition) || data.edition) : '';
     dom.view.innerHTML = `
-      <div class="doc-kicker">${state.currentTitle} CFR ${partLink}${data.edition ? `<span class="doc-prov">edition ${escapeHtml(data.edition)}${data.fetched_at ? ` — downloaded ${escapeHtml(data.fetched_at.slice(0, 10))}` : ''} — unofficial eCFR text</span>` : ''}</div>
-      <h1 class="doc-title">${escapeHtml(label)} ${escapeHtml(heading)}</h1>
+      <header class="const-doc-head cfr-doc-head">
+        <div class="doc-kicker" data-ref-tier="cfr">
+          <a href="#/title/${state.currentTitle}/">${state.currentTitle} CFR${titleName ? ` · ${escapeHtml(titleName)}` : ''}</a>${partLink ? `${sep}${partLink}` : ''}${edShort ? `${sep}<span>Edition ${escapeHtml(edShort)}</span>` : ''}
+        </div>
+        <h1 class="const-unit-title">
+          <span class="const-title-eyebrow cfr-title-eyebrow">${escapeHtml(eyebrow)}</span>
+          <span class="const-title-name">${escapeHtml(heading || label)}</span>
+        </h1>
+        <p class="const-doc-deck">
+          ${subhead ? `<span>${escapeHtml(subhead)}</span>` : ''}
+          <span class="const-doc-cite">${escapeHtml(fullCite)}</span>
+        </p>
+      </header>
 
       <div class="doc-actions">
         ${toggle}
         ${fullPart}
+        <button type="button" class="btn" id="cfr-btn-cite" data-cfr-cite="${escapeHtml(fullCite)}" title="Copy ${escapeHtml(fullCite)}">${icon('link')} Cite</button>
         ${pinButtonHtml()}
         ${newsActivityButtonHtml()}
         <button type="button" class="btn" id="btn-cited-by" aria-haspopup="dialog" aria-expanded="false" hidden>${icon('link')} <span>Cited by</span></button>
@@ -227,10 +272,11 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
       ${unknownNote}
       ${unitBannerHtml}
 
-      ${data.html || ''}
+      <div class="cfr-body-wrap">${data.html || ''}</div>
     `;
 
     enhanceDomAnchors(dom.view);
+    enhanceCfrSectionDom(dom.view);
     updateRefsLedgerButton();
     syncMainTabFromRoute({
       kind: 'section',

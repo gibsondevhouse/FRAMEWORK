@@ -52,6 +52,7 @@ export interface PlawText {
   mode: 'units' | 'page';
   outline: SectionOutlineItem[];
   chars: number;
+  short_title?: string | null;
   unit: string | null;
   unit_prev: SectionOutlineItem | null;
   unit_next: SectionOutlineItem | null;

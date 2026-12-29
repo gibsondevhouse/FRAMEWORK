@@ -4,6 +4,7 @@ import { getJSON } from './api/client';
 import { emit, on } from './core/events';
 import { isStale } from './core/library_meta';
 import { loadProjects } from './core/projects_store';
+import { uscCite } from './core/usc_label';
 import {
   allSystemFrameworks, corpusHashFor, refTierForCorpus, TIER_META,
 } from './components/corpora';
@@ -229,14 +230,37 @@ export function panelMeta(panel: NavPanelKey): string {
   return '';
 }
 
-export function panelActions(panel: NavPanelKey): string {
-  if (panel === 'reader' && !state.noTitles) {
-    const onStart = routeTarget() === 'home';
-    if (!onStart) {
-      return `<a class="drawer-start-pill" href="#/title/${state.currentTitle}/" title="Open Title ${state.currentTitle} start page">${icon('grid')}<span>Start</span></a>`;
-    }
-  }
+export function panelActions(_panel: NavPanelKey): string {
   return '';
+}
+
+export function activeFrameworkStartHref(): { href: string; label: string } {
+  const path = (state.activeRoute || '/').split('?')[0] || '/';
+  if (/^\/usc\/(\d+)/.test(path) && state.currentUscTitle) {
+    return { href: `#/usc/${state.currentUscTitle}/`, label: `${uscCite(state.currentUscTitle)} start` };
+  }
+  if (/^\/constitution(?:\/|$)/.test(path)) {
+    return { href: '#/constitution/', label: 'U.S. Constitution overview' };
+  }
+  if (/^\/law\/[^/]+/.test(path)) {
+    const href = state.currentPlaw ? `#/library/plaw?c=${state.currentPlaw.congress}` : '#/library/plaw';
+    return { href, label: 'Public Laws directory' };
+  }
+  if (state.noTitles) return { href: '#/library', label: 'Browse library' };
+  const t = state.installedTitles.find(x => x.title === state.currentTitle);
+  return {
+    href: `#/title/${state.currentTitle}/`,
+    label: `Title ${state.currentTitle}${t ? ' ' + t.name : ''} start`,
+  };
+}
+
+export function revealActiveCorpusDrawerRow(): void {
+  if (!HAS_DOC) return;
+  requestAnimationFrame(() => {
+    const panel = document.getElementById('panel-corpus');
+    const cur = panel?.querySelector<HTMLElement>('.dr-row.is-current');
+    cur?.scrollIntoView({ block: 'nearest' });
+  });
 }
 
 const panelRenderers = new Map<string, () => void>();
@@ -332,7 +356,7 @@ export function goTarget(t: NavTarget): void {
   else if (t === 'help') window.location.hash = '#/help';
   else if (t === 'account') window.location.hash = '#/account';
   else if (t === 'admin') window.location.hash = '#/admin';
-  else if (t === 'home') window.location.hash = state.noTitles ? '#/library' : `#/title/${state.currentTitle}/`;
+  else if (t === 'home') window.location.hash = activeFrameworkStartHref().href;
   else if (t === 'news') {
     if (routeTarget() === 'news') dom.main.scrollTop = 0;
     else window.location.hash = '#/news';
@@ -367,22 +391,17 @@ export function syncNavToRoute(path: string): void {
     saveNav();
     renderPanel(navState.panel);
   }
+  updateRailHome();
   applyNav();
 }
 
 export function updateRailHome(): void {
   const home = HAS_DOC ? document.getElementById('ar-home') as HTMLAnchorElement | null : null;
   if (home) {
-    if (state.noTitles) {
-      home.href = '#/library';
-      home.dataset.tip = 'Browse library';
-      home.setAttribute('aria-label', 'Browse library');
-    } else {
-      home.href = `#/title/${state.currentTitle}/`;
-      const t = state.installedTitles.find(x => x.title === state.currentTitle);
-      home.dataset.tip = `Title ${state.currentTitle} start`;
-      home.setAttribute('aria-label', `Title ${state.currentTitle}${t ? ' ' + t.name : ''} start`);
-    }
+    const target = activeFrameworkStartHref();
+    home.href = target.href;
+    home.dataset.tip = target.label;
+    home.setAttribute('aria-label', target.label);
   }
   renderSidebarFrameworks();
 }
@@ -669,6 +688,27 @@ export const GO_KEYS: Record<string, NavTarget> = {
   h: 'overview', o: 'overview', t: 'home', c: 'reader', p: 'projects', d: 'calendar', n: 'news', l: 'library', s: 'settings', a: 'chat',
 };
 
+if (HAS_DOC) {
+  document.getElementById('panel-corpus')?.addEventListener('input', (e) => {
+    const inp = (e.target as Element | null)?.closest<HTMLInputElement>('input[data-dr-filter]');
+    const panel = document.getElementById('panel-corpus');
+    if (!inp || !panel) return;
+    const q = inp.value.trim().toLowerCase();
+    let totalShown = 0;
+    for (const sec of panel.querySelectorAll<HTMLElement>('.dr-sec')) {
+      let secShown = 0;
+      for (const row of sec.querySelectorAll<HTMLElement>('.dr-row')) {
+        const show = !q || (row.textContent || '').toLowerCase().includes(q);
+        row.hidden = !show;
+        if (show) { secShown++; totalShown++; }
+      }
+      sec.hidden = Boolean(q) && secShown === 0;
+    }
+    const empty = panel.querySelector<HTMLElement>('#dr-filter-empty');
+    if (empty) empty.hidden = !q || totalShown > 0;
+  });
+}
+
 if (HAS_DOC) document.addEventListener('keydown', (e) => {
   const active = document.activeElement as HTMLElement | null;
   const typing = active && (/^(INPUT|TEXTAREA|SELECT)$/.test(active.tagName) || active.isContentEditable);
@@ -680,7 +720,7 @@ if (HAS_DOC) document.addEventListener('keydown', (e) => {
   }
   if (mod && !e.shiftKey && !e.altKey && e.key.toLowerCase() === 'd'
     && ((state.currentSection && routeTarget() === 'reader')
-      || ((state.currentUscSection || state.currentConstUnit) && routeTarget() === 'corpus'))) {
+      || ((state.currentUscSection || state.currentConstUnit || state.currentPlaw) && routeTarget() === 'corpus'))) {
     e.preventDefault();
     emit('pin:open');
     return;

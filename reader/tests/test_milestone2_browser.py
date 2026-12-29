@@ -160,20 +160,20 @@ class Milestone2BrowserTests(HermeticTestCase):
 
         # 1. Local paragraph, footnote, and table peeks in § 1910.134
         page.goto(f"{self.base_url}/#/title/29/section/1910.134", wait_until="networkidle")
-        page.wait_for_selector(".doc-title:has-text('1910.134')", timeout=10000)
+        page.wait_for_selector(".const-unit-title:has-text('1910.134')", timeout=10000)
 
         # Hover local para "(b)"
         page.locator("a.xref-local[data-local-para='(b)']").first.hover()
         page.wait_for_selector("#cite-pop:not([hidden]):has-text('Facepieces must seal tightly')", timeout=3000)
 
         # Move pointer away to close, then hover footnote "1"
-        page.locator(".doc-title").hover()
+        page.locator(".const-unit-title").hover()
         page.wait_for_selector("#cite-pop", state="hidden", timeout=3000)
         page.locator(".ftref").first.hover()
         page.wait_for_selector("#cite-pop:not([hidden]):has-text('Employer must inspect respirators')", timeout=3000)
 
         # Move away, then hover auto-linked "Table I-1"
-        page.locator(".doc-title").hover()
+        page.locator(".const-unit-title").hover()
         page.wait_for_selector("#cite-pop", state="hidden", timeout=3000)
         page.locator("button.xref-anchor[data-anchor^='table-']").first.hover()
         page.wait_for_selector("#cite-pop:not([hidden]) .peek-table:has-text('Half mask')", timeout=3000)
@@ -187,7 +187,7 @@ class Milestone2BrowserTests(HermeticTestCase):
 
         # 2. Installed section peek & Split Pane from § 1910.120
         page.goto(f"{self.base_url}/#/title/29/section/1910.120", wait_until="networkidle")
-        page.wait_for_selector(".doc-title:has-text('1910.120')", timeout=10000)
+        page.wait_for_selector(".const-unit-title:has-text('1910.120')", timeout=10000)
 
         page.locator("a.xref[href*='1910.134']").first.hover()
         page.wait_for_selector("#cite-pop:not([hidden]):has-text('Respirators shall be provided')", timeout=3000)
@@ -222,7 +222,7 @@ class Milestone2BrowserTests(HermeticTestCase):
     def test_click_to_download_micro_card_and_resolver_route(self):
         page = self._new_page()
         page.goto(f"{self.base_url}/#/title/29/section/1910.120", wait_until="networkidle")
-        page.wait_for_selector(".doc-title", timeout=10000)
+        page.wait_for_selector(".const-unit-title, .doc-title", timeout=10000)
 
         # 1. Click uninstalled 40 CFR 261.3 -> must NOT navigate externally; opens Download Micro-Card
         ext_link = page.locator("a.xref-external[data-cfr-title='40'][data-cfr-section='261.3']").first
@@ -235,7 +235,7 @@ class Milestone2BrowserTests(HermeticTestCase):
         # 2. Click "Download § 261.3" -> builds Title 40 & auto-navigates into § 261.3
         page.locator("#cite-pop [data-res-dl='section']").click()
         page.wait_for_function("() => window.location.hash.includes('/title/40/section/261.3')", timeout=15000)
-        page.wait_for_selector(".doc-title:has-text('261.3')", timeout=10000)
+        page.wait_for_selector(".const-unit-title:has-text('261.3'), .doc-title:has-text('261.3')", timeout=10000)
         self.assertIn("hazardous waste", page.locator("#view").inner_text().lower())
 
         # 3. Direct route to still-uninstalled Title 49 section renders full-page resolver card, not 404
