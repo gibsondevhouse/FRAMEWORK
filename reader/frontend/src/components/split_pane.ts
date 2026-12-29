@@ -12,7 +12,7 @@ import { on } from '../core/events';
 import { parseSplitTargetFromHref } from '../core/legal_ref';
 import { lawCitation, lawHref, lawShort, ordinal, PlawLawDetail, PlawText } from '../core/plaw';
 import {
-  constSectionRef, currentSectionRef, plawSectionRef, uscSectionRef, WorkspaceSectionRef,
+  constSectionRef, plawSectionRef, uscSectionRef, WorkspaceSectionRef,
 } from '../core/projects_store';
 import { uscCite } from '../core/usc_label';
 import { uscSectionEyebrow } from '../core/usc_text';
@@ -28,8 +28,8 @@ import {
 import { openSaveTabGroupMenu, pinButtonHtml, toggleSplitPinMenu } from './pin_pop';
 import { adjustFontSize, scrollToAnchor, unitShort } from './rail';
 import {
-  buildReaderHref, formatTabLabel, NEW_TAB_HREF, openMainReaderTab, persistSessionTabs,
-  registerSplitTabHandlers, renderMainTabs, tabIdentityMatch,
+  activeMainReaderTarget, buildReaderHref, formatTabLabel, hasActiveMainReader, hasSavableReaderTabs,
+  NEW_TAB_HREF, openMainReaderTab, persistSessionTabs, registerSplitTabHandlers, renderMainTabs, tabIdentityMatch,
 } from './reader_tabs';
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
 import { dom } from '../state_init';
@@ -154,18 +154,13 @@ export function splitTabsBarHtml(): string {
     <div id="split-tabs" class="reader-tabs is-split-tabs" role="tablist" aria-label="Side-by-side reader tabs">
       <div class="reader-tabs-strip">${pills}<button type="button" class="reader-tab-add" data-split-tabs-act="new-tab" aria-label="New side-by-side tab" title="New side-by-side tab">${icon('plus')}</button></div>
       <div class="reader-tabs-acts">
-        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group">${icon('folder')} <span>Save group</span></button>
+        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group"${hasSavableReaderTabs() ? '' : ' disabled'}>${icon('folder')} <span>Save group</span></button>
       </div>
     </div>`;
 }
 
 function canSwapSplitWithMain(): boolean {
-  return Boolean(
-    state.currentSection || state.currentPart
-    || (state.currentUscSection && state.currentUscTitle)
-    || state.currentConstUnit
-    || state.currentPlaw,
-  );
+  return Boolean(state.splitState && state.splitState.kind !== 'empty' && hasActiveMainReader());
 }
 
 function splitHeaderHtml({
@@ -267,7 +262,7 @@ export function closeSplitTab(tabId: string): void {
 }
 
 export function promoteSplitToMain(): void {
-  if (!state.splitState) return;
+  if (!state.splitState || state.splitState.kind === 'empty') return;
   const target = buildSplitHash(state.splitState);
   closeSplitPane();
   window.location.hash = target;
@@ -275,7 +270,7 @@ export function promoteSplitToMain(): void {
 
 export function moveActiveSplitToMainTab(): void {
   const active = activeSplitTab() || state.splitState;
-  if (!active) return;
+  if (!active || active.kind === 'empty') return;
   const target = {
     kind: active.kind || (active.partId && !active.sectionId ? 'part' : 'section'),
     tier: active.tier,
@@ -334,47 +329,13 @@ function activeSplitSectionRef(): WorkspaceSectionRef | null {
 }
 
 function swapSplitWithMain(): void {
-  if (!state.splitState) return;
-  let nextSplit: OpenSplitOptions | null = null;
-  if (state.currentSection) {
-    const mainSec = currentSectionRef();
-    if (mainSec) {
-      nextSplit = {
-        kind: 'section', tier: 'cfr', title: mainSec.title, sectionId: mainSec.id,
-        unit: state.currentSection.unit || null, label: `${mainSec.title} CFR ${mainSec.label}`, heading: mainSec.heading,
-      };
-    }
-  } else if (state.currentPart) {
-    nextSplit = {
-      kind: 'part', tier: 'cfr', title: state.currentTitle, partId: state.currentPart,
-      label: `${state.currentTitle} CFR Part ${state.currentPart}`,
-    };
-  } else if (state.currentUscSection && state.currentUscTitle) {
-    nextSplit = {
-      kind: 'section', tier: 'usc', title: state.currentUscTitle, sectionId: state.currentUscSection.id,
-      unit: state.currentUscSection.unit || null,
-      label: `${uscCite(state.currentUscTitle)} ${cleanInlineLabel(state.currentUscSection.label)}`,
-      heading: state.currentUscSection.heading || '',
-    };
-  } else if (state.currentConstUnit) {
-    nextSplit = {
-      kind: 'section', tier: 'const', title: 0, sectionId: state.currentConstUnit.id,
-      label: constCitation(state.currentConstUnit.label),
-      heading: constUnitSubhead(state.currentConstUnit, 0) || constUnitName(state.currentConstUnit),
-      href: constHref(state.currentConstUnit.id),
-    };
-  } else if (state.currentPlaw) {
-    nextSplit = {
-      kind: 'section', tier: 'plaw', title: state.currentPlaw.congress, sectionId: state.currentPlaw.id,
-      label: state.currentPlaw.label, heading: state.currentPlaw.title || '',
-      href: lawHref(state.currentPlaw.id),
-    };
-  }
+  if (!state.splitState || state.splitState.kind === 'empty') return;
+  const nextSplit = activeMainReaderTarget();
   if (!nextSplit) return;
   const splitHref = buildSplitHash(state.splitState);
   state.swapMotionX = 36;
   window.location.hash = splitHref;
-  openSplitPane({ ...nextSplit, newTab: false, pushHistory: true, fromX: -36 });
+  openSplitPane({ ...nextSplit, tier: nextSplit.tier as RefTier | undefined, newTab: false, pushHistory: true, fromX: -36 });
 }
 
 async function loadTreeForTitle(tNum: number, signal?: AbortSignal) {
@@ -990,7 +951,7 @@ export function restoreSplitTabs(entries: SplitState[], activeIdx = 0, wide = fa
   state.activeSplitTabId = active.id || null;
   persistSessionTabs();
   openSplitPane({ ...active, tabId: active.id, newTab: false, pushHistory: false });
-  if (!state.mainTabs.length && !state.currentSection && !state.currentPart) {
+  if (!state.mainTabs.length && !hasActiveMainReader() && !state.currentEmptyMainTab) {
     // Split-only tab group: give the main pane the split document instead of stranding Home.
     window.location.hash = buildSplitHash(active);
   }
@@ -1085,6 +1046,7 @@ if (dom.splitPane) {
         actBtn.classList.toggle('is-active', state.splitWide);
         persistSessionTabs();
       } else if (act === 'copy') {
+        if (!state.splitState || state.splitState.kind === 'empty') return;
         const url = new URL(buildSplitHash(), window.location.href).href;
         await copyText(url, 'Link copied', 'Couldn’t copy the link');
       } else if (act === 'font-dec') adjustFontSize(-1);
@@ -1156,24 +1118,11 @@ if (dom.splitPane) {
         && Boolean(link.closest('.reg-body, .full-section .reg-body, .front-matter'))
         && link.classList.contains('xref');
       if (isInlineRef) return;
-      const parsed = parseCfrHref(link.getAttribute('href'), state.splitState?.title || state.currentTitle);
-      if (parsed && parsed.kind === 'section') {
+      const parsed = parseSplitTargetFromHref(link.getAttribute('href'), state.splitState?.title || state.currentTitle);
+      if (parsed) {
         e.preventDefault();
         openSplitPane({
-          kind: 'section',
-          title: parsed.title,
-          sectionId: parsed.section,
-          para: parsed.para,
-          unit: parsed.unit,
-          newTab: false,
-          pushHistory: true,
-        });
-      } else if (parsed && parsed.kind === 'part') {
-        e.preventDefault();
-        openSplitPane({
-          kind: 'part',
-          title: parsed.title,
-          partId: parsed.part,
+          ...parsed,
           newTab: false,
           pushHistory: true,
         });

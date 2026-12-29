@@ -7005,6 +7005,18 @@ function uscSectionRef(title, sec) {
 }
 var CONST_TIER = "federal-constitution";
 var PLAW_TIER = "federal-plaw";
+function workspaceTierToRefTier(tier) {
+	if (tier === "federal-constitution") return "const";
+	if (tier === "federal-statute") return "usc";
+	if (tier === "federal-plaw") return "plaw";
+	return "cfr";
+}
+function refTierToWorkspaceTier(refTier) {
+	if (refTier === "const") return CONST_TIER;
+	if (refTier === "usc") return USC_TIER;
+	if (refTier === "plaw") return PLAW_TIER;
+	return DEFAULT_TIER;
+}
 /** A unit of the Constitution as a workspace reference (title 0, tier `federal-constitution`). */
 function constSectionRef(unit) {
 	return {
@@ -11848,6 +11860,18 @@ function constUnitName(u) {
 	if (u.article) return articleName(u.article);
 	return "";
 }
+/** Plain-English heading resolved from a Constitution unit id alone (e.g. `art1-s9`, `amdt14-s1`, `preamble`). */
+function constUnitNameById(id) {
+	const key = (id || "").trim();
+	if (!key) return "";
+	if (key === "preamble") return "Purposes of the Constitution";
+	if (SECTION_NAMES[key]) return SECTION_NAMES[key];
+	const amdt = /^amdt(\d+)/.exec(key);
+	if (amdt) return amendmentName(parseInt(amdt[1], 10));
+	const art = /^art(\d+)/.exec(key);
+	if (art) return articleName(parseInt(art[1], 10));
+	return "";
+}
 /** Bluebook form: "U.S. Const. art. I, § 8", "U.S. Const. amend. XIV, § 1", "U.S. Const. pmbl.". */
 function constCitation(label) {
 	const l = (label || "").trim();
@@ -12850,9 +12874,95 @@ function syncMainTabFromRoute(meta) {
 function hideMainTabs() {
 	if (dom.mainTabs) dom.mainTabs.hidden = true;
 }
+function savableTabCounts() {
+	const main = state.mainTabs.filter((t) => t.kind !== "empty").length;
+	const split = state.splitTabs.filter((t) => t.kind !== "empty").length;
+	return {
+		main,
+		split,
+		total: main + split
+	};
+}
+function hasSavableReaderTabs() {
+	return savableTabCounts().total > 0;
+}
+function hasActiveMainReader() {
+	return Boolean(state.currentSection || state.currentPart || state.currentUscSection && state.currentUscTitle || state.currentConstUnit || state.currentPlaw);
+}
+function activeMainReaderTarget() {
+	if (state.currentSection) return {
+		kind: "section",
+		tier: "cfr",
+		title: state.currentTitle,
+		sectionId: state.currentSection.id,
+		unit: state.currentSection.unit,
+		label: `${state.currentTitle} CFR ${cleanInlineLabel(state.currentSection.label)}`,
+		heading: state.currentSection.section_title || "",
+		href: buildReaderHref({
+			kind: "section",
+			tier: "cfr",
+			title: state.currentTitle,
+			sectionId: state.currentSection.id,
+			unit: state.currentSection.unit
+		})
+	};
+	if (state.currentPart) {
+		const full = state.activeRoute.endsWith("/full");
+		return {
+			kind: "part",
+			tier: "cfr",
+			title: state.currentTitle,
+			partId: state.currentPart,
+			full,
+			label: `${state.currentTitle} CFR Part ${state.currentPart}${full ? " — Full" : ""}`,
+			href: buildReaderHref({
+				kind: "part",
+				tier: "cfr",
+				title: state.currentTitle,
+				partId: state.currentPart,
+				full
+			})
+		};
+	}
+	if (state.currentConstUnit) return {
+		kind: "section",
+		tier: "const",
+		title: 0,
+		sectionId: state.currentConstUnit.id,
+		label: constCitation(state.currentConstUnit.label),
+		heading: constUnitSubhead(state.currentConstUnit, 0) || constUnitName(state.currentConstUnit),
+		href: constHref(state.currentConstUnit.id)
+	};
+	if (state.currentUscSection && state.currentUscTitle) return {
+		kind: "section",
+		tier: "usc",
+		title: state.currentUscTitle,
+		sectionId: state.currentUscSection.id,
+		unit: state.currentUscSection.unit || null,
+		label: `${uscCite(state.currentUscTitle)} ${cleanInlineLabel(state.currentUscSection.label)}`,
+		heading: state.currentUscSection.heading || "",
+		href: buildReaderHref({
+			kind: "section",
+			tier: "usc",
+			title: state.currentUscTitle,
+			sectionId: state.currentUscSection.id,
+			unit: state.currentUscSection.unit
+		})
+	};
+	if (state.currentPlaw) return {
+		kind: "section",
+		tier: "plaw",
+		title: state.currentPlaw.congress,
+		sectionId: state.currentPlaw.id,
+		label: state.currentPlaw.label,
+		heading: state.currentPlaw.title || "",
+		href: lawHref(state.currentPlaw.id)
+	};
+	return null;
+}
 function renderMainTabs() {
 	if (!dom.mainTabs) return;
-	const show = Boolean(state.currentSection || state.currentPart || state.currentUscSection || state.currentConstUnit || state.currentPlaw || state.currentEmptyMainTab) && state.mainTabs.length >= 1;
+	const show = (hasActiveMainReader() || Boolean(state.currentEmptyMainTab)) && state.mainTabs.length >= 1;
 	dom.mainTabs.hidden = !show;
 	if (!show) {
 		dom.mainTabs.innerHTML = "";
@@ -12876,89 +12986,18 @@ function renderMainTabs() {
       </div>`;
 	}).join("");
 	const splitLauncher = state.splitTabs.length === 0 ? `<button type="button" class="btn btn-small reader-tabs-split-btn" data-tabs-act="open-split-new" title="Open side-by-side reader" aria-label="Open side-by-side reader">${icon("pin")} <span>Side-by-side</span></button>` : "";
+	const saveDisabled = hasSavableReaderTabs() ? "" : " disabled";
 	dom.mainTabs.innerHTML = `
     <div class="reader-tabs-strip">${pillsHtml}<button type="button" class="reader-tab-add" data-tabs-act="new-tab" aria-label="New reader tab" title="New tab">${icon("plus")}</button></div>
     <div class="reader-tabs-acts">
       ${splitLauncher}
-      <button type="button" class="btn btn-small reader-tabs-save" data-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group">${icon("folder")} <span>Save group</span></button>
+      <button type="button" class="btn btn-small reader-tabs-save" data-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group"${saveDisabled}>${icon("folder")} <span>Save group</span></button>
     </div>`;
 }
 function captureCurrentRouteToMainTabIfEmpty() {
 	if (state.mainTabs.length > 0) return;
-	if (state.currentSection) syncMainTabFromRoute({
-		kind: "section",
-		tier: "cfr",
-		title: state.currentTitle,
-		sectionId: state.currentSection.id,
-		unit: state.currentSection.unit,
-		label: `${state.currentTitle} CFR ${cleanInlineLabel(state.currentSection.label)}`,
-		heading: state.currentSection.section_title || "",
-		href: window.location.hash || buildReaderHref({
-			kind: "section",
-			tier: "cfr",
-			title: state.currentTitle,
-			sectionId: state.currentSection.id,
-			unit: state.currentSection.unit
-		})
-	});
-	else if (state.currentPart) syncMainTabFromRoute({
-		kind: "part",
-		tier: "cfr",
-		title: state.currentTitle,
-		partId: state.currentPart || void 0,
-		full: state.activeRoute.endsWith("/full"),
-		label: `${state.currentTitle} CFR Part ${state.currentPart}`,
-		href: window.location.hash || buildReaderHref({
-			kind: "part",
-			tier: "cfr",
-			title: state.currentTitle,
-			partId: state.currentPart || void 0,
-			full: state.activeRoute.endsWith("/full")
-		})
-	});
-	else if (state.currentConstUnit) syncMainTabFromRoute({
-		kind: "section",
-		tier: "const",
-		title: 0,
-		sectionId: state.currentConstUnit.id,
-		label: constCitation(state.currentConstUnit.label),
-		href: window.location.hash || buildReaderHref({
-			kind: "section",
-			tier: "const",
-			title: 0,
-			sectionId: state.currentConstUnit.id
-		})
-	});
-	else if (state.currentUscSection && state.currentUscTitle) syncMainTabFromRoute({
-		kind: "section",
-		tier: "usc",
-		title: state.currentUscTitle,
-		sectionId: state.currentUscSection.id,
-		unit: state.currentUscSection.unit || null,
-		label: `${uscCite(state.currentUscTitle)} ${cleanInlineLabel(state.currentUscSection.label)}`,
-		heading: state.currentUscSection.heading || "",
-		href: window.location.hash || buildReaderHref({
-			kind: "section",
-			tier: "usc",
-			title: state.currentUscTitle,
-			sectionId: state.currentUscSection.id,
-			unit: state.currentUscSection.unit
-		})
-	});
-	else if (state.currentPlaw) syncMainTabFromRoute({
-		kind: "section",
-		tier: "plaw",
-		title: state.currentPlaw.congress,
-		sectionId: state.currentPlaw.id,
-		label: state.currentPlaw.label,
-		heading: state.currentPlaw.title || "",
-		href: window.location.hash || buildReaderHref({
-			kind: "section",
-			tier: "plaw",
-			title: state.currentPlaw.congress,
-			sectionId: state.currentPlaw.id
-		})
-	});
+	const cur = activeMainReaderTarget();
+	if (cur) syncMainTabFromRoute(cur);
 }
 function openNewEmptyMainTab() {
 	captureCurrentRouteToMainTabIfEmpty();
@@ -13052,12 +13091,14 @@ function closeMainTab(tabId) {
 	}
 }
 function suggestTabGroupName() {
-	const m = state.mainTabs.find((t) => t.id === state.activeMainTabId) || state.mainTabs[0];
-	const s = state.splitTabs.find((t) => t.id === state.activeSplitTabId) || state.splitTabs[0];
+	const savedMain = state.mainTabs.filter((t) => t.kind !== "empty");
+	const savedSplit = state.splitTabs.filter((t) => t.kind !== "empty");
+	const m = savedMain.find((t) => t.id === state.activeMainTabId) || savedMain[0];
+	const s = savedSplit.find((t) => t.id === state.activeSplitTabId) || savedSplit[0];
 	const mLabel = m ? formatTabLabel(m) : "";
 	const sLabel = s ? formatTabLabel(s) : "";
 	if (mLabel && sLabel) return `${mLabel} + ${sLabel}`;
-	const total = state.mainTabs.length + state.splitTabs.length;
+	const total = savableTabCounts().total;
 	return mLabel ? `${mLabel}${total > 1 ? ` (${total} tabs)` : ""}` : `Research tabs (${total})`;
 }
 function buildTabGroupSnapshot(customName = "") {
@@ -13180,28 +13221,26 @@ function pinnedListHtml() {
 	for (const ws of projects) {
 		const dot = projDot(ws);
 		for (const s of ws.sections || []) {
-			const tierRaw = s.tier || "federal-reg";
-			let tier = "cfr";
+			const tier = workspaceTierToRefTier(s.tier);
 			let href = "";
-			if (tierRaw === "federal-constitution") {
+			if (tier === "const") {
 				if (!constInstalled) continue;
-				tier = "const";
 				href = constHref(s.id);
-			} else if (tierRaw === "federal-statute") {
+			} else if (tier === "usc") {
 				if (!installedUsc.has(s.title)) continue;
-				tier = "usc";
 				href = uscSectionHref$1(s.title, s.id);
-			} else if (tierRaw === "federal-plaw") {
+			} else if (tier === "plaw") {
 				if (!plawInstalled) continue;
-				tier = "plaw";
 				href = `#/law/${encodeURIComponent(s.id)}`;
 			} else {
 				if (!installedCfr.has(s.title)) continue;
-				tier = "cfr";
 				href = cfrSectionHref(s.title, s.id);
 			}
-			const label = (s.label || `§ ${s.id}`).trim();
-			const heading = (s.heading || "").replace(/\.\s*$/, "").trim() || label;
+			const rawLabel = (s.label || `§ ${s.id}`).trim();
+			const label = tier === "usc" && !rawLabel.includes("U.S.C.") ? `${uscCite(s.title)} ${rawLabel}` : tier === "cfr" && s.title > 0 && !rawLabel.includes("CFR") ? `${s.title} CFR ${rawLabel}` : rawLabel;
+			const rawHeading = (s.heading || "").replace(/\.\s*$/, "").trim();
+			const enriched = tier === "const" && (!rawHeading || rawHeading.toLowerCase() === rawLabel.toLowerCase()) ? constUnitNameById(s.id) : rawHeading;
+			const heading = enriched && enriched.toLowerCase() !== label.toLowerCase() && enriched.toLowerCase() !== rawLabel.toLowerCase() ? enriched : "";
 			entries.push({
 				href,
 				tier,
@@ -13466,11 +13505,12 @@ function mountNewTabView(container, opts) {
 		}
 		activeIdx = -1;
 		timer = setTimeout(async () => {
+			if (!input.isConnected || !resultsEl.isConnected) return;
 			const ctrl = typeof AbortController !== "undefined" ? new AbortController() : null;
 			searchAbort = ctrl;
 			try {
 				const [resolved, data] = await Promise.all([isCite ? resolveCitation(q, state.currentTitle, { signal: ctrl?.signal }).catch(() => null) : Promise.resolve(null), fetchSearchResults("all", q, 10, { signal: ctrl?.signal }, SEARCH_INCLUDE).catch(() => null)]);
-				if (ctrl?.signal.aborted || !root.isConnected || input.value.trim() !== q) return;
+				if (ctrl?.signal.aborted || !input.isConnected || !resultsEl.isConnected || input.value.trim() !== q) return;
 				resultsEl.innerHTML = buildSearchResultsHtml(resolved, data, q);
 				resultsEl.hidden = false;
 				sectionsEl.hidden = true;
@@ -24412,12 +24452,6 @@ var pinPop = document.getElementById("pin-pop");
 var pinTargetOverride = null;
 var pinAnchorOverride = null;
 var pinPopMode = "pin";
-function splitWorkspaceTier(refTier) {
-	if (refTier === "usc") return USC_TIER;
-	if (refTier === "const") return CONST_TIER;
-	if (refTier === "plaw") return PLAW_TIER;
-	return DEFAULT_TIER;
-}
 function pinDisplayLabel(sec) {
 	if (sec.tier === "federal-statute" && !sec.label.includes("U.S.C.")) return `${uscCite(sec.title)} ${sec.label}`;
 	if ((!sec.tier || sec.tier === "federal-reg") && sec.title && !sec.label.includes("CFR")) return `${sec.title} CFR ${sec.label}`;
@@ -24447,7 +24481,7 @@ function updatePinButton() {
 	if (sb && state.splitState?.sectionId) paint(sb, pinButtonHtml({
 		title: state.splitState.title,
 		id: state.splitState.sectionId,
-		tier: splitWorkspaceTier(state.splitState.tier)
+		tier: refTierToWorkspaceTier(state.splitState.tier)
 	}, "split-btn-pin"));
 }
 function renderPinMenu() {
@@ -24476,8 +24510,7 @@ var pinCtrl = createPopover({
 });
 function renderSaveGroupMenu(initialName = "") {
 	const list = loadProjects();
-	const mainCount = state.mainTabs.length;
-	const splitCount = state.splitTabs.length;
+	const { main: mainCount, split: splitCount } = savableTabCounts();
 	const counts = `${mainCount} main${splitCount ? ` + ${splitCount} side-by-side` : ""}`;
 	const groupName = initialName || suggestTabGroupName();
 	pinPop.innerHTML = `<div class="pin-head">
@@ -24496,6 +24529,10 @@ function renderSaveGroupMenu(initialName = "") {
 }
 function openSaveTabGroupMenu(anchorEl) {
 	if (!anchorEl) return;
+	if (!hasSavableReaderTabs()) {
+		showToast("Open a provision before saving a tab group.");
+		return;
+	}
 	if (!pinPop.hidden && pinPopMode === "tabgroup" && pinAnchorOverride === anchorEl) {
 		closePinMenu(true);
 		return;
@@ -28487,12 +28524,12 @@ function splitTabsBarHtml() {
       </div>`;
 	}).join("")}<button type="button" class="reader-tab-add" data-split-tabs-act="new-tab" aria-label="New side-by-side tab" title="New side-by-side tab">${icon("plus")}</button></div>
       <div class="reader-tabs-acts">
-        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group">${icon("folder")} <span>Save group</span></button>
+        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group"${hasSavableReaderTabs() ? "" : " disabled"}>${icon("folder")} <span>Save group</span></button>
       </div>
     </div>`;
 }
 function canSwapSplitWithMain() {
-	return Boolean(state.currentSection || state.currentPart || state.currentUscSection && state.currentUscTitle || state.currentConstUnit || state.currentPlaw);
+	return Boolean(state.splitState && state.splitState.kind !== "empty" && hasActiveMainReader());
 }
 function splitHeaderHtml({ splitTier = "cfr", kickerHtml, eyebrowText = "", titleText, citeText = "", deckText = "", hasBack = false, isLoading = false, isEmptyTab = false }) {
 	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : isEmptyTab ? `<button type="button" class="icon-btn${state.splitWide ? " is-active" : ""}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon("expand")}</button>
@@ -28567,14 +28604,14 @@ function closeSplitTab(tabId) {
 	}
 }
 function promoteSplitToMain() {
-	if (!state.splitState) return;
+	if (!state.splitState || state.splitState.kind === "empty") return;
 	const target = buildSplitHash(state.splitState);
 	closeSplitPane();
 	window.location.hash = target;
 }
 function moveActiveSplitToMainTab() {
 	const active = activeSplitTab() || state.splitState;
-	if (!active) return;
+	if (!active || active.kind === "empty") return;
 	const target = {
 		kind: active.kind || (active.partId && !active.sectionId ? "part" : "section"),
 		tier: active.tier,
@@ -28622,59 +28659,15 @@ function activeSplitSectionRef() {
 	};
 }
 function swapSplitWithMain() {
-	if (!state.splitState) return;
-	let nextSplit = null;
-	if (state.currentSection) {
-		const mainSec = currentSectionRef();
-		if (mainSec) nextSplit = {
-			kind: "section",
-			tier: "cfr",
-			title: mainSec.title,
-			sectionId: mainSec.id,
-			unit: state.currentSection.unit || null,
-			label: `${mainSec.title} CFR ${mainSec.label}`,
-			heading: mainSec.heading
-		};
-	} else if (state.currentPart) nextSplit = {
-		kind: "part",
-		tier: "cfr",
-		title: state.currentTitle,
-		partId: state.currentPart,
-		label: `${state.currentTitle} CFR Part ${state.currentPart}`
-	};
-	else if (state.currentUscSection && state.currentUscTitle) nextSplit = {
-		kind: "section",
-		tier: "usc",
-		title: state.currentUscTitle,
-		sectionId: state.currentUscSection.id,
-		unit: state.currentUscSection.unit || null,
-		label: `${uscCite(state.currentUscTitle)} ${cleanInlineLabel(state.currentUscSection.label)}`,
-		heading: state.currentUscSection.heading || ""
-	};
-	else if (state.currentConstUnit) nextSplit = {
-		kind: "section",
-		tier: "const",
-		title: 0,
-		sectionId: state.currentConstUnit.id,
-		label: constCitation(state.currentConstUnit.label),
-		heading: constUnitSubhead(state.currentConstUnit, 0) || constUnitName(state.currentConstUnit),
-		href: constHref(state.currentConstUnit.id)
-	};
-	else if (state.currentPlaw) nextSplit = {
-		kind: "section",
-		tier: "plaw",
-		title: state.currentPlaw.congress,
-		sectionId: state.currentPlaw.id,
-		label: state.currentPlaw.label,
-		heading: state.currentPlaw.title || "",
-		href: lawHref(state.currentPlaw.id)
-	};
+	if (!state.splitState || state.splitState.kind === "empty") return;
+	const nextSplit = activeMainReaderTarget();
 	if (!nextSplit) return;
 	const splitHref = buildSplitHash(state.splitState);
 	state.swapMotionX = 36;
 	window.location.hash = splitHref;
 	openSplitPane({
 		...nextSplit,
+		tier: nextSplit.tier,
 		newTab: false,
 		pushHistory: true,
 		fromX: -36
@@ -29322,7 +29315,7 @@ function restoreSplitTabs(entries, activeIdx = 0, wide = false) {
 		newTab: false,
 		pushHistory: false
 	});
-	if (!state.mainTabs.length && !state.currentSection && !state.currentPart) window.location.hash = buildSplitHash(active);
+	if (!state.mainTabs.length && !hasActiveMainReader() && !state.currentEmptyMainTab) window.location.hash = buildSplitHash(active);
 }
 registerSplitTabHandlers({
 	restore: restoreSplitTabs,
@@ -29410,8 +29403,10 @@ if (dom.splitPane) {
 				dom.mainStage?.classList.toggle("is-split-wide", state.splitWide);
 				actBtn.classList.toggle("is-active", state.splitWide);
 				persistSessionTabs();
-			} else if (act === "copy") await copyText(new URL(buildSplitHash(), window.location.href).href, "Link copied", "Couldn’t copy the link");
-			else if (act === "font-dec") adjustFontSize(-1);
+			} else if (act === "copy") {
+				if (!state.splitState || state.splitState.kind === "empty") return;
+				await copyText(new URL(buildSplitHash(), window.location.href).href, "Link copied", "Couldn’t copy the link");
+			} else if (act === "font-dec") adjustFontSize(-1);
 			else if (act === "font-inc") adjustFontSize(1);
 			else if (act === "back") {
 				const tab = activeSplitTab();
@@ -29479,24 +29474,11 @@ if (dom.splitPane) {
 		const link = t?.closest("a[href^=\"#\"]");
 		if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && link.getAttribute("target") !== "_blank") {
 			if (!link.classList.contains("xref-local") && Boolean(link.closest(".reg-body, .full-section .reg-body, .front-matter")) && link.classList.contains("xref")) return;
-			const parsed = parseCfrHref(link.getAttribute("href"), state.splitState?.title || state.currentTitle);
-			if (parsed && parsed.kind === "section") {
+			const parsed = parseSplitTargetFromHref(link.getAttribute("href"), state.splitState?.title || state.currentTitle);
+			if (parsed) {
 				e.preventDefault();
 				openSplitPane({
-					kind: "section",
-					title: parsed.title,
-					sectionId: parsed.section,
-					para: parsed.para,
-					unit: parsed.unit,
-					newTab: false,
-					pushHistory: true
-				});
-			} else if (parsed && parsed.kind === "part") {
-				e.preventDefault();
-				openSplitPane({
-					kind: "part",
-					title: parsed.title,
-					partId: parsed.part,
+					...parsed,
 					newTab: false,
 					pushHistory: true
 				});
@@ -29796,8 +29778,10 @@ function onProjectAction(btn) {
 		if (p) launchWorkspaceChat(p);
 	} else if (act === "open-split") {
 		const sec = parseSecKey(btn.dataset.sec || "");
-		if (sec.title && sec.id) openSplitPane({
+		const refTier = workspaceTierToRefTier(sec.tier);
+		if (sec.id && (sec.title > 0 || refTier === "const" || refTier === "plaw")) openSplitPane({
 			kind: "section",
+			tier: refTier,
 			title: sec.title,
 			sectionId: sec.id,
 			label: btn.dataset.label || "",
@@ -38380,8 +38364,9 @@ document.addEventListener("mouseup", () => {
 	const str = sel.toString().trim();
 	const inMain = dom.view.contains(sel.anchorNode);
 	const inSplit = Boolean(dom.splitPane && dom.splitPane.contains(sel.anchorNode));
+	const inSplitReader = inSplit && Boolean(state.splitState && state.splitState.kind !== "empty");
 	const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPlaw || state.currentPart);
-	if (str.length > 10 && (inMain && inReader || inSplit) && sel.rangeCount > 0) {
+	if (str.length > 10 && (inMain && inReader || inSplitReader) && sel.rangeCount > 0) {
 		state.selectedText = str;
 		selectedFromSplit = inSplit;
 		selectedSplitRef = null;
@@ -38427,20 +38412,7 @@ dom.askFloat.addEventListener("click", (e) => {
 	const action = (e.target?.closest("[data-ask]"))?.dataset.ask;
 	if (!action || !state.selectedText) return;
 	if (action === "clip") {
-		const splitDoc = selectedFromSplit ? getActiveSplitDoc() : null;
-		const ref = selectedFromSplit ? getActiveSplitSectionRef() || (splitDoc ? {
-			title: splitDoc.title,
-			id: splitDoc.id,
-			label: splitDoc.label || `§ ${splitDoc.id}`,
-			heading: splitDoc.section_title || splitDoc.title_label || "",
-			part: splitDoc.part || "",
-			tier: "federal-reg",
-			jurisdiction: "US",
-			edition: splitDoc.edition ?? null,
-			fetched_at: splitDoc.fetched_at ?? null,
-			source_status: splitDoc.source_status ?? null,
-			ecfr_url: splitDoc.ecfr_url ?? null
-		} : selectedSplitRef) : currentSectionRef();
+		const ref = selectedFromSplit ? getActiveSplitSectionRef() || selectedSplitRef : currentSectionRef();
 		if (ref) clipToWorkspace(ref, {
 			para: selectedPara,
 			quote: state.selectedText,

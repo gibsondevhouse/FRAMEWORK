@@ -250,6 +250,20 @@ export function uscSectionRef(
 export const CONST_TIER = 'federal-constitution';
 export const PLAW_TIER = 'federal-plaw';
 
+export function workspaceTierToRefTier(tier?: string): 'const' | 'usc' | 'plaw' | 'cfr' {
+  if (tier === CONST_TIER) return 'const';
+  if (tier === USC_TIER) return 'usc';
+  if (tier === PLAW_TIER) return 'plaw';
+  return 'cfr';
+}
+
+export function refTierToWorkspaceTier(refTier?: string): string {
+  if (refTier === 'const') return CONST_TIER;
+  if (refTier === 'usc') return USC_TIER;
+  if (refTier === 'plaw') return PLAW_TIER;
+  return DEFAULT_TIER;
+}
+
 /** A unit of the Constitution as a workspace reference (title 0, tier `federal-constitution`). */
 export function constSectionRef(
   unit: {

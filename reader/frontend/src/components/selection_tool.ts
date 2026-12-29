@@ -25,8 +25,9 @@ document.addEventListener('mouseup', () => {
   const str = sel.toString().trim();
   const inMain = dom.view.contains(sel.anchorNode);
   const inSplit = Boolean(dom.splitPane && dom.splitPane.contains(sel.anchorNode));
+  const inSplitReader = inSplit && Boolean(state.splitState && state.splitState.kind !== 'empty');
   const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPlaw || state.currentPart);
-  if (str.length > 10 && ((inMain && inReader) || inSplit) && sel.rangeCount > 0) {
+  if (str.length > 10 && ((inMain && inReader) || inSplitReader) && sel.rangeCount > 0) {
     state.selectedText = str;
     selectedFromSplit = inSplit;
     selectedSplitRef = null;
@@ -79,21 +80,8 @@ dom.askFloat.addEventListener('click', (e) => {
   const action = btn?.dataset.ask;
   if (!action || !state.selectedText) return;
   if (action === 'clip') {
-    const splitDoc = selectedFromSplit ? getActiveSplitDoc() : null;
     const ref = selectedFromSplit
-      ? (getActiveSplitSectionRef() || (splitDoc ? {
-        title: splitDoc.title,
-        id: splitDoc.id,
-        label: splitDoc.label || `§ ${splitDoc.id}`,
-        heading: splitDoc.section_title || splitDoc.title_label || '',
-        part: splitDoc.part || '',
-        tier: 'federal-reg',
-        jurisdiction: 'US',
-        edition: splitDoc.edition ?? null,
-        fetched_at: splitDoc.fetched_at ?? null,
-        source_status: splitDoc.source_status ?? null,
-        ecfr_url: splitDoc.ecfr_url ?? null,
-      } : selectedSplitRef))
+      ? (getActiveSplitSectionRef() || selectedSplitRef)
       : currentSectionRef();
     if (ref) {
       clipToWorkspace(ref, {

@@ -28,9 +28,12 @@ import { activeFrameworkKey, buildSwitcherGroups, pushRecentFramework } from '..
 import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/settings_downloads';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
-import { buildReaderHref, buildTabGroupSnapshot, formatTabLabel, NEW_TAB_HREF, tabIdentityMatch } from '../src/components/reader_tabs';
+import {
+  activeMainReaderTarget, buildReaderHref, buildTabGroupSnapshot, formatTabLabel,
+  hasSavableReaderTabs, NEW_TAB_HREF, savableTabCounts, suggestTabGroupName, tabIdentityMatch,
+} from '../src/components/reader_tabs';
 import { extractUscStatusAndNotePreview, parseLegalRefHref, parseSplitTargetFromHref } from '../src/core/legal_ref';
-import { PLAW_TIER, plawSectionRef } from '../src/core/projects_store';
+import { CONST_TIER, DEFAULT_TIER, PLAW_TIER, plawSectionRef, refTierToWorkspaceTier, USC_TIER, workspaceTierToRefTier } from '../src/core/projects_store';
 import {
   findModel,
   formatContextWindow,
@@ -209,10 +212,45 @@ test('reader_tabs helpers build hrefs, labels, match tab identities, and filter 
   assert.equal(snap.splitTabs.length, 1);
   assert.equal(snap.splitTabs[0]?.id, 's2');
   assert.equal(snap.activeSplitIdx, 0);
+  assert.deepEqual(savableTabCounts(), { main: 1, split: 1, total: 2 });
+  assert.equal(hasSavableReaderTabs(), true);
+  assert.equal(suggestTabGroupName(), '29 CFR § 1910.120 + 40 CFR § 261.3');
+  state.mainTabs = [{ id: 'm2', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF }];
+  state.splitTabs = [{ id: 's1', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF }];
+  assert.deepEqual(savableTabCounts(), { main: 0, split: 0, total: 0 });
+  assert.equal(hasSavableReaderTabs(), false);
+  assert.equal(suggestTabGroupName(), 'Research tabs (0)');
   state.mainTabs = [];
   state.activeMainTabId = null;
   state.splitTabs = [];
   state.activeSplitTabId = null;
+
+  assert.equal(workspaceTierToRefTier(CONST_TIER), 'const');
+  assert.equal(workspaceTierToRefTier(USC_TIER), 'usc');
+  assert.equal(workspaceTierToRefTier(PLAW_TIER), 'plaw');
+  assert.equal(workspaceTierToRefTier(DEFAULT_TIER), 'cfr');
+  assert.equal(workspaceTierToRefTier(undefined), 'cfr');
+  assert.equal(refTierToWorkspaceTier('const'), CONST_TIER);
+  assert.equal(refTierToWorkspaceTier('usc'), USC_TIER);
+  assert.equal(refTierToWorkspaceTier('plaw'), PLAW_TIER);
+  assert.equal(refTierToWorkspaceTier('cfr'), DEFAULT_TIER);
+
+  state.currentTitle = 29;
+  state.currentSection = null;
+  state.currentPart = '1910';
+  state.activeRoute = '/title/29/part/1910/full';
+  assert.deepEqual(activeMainReaderTarget(), {
+    kind: 'part',
+    tier: 'cfr',
+    title: 29,
+    partId: '1910',
+    full: true,
+    label: '29 CFR Part 1910 — Full',
+    href: '#/title/29/part/1910/full',
+  });
+  state.currentPart = null;
+  state.activeRoute = '/';
+  assert.equal(activeMainReaderTarget(), null);
 });
 
 test('parseSplitTargetFromHref parses CFR, U.S.C., Constitution, and Public Law reader routes', () => {
@@ -417,7 +455,7 @@ import {
   CONST_AMENDMENT_ERAS, CONST_CHARTER_PARTS, CONST_LANDMARK_CLAUSES, CONST_PREAMBLE_TEXT,
   CONST_SINGLE_ARTICLES_SUMMARY,
   amendmentName, cleanConstUnitText, constAmendmentStatusNote, constAmendmentYear, constArticleSummary,
-  constCitation, constGroups, constSectionShortName, constUnitClauses, constUnitEyebrow, constUnitName,
+  constCitation, constGroups, constSectionShortName, constUnitClauses, constUnitEyebrow, constUnitName, constUnitNameById,
   constUnitSubhead, formatConstClauseHtml, formatConstNoteParagraphHtml, markAsteriskElisions,
   normalizeConstNoteText, splitClauses, splitConstNoteParagraphs, splitConstParagraphs, toRoman,
 } from '../src/core/constitution_text';
@@ -546,6 +584,12 @@ test('constGroups orders the Preamble, articles and amendments', () => {
   assert.equal(g.preamble?.label, 'Preamble');
   assert.deepEqual(g.articles.map(a => [a.label, a.units.length]), [['Article I', 2], ['Article V', 1]]);
   assert.equal(g.amendments[0].name, 'Citizenship, due process and equal protection');
+  assert.equal(constUnitNameById('preamble'), 'Purposes of the Constitution');
+  assert.equal(constUnitNameById('art1-s9'), 'Limits on Congress');
+  assert.equal(constUnitNameById('amdt14-s1'), 'Citizenship, privileges or immunities, due process, and equal protection');
+  assert.equal(constUnitNameById('amdt27'), 'Changes to Congress’s pay');
+  assert.equal(constUnitNameById('art6'), 'Debts, Supremacy and Oaths');
+  assert.equal(constUnitNameById('unknown'), '');
 });
 
 import { congressYears, lawCitation, lawShort, ordinal, plawCounts, plawPrivateCount, splitLawTypes } from '../src/core/plaw';
@@ -805,7 +849,7 @@ test('integrity triage separates real repairs/updates from parser notes and buil
   assert.equal(merged.items.length, 2);
 });
 
-import { DEFAULT_TIER, mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
+import { mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
 
 test('section keys carry the tier so CFR and U.S.C. Title 26 stay apart', () => {
   assert.equal(secKey(26, '1'), 'federal-reg|26|1');

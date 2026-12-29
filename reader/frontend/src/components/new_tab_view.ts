@@ -1,12 +1,10 @@
 import { state, type SearchResponse } from '../state';
 import { fetchSearchResults, resolveCitation, type ResolveResult } from '../api/client';
-import { constCached, constHref, CONST_LIB_HREF } from '../core/constitution';
+import { constCached, constHref, constUnitNameById, CONST_LIB_HREF } from '../core/constitution';
 import {
-  CONST_TIER,
   loadProjects,
-  PLAW_TIER,
   projDot,
-  USC_TIER,
+  workspaceTierToRefTier,
 } from '../core/projects_store';
 import { cfrSectionHref, uscSectionHref } from '../core/routes';
 import {
@@ -83,28 +81,34 @@ function pinnedListHtml(): string {
   for (const ws of projects) {
     const dot = projDot(ws);
     for (const s of ws.sections || []) {
-      const tierRaw = s.tier || 'federal-reg';
-      let tier: PinnedEntry['tier'] = 'cfr';
+      const tier = workspaceTierToRefTier(s.tier);
       let href = '';
-      if (tierRaw === CONST_TIER) {
+      if (tier === 'const') {
         if (!constInstalled) continue;
-        tier = 'const';
         href = constHref(s.id);
-      } else if (tierRaw === USC_TIER) {
+      } else if (tier === 'usc') {
         if (!installedUsc.has(s.title)) continue;
-        tier = 'usc';
         href = uscSectionHref(s.title, s.id);
-      } else if (tierRaw === PLAW_TIER) {
+      } else if (tier === 'plaw') {
         if (!plawInstalled) continue;
-        tier = 'plaw';
         href = `#/law/${encodeURIComponent(s.id)}`;
       } else {
         if (!installedCfr.has(s.title)) continue;
-        tier = 'cfr';
         href = cfrSectionHref(s.title, s.id);
       }
-      const label = (s.label || `§ ${s.id}`).trim();
-      const heading = (s.heading || '').replace(/\.\s*$/, '').trim() || label;
+      const rawLabel = (s.label || `§ ${s.id}`).trim();
+      const label = tier === 'usc' && !rawLabel.includes('U.S.C.')
+        ? `${uscCite(s.title)} ${rawLabel}`
+        : tier === 'cfr' && s.title > 0 && !rawLabel.includes('CFR')
+          ? `${s.title} CFR ${rawLabel}`
+          : rawLabel;
+      const rawHeading = (s.heading || '').replace(/\.\s*$/, '').trim();
+      const enriched = tier === 'const' && (!rawHeading || rawHeading.toLowerCase() === rawLabel.toLowerCase())
+        ? constUnitNameById(s.id)
+        : rawHeading;
+      const heading = enriched && enriched.toLowerCase() !== label.toLowerCase() && enriched.toLowerCase() !== rawLabel.toLowerCase()
+        ? enriched
+        : '';
       entries.push({ href, tier, label, heading, workspaceName: ws.name, dotHtml: dot });
       if (entries.length >= 5) break;
     }
@@ -374,6 +378,7 @@ export function mountNewTabView(container: HTMLElement, opts: NewTabMountOptions
     if (searchAbort) { try { searchAbort.abort(); } catch { /* ignore */ } searchAbort = null; }
     activeIdx = -1;
     timer = setTimeout(async () => {
+      if (!input.isConnected || !resultsEl.isConnected) return;
       const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
       searchAbort = ctrl;
       try {
@@ -383,7 +388,7 @@ export function mountNewTabView(container: HTMLElement, opts: NewTabMountOptions
             : Promise.resolve(null),
           fetchSearchResults('all', q, 10, { signal: ctrl?.signal }, SEARCH_INCLUDE).catch(() => null),
         ]);
-        if (ctrl?.signal.aborted || !root.isConnected || input.value.trim() !== q) return;
+        if (ctrl?.signal.aborted || !input.isConnected || !resultsEl.isConnected || input.value.trim() !== q) return;
         resultsEl.innerHTML = buildSearchResultsHtml(resolved, data, q);
         resultsEl.hidden = false;
         sectionsEl.hidden = true;

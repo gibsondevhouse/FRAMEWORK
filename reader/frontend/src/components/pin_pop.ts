@@ -2,26 +2,19 @@ import { state } from '../state';
 import { on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import {
-  addTabGroupToWorkspace, CONST_TIER, createProject, currentSectionRef, DEFAULT_TIER,
-  loadProjects, PLAW_TIER, projDot, projectsWith, sameSection, togglePin, USC_TIER, WorkspaceSectionRef,
+  addTabGroupToWorkspace, createProject, currentSectionRef, DEFAULT_TIER,
+  loadProjects, projDot, projectsWith, refTierToWorkspaceTier, sameSection, togglePin, USC_TIER, WorkspaceSectionRef,
 } from '../core/projects_store';
 import { uscCite } from '../core/usc_label';
 import { createPopover } from './popover';
-import { escapeHtml, icon, isMac } from '../dom';
-import { buildTabGroupSnapshot, suggestTabGroupName } from './reader_tabs';
+import { escapeHtml, icon, isMac, showToast } from '../dom';
+import { buildTabGroupSnapshot, hasSavableReaderTabs, savableTabCounts, suggestTabGroupName } from './reader_tabs';
 
 // --- Pin popover (and Save Tab Group menu in #pin-pop) ---
 export const pinPop = document.getElementById('pin-pop') as HTMLElement;
 let pinTargetOverride: WorkspaceSectionRef | null = null;
 let pinAnchorOverride: Element | null = null;
 let pinPopMode: 'pin' | 'tabgroup' = 'pin';
-
-function splitWorkspaceTier(refTier?: string): string {
-  if (refTier === 'usc') return USC_TIER;
-  if (refTier === 'const') return CONST_TIER;
-  if (refTier === 'plaw') return PLAW_TIER;
-  return DEFAULT_TIER;
-}
 
 function pinDisplayLabel(sec: WorkspaceSectionRef): string {
   if (sec.tier === USC_TIER && !sec.label.includes('U.S.C.')) {
@@ -62,7 +55,7 @@ export function updatePinButton(): void {
     paint(sb, pinButtonHtml({
       title: state.splitState.title,
       id: state.splitState.sectionId,
-      tier: splitWorkspaceTier(state.splitState.tier),
+      tier: refTierToWorkspaceTier(state.splitState.tier),
     }, 'split-btn-pin'));
   }
 }
@@ -95,8 +88,7 @@ const pinCtrl = createPopover({
 
 function renderSaveGroupMenu(initialName = ''): void {
   const list = loadProjects();
-  const mainCount = state.mainTabs.length;
-  const splitCount = state.splitTabs.length;
+  const { main: mainCount, split: splitCount } = savableTabCounts();
   const counts = `${mainCount} main${splitCount ? ` + ${splitCount} side-by-side` : ''}`;
   const groupName = initialName || suggestTabGroupName();
   pinPop.innerHTML = `<div class="pin-head">
@@ -116,6 +108,10 @@ function renderSaveGroupMenu(initialName = ''): void {
 
 export function openSaveTabGroupMenu(anchorEl: Element | null): void {
   if (!anchorEl) return;
+  if (!hasSavableReaderTabs()) {
+    showToast('Open a provision before saving a tab group.');
+    return;
+  }
   if (!pinPop.hidden && pinPopMode === 'tabgroup' && pinAnchorOverride === anchorEl) {
     closePinMenu(true);
     return;
