@@ -607,7 +607,7 @@ export interface JobsSnapshot {
 
 export interface SplitState {
   id?: string;
-  kind?: 'section' | 'part';
+  kind?: 'section' | 'part' | 'empty';
   tier?: RefTier;
   href?: string;
   title: number;
@@ -623,7 +623,7 @@ export interface SplitState {
 
 export interface ReaderTabEntry {
   id: string;
-  kind: 'section' | 'part';
+  kind: 'section' | 'part' | 'empty';
   title: number;
   sectionId?: string;
   partId?: string;
@@ -1089,6 +1089,7 @@ export interface AppState {
   activeSplitTabId: string | null;
   splitWide: boolean;
   pendingNewMainTab: boolean;
+  currentEmptyMainTab: boolean;
   swapMotionX: number;
   pendingDownloads: Map<number, PendingDownloadEntry>;
   peekCache: Map<string, SectionDocData>;
@@ -1242,6 +1243,7 @@ export const state: AppState = {
   activeSplitTabId: null,
   splitWide: false,
   pendingNewMainTab: false,
+  currentEmptyMainTab: false,
   swapMotionX: 0,
   pendingDownloads: new Map(),
   peekCache: new Map(),

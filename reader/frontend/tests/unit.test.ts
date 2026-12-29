@@ -28,8 +28,8 @@ import { activeFrameworkKey, buildSwitcherGroups, pushRecentFramework } from '..
 import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/settings_downloads';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
-import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
-import { extractUscStatusAndNotePreview, parseLegalRefHref } from '../src/core/legal_ref';
+import { buildReaderHref, buildTabGroupSnapshot, formatTabLabel, NEW_TAB_HREF, tabIdentityMatch } from '../src/components/reader_tabs';
+import { extractUscStatusAndNotePreview, parseLegalRefHref, parseSplitTargetFromHref } from '../src/core/legal_ref';
 import { PLAW_TIER, plawSectionRef } from '../src/core/projects_store';
 import {
   findModel,
@@ -163,7 +163,7 @@ test('core/routes builders match app/ids.py to_route parity', () => {
   assert.equal(constitutionUnitHref('amdt14-s1'), '#/constitution/amdt14-s1');
 });
 
-test('reader_tabs helpers build hrefs, labels, and match tab identities', () => {
+test('reader_tabs helpers build hrefs, labels, match tab identities, and filter empty tabs', () => {
   assert.equal(
     buildReaderHref({ kind: 'section', title: 29, sectionId: '1910.120', unit: 'q', para: '(q)(1)' }),
     '#/title/29/section/1910.120/q?p=(q)(1)',
@@ -172,7 +172,9 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     buildReaderHref({ kind: 'part', title: 40, partId: '261', full: true }),
     '#/title/40/part/261/full',
   );
+  assert.equal(buildReaderHref({ kind: 'empty', title: 0 }), NEW_TAB_HREF);
   assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 — Full');
+  assert.equal(formatTabLabel({ kind: 'empty', title: 0 }), 'New tab');
   assert.equal(
     tabIdentityMatch({ kind: 'part', title: 40, partId: '261', full: false }, { kind: 'part', title: 40, partId: '261', full: true }),
     false,
@@ -181,6 +183,83 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     tabIdentityMatch({ kind: 'section', title: 29, sectionId: '1910.120', unit: 'a' }, { kind: 'section', title: 29, sectionId: '1910.120', unit: 'b' }),
     true,
   );
+  assert.equal(
+    tabIdentityMatch({ id: 'e1', kind: 'empty', title: 0 }, { id: 'e2', kind: 'empty', title: 0 }),
+    false,
+  );
+  assert.equal(
+    tabIdentityMatch({ id: 'e1', kind: 'empty', title: 0 }, { id: 'e1', kind: 'empty', title: 0 }),
+    true,
+  );
+
+  state.mainTabs = [
+    { id: 'm1', kind: 'section', title: 29, sectionId: '1910.120', label: '29 CFR § 1910.120', tier: 'cfr', href: '#/title/29/section/1910.120' },
+    { id: 'm2', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF },
+  ];
+  state.activeMainTabId = 'm2';
+  state.splitTabs = [
+    { id: 's1', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF },
+    { id: 's2', kind: 'section', title: 40, sectionId: '261.3', label: '40 CFR § 261.3', tier: 'cfr', href: '#/title/40/section/261.3' },
+  ];
+  state.activeSplitTabId = 's1';
+  const snap = buildTabGroupSnapshot('Filtered');
+  assert.equal(snap.mainTabs.length, 1);
+  assert.equal(snap.mainTabs[0]?.id, 'm1');
+  assert.equal(snap.activeMainIdx, 0);
+  assert.equal(snap.splitTabs.length, 1);
+  assert.equal(snap.splitTabs[0]?.id, 's2');
+  assert.equal(snap.activeSplitIdx, 0);
+  state.mainTabs = [];
+  state.activeMainTabId = null;
+  state.splitTabs = [];
+  state.activeSplitTabId = null;
+});
+
+test('parseSplitTargetFromHref parses CFR, U.S.C., Constitution, and Public Law reader routes', () => {
+  assert.deepEqual(parseSplitTargetFromHref('#/title/29/section/1910.1200/a?p=(a)(1)'), {
+    kind: 'section',
+    tier: 'cfr',
+    title: 29,
+    sectionId: '1910.1200',
+    unit: 'a',
+    para: '(a)(1)',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/title/40/part/262/full'), {
+    kind: 'part',
+    tier: 'cfr',
+    title: 40,
+    partId: '262',
+    full: true,
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/usc/42/section/1983'), {
+    kind: 'section',
+    tier: 'usc',
+    title: 42,
+    sectionId: '1983',
+    unit: null,
+    para: null,
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/constitution/art1-s8'), {
+    kind: 'section',
+    tier: 'const',
+    title: 0,
+    sectionId: 'art1-s8',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/constitution/full'), {
+    kind: 'section',
+    tier: 'const',
+    title: 0,
+    sectionId: 'preamble',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/law/119-162/full'), {
+    kind: 'section',
+    tier: 'plaw',
+    title: 119,
+    sectionId: '119-162',
+    unit: 'full',
+  });
+  assert.equal(parseSplitTargetFromHref('#/library/cfr'), null);
+  assert.equal(parseSplitTargetFromHref('#/search?q=hazard'), null);
 });
 
 test('library_meta computes staleness, amendedWeek, status pills, and suite states', () => {

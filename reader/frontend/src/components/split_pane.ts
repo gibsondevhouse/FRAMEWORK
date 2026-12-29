@@ -9,6 +9,7 @@ import {
 import { cfrSectionEyebrow, cfrSectionSubhead, cleanCfrHeading } from '../core/cfr_text';
 import { constCitation, constHref, constUnitEyebrow, constUnitName, constUnitSubhead } from '../core/constitution';
 import { on } from '../core/events';
+import { parseSplitTargetFromHref } from '../core/legal_ref';
 import { lawCitation, lawHref, lawShort, ordinal, PlawLawDetail, PlawText } from '../core/plaw';
 import {
   constSectionRef, currentSectionRef, plawSectionRef, uscSectionRef, WorkspaceSectionRef,
@@ -20,13 +21,14 @@ import { renderConstUnitBodyHtml } from '../views/reader_constitution';
 import { enhancePlawBodyDom } from '../views/reader_plaw';
 import { enhanceUscBodyDom, enhanceUscNoteTables } from '../views/reader_usc';
 import { fetchNewsActivity, openNewsActivityFor } from './news_activity';
+import { mountNewTabView, type NewTabSelectionMeta } from './new_tab_view';
 import {
   buildPartTocView, handlePartTocCarouselClick, handlePartTocCarouselKeydown, initPartTocCarousels, PartFrontData,
 } from './part_toc';
 import { openSaveTabGroupMenu, pinButtonHtml, toggleSplitPinMenu } from './pin_pop';
 import { adjustFontSize, scrollToAnchor, unitShort } from './rail';
 import {
-  buildReaderHref, formatTabLabel, openMainReaderTab, persistSessionTabs,
+  buildReaderHref, formatTabLabel, NEW_TAB_HREF, openMainReaderTab, persistSessionTabs,
   registerSplitTabHandlers, renderMainTabs, tabIdentityMatch,
 } from './reader_tabs';
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
@@ -86,35 +88,39 @@ export function isSplitOpen(): boolean {
 
 function assignSplitTab(tab: SplitState, entry: SplitState): void {
   tab.kind = entry.kind || (entry.partId && !entry.sectionId ? 'part' : 'section');
-  tab.tier = entry.tier;
-  tab.href = entry.href;
-  tab.title = entry.title;
-  tab.sectionId = entry.sectionId ? String(entry.sectionId) : undefined;
-  tab.partId = entry.partId ? String(entry.partId) : undefined;
-  tab.full = Boolean(entry.full);
-  tab.para = entry.para || null;
-  tab.unit = entry.unit || null;
+  tab.tier = tab.kind === 'empty' ? 'local' : entry.tier;
+  tab.href = tab.kind === 'empty' ? NEW_TAB_HREF : entry.href;
+  tab.title = tab.kind === 'empty' ? 0 : entry.title;
+  tab.sectionId = tab.kind === 'empty' ? undefined : (entry.sectionId ? String(entry.sectionId) : undefined);
+  tab.partId = tab.kind === 'empty' ? undefined : (entry.partId ? String(entry.partId) : undefined);
+  tab.full = tab.kind === 'empty' ? false : Boolean(entry.full);
+  tab.para = tab.kind === 'empty' ? null : (entry.para || null);
+  tab.unit = tab.kind === 'empty' ? null : (entry.unit || null);
   tab.label = entry.label || formatTabLabel(entry);
-  tab.heading = entry.heading || '';
+  tab.heading = tab.kind === 'empty' ? '' : (entry.heading || '');
 }
 
 function makeSplitTab(entry: SplitState): SplitState {
-  const tier = entry.tier;
-  const title = resolveSplitTitle({ tier, title: entry.title });
+  const kind = entry.kind || (entry.partId && !entry.sectionId ? 'part' : 'section');
+  const isEmpty = kind === 'empty';
+  const tier = isEmpty ? 'local' : entry.tier;
+  const title = isEmpty ? 0 : resolveSplitTitle({ tier, title: entry.title });
   return {
     id: entry.id || `stab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
-    kind: entry.kind || (entry.partId && !entry.sectionId ? 'part' : 'section'),
+    kind,
     tier,
-    href: entry.href,
+    href: isEmpty ? NEW_TAB_HREF : entry.href,
     title,
-    sectionId: entry.sectionId ? String(entry.sectionId) : undefined,
-    partId: entry.partId ? String(entry.partId) : undefined,
-    full: Boolean(entry.full),
-    para: entry.para || null,
-    unit: entry.unit || null,
-    label: entry.label || formatTabLabel({ ...entry, tier, title }),
-    heading: entry.heading || '',
-    history: Array.isArray(entry.history) && entry.history.length ? entry.history : [{ ...entry, tier, title }],
+    sectionId: isEmpty ? undefined : (entry.sectionId ? String(entry.sectionId) : undefined),
+    partId: isEmpty ? undefined : (entry.partId ? String(entry.partId) : undefined),
+    full: isEmpty ? false : Boolean(entry.full),
+    para: isEmpty ? null : (entry.para || null),
+    unit: isEmpty ? null : (entry.unit || null),
+    label: entry.label || formatTabLabel({ ...entry, kind, tier, title }),
+    heading: isEmpty ? '' : (entry.heading || ''),
+    history: isEmpty
+      ? []
+      : (Array.isArray(entry.history) && entry.history.length ? entry.history : [{ ...entry, kind, tier, title }]),
   };
 }
 
@@ -127,13 +133,16 @@ export function splitTabsBarHtml(): string {
   if (!state.splitTabs.length) return '';
   const pills = state.splitTabs.map(tab => {
     const active = tab.id === state.activeSplitTabId;
-    const tier = tab.tier && tab.tier !== 'cfr'
-      ? tab.tier
-      : (Number(tab.title) !== Number(state.currentTitle) ? 'cross' : 'cfr');
-    const label = tab.label || formatTabLabel(tab);
+    const isEmpty = tab.kind === 'empty';
+    const tier = isEmpty
+      ? 'local'
+      : (tab.tier && tab.tier !== 'cfr'
+        ? tab.tier
+        : (Number(tab.title) !== Number(state.currentTitle) ? 'cross' : 'cfr'));
+    const label = isEmpty ? (tab.label || 'New tab') : (tab.label || formatTabLabel(tab));
     const titleAttr = `${label}${tab.heading ? ` — ${tab.heading}` : ''}`;
     return `
-      <div class="reader-tab${active ? ' is-active' : ''}" data-ref-tier="${tier}" role="presentation">
+      <div class="reader-tab${active ? ' is-active' : ''}${isEmpty ? ' is-empty' : ''}" data-ref-tier="${tier}" role="presentation">
         <button type="button" class="reader-tab-btn" role="tab" aria-selected="${active ? 'true' : 'false'}" data-split-tab="${escapeHtml(tab.id)}" title="${escapeHtml(titleAttr)}">
           <span class="tier-pip" aria-hidden="true"></span>
           <span class="reader-tab-label">${escapeHtml(label)}</span>
@@ -143,9 +152,9 @@ export function splitTabsBarHtml(): string {
   }).join('');
   return `
     <div id="split-tabs" class="reader-tabs is-split-tabs" role="tablist" aria-label="Side-by-side reader tabs">
-      <div class="reader-tabs-strip">${pills}</div>
+      <div class="reader-tabs-strip">${pills}<button type="button" class="reader-tab-add" data-split-tabs-act="new-tab" aria-label="New side-by-side tab" title="New side-by-side tab">${icon('plus')}</button></div>
       <div class="reader-tabs-acts">
-        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" title="Save current main & side-by-side tabs as a workspace tab group">${icon('folder')} <span>Save group</span></button>
+        <button type="button" class="btn btn-small reader-tabs-save" data-split-tabs-act="save-group" aria-label="Save tab group" title="Save current main & side-by-side tabs as a workspace tab group">${icon('folder')} <span>Save group</span></button>
       </div>
     </div>`;
 }
@@ -168,6 +177,7 @@ function splitHeaderHtml({
   deckText = '',
   hasBack = false,
   isLoading = false,
+  isEmptyTab = false,
 }: {
   splitTier?: string;
   kickerHtml: string;
@@ -177,14 +187,18 @@ function splitHeaderHtml({
   deckText?: string;
   hasBack?: boolean;
   isLoading?: boolean;
+  isEmptyTab?: boolean;
 }): string {
   const acts = isLoading
     ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`
-    : `${canSwapSplitWithMain() ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon('stack')}</button>` : ''}
-       <button type="button" class="icon-btn${state.splitWide ? ' is-active' : ''}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon('expand')}</button>
-       <button type="button" class="btn btn-small split-act-label" data-split-act="to-main-tab" title="Move into a main reader tab">${icon('plus')} <span>Main tab</span></button>
-       <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
-       <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`;
+    : isEmptyTab
+      ? `<button type="button" class="icon-btn${state.splitWide ? ' is-active' : ''}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon('expand')}</button>
+         <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`
+      : `${canSwapSplitWithMain() ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon('stack')}</button>` : ''}
+         <button type="button" class="icon-btn${state.splitWide ? ' is-active' : ''}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon('expand')}</button>
+         <button type="button" class="btn btn-small split-act-label" data-split-act="to-main-tab" title="Move into a main reader tab">${icon('plus')} <span>Main tab</span></button>
+         <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
+         <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`;
   const titleInner = eyebrowText
     ? `<span class="split-title-eyebrow">${escapeHtml(eyebrowText)}</span><span class="split-title-name">${escapeHtml(titleText)}</span>`
     : `<span class="split-title-name">${escapeHtml(titleText)}</span>`;
@@ -284,7 +298,7 @@ export function moveActiveSplitToMainTab(): void {
 }
 
 function activeSplitSectionRef(): WorkspaceSectionRef | null {
-  if (!state.splitState || state.splitState.kind === 'part') return null;
+  if (!state.splitState || state.splitState.kind === 'part' || state.splitState.kind === 'empty') return null;
   if (state.splitState.tier === 'usc' && activeSplitUscDoc) {
     return uscSectionRef(state.splitState.title, activeSplitUscDoc);
   }
@@ -542,7 +556,7 @@ async function hydrateSplitNews(tNum: number, kind: 'section' | 'part', id: stri
 }
 
 export interface OpenSplitOptions {
-  kind?: 'section' | 'part' | null;
+  kind?: 'section' | 'part' | 'empty' | null;
   tier?: RefTier | null;
   href?: string;
   title?: number;
@@ -559,13 +573,33 @@ export interface OpenSplitOptions {
   fromX?: number;
 }
 
+function openHrefInSplitOrMain(href: string, meta?: NewTabSelectionMeta): void {
+  const parsed = parseSplitTargetFromHref(href, state.currentTitle);
+  if (parsed) {
+    void openSplitPane({
+      ...parsed,
+      label: meta?.label || '',
+      heading: meta?.heading || '',
+      tabId: state.activeSplitTabId,
+      newTab: false,
+      pushHistory: true,
+    });
+    return;
+  }
+  window.location.hash = href;
+}
+
+export async function openEmptySplitTab(): Promise<void> {
+  await openSplitPane({ kind: 'empty', newTab: true, pushHistory: false });
+}
+
 export async function openSplitPane({
   kind = null, tier = null, href, title, sectionId = null, partId = null, full = false,
   para = null, unit = null, label = '', heading = '',
   pushHistory = true, newTab = true, tabId = null, fromX = 0,
 }: OpenSplitOptions): Promise<void> {
   if (!dom.splitPane || !dom.mainStage) return;
-  const resolvedKind: 'section' | 'part' = kind || (partId && !sectionId ? 'part' : 'section');
+  const resolvedKind: 'section' | 'part' | 'empty' = kind || (partId && !sectionId ? 'part' : 'section');
   if (resolvedKind === 'section' && !sectionId) return;
   if (resolvedKind === 'part' && !partId) return;
 
@@ -577,24 +611,33 @@ export async function openSplitPane({
   activeSplitGraph = null;
   activeSplitNewsCtx = null;
 
-  const resolvedTier: RefTier | undefined = tier || undefined;
-  const tNum = resolveSplitTitle({ tier: resolvedTier, title });
-  const nextEntry: SplitState = resolvedKind === 'part'
-    ? { kind: 'part', tier: resolvedTier, href, title: tNum, partId: String(partId), full: Boolean(full), label: label || `${tNum} CFR Part ${partId}${full ? ' — Full' : ''}`, heading }
-    : {
-        kind: 'section',
-        tier: resolvedTier,
-        href,
-        title: tNum,
-        sectionId: String(sectionId),
-        para: para || null,
-        unit: unit || null,
-        label: label || formatTabLabel({ tier: resolvedTier, title: tNum, sectionId: String(sectionId) }),
-        heading,
-      };
+  const resolvedTier: RefTier | undefined = resolvedKind === 'empty' ? 'local' : (tier || undefined);
+  const tNum = resolvedKind === 'empty' ? 0 : resolveSplitTitle({ tier: resolvedTier, title });
+  const nextEntry: SplitState = resolvedKind === 'empty'
+    ? { kind: 'empty', tier: 'local', href: NEW_TAB_HREF, title: 0, label: 'New tab', heading: '' }
+    : resolvedKind === 'part'
+      ? { kind: 'part', tier: resolvedTier, href, title: tNum, partId: String(partId), full: Boolean(full), label: label || `${tNum} CFR Part ${partId}${full ? ' — Full' : ''}`, heading }
+      : {
+          kind: 'section',
+          tier: resolvedTier,
+          href,
+          title: tNum,
+          sectionId: String(sectionId),
+          para: para || null,
+          unit: unit || null,
+          label: label || formatTabLabel({ tier: resolvedTier, title: tNum, sectionId: String(sectionId) }),
+          heading,
+        };
 
   let targetTab = tabId ? state.splitTabs.find(t => t.id === tabId) || null : null;
-  if (!targetTab && newTab) {
+  if (resolvedKind === 'empty') {
+    if (!targetTab || newTab) {
+      targetTab = makeSplitTab(nextEntry);
+      state.splitTabs.push(targetTab);
+    } else {
+      assignSplitTab(targetTab, nextEntry);
+    }
+  } else if (!targetTab && newTab) {
     targetTab = state.splitTabs.find(t => tabIdentityMatch(t, nextEntry)) || null;
     if (targetTab) {
       assignSplitTab(targetTab, nextEntry);
@@ -607,13 +650,31 @@ export async function openSplitPane({
     if (!targetTab) {
       targetTab = makeSplitTab(nextEntry);
       state.splitTabs.push(targetTab);
+    } else if (targetTab.kind === 'empty') {
+      const dup = state.splitTabs.find(t => t.id !== targetTab!.id && tabIdentityMatch(t, nextEntry));
+      if (dup) {
+        const idx = state.splitTabs.indexOf(targetTab);
+        if (idx >= 0) state.splitTabs.splice(idx, 1);
+        targetTab = dup;
+      }
+      assignSplitTab(targetTab, nextEntry);
     } else {
       assignSplitTab(targetTab, nextEntry);
     }
+  } else if (targetTab.kind === 'empty') {
+    const dup = state.splitTabs.find(t => t.id !== targetTab!.id && tabIdentityMatch(t, nextEntry));
+    if (dup) {
+      const idx = state.splitTabs.indexOf(targetTab);
+      if (idx >= 0) state.splitTabs.splice(idx, 1);
+      targetTab = dup;
+    }
+    assignSplitTab(targetTab, nextEntry);
+  } else {
+    assignSplitTab(targetTab, nextEntry);
   }
 
   state.activeSplitTabId = targetTab.id || null;
-  if (pushHistory) {
+  if (pushHistory && resolvedKind !== 'empty') {
     const hist = targetTab.history || (targetTab.history = []);
     const top = hist[hist.length - 1];
     const same = top && top.kind === nextEntry.kind && (top.tier || 'cfr') === (nextEntry.tier || 'cfr')
@@ -640,6 +701,24 @@ export async function openSplitPane({
   state.splitState = nextEntry;
   persistSessionTabs();
   renderMainTabs();
+
+  if (resolvedKind === 'empty') {
+    dom.splitPane.innerHTML = `
+      ${splitTabsBarHtml()}
+      ${splitHeaderHtml({ splitTier: 'local', kickerHtml: 'Side-by-side reader', eyebrowText: 'NEW TAB', titleText: 'Open a provision', isEmptyTab: true })}
+      <div class="split-body nt-split-host"></div>
+    `;
+    const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
+    if (bodyEl) {
+      mountNewTabView(bodyEl, {
+        surface: 'split',
+        onSelectHref: openHrefInSplitOrMain,
+      });
+      if (wasClosed) animateCalm(dom.splitPane, { fromX: 34, fromY: 0, fromScale: 0.985, duration: 740 });
+    }
+    dom.splitPane.scrollTop = 0;
+    return;
+  }
   if (wasClosed) {
     if (resolvedTier === 'usc') {
       renderSplitLoading(tNum, `§ ${sectionId}`, 'usc', `${escapeHtml(uscCite(tNum))} — § ${escapeHtml(String(sectionId))}`);
@@ -947,6 +1026,11 @@ if (dom.splitPane) {
       if (tab) openSplitPane({ ...tab, tabId: tab.id, newTab: false, pushHistory: false });
       return;
     }
+    const newSplitTabBtn = t?.closest('[data-split-tabs-act="new-tab"]');
+    if (newSplitTabBtn) {
+      void openEmptySplitTab();
+      return;
+    }
     const saveSplitGroupBtn = t?.closest('[data-split-tabs-act="save-group"]');
     if (saveSplitGroupBtn) {
       openSaveTabGroupMenu(saveSplitGroupBtn);
@@ -1108,3 +1192,4 @@ if (dom.splitPane) {
 }
 
 on('split:open', (opts) => openSplitPane(opts as OpenSplitOptions));
+on('split:new-tab', () => { void openEmptySplitTab(); });

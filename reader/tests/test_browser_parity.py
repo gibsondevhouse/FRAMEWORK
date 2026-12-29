@@ -1336,7 +1336,7 @@ class BehaviorTests(BrowserCase):
         # Open in an in-app main reader tab (#main-tabs shows both tabs).
         tab_btn.click()
         page.wait_for_function("() => location.hash.includes('/title/29/section/1910.134')", timeout=5000)
-        page.wait_for_selector("#main-tabs:not([hidden]) .reader-tab", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#main-tabs .reader-tab').length === 2", timeout=5000)
         self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 2)
         # Switch back to tab 1 (§ 1910.120).
         page.locator("#main-tabs [data-tab-switch]").first.click()
@@ -1439,6 +1439,42 @@ class BehaviorTests(BrowserCase):
         page.locator("[data-set='motion'][data-value='full']").click()
         self.assertEqual(page.evaluate("document.documentElement.dataset.motion"), "full")
 
+        self.assert_no_external_requests()
+
+    def test_reader_new_tab_and_empty_state(self):
+        page = self.open_page("/title/29/section/1910.120", "#main-tabs:not([hidden])")
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 1)
+        self.assertEqual(page.locator("#main-tabs [data-tabs-act='new-tab']").count(), 1)
+        self.assertEqual(page.locator("#main-tabs [data-tabs-act='open-split-new']").count(), 1)
+
+        # Open a new empty tab on the main reader.
+        page.locator("#main-tabs [data-tabs-act='new-tab']").click()
+        page.wait_for_selector(".nt-desk #nt-main-input", timeout=5000)
+        self.assertIn("#/tab/new", page.url)
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 2)
+        self.assertIn("New tab", page.locator("#main-tabs .reader-tab.is-active").inner_text())
+        self.assertIn("1910.120", page.locator(".nt-desk").inner_text())
+
+        # Clicking a provision inside the empty tab replaces "New tab" in place (deduping with Tab 1).
+        page.locator(".nt-desk [data-nt-href*='1910.120']").first.click()
+        page.wait_for_function("() => location.hash.includes('/title/29/section/1910.120')", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#main-tabs .reader-tab').length === 1", timeout=5000)
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 1)
+
+        # Open side-by-side reader directly to its empty-state new tab.
+        page.locator("#main-tabs [data-tabs-act='open-split-new']").click()
+        page.wait_for_selector("#split-pane:not([hidden]) .nt-desk.is-split #nt-split-input", timeout=5000)
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 1)
+        self.assertIn("New tab", page.locator("#split-tabs .reader-tab.is-active").inner_text())
+
+        # Add a second empty split tab via the + button on #split-tabs.
+        page.locator("#split-tabs [data-split-tabs-act='new-tab']").click()
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 2)
+
+        # Pick a recent provision inside the active empty split tab; replaces it in place.
+        page.locator("#split-pane .nt-desk [data-nt-href*='1910.120']").first.click()
+        page.wait_for_selector("#split-pane .split-head-title:has-text('1910.120')", timeout=5000)
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 2)
         self.assert_no_external_requests()
 
     def test_help_settings_drawer_and_env_modal_behavior(self):
