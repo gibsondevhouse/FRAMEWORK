@@ -3,7 +3,7 @@ import { WorkspaceSectionRef, clipToWorkspace, currentSectionRef } from '../core
 import { anyFrameworkInstalled } from '../core/search_frameworks';
 import { openChat } from '../components/chat';
 import { positionPopover } from './popover';
-import { getActiveSplitDoc } from './split_pane';
+import { getActiveSplitDoc, getActiveSplitSectionRef } from './split_pane';
 import { dom } from '../state_init';
 import { formatRefCitation, parseCfrHref, resolveParagraphPath } from '../views/doc_utils';
 
@@ -25,7 +25,7 @@ document.addEventListener('mouseup', () => {
   const str = sel.toString().trim();
   const inMain = dom.view.contains(sel.anchorNode);
   const inSplit = Boolean(dom.splitPane && dom.splitPane.contains(sel.anchorNode));
-  const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPart);
+  const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPlaw || state.currentPart);
   if (str.length > 10 && ((inMain && inReader) || inSplit) && sel.rangeCount > 0) {
     state.selectedText = str;
     selectedFromSplit = inSplit;
@@ -81,7 +81,7 @@ dom.askFloat.addEventListener('click', (e) => {
   if (action === 'clip') {
     const splitDoc = selectedFromSplit ? getActiveSplitDoc() : null;
     const ref = selectedFromSplit
-      ? (splitDoc ? {
+      ? (getActiveSplitSectionRef() || (splitDoc ? {
         title: splitDoc.title,
         id: splitDoc.id,
         label: splitDoc.label || `§ ${splitDoc.id}`,
@@ -93,7 +93,7 @@ dom.askFloat.addEventListener('click', (e) => {
         fetched_at: splitDoc.fetched_at ?? null,
         source_status: splitDoc.source_status ?? null,
         ecfr_url: splitDoc.ecfr_url ?? null,
-      } : selectedSplitRef)
+      } : selectedSplitRef))
       : currentSectionRef();
     if (ref) {
       clipToWorkspace(ref, {

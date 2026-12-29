@@ -2,8 +2,8 @@
 
 - Campaign: [023](../023-plan.md)
 - Linear issue: `DEV-167` (`[RDR-1]`)
-- Status: draft
-- Depends on: `DEV-166` (PR #59)
+- Status: complete
+- Depends on: `DEV-166` (`76e13a8`)
 - Line budget: 500 changed lines (200 + 180 + 120)
 
 ## Description
@@ -12,7 +12,7 @@ Unify the primary reader's sticky header stack (`#main-tabs` + `#view-head`), `.
 
 ## Entry state
 
-- Four-framework readability overhauls and cross-framework `#main-tabs` are on `feat/reader-split-assistant-ui` (`9d052b9`).
+- Four-framework readability overhauls and cross-framework `#main-tabs` are on `feat/reader-split-assistant-ui` (rebased onto `main` at `76e13a8`).
 
 ## Exit state
 

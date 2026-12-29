@@ -146,7 +146,7 @@ function filterPlawUsc(section: HTMLElement): void {
 /** Polish rendered Public Law body DOM in place: remove GPO soft hyphens, insert division
  *  banners between structural group changes, upgrade `.plaw-sec-head` into two-tier eyebrows
  *  with de-shouted serif titles, and style the enacting formula & long title cleanly. */
-function enhancePlawBodyDom(regBody: HTMLElement | null, outline: SectionOutlineItem[]): void {
+export function enhancePlawBodyDom(regBody: HTMLElement | null, outline: SectionOutlineItem[]): void {
   if (!regBody) return;
   const walker = document.createTreeWalker(regBody, NodeFilter.SHOW_TEXT);
   let node: Node | null;
@@ -317,9 +317,9 @@ function renderLaw(law: PlawLawDetail, t: PlawText, full: boolean): void {
   }
   syncMainTabFromRoute({
     kind: 'section',
-    tier: 'usc',
+    tier: 'plaw',
     title: law.congress,
-    sectionId: `plaw:${law.id}`,
+    sectionId: law.id,
     unit: t.unit || (full ? 'full' : null),
     label: short,
     heading: displayTitle,

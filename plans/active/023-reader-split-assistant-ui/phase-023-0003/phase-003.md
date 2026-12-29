@@ -2,7 +2,7 @@
 
 - Campaign: [023](../023-plan.md)
 - Linear issue: `DEV-167` (`[RDR-1]`)
-- Status: draft
+- Status: complete
 - Depends on: Stage 002
 - Line budget: 550 changed lines (200 + 210 + 140)
 

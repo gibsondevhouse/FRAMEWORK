@@ -4,7 +4,7 @@
 
 ## Sequencing
 
-M1–M8 are complete. **M9** is wrapping with `DEV-166` ([PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) open to `main`). **M11 — Reader, Side-by-Side & Assistant Workstation** is the active milestone: Campaign `023` (`DEV-167`) polishes the primary reader, `#split-pane`, and `#chat` side panel appearance, immediately followed by Campaign `024` (`DEV-168`) for runtime hardening, context management, and controller synchronization. **M10 — Notifications & BYOK Integrations** follows as planned.
+M1–M9 are complete (`M9` closed with `DEV-166` [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) merged in `76e13a8`). **M11 — Reader, Side-by-Side & Assistant Workstation** is the active milestone: Campaign `023` (`DEV-167`) polishes the primary reader, `#split-pane`, and `#chat` side panel appearance, immediately followed by Campaign `024` (`DEV-168`) for runtime hardening, context management, and controller synchronization. **M10 — Notifications & BYOK Integrations** follows as planned.
 
 ## Milestones
 
@@ -18,7 +18,7 @@ M1–M8 are complete. **M9** is wrapping with `DEV-166` ([PR #59](https://github
 | M6 | Calendar · Federal Deadlines & Regulatory Timeline | done |
 | M7 | Home Hero · Linear × Split-Flap Dispatch Board | done |
 | M8 | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | done |
-| M9 | Editorial UI: Settings, App Shell, Home, Library & Readability | in-review |
+| M9 | Editorial UI: Settings, App Shell, Home, Library & Readability | done |
 | M10 | Notifications & BYOK Integrations | planned |
 | M11 | Reader, Side-by-Side & Assistant Workstation | active |
 
@@ -74,5 +74,5 @@ Linear milestone `cffee795-5162-4368-b4b6-e067a7ca2624`; issues `DEV-167`–`DEV
 
 | ID | Milestone | Plan | State | Depends on |
 | --- | --- | --- | --- | --- |
-| 023 | M11 | [Reader, Side-by-Side Reader & Assistant Side Chat Appearance](active/023-reader-split-assistant-ui/023-plan.md) (`DEV-167`) | active | `DEV-166` (PR #59) |
+| 023 | M11 | [Reader, Side-by-Side Reader & Assistant Side Chat Appearance](active/023-reader-split-assistant-ui/023-plan.md) (`DEV-167`) | active | `DEV-166` (`76e13a8`) |
 | 024 | M11 | [Assistant Runtime Hardening, Multi-Framework Context & Controller](active/024-assistant-runtime-context-controller/024-plan.md) (`DEV-168`) | draft | 023 |

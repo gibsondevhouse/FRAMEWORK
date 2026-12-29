@@ -200,10 +200,8 @@
     <aside class="chat" id="chat" aria-label="Assistant" hidden>
       <div class="chat-head">
         <strong>Assistant</strong>
-        <select id="model-select" title="Assistant model" aria-label="Assistant model" hidden></select>
-        <span id="model-source-badge" class="chat-model-badge" hidden></span>
         <button type="button" class="icon-btn" id="chat-controller-btn" title="Controller &amp; context settings" aria-label="Controller and context settings" aria-controls="chat-controller" aria-expanded="false">
-          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--bg)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--bg)"/><circle cx="7" cy="11.5" r="1.4" fill="var(--bg)"/></svg>
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.4" fill="var(--panel)"/><circle cx="10.5" cy="8" r="1.4" fill="var(--panel)"/><circle cx="7" cy="11.5" r="1.4" fill="var(--panel)"/></svg>
         </button>
         <button type="button" class="icon-btn" id="chat-new" title="New conversation" aria-label="New conversation">
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M13 8.75V12a1.5 1.5 0 0 1-1.5 1.5h-7A1.5 1.5 0 0 1 3 12V5a1.5 1.5 0 0 1 1.5-1.5h3.25"/><path d="M11.55 2.7a1.24 1.24 0 0 1 1.75 1.75L8.6 9.15l-2.3.55.55-2.3Z"/></svg>
@@ -212,12 +210,20 @@
           <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg>
         </button>
       </div>
+      <div class="chat-model-bar" id="chat-model-bar">
+        <button type="button" class="chat-model-trigger" id="chat-model-trigger" aria-haspopup="dialog" aria-expanded="false" aria-label="Select assistant model" hidden>
+          <span class="chat-model-trigger-label" id="chat-model-trigger-label"></span>
+          <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="m4.5 6.5 3.5 3.5 3.5-3.5"/></svg>
+        </button>
+        <select id="model-select" title="Assistant model" aria-label="Assistant model" hidden></select>
+        <span id="model-source-badge" class="chat-model-badge" hidden></span>
+      </div>
       <div class="chat-controller" id="chat-controller" hidden></div>
       <div class="chat-messages" id="chat-messages"></div>
       <div class="chat-context" id="chat-context">
         <div class="chat-context-left">
-          <label id="chat-open-wrap" hidden><input type="checkbox" id="context-toggle" checked> Include <span id="context-label"></span></label>
-          <label title="Include pinned workspace citations (private notes are excluded)"><input type="checkbox" id="workspace-pins-toggle"> Pins</label>
+          <label class="chat-ctx-pill" id="chat-open-wrap" hidden><input type="checkbox" id="context-toggle" checked> Include <span id="context-label"></span></label>
+          <label class="chat-ctx-pill" title="Include pinned workspace citations (private notes are excluded)"><input type="checkbox" id="workspace-pins-toggle"> Pins</label>
         </div>
         <div class="chat-context-right">
           <button type="button" class="chat-compact-btn" id="chat-compact-btn" hidden>Compact</button>
@@ -233,10 +239,20 @@
     </aside>
   </div>
 
-  <div id="ask-float" class="ask-float" hidden>
-    <button type="button" class="btn btn-small" data-ask="explain">Explain</button>
-    <button type="button" class="btn btn-small" data-ask="ask">Ask about this</button>
-    <button type="button" class="btn btn-small" data-ask="clip" title="Clip passage and citation to a workspace">Clip</button>
+  <div id="ask-float" class="ask-float" role="toolbar" aria-label="Selection actions" hidden>
+    <button type="button" class="btn btn-small" data-ask="explain">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.25 9.35 6.65 13.75 8 9.35 9.35 8 13.75 6.65 9.35 2.25 8 6.65 6.65Z"/></svg>
+      <span>Explain</span>
+    </button>
+    <button type="button" class="btn btn-small" data-ask="ask">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4.25A1.75 1.75 0 0 1 4.75 2.5h6.5A1.75 1.75 0 0 1 13 4.25v5A1.75 1.75 0 0 1 11.25 11H6.5L3.5 13.5V11A1.75 1.75 0 0 1 3 9.25Z"/></svg>
+      <span>Ask about this</span>
+    </button>
+    <span class="ask-float-sep" aria-hidden="true"></span>
+    <button type="button" class="btn btn-small" data-ask="clip" title="Clip passage and citation to a workspace">
+      <svg class="icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M4.25 2.5h7.5a.75.75 0 0 1 .75.75v10.25L8 10.6 3.5 13.5V3.25a.75.75 0 0 1 .75-.75Z"/></svg>
+      <span>Clip</span>
+    </button>
   </div>
   <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
   <!-- Downloads in progress: a floating dock that stays mounted across routes (app.js "Transfer dock"). -->

@@ -5,6 +5,7 @@ import { ChatStreamEvent, TOOL_LABELS, streamChatTurn } from '../core/chat_strea
 import { compactClientHistory, estimateContextBudget, formatTokenCount } from '../core/assistant_context';
 import { loadProjects } from '../core/projects_store';
 import { selectedModel, syncBadgeFor, toolCapableModels } from '../core/models';
+import { openModelPickerModal } from './model_modal';
 import { resultCardsHtml } from './result_cards';
 export { TOOL_LABELS };
 import { OpenItem, openItemFromHash } from '../core/chat_context';
@@ -265,8 +266,12 @@ export function renderChatWelcome(): void {
     ];
   }
 
-  const titleList = state.installedTitles.map(t => 'Title ' + t.title).join(', ');
-  const cfrNote = titleList ? `the CFR (${escapeHtml(titleList)})` : 'the CFR (none installed)';
+  const cfrCount = state.installedTitles.length;
+  const cfrNote = cfrCount > 5
+    ? `${cfrCount} CFR titles`
+    : cfrCount > 0
+      ? `the CFR (${escapeHtml(state.installedTitles.map(t => 'Title ' + t.title).join(', '))})`
+      : 'the CFR (none installed)';
   const heading = state.currentSection ? escapeHtml(state.currentSection.label)
     : open ? escapeHtml(open.label)
       : cfrTitle ? 'Title ' + cfrTitle : 'federal law';
@@ -533,8 +538,45 @@ if (typeof document !== 'undefined') {
   }
 }
 
+function syncChatModelTrigger(): void {
+  const trigger = document.getElementById('chat-model-trigger') as HTMLButtonElement | null;
+  const labelEl = document.getElementById('chat-model-trigger-label');
+  if (!trigger || !labelEl) return;
+  const models = toolCapableModels(state.chatConfig.models);
+  if (!state.chatConfig.configured || models.length === 0) {
+    trigger.hidden = true;
+    labelEl.textContent = '';
+    return;
+  }
+  const chosen = selectedModel(models, dom.modelSelect?.value || state.chatConfig.default);
+  labelEl.textContent = chosen ? chosen.name : (state.chatConfig.default || 'Model');
+  trigger.title = chosen ? `Model: ${chosen.name} — click to switch` : 'Select assistant model';
+  trigger.hidden = false;
+}
+
 function syncChatModelBadge(): void {
   syncBadgeFor(dom.modelSelect, document.getElementById('model-source-badge'));
+  syncChatModelTrigger();
+}
+
+if (typeof document !== 'undefined') {
+  const modelTrigger = document.getElementById('chat-model-trigger');
+  modelTrigger?.addEventListener('click', () => {
+    openModelPickerModal(
+      (modelId) => {
+        if (!dom.modelSelect) return;
+        const nextId = modelId || state.chatConfig.default || '';
+        dom.modelSelect.value = nextId;
+        dom.modelSelect.dispatchEvent(new Event('change'));
+      },
+      modelTrigger,
+      {
+        getSelectedId: () => dom.modelSelect?.value || state.chatConfig.default || '',
+        title: 'Switch assistant model',
+        subtitle: 'Choose a model for this panel, star favorites, or return to Automatic.',
+      },
+    );
+  });
 }
 
 if (dom.modelSelect) {

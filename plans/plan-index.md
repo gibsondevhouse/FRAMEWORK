@@ -4,9 +4,9 @@
 
 ## Sequencing
 
-Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8**; **M9** is wrapping with
-`DEV-166` ([PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) open to `main`).
-**M11** (`023` → `024`) runs next; **M10** (`DEV-159`–`DEV-162`) remains planned.
+Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8 → M9**; M1–M9 are complete
+(`M9` closed with `DEV-166` [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) merged in `76e13a8`).
+**M11** (`023` → `024`) is active; **M10** (`DEV-159`–`DEV-162`) remains planned.
 
 ## Current milestone
 

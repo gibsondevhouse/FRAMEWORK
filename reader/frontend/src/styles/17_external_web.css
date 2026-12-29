@@ -22,7 +22,7 @@
 .ch-web-banner { margin-left: auto; }
 .ch-web-modes { display: flex; gap: var(--space-1); }
 .ch-web-mode {
-  padding: 4px 8px;
+  padding: var(--space-1) var(--space-2);
   border: 1px solid var(--line);
   border-radius: var(--r-6);
   background: transparent;

@@ -196,7 +196,7 @@ function filterUscNotes(section: HTMLElement): void {
 
 /** Polish rendered USLM body DOM in place: tidy top-level run-in subsection headings and lift
  *  `.usc-sourceCredit` out of the final reading unit into a dedicated, foldable history footer. */
-function enhanceUscBodyDom(regBody: HTMLElement | null): void {
+export function enhanceUscBodyDom(regBody: HTMLElement | null): void {
   if (!regBody) return;
   for (const runin of regBody.querySelectorAll<HTMLElement>('.reg-p.lvl-1 > strong.runin')) {
     const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
@@ -238,7 +238,7 @@ function enhanceUscBodyDom(regBody: HTMLElement | null): void {
 
 /** Ensure any bare `<table>` inside rendered note HTML sits inside `.table-wrap > table.reg-table`
  *  (defense-in-depth if a running server hasn't reloaded `uslm_html.py` yet). */
-function enhanceUscNoteTables(root: ParentNode | null): void {
+export function enhanceUscNoteTables(root: ParentNode | null): void {
   if (!root) return;
   for (const tbl of root.querySelectorAll<HTMLTableElement>('.usc-note-rich table')) {
     tbl.classList.add('reg-table');

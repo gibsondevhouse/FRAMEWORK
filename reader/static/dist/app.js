@@ -13347,6 +13347,1081 @@ function groupModelsForPicker(models, opts = {}) {
 		totalAvailable: available.length
 	};
 }
+// src/core/calendar_model.ts
+/** Reading order of the kinds wherever they share a day or a legend. */
+var KIND_ORDER = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi",
+	"publication",
+	"agenda_nprm",
+	"agenda_final_rule",
+	"agenda_comment_end",
+	"plaw_enacted"
+];
+var KIND_LABELS = {
+	comment_deadline: "Comments close",
+	effective_date: "Effective",
+	scheduled_pi: "On inspection",
+	publication: "Published",
+	agenda_nprm: "Proposed rule (Agenda)",
+	agenda_final_rule: "Final rule (Agenda)",
+	agenda_comment_end: "Comments close (Agenda)",
+	plaw_enacted: "Enacted"
+};
+var KIND_SHORT_LABELS = {
+	comment_deadline: "Comment",
+	effective_date: "Effective",
+	scheduled_pi: "Inspection",
+	publication: "Published",
+	agenda_nprm: "Agenda NPRM",
+	agenda_final_rule: "Agenda final",
+	agenda_comment_end: "Agenda comment",
+	plaw_enacted: "Enacted"
+};
+/** Which source emits each kind; the toolbar hides the kinds of a switched-off source. */
+var KIND_SOURCE = {
+	comment_deadline: "fr",
+	effective_date: "fr",
+	publication: "fr",
+	scheduled_pi: "pi",
+	agenda_nprm: "agenda",
+	agenda_final_rule: "agenda",
+	agenda_comment_end: "agenda",
+	plaw_enacted: "plaw"
+};
+var ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
+var MS_PER_DAY = 864e5;
+var pad2 = (n) => String(n).padStart(2, "0");
+var pad4 = (n) => String(n).padStart(4, "0");
+var isLeapYear = (year) => year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
+function daysInMonth$1(year, month) {
+	if (month === 2) return isLeapYear(year) ? 29 : 28;
+	return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
+}
+/** `YYYY-MM-DD`, or false when the parts are not a real calendar day. */
+function isIsoDay(value) {
+	const m = ISO_DAY_RE.exec(value);
+	if (!m) return false;
+	const year = Number(m[1]);
+	const month = Number(m[2]);
+	const day = Number(m[3]);
+	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth$1(year, month);
+}
+function toUtc(iso) {
+	const year = Number(iso.slice(0, 4));
+	const month = Number(iso.slice(5, 7));
+	const day = Number(iso.slice(8, 10));
+	return new Date(Date.UTC(year, month - 1, day));
+}
+function fromUtc(date) {
+	return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
+}
+function addDays(iso, days) {
+	const date = toUtc(iso);
+	date.setUTCDate(date.getUTCDate() + days);
+	return fromUtc(date);
+}
+/** 0 = Sunday … 6 = Saturday. */
+function dayOfWeek(iso) {
+	return toUtc(iso).getUTCDay();
+}
+/** Signed whole days from `from` to `to` (`+3` means `to` is three days later). */
+function daysBetween(from, to) {
+	return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / MS_PER_DAY);
+}
+function monthOf(iso) {
+	return {
+		year: Number(iso.slice(0, 4)),
+		month: Number(iso.slice(5, 7))
+	};
+}
+/** The month an ISO day belongs to, as its first and last day. */
+function monthWindow(iso) {
+	const { year, month } = monthOf(iso);
+	return {
+		start: `${pad4(year)}-${pad2(month)}-01`,
+		end: `${pad4(year)}-${pad2(month)}-${pad2(daysInMonth$1(year, month))}`
+	};
+}
+/** The same day-of-month `months` away, clamped into the target month. */
+function shiftMonth(iso, months) {
+	const { year, month } = monthOf(iso);
+	const total = year * 12 + (month - 1) + months;
+	const targetYear = Math.floor(total / 12);
+	const targetMonth = (total % 12 + 12) % 12 + 1;
+	const day = Math.min(Number(iso.slice(8, 10)), daysInMonth$1(targetYear, targetMonth));
+	return `${pad4(targetYear)}-${pad2(targetMonth)}-${pad2(day)}`;
+}
+/**
+* The six Sunday-first weeks (42 ISO keys) that hold `year`-`month`.
+* Leading and trailing keys belong to the neighbouring months, so a date
+* grid can render a stable 6x7 shape that never reflows between months.
+*/
+function monthMatrix(year, month) {
+	const first = `${pad4(year)}-${pad2(month)}-01`;
+	const start = addDays(first, -dayOfWeek(first));
+	const days = [];
+	for (let i = 0; i < 42; i += 1) days.push(addDays(start, i));
+	return days;
+}
+/** The day a day-precision event belongs on, or null for a month-wide event. */
+function eventDayKey(event) {
+	if (event.kind === "plaw_enacted") return null;
+	if (event.precision !== "day") return null;
+	return isIsoDay(event.date) ? event.date.slice(0, 10) : null;
+}
+/** Days from the reference date to `date`, `today` when they coincide. */
+function countdownLabel(date, referenceDate) {
+	if (!isIsoDay(date) || !isIsoDay(referenceDate)) return null;
+	const days = daysBetween(referenceDate, date);
+	if (days === 0) return {
+		state: "today",
+		days: 0
+	};
+	return days < 0 ? {
+		state: "past",
+		days: -days
+	} : {
+		state: "future",
+		days
+	};
+}
+var LIFECYCLE_ORDER = [
+	{
+		key: "scheduled_on",
+		label: "On inspection"
+	},
+	{
+		key: "publication_date",
+		label: "Published"
+	},
+	{
+		key: "comments_close_on",
+		label: "Comments close"
+	},
+	{
+		key: "effective_on",
+		label: "Effective"
+	}
+];
+/** The document's own dates in reading order, skipping absent or malformed ones. */
+function lifecycleSteps(event) {
+	const steps = [];
+	for (const step of LIFECYCLE_ORDER) {
+		const date = event.lifecycle[step.key];
+		if (!date || !isIsoDay(date)) continue;
+		steps.push({
+			key: step.key,
+			label: step.label,
+			date: date.slice(0, 10)
+		});
+	}
+	return steps;
+}
+/** Events grouped by day key, each day in kind order, month-precision events dropped. */
+function eventsByDay(events) {
+	const out = /* @__PURE__ */ new Map();
+	const sorted = [...events].sort((a, b) => {
+		const ka = KIND_ORDER.indexOf(a.kind);
+		const kb = KIND_ORDER.indexOf(b.kind);
+		if (ka !== kb) return ka - kb;
+		return a.date.localeCompare(b.date) || a.document_number.localeCompare(b.document_number);
+	});
+	for (const event of sorted) {
+		const key = eventDayKey(event);
+		if (!key) continue;
+		const list = out.get(key);
+		if (list) list.push(event);
+		else out.set(key, [event]);
+	}
+	return out;
+}
+/** A readable agency from its FR slug (`osha` → `OSHA`, hyphenated names title-cased). */
+function agencyLabel(slug) {
+	if (!slug) return "";
+	const text = slug.replace(/[-_]+/g, " ").trim();
+	if (!text) return "";
+	if (!text.includes(" ") && text.length <= 5) return text.toUpperCase();
+	const small = /* @__PURE__ */ new Set([
+		"and",
+		"of",
+		"the",
+		"for",
+		"in",
+		"on",
+		"to"
+	]);
+	return text.split(" ").map((word, i) => {
+		if (i > 0 && small.has(word.toLowerCase())) return word.toLowerCase();
+		return word.charAt(0).toUpperCase() + word.slice(1);
+	}).join(" ");
+}
+/** The kinds the calendar asks for unless the query says otherwise. */
+var DEFAULT_CALENDAR_TYPES = [
+	"comment_deadline",
+	"effective_date",
+	"scheduled_pi"
+];
+/** The sources the calendar asks for unless the source chips say otherwise. */
+var DEFAULT_CALENDAR_SOURCES = ["fr", "pi"];
+/** Which kinds each source can emit — mirrors `calendar.SOURCE_KINDS` on the server. */
+var SOURCE_KINDS = {
+	fr: [
+		"comment_deadline",
+		"effective_date",
+		"publication"
+	],
+	pi: ["scheduled_pi"],
+	agenda: [
+		"agenda_nprm",
+		"agenda_final_rule",
+		"agenda_comment_end"
+	],
+	plaw: ["plaw_enacted"]
+};
+/** The kinds a window of these sources asks for by default: all of theirs but the opt-in publication. */
+function defaultKindsForSources(sources) {
+	return KIND_ORDER.filter((kind) => kind !== "publication" && sources.some((source) => SOURCE_KINDS[source].includes(kind)));
+}
+function defaultFilters() {
+	return {
+		types: [...DEFAULT_CALENDAR_TYPES],
+		sources: [...DEFAULT_CALENDAR_SOURCES],
+		agency: "",
+		title: "",
+		part: "",
+		doctype: ""
+	};
+}
+var isDefaultSourceSet = (sources) => sources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((source) => sources.includes(source));
+/** True when any filter narrows the fetched window. */
+function filtersActive(filters) {
+	return filters.types.length !== DEFAULT_CALENDAR_TYPES.length || DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) || !isDefaultSourceSet(filters.sources) || Boolean(filters.agency || filters.title || filters.part || filters.doctype);
+}
+/** Month-precision milestones dated in `monthKey` (`YYYY-MM`), in stored order. */
+function projectedEvents(events, monthKey) {
+	return events.filter((event) => event.precision === "month" && event.date.slice(0, 7) === monthKey);
+}
+var byKindThenTitle = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title) || a.document_number.localeCompare(b.document_number);
+/**
+* Split month-precision Agenda steps into the real month projections (grouped by agency,
+* largest first so the busiest desk leads) and the edition's run-month placeholders, which
+* share one "Date not yet set" group rather than reading as a claim about that month.
+*/
+function projectedPlan(events) {
+	const dated = /* @__PURE__ */ new Map();
+	const undated = [];
+	for (const event of events) {
+		if (event.undated) {
+			undated.push(event);
+			continue;
+		}
+		const key = event.agency || event.agencies[0] || "";
+		const group = dated.get(key);
+		if (group) group.push(event);
+		else dated.set(key, [event]);
+	}
+	const groups = [...dated.entries()].map(([key, list]) => ({
+		key,
+		label: agencyLabel(key) || "Other agencies",
+		events: list.sort(byKindThenTitle)
+	})).sort((a, b) => b.events.length - a.events.length || a.label.localeCompare(b.label));
+	undated.sort(byKindThenTitle);
+	return {
+		dated: groups,
+		undated: {
+			key: "undated",
+			label: "Date not yet set",
+			events: undated
+		}
+	};
+}
+/** The rows a group shows: its preview slice, or all of them once revealed. */
+function visibleProjectedRows(group, expanded) {
+	if (expanded || group.events.length <= 3) return {
+		rows: group.events,
+		more: 0
+	};
+	return {
+		rows: group.events.slice(0, 3),
+		more: group.events.length - 3
+	};
+}
+/** The agency groups a banner shows: the largest few, or all of them once revealed. */
+function visibleProjectedGroups(groups, expanded) {
+	if (expanded || groups.length <= 6) return {
+		groups,
+		more: 0
+	};
+	return {
+		groups: groups.slice(0, 6),
+		more: groups.length - 6
+	};
+}
+/** Enacted Public Laws of `monthKey` — a list, never a day cell. */
+function enactedEvents(events, monthKey) {
+	return events.filter((event) => event.kind === "plaw_enacted" && event.date.slice(0, 7) === monthKey);
+}
+var byDateThenKind = (a, b) => a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.document_number.localeCompare(b.document_number);
+/**
+* The next 90 days in three bands, one event per deadline. Past days and
+* month-precision events stay out — the radar only counts down to real days.
+*/
+function radarBuckets(events, referenceDate) {
+	const buckets = {
+		week: [],
+		days30: [],
+		days90: []
+	};
+	if (!isIsoDay(referenceDate)) return buckets;
+	for (const event of events) {
+		const day = eventDayKey(event);
+		if (!day) continue;
+		const days = daysBetween(referenceDate, day);
+		if (days < 0 || days > 90) continue;
+		if (days <= 7) buckets.week.push(event);
+		else if (days <= 30) buckets.days30.push(event);
+		else buckets.days90.push(event);
+	}
+	buckets.week.sort(byDateThenKind);
+	buckets.days30.sort(byDateThenKind);
+	buckets.days90.sort(byDateThenKind);
+	return buckets;
+}
+var hasText = (haystack, needle) => haystack.toLowerCase().includes(needle);
+/** Apply the toolbar filters to what the window already fetched. */
+function filterEvents(events, filters) {
+	const agency = filters.agency.trim().toLowerCase();
+	const title = filters.title.trim();
+	const part = filters.part.trim();
+	const doctype = filters.doctype.trim().toLowerCase();
+	return events.filter((event) => {
+		if (!filters.sources.includes(event.source)) return false;
+		if (!filters.types.includes(event.kind)) return false;
+		if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
+		if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
+		if (part && !event.cfr_refs.some((ref) => ref.part === part || hasText(ref.part, part))) return false;
+		if (doctype && !(event.doc_type && hasText(event.doc_type, doctype))) return false;
+		return true;
+	});
+}
+var byCountThenLabel = (a, b) => b.count - a.count || a.label.localeCompare(b.label);
+/** How many events each toolbar option would keep, computed on the unfiltered window. */
+function facetCounts(events) {
+	const types = Object.fromEntries(KIND_ORDER.map((kind) => [kind, 0]));
+	const agencies = /* @__PURE__ */ new Map();
+	const doctypes = /* @__PURE__ */ new Map();
+	for (const event of events) {
+		types[event.kind] += 1;
+		if (event.agency) agencies.set(event.agency, (agencies.get(event.agency) || 0) + 1);
+		if (event.doc_type) doctypes.set(event.doc_type, (doctypes.get(event.doc_type) || 0) + 1);
+	}
+	return {
+		types,
+		agencies: [...agencies.entries()].map(([value, count]) => ({
+			value,
+			label: agencyLabel(value),
+			count
+		})).sort(byCountThenLabel),
+		doctypes: [...doctypes.entries()].map(([value, count]) => ({
+			value,
+			label: value,
+			count
+		})).sort(byCountThenLabel)
+	};
+}
+/** The part a pinned section id belongs to (`1910.1200` → `1910`). */
+function pinPart(id) {
+	const dot = id.indexOf(".");
+	return dot > 0 ? id.slice(0, dot) : id;
+}
+/** A deadline that cites the pinned section itself, or its part for part-level references. */
+function pinMatchesEvent(event, pin) {
+	const part = pinPart(pin.id);
+	return event.cfr_refs.some((ref) => ref.title === pin.title && (ref.section === pin.id || ref.part === part));
+}
+function scopeEvents(events, scope) {
+	if (scope.kind === "installed") {
+		const titles = new Set(scope.titles);
+		return events.filter((event) => event.cfr_refs.some((ref) => titles.has(ref.title)));
+	}
+	return events.filter((event) => scope.pins.some((pin) => pinMatchesEvent(event, pin)));
+}
+var parseSources = (raw) => {
+	if (raw === null) return [...DEFAULT_CALENDAR_SOURCES];
+	const picked = raw.split(",").map((part) => part.trim()).filter((source) => [
+		"fr",
+		"pi",
+		"agenda",
+		"plaw"
+	].includes(source));
+	return picked.length ? Array.from(new Set(picked)) : [...DEFAULT_CALENDAR_SOURCES];
+};
+var parseKinds = (raw) => {
+	if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
+	return raw.split(",").map((part) => part.trim()).filter((kind) => KIND_ORDER.includes(kind));
+};
+/** Every typed field `#/calendar` reads off its hash query. */
+function decodeCalendarQuery(params) {
+	const date = params.get("date") || "";
+	const preset = params.get("preset");
+	const sources = parseSources(params.get("source"));
+	return {
+		view: params.get("view") === "radar" ? "radar" : "month",
+		date: isIsoDay(date) ? date : "",
+		filters: {
+			types: params.get("types") === null ? defaultKindsForSources(sources) : parseKinds(params.get("types")),
+			sources,
+			agency: (params.get("agency") || "").trim(),
+			title: (params.get("title") || "").trim(),
+			part: (params.get("part") || "").trim(),
+			doctype: (params.get("doctype") || "").trim()
+		},
+		preset: preset === "installed" || preset === "workspaces" ? preset : null
+	};
+}
+var isDefaultTypeSet = (types) => types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
+/** The query record, defaults and empties dropped. */
+function calendarQueryRecord(state) {
+	const types = state.filters.types;
+	const defaultTypes = isDefaultTypeSet(types);
+	return {
+		view: state.view === "radar" ? "radar" : void 0,
+		date: isIsoDay(state.date) ? state.date : void 0,
+		types: defaultTypes ? void 0 : types.join(","),
+		source: isDefaultSourceSet(state.filters.sources) ? void 0 : state.filters.sources.join(","),
+		agency: state.filters.agency.trim() || void 0,
+		title: state.filters.title.trim() || void 0,
+		part: state.filters.part.trim() || void 0,
+		doctype: state.filters.doctype.trim() || void 0,
+		preset: state.preset || void 0
+	};
+}
+/** `#/calendar` or `#/calendar?view=radar&…`, always in a stable key order. */
+function calendarHash(state) {
+	const params = new URLSearchParams();
+	for (const [key, value] of Object.entries(calendarQueryRecord(state))) if (value !== void 0) params.set(key, value);
+	const qs = params.toString();
+	return qs ? `#/calendar?${qs}` : "#/calendar";
+}
+/** Replace the address bar without a history entry; a no-op outside a browser. */
+function writeCalendarHash(state) {
+	if (typeof history === "undefined") return;
+	history.replaceState(null, "", calendarHash(state));
+}
+/**
+* The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
+* the active filter bar so the file matches what the page shows. Only the
+* fields that narrow the window are sent; the server's defaults fill the rest.
+*/
+function exportHref(target) {
+	if ("id" in target) return `/api/calendar/export.ics?id=${encodeURIComponent(target.id)}`;
+	const params = new URLSearchParams();
+	params.set("start", target.start);
+	params.set("end", target.end);
+	if (!isDefaultTypeSet(target.filters.types)) params.set("types", target.filters.types.join(","));
+	if (!isDefaultSourceSet(target.filters.sources)) params.set("source", target.filters.sources.join(","));
+	const agency = target.filters.agency.trim();
+	if (agency) params.set("agency", agency);
+	const title = target.filters.title.trim();
+	if (title) params.set("title", title);
+	const part = target.filters.part.trim();
+	if (part) params.set("part", part);
+	const doctype = target.filters.doctype.trim();
+	if (doctype) params.set("doc_type", doctype);
+	return `/api/calendar/export.ics?${params.toString()}`;
+}
+/**
+* The APG date-grid keys: arrows move a day/week, Home/End the week's
+* Sunday/Saturday, PageUp/PageDown a month (Shift: a year) with the day
+* clamped, Enter/Space choose. Anything else returns null and is ignored.
+*/
+function gridKeyMove(key, shift, focusedDate) {
+	if (!isIsoDay(focusedDate)) return null;
+	switch (key) {
+		case "ArrowLeft": return {
+			date: addDays(focusedDate, -1),
+			monthDelta: 0
+		};
+		case "ArrowRight": return {
+			date: addDays(focusedDate, 1),
+			monthDelta: 0
+		};
+		case "ArrowUp": return {
+			date: addDays(focusedDate, -7),
+			monthDelta: 0
+		};
+		case "ArrowDown": return {
+			date: addDays(focusedDate, 7),
+			monthDelta: 0
+		};
+		case "Home": return {
+			date: addDays(focusedDate, -dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "End": return {
+			date: addDays(focusedDate, 6 - dayOfWeek(focusedDate)),
+			monthDelta: 0
+		};
+		case "PageUp": return {
+			date: shiftMonth(focusedDate, shift ? -12 : -1),
+			monthDelta: shift ? -12 : -1
+		};
+		case "PageDown": return {
+			date: shiftMonth(focusedDate, shift ? 12 : 1),
+			monthDelta: shift ? 12 : 1
+		};
+		case "Enter":
+		case " ": return { select: true };
+		default: return null;
+	}
+}
+/** title → the edition on disk, from the library rows (`installed.edition`). */
+function installedEditionMap(rows) {
+	const map = /* @__PURE__ */ new Map();
+	for (const row of rows || []) {
+		const edition = row.installed?.edition;
+		if (edition) map.set(row.title, edition);
+	}
+	return map;
+}
+/**
+* Plain-text freshness notes for an effective date that lands after the local
+* edition of a title it cites: the reader would be reading superseded text.
+* Only effective dates can outrun an edition; the other kinds say nothing.
+*/
+function staleEditionNotes(event, editions) {
+	if (event.kind !== "effective_date") return [];
+	const notes = [];
+	const seen = /* @__PURE__ */ new Set();
+	for (const ref of event.cfr_refs) {
+		if (seen.has(ref.title)) continue;
+		seen.add(ref.title);
+		const edition = editions.get(ref.title);
+		if (edition && event.date > edition) notes.push(`${ref.title} CFR local edition is ${edition} — this effective date is newer`);
+	}
+	return notes;
+}
+var MONTHS_SHORT = [
+	"Jan",
+	"Feb",
+	"Mar",
+	"Apr",
+	"May",
+	"Jun",
+	"Jul",
+	"Aug",
+	"Sep",
+	"Oct",
+	"Nov",
+	"Dec"
+];
+/** The Home card's rows: at most `limit`, each opening its own day in `#/calendar`. */
+function deadlineRows(items, limit = 3) {
+	const rows = [];
+	for (const item of items) {
+		if (rows.length >= limit) break;
+		if (!isIsoDay(item.date)) continue;
+		const date = item.date.slice(0, 10);
+		const month = MONTHS_SHORT[Number(date.slice(5, 7)) - 1] || "";
+		rows.push({
+			id: item.id,
+			date,
+			label: `${month} ${Number(date.slice(8, 10))}`.trim(),
+			href: `#/calendar?date=${date}`,
+			title: item.title,
+			agency: agencyLabel(item.agency),
+			citation: item.citation || ""
+		});
+	}
+	return rows;
+}
+// src/core/preferences.ts
+var CALENDAR_PREFS_KEY = "fw.calendarPrefs";
+var NOTIFICATION_PREFS_KEY = "fw.notificationPrefs";
+var FAVORITE_MODELS_KEY = "fw.favoriteModels";
+var VALID_SOURCES = [
+	"fr",
+	"pi",
+	"agenda",
+	"plaw"
+];
+var VALID_LEAD_DAYS = [
+	0,
+	3,
+	7,
+	14
+];
+var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+function defaultCalendarPrefs() {
+	return {
+		defaultView: "month",
+		defaultPreset: "all",
+		defaultSources: [...DEFAULT_CALENDAR_SOURCES],
+		reminderLeadDays: 7
+	};
+}
+function defaultNotificationPrefs(fallbackEmail = "") {
+	return {
+		triggers: {
+			followedUpdates: true,
+			commentDeadlines: true,
+			effectiveDates: true
+		},
+		email: {
+			enabled: false,
+			address: fallbackEmail.trim(),
+			cadence: "daily"
+		},
+		sms: {
+			enabled: false,
+			phone: "",
+			scope: "urgent",
+			quietHours: true
+		},
+		push: {
+			enabled: false,
+			scope: "deadlines"
+		}
+	};
+}
+function normalizeSources(raw) {
+	if (!Array.isArray(raw)) return [...DEFAULT_CALENDAR_SOURCES];
+	const out = /* @__PURE__ */ new Set();
+	for (const item of raw) if (typeof item === "string" && VALID_SOURCES.includes(item)) out.add(item);
+	if (!out.size) return [...DEFAULT_CALENDAR_SOURCES];
+	if (out.has("fr") && !out.has("pi")) out.add("pi");
+	if (out.has("pi") && !out.has("fr")) out.add("fr");
+	return VALID_SOURCES.filter((s) => out.has(s));
+}
+function hasSavedCalendarPrefs() {
+	return lsGet(CALENDAR_PREFS_KEY) !== null;
+}
+function loadCalendarPrefs() {
+	const base = defaultCalendarPrefs();
+	const raw = lsGetJSON(CALENDAR_PREFS_KEY, null);
+	if (!raw || typeof raw !== "object") return base;
+	const defaultView = raw.defaultView === "radar" ? "radar" : "month";
+	const defaultPreset = raw.defaultPreset === "installed" || raw.defaultPreset === "workspaces" ? raw.defaultPreset : "all";
+	const lead = Number(raw.reminderLeadDays);
+	const reminderLeadDays = VALID_LEAD_DAYS.includes(lead) ? lead : base.reminderLeadDays;
+	return {
+		defaultView,
+		defaultPreset,
+		defaultSources: normalizeSources(raw.defaultSources),
+		reminderLeadDays
+	};
+}
+function saveCalendarPrefs(patch) {
+	const cur = loadCalendarPrefs();
+	const next = {
+		defaultView: patch.defaultView === "radar" ? "radar" : patch.defaultView === "month" ? "month" : cur.defaultView,
+		defaultPreset: patch.defaultPreset === "all" || patch.defaultPreset === "installed" || patch.defaultPreset === "workspaces" ? patch.defaultPreset : cur.defaultPreset,
+		defaultSources: patch.defaultSources ? normalizeSources(patch.defaultSources) : cur.defaultSources,
+		reminderLeadDays: patch.reminderLeadDays !== void 0 && VALID_LEAD_DAYS.includes(patch.reminderLeadDays) ? patch.reminderLeadDays : cur.reminderLeadDays
+	};
+	lsSetJSON(CALENDAR_PREFS_KEY, next);
+	return next;
+}
+/**
+* Fill calendar URL defaults from saved preferences only when the query omits each key,
+* so deep links and explicit toolbar filters always win over saved defaults.
+*/
+function applyCalendarPrefsToParams(params, prefs = loadCalendarPrefs()) {
+	const next = new URLSearchParams(params);
+	if (!next.has("view") && prefs.defaultView !== "month") next.set("view", prefs.defaultView);
+	if (!next.has("preset") && prefs.defaultPreset !== "all") next.set("preset", prefs.defaultPreset);
+	if (!next.has("source")) {
+		if (!(prefs.defaultSources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((s) => prefs.defaultSources.includes(s)))) next.set("source", prefs.defaultSources.join(","));
+	}
+	return next;
+}
+/** Export link for the next 90 days using the user's preferred calendar sources. */
+function calendarPrefsExportHref(prefs = loadCalendarPrefs(), now = /* @__PURE__ */ new Date()) {
+	const iso = (d) => d.toISOString().slice(0, 10);
+	const start = iso(now);
+	const end = iso(new Date(now.getTime() + 7776e6));
+	const sources = prefs.defaultSources.length ? prefs.defaultSources : [...DEFAULT_CALENDAR_SOURCES];
+	return exportHref({
+		start,
+		end,
+		filters: {
+			types: defaultKindsForSources(sources),
+			sources,
+			agency: "",
+			title: "",
+			part: "",
+			doctype: ""
+		}
+	});
+}
+function loadNotificationPrefs(fallbackEmail = "") {
+	const base = defaultNotificationPrefs(fallbackEmail);
+	const raw = lsGetJSON(NOTIFICATION_PREFS_KEY, null);
+	if (!raw || typeof raw !== "object") return base;
+	const triggers = raw.triggers && typeof raw.triggers === "object" ? raw.triggers : void 0;
+	const email = raw.email && typeof raw.email === "object" ? raw.email : void 0;
+	const sms = raw.sms && typeof raw.sms === "object" ? raw.sms : void 0;
+	const push = raw.push && typeof raw.push === "object" ? raw.push : void 0;
+	const emailAddress = typeof email?.address === "string" && email.address.trim() ? email.address.trim() : base.email.address;
+	return {
+		triggers: {
+			followedUpdates: triggers?.followedUpdates !== void 0 ? Boolean(triggers.followedUpdates) : base.triggers.followedUpdates,
+			commentDeadlines: triggers?.commentDeadlines !== void 0 ? Boolean(triggers.commentDeadlines) : base.triggers.commentDeadlines,
+			effectiveDates: triggers?.effectiveDates !== void 0 ? Boolean(triggers.effectiveDates) : base.triggers.effectiveDates
+		},
+		email: {
+			enabled: Boolean(email?.enabled),
+			address: emailAddress,
+			cadence: email?.cadence === "immediate" || email?.cadence === "weekly" ? email.cadence : "daily"
+		},
+		sms: {
+			enabled: Boolean(sms?.enabled),
+			phone: typeof sms?.phone === "string" ? sms.phone.trim() : "",
+			scope: sms?.scope === "all" ? "all" : "urgent",
+			quietHours: sms?.quietHours !== void 0 ? Boolean(sms.quietHours) : base.sms.quietHours
+		},
+		push: {
+			enabled: Boolean(push?.enabled),
+			scope: push?.scope === "all" ? "all" : "deadlines"
+		}
+	};
+}
+function saveNotificationPrefs(prefs) {
+	lsSetJSON(NOTIFICATION_PREFS_KEY, prefs);
+	return prefs;
+}
+function validateNotificationEmail(raw) {
+	const value = raw.trim();
+	if (!value) return "Enter an email address, for example name@example.com.";
+	if (!EMAIL_RE.test(value)) return "That email address looks incomplete. Write it as name@example.com.";
+	return "";
+}
+function validateNotificationPhone(raw) {
+	const value = raw.trim();
+	if (!value) return "Enter a mobile number with area code, for example +1 202 555 0143.";
+	const digits = value.replace(/\D/g, "");
+	if (digits.length < 7 || digits.length > 15) return "Enter a valid phone number (7 to 15 digits, including country code if outside the U.S.).";
+	if (!/^[+\d().\s-]+$/.test(value)) return "Use only digits, spaces, parentheses, hyphens, or a leading +.";
+	return "";
+}
+function normalizeFavoriteModelIds(raw) {
+	if (!Array.isArray(raw)) return [];
+	const seen = /* @__PURE__ */ new Set();
+	const out = [];
+	for (const item of raw) {
+		if (typeof item !== "string") continue;
+		const trimmed = item.trim();
+		if (!trimmed || seen.has(trimmed)) continue;
+		seen.add(trimmed);
+		out.push(trimmed);
+	}
+	return out;
+}
+function loadFavoriteModels() {
+	return normalizeFavoriteModelIds(lsGetJSON(FAVORITE_MODELS_KEY, []));
+}
+function saveFavoriteModels(ids) {
+	const normalized = normalizeFavoriteModelIds(ids);
+	lsSetJSON(FAVORITE_MODELS_KEY, normalized);
+	return normalized;
+}
+function toggleFavoriteModel(id, current = loadFavoriteModels()) {
+	const trimmed = id.trim();
+	if (!trimmed) return normalizeFavoriteModelIds(current);
+	const normalized = normalizeFavoriteModelIds(current);
+	const idx = normalized.indexOf(trimmed);
+	if (idx >= 0) normalized.splice(idx, 1);
+	else normalized.push(trimmed);
+	return saveFavoriteModels(normalized);
+}
+// src/components/model_modal.ts
+var modalEl = null;
+var dialogEl = null;
+var onSelectCallback = null;
+var pickerOpts = {};
+function currentSelectedModelId() {
+	if (pickerOpts.getSelectedId) return pickerOpts.getSelectedId();
+	return state.assistantSettings?.default_model || state.chatConfig.controller?.default_model || "";
+}
+function currentProviderPriority() {
+	return state.assistantSettings?.provider_priority || state.chatConfig.controller?.provider_priority || "ollama_first";
+}
+function modelPickerTriggerLabel(models, defaultModelId, autoDefaultId) {
+	if (!defaultModelId) return `Automatic (${autoDefaultId || "best available"})`;
+	const found = findModel(models, defaultModelId);
+	return found ? found.name : defaultModelId;
+}
+function modelPickerTriggerHtml(opts) {
+	const id = opts.id || "set-claude-model";
+	const ariaLabel = opts.ariaLabel || "Default model";
+	const label = modelPickerTriggerLabel(opts.models, opts.defaultModel, opts.autoDefault);
+	return `<button type="button" id="${escapeHtml(id)}" class="key-select model-picker-trigger" data-open-model-picker aria-haspopup="dialog" aria-expanded="${state.modelPickerOpen ? "true" : "false"}" aria-label="${escapeHtml(ariaLabel)}">
+    <span class="model-picker-trigger-text">${escapeHtml(label)}</span>
+  </button>`;
+}
+function modelRowHtml(m, opts) {
+	const isSelected = opts.selectedId === m.id;
+	const isFav = opts.favSet.has(m.id);
+	const ctxLabel = formatContextWindow(m.context_window);
+	const tags = [];
+	if (opts.showProvider) tags.push(`<span>${escapeHtml(providerDisplayName(m))}</span>`);
+	if (ctxLabel) tags.push(`<span>${escapeHtml(ctxLabel)}</span>`);
+	if (m.key_source === "byok") tags.push("<span>Your key</span>");
+	const metaHtml = tags.length ? `<span class="model-row-tags">${tags.join("")}</span>` : "";
+	const favAria = isFav ? `Remove ${m.name} from favorites` : `Favorite ${m.name}`;
+	return `<div class="model-row${isSelected ? " is-selected" : ""}" data-model-row="${escapeHtml(m.id)}">
+    <button type="button" class="model-row-pick" data-model-pick="${escapeHtml(m.id)}" aria-pressed="${isSelected ? "true" : "false"}">
+      <span class="model-row-main">
+        <span class="model-row-title">${escapeHtml(m.name)}</span>
+        ${metaHtml}
+      </span>
+      ${isSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
+    </button>
+    <button type="button" class="model-row-fav${isFav ? " is-fav" : ""}" data-model-fav="${escapeHtml(m.id)}" data-model-fav-group="${escapeHtml(opts.groupKey)}" aria-pressed="${isFav ? "true" : "false"}" aria-label="${escapeHtml(favAria)}">${icon(isFav ? "starFilled" : "star")}</button>
+  </div>`;
+}
+function groupSectionHtml(opts) {
+	const expanded = !(!opts.searching && state.modelPickerCollapsed.includes(opts.groupKey));
+	const titleHtml = opts.isFavorites ? `${icon("starFilled", "model-group-star")} ${escapeHtml(opts.label)}` : escapeHtml(opts.label);
+	return `<section class="model-group" data-model-group="${escapeHtml(opts.groupKey)}"${opts.isFavorites ? "" : ` data-provider-section="${escapeHtml(opts.groupKey)}"`}>
+    <button type="button" class="model-group-head" data-model-group-toggle="${escapeHtml(opts.groupKey)}" aria-expanded="${expanded ? "true" : "false"}">
+      ${icon("chevronDown", "model-group-chev")}
+      <span class="model-group-title">${titleHtml}</span>
+      <span class="model-group-count">${escapeHtml(opts.countLabel)}</span>
+    </button>
+    <div class="model-group-body"${expanded ? "" : " hidden"}>
+      ${opts.models.map((m) => modelRowHtml(m, {
+		selectedId: opts.selectedId,
+		favSet: opts.favSet,
+		showProvider: opts.showProvider,
+		groupKey: opts.groupKey
+	})).join("")}
+    </div>
+  </section>`;
+}
+function syncToolbarAndFooter() {
+	if (!dialogEl) return;
+	const selectedId = currentSelectedModelId();
+	const deselectBtn = dialogEl.querySelector("[data-model-deselect]");
+	if (deselectBtn) deselectBtn.disabled = !selectedId;
+	const footStatus = dialogEl.querySelector("#model-picker-foot-status");
+	if (footStatus) {
+		if (selectedId) {
+			const found = findModel(state.chatConfig.models, selectedId);
+			footStatus.textContent = `Selected: ${found ? found.name : selectedId}`;
+		} else footStatus.textContent = "Using Automatic model selection";
+	}
+}
+function renderResults() {
+	if (!dialogEl) return;
+	const listEl = dialogEl.querySelector("#model-picker-results");
+	if (!listEl) return;
+	const selectedId = currentSelectedModelId();
+	const autoDefault = state.chatConfig.default || "best available";
+	const query = state.modelPickerQuery;
+	const qLower = query.trim().toLowerCase();
+	const searching = qLower.length > 0;
+	const favSet = new Set(state.favoriteModels);
+	const grouped = groupModelsForPicker(state.chatConfig.models, {
+		query,
+		favorites: favSet,
+		providerPriority: currentProviderPriority()
+	});
+	const parts = [];
+	if (!searching || `automatic ${autoDefault}`.toLowerCase().includes(qLower)) {
+		const autoSelected = !selectedId;
+		parts.push(`<button type="button" id="model-picker-auto" class="model-auto-row${autoSelected ? " is-selected" : ""}" data-model-pick="" aria-pressed="${autoSelected ? "true" : "false"}">
+      <span class="model-row-main">
+        <span class="model-row-title">Automatic</span>
+        <span class="model-row-tags"><span>Uses ${escapeHtml(autoDefault)} from your preferred service</span></span>
+      </span>
+      ${autoSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
+    </button>`);
+	}
+	if (grouped.favorites.length > 0) parts.push(groupSectionHtml({
+		groupKey: "favorites",
+		label: "Favorites",
+		countLabel: String(grouped.favorites.length),
+		models: grouped.favorites,
+		selectedId,
+		favSet,
+		showProvider: true,
+		isFavorites: true,
+		searching
+	}));
+	for (const g of grouped.groups) parts.push(groupSectionHtml({
+		groupKey: g.provider,
+		label: g.label,
+		countLabel: plural(g.models.length, "model"),
+		models: g.models,
+		selectedId,
+		favSet,
+		showProvider: false,
+		searching
+	}));
+	if (grouped.totalMatched === 0) parts.push(`<div class="model-empty">
+      <p>No models match “${escapeHtml(query.trim())}”.</p>
+      <button type="button" class="btn btn-sm" data-model-clear-query>Clear filter</button>
+    </div>`);
+	listEl.innerHTML = parts.join("");
+	syncToolbarAndFooter();
+}
+function setTriggerExpanded(expanded) {
+	const ref = state.modelPickerReturnFocus;
+	const trigger = ref instanceof HTMLElement && ref.matches("[aria-haspopup=\"dialog\"]") ? ref : document.getElementById("set-claude-model");
+	if (trigger) trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
+}
+function handleBackdropClick(e) {
+	const t = e.target;
+	if (!t || !modalEl) return;
+	if (t === modalEl || t.closest("[data-model-modal-close]")) {
+		closeModelPickerModal(true);
+		return;
+	}
+	const toggleBtn = t.closest("[data-model-group-toggle]");
+	if (toggleBtn?.dataset.modelGroupToggle) {
+		const key = toggleBtn.dataset.modelGroupToggle;
+		const idx = state.modelPickerCollapsed.indexOf(key);
+		if (idx >= 0) state.modelPickerCollapsed.splice(idx, 1);
+		else state.modelPickerCollapsed.push(key);
+		renderResults();
+		dialogEl?.querySelector(`[data-model-group-toggle="${CSS.escape(key)}"]`)?.focus();
+		return;
+	}
+	const favBtn = t.closest("[data-model-fav]");
+	if (favBtn?.dataset.modelFav) {
+		const modelId = favBtn.dataset.modelFav;
+		const groupKey = favBtn.dataset.modelFavGroup || "";
+		state.favoriteModels = toggleFavoriteModel(modelId, state.favoriteModels);
+		renderResults();
+		((groupKey ? dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"][data-model-fav-group="${CSS.escape(groupKey)}"]`) : null) || dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"]`) || dialogEl?.querySelector("#model-picker-search"))?.focus();
+		return;
+	}
+	if (t.closest("[data-model-deselect]")) {
+		onSelectCallback?.("");
+		renderResults();
+		(dialogEl?.querySelector("#model-picker-auto") || dialogEl?.querySelector("#model-picker-search"))?.focus();
+		return;
+	}
+	if (t.closest("[data-model-clear-query]")) {
+		state.modelPickerQuery = "";
+		const search = dialogEl?.querySelector("#model-picker-search");
+		if (search) {
+			search.value = "";
+			search.focus();
+		}
+		renderResults();
+		return;
+	}
+	const pickBtn = t.closest("[data-model-pick]");
+	if (pickBtn) {
+		const pickedId = pickBtn.dataset.modelPick ?? "";
+		const curId = currentSelectedModelId();
+		if (pickedId !== "" && pickedId === curId) {
+			onSelectCallback?.("");
+			renderResults();
+			(dialogEl?.querySelector(`[data-model-pick="${CSS.escape(pickedId)}"]`) || dialogEl?.querySelector("#model-picker-auto"))?.focus();
+			return;
+		}
+		onSelectCallback?.(pickedId);
+		closeModelPickerModal(true);
+	}
+}
+function handleSearchInput(e) {
+	const input = e.target;
+	if (!input || input.id !== "model-picker-search") return;
+	state.modelPickerQuery = input.value;
+	renderResults();
+}
+function handleKeydown(e) {
+	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
+	if (e.key === "Escape") {
+		e.preventDefault();
+		e.stopPropagation();
+		closeModelPickerModal(true);
+		return;
+	}
+	trapFocusKeydown(dialogEl, e);
+}
+function ensureModalMounted() {
+	if (typeof document === "undefined") return;
+	if (modalEl && dialogEl && document.body.contains(modalEl)) return;
+	modalEl = document.createElement("div");
+	modalEl.id = "model-picker-modal";
+	modalEl.className = "modal-backdrop";
+	modalEl.hidden = true;
+	modalEl.innerHTML = `<div class="modal-dialog model-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="model-picker-title">
+    <div class="modal-head">
+      <div>
+        <h2 id="model-picker-title" class="modal-title">Default model</h2>
+        <p class="model-modal-sub">Pick a preferred model across your connected services, star favorites, or leave on Automatic.</p>
+      </div>
+      <button type="button" class="icon-btn" data-model-modal-close aria-label="Close model picker">${icon("close")}</button>
+    </div>
+    <div class="model-modal-toolbar">
+      <div class="model-search-wrap">
+        ${icon("search")}
+        <input id="model-picker-search" class="key-input model-search-input" type="search" placeholder="Filter by model or provider…" autocomplete="off" spellcheck="false" aria-label="Filter models">
+      </div>
+      <button type="button" class="btn btn-sm model-deselect-btn" data-model-deselect>Deselect</button>
+    </div>
+    <div id="model-picker-results" class="model-modal-list"></div>
+    <div class="modal-foot model-modal-foot">
+      <span id="model-picker-foot-status" class="model-modal-foot-status" aria-live="polite"></span>
+      <button type="button" class="btn" data-model-modal-close>Done</button>
+    </div>
+  </div>`;
+	dialogEl = modalEl.querySelector(".modal-dialog");
+	modalEl.addEventListener("click", handleBackdropClick);
+	modalEl.addEventListener("input", handleSearchInput);
+	document.body.appendChild(modalEl);
+	document.addEventListener("keydown", handleKeydown);
+}
+function openModelPickerModal(onSelect, returnFocusEl, opts = {}) {
+	ensureModalMounted();
+	if (!modalEl || !dialogEl) return;
+	onSelectCallback = onSelect;
+	pickerOpts = opts;
+	state.modelPickerReturnFocus = returnFocusEl || document.activeElement;
+	state.favoriteModels = loadFavoriteModels();
+	state.modelPickerQuery = "";
+	state.modelPickerOpen = true;
+	const titleEl = dialogEl.querySelector("#model-picker-title");
+	if (titleEl) titleEl.textContent = opts.title || "Default model";
+	const subEl = dialogEl.querySelector(".model-modal-sub");
+	if (subEl) subEl.textContent = opts.subtitle || "Pick a preferred model across your connected services, star favorites, or leave on Automatic.";
+	const search = dialogEl.querySelector("#model-picker-search");
+	if (search) search.value = "";
+	renderResults();
+	modalEl.hidden = false;
+	setTriggerExpanded(true);
+	setModalBackgroundInert(true);
+	requestAnimationFrame(() => {
+		search?.focus();
+	});
+}
+function closeModelPickerModal(restoreFocus = true) {
+	if (!modalEl || modalEl.hidden) {
+		state.modelPickerOpen = false;
+		return;
+	}
+	const returnRef = state.modelPickerReturnFocus;
+	const returnId = returnRef instanceof HTMLElement && returnRef.id ? returnRef.id : "set-claude-model";
+	modalEl.hidden = true;
+	state.modelPickerOpen = false;
+	setTriggerExpanded(false);
+	state.modelPickerReturnFocus = null;
+	pickerOpts = {};
+	const envModal = document.getElementById("env-modal");
+	if (!envModal || envModal.hidden) setModalBackgroundInert(false);
+	if (restoreFocus) (returnRef && document.contains(returnRef) ? returnRef : document.getElementById(returnId))?.focus?.();
+}
+function refreshModelPickerModalIfOpen() {
+	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
+	renderResults();
+}
 // src/components/result_cards.ts
 /** Result cards (Campaign 020): one card per tool result, linking into the reader at the exact
 *  provision. Pure + DOM-free so both chat surfaces and the node unit tests share it. */
@@ -13726,8 +14801,8 @@ function renderChatWelcome() {
 		"What are the most important definitions in this title?",
 		"Find the penalty and enforcement provisions in this title."
 	];
-	const titleList = state.installedTitles.map((t) => "Title " + t.title).join(", ");
-	const cfrNote = titleList ? `the CFR (${escapeHtml(titleList)})` : "the CFR (none installed)";
+	const cfrCount = state.installedTitles.length;
+	const cfrNote = cfrCount > 5 ? `${cfrCount} CFR titles` : cfrCount > 0 ? `the CFR (${escapeHtml(state.installedTitles.map((t) => "Title " + t.title).join(", "))})` : "the CFR (none installed)";
 	const heading = state.currentSection ? escapeHtml(state.currentSection.label) : open ? escapeHtml(open.label) : cfrTitle ? "Title " + cfrTitle : "federal law";
 	dom.chatMessages.innerHTML = `
     <div class="chat-empty">
@@ -13961,8 +15036,39 @@ if (typeof document !== "undefined") {
 		(tray || chatHead).after(note);
 	}
 }
+function syncChatModelTrigger() {
+	const trigger = document.getElementById("chat-model-trigger");
+	const labelEl = document.getElementById("chat-model-trigger-label");
+	if (!trigger || !labelEl) return;
+	const models = toolCapableModels(state.chatConfig.models);
+	if (!state.chatConfig.configured || models.length === 0) {
+		trigger.hidden = true;
+		labelEl.textContent = "";
+		return;
+	}
+	const chosen = selectedModel(models, dom.modelSelect?.value || state.chatConfig.default);
+	labelEl.textContent = chosen ? chosen.name : state.chatConfig.default || "Model";
+	trigger.title = chosen ? `Model: ${chosen.name} — click to switch` : "Select assistant model";
+	trigger.hidden = false;
+}
 function syncChatModelBadge() {
 	syncBadgeFor(dom.modelSelect, document.getElementById("model-source-badge"));
+	syncChatModelTrigger();
+}
+if (typeof document !== "undefined") {
+	const modelTrigger = document.getElementById("chat-model-trigger");
+	modelTrigger?.addEventListener("click", () => {
+		openModelPickerModal((modelId) => {
+			if (!dom.modelSelect) return;
+			const nextId = modelId || state.chatConfig.default || "";
+			dom.modelSelect.value = nextId;
+			dom.modelSelect.dispatchEvent(new Event("change"));
+		}, modelTrigger, {
+			getSelectedId: () => dom.modelSelect?.value || state.chatConfig.default || "",
+			title: "Switch assistant model",
+			subtitle: "Choose a model for this panel, star favorites, or return to Automatic."
+		});
+	});
 }
 if (dom.modelSelect) {
 	dom.modelSelect.addEventListener("change", () => {
@@ -18431,14 +19537,14 @@ function niceAxisMax(maxVal) {
 	if (f <= 5) return 5 * base;
 	return 10 * base;
 }
-function daysInMonth$1(monthKey) {
+function daysInMonth(monthKey) {
 	const m = /^(\d{4})-(\d{2})$/.exec(String(monthKey || ""));
 	if (!m) return 30;
 	return new Date(Date.UTC(Number(m[1]), Number(m[2]), 0)).getUTCDate();
 }
 /** Pure chart model builder for the monthly stacked daily bar chart and Models table. */
 function buildMonthlyChartModel(u) {
-	const monthDays = daysInMonth$1(u.month_key);
+	const monthDays = daysInMonth(u.month_key);
 	let todayDay = monthDays;
 	if (u.day && u.day.startsWith(`${u.month_key}-`)) {
 		const parsed = Number(u.day.slice(8, 10));
@@ -18923,1072 +20029,6 @@ onView("submit", (ev) => {
 		if (btn) btn.disabled = false;
 	});
 });
-// src/core/calendar_model.ts
-/** Reading order of the kinds wherever they share a day or a legend. */
-var KIND_ORDER = [
-	"comment_deadline",
-	"effective_date",
-	"scheduled_pi",
-	"publication",
-	"agenda_nprm",
-	"agenda_final_rule",
-	"agenda_comment_end",
-	"plaw_enacted"
-];
-var KIND_LABELS = {
-	comment_deadline: "Comments close",
-	effective_date: "Effective",
-	scheduled_pi: "On inspection",
-	publication: "Published",
-	agenda_nprm: "Proposed rule (Agenda)",
-	agenda_final_rule: "Final rule (Agenda)",
-	agenda_comment_end: "Comments close (Agenda)",
-	plaw_enacted: "Enacted"
-};
-var KIND_SHORT_LABELS = {
-	comment_deadline: "Comment",
-	effective_date: "Effective",
-	scheduled_pi: "Inspection",
-	publication: "Published",
-	agenda_nprm: "Agenda NPRM",
-	agenda_final_rule: "Agenda final",
-	agenda_comment_end: "Agenda comment",
-	plaw_enacted: "Enacted"
-};
-/** Which source emits each kind; the toolbar hides the kinds of a switched-off source. */
-var KIND_SOURCE = {
-	comment_deadline: "fr",
-	effective_date: "fr",
-	publication: "fr",
-	scheduled_pi: "pi",
-	agenda_nprm: "agenda",
-	agenda_final_rule: "agenda",
-	agenda_comment_end: "agenda",
-	plaw_enacted: "plaw"
-};
-var ISO_DAY_RE = /^(\d{4})-(\d{2})-(\d{2})$/;
-var MS_PER_DAY = 864e5;
-var pad2 = (n) => String(n).padStart(2, "0");
-var pad4 = (n) => String(n).padStart(4, "0");
-var isLeapYear = (year) => year % 4 === 0 && year % 100 !== 0 || year % 400 === 0;
-function daysInMonth(year, month) {
-	if (month === 2) return isLeapYear(year) ? 29 : 28;
-	return month === 4 || month === 6 || month === 9 || month === 11 ? 30 : 31;
-}
-/** `YYYY-MM-DD`, or false when the parts are not a real calendar day. */
-function isIsoDay(value) {
-	const m = ISO_DAY_RE.exec(value);
-	if (!m) return false;
-	const year = Number(m[1]);
-	const month = Number(m[2]);
-	const day = Number(m[3]);
-	return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
-}
-function toUtc(iso) {
-	const year = Number(iso.slice(0, 4));
-	const month = Number(iso.slice(5, 7));
-	const day = Number(iso.slice(8, 10));
-	return new Date(Date.UTC(year, month - 1, day));
-}
-function fromUtc(date) {
-	return `${pad4(date.getUTCFullYear())}-${pad2(date.getUTCMonth() + 1)}-${pad2(date.getUTCDate())}`;
-}
-function addDays(iso, days) {
-	const date = toUtc(iso);
-	date.setUTCDate(date.getUTCDate() + days);
-	return fromUtc(date);
-}
-/** 0 = Sunday … 6 = Saturday. */
-function dayOfWeek(iso) {
-	return toUtc(iso).getUTCDay();
-}
-/** Signed whole days from `from` to `to` (`+3` means `to` is three days later). */
-function daysBetween(from, to) {
-	return Math.round((toUtc(to).getTime() - toUtc(from).getTime()) / MS_PER_DAY);
-}
-function monthOf(iso) {
-	return {
-		year: Number(iso.slice(0, 4)),
-		month: Number(iso.slice(5, 7))
-	};
-}
-/** The month an ISO day belongs to, as its first and last day. */
-function monthWindow(iso) {
-	const { year, month } = monthOf(iso);
-	return {
-		start: `${pad4(year)}-${pad2(month)}-01`,
-		end: `${pad4(year)}-${pad2(month)}-${pad2(daysInMonth(year, month))}`
-	};
-}
-/** The same day-of-month `months` away, clamped into the target month. */
-function shiftMonth(iso, months) {
-	const { year, month } = monthOf(iso);
-	const total = year * 12 + (month - 1) + months;
-	const targetYear = Math.floor(total / 12);
-	const targetMonth = (total % 12 + 12) % 12 + 1;
-	const day = Math.min(Number(iso.slice(8, 10)), daysInMonth(targetYear, targetMonth));
-	return `${pad4(targetYear)}-${pad2(targetMonth)}-${pad2(day)}`;
-}
-/**
-* The six Sunday-first weeks (42 ISO keys) that hold `year`-`month`.
-* Leading and trailing keys belong to the neighbouring months, so a date
-* grid can render a stable 6x7 shape that never reflows between months.
-*/
-function monthMatrix(year, month) {
-	const first = `${pad4(year)}-${pad2(month)}-01`;
-	const start = addDays(first, -dayOfWeek(first));
-	const days = [];
-	for (let i = 0; i < 42; i += 1) days.push(addDays(start, i));
-	return days;
-}
-/** The day a day-precision event belongs on, or null for a month-wide event. */
-function eventDayKey(event) {
-	if (event.kind === "plaw_enacted") return null;
-	if (event.precision !== "day") return null;
-	return isIsoDay(event.date) ? event.date.slice(0, 10) : null;
-}
-/** Days from the reference date to `date`, `today` when they coincide. */
-function countdownLabel(date, referenceDate) {
-	if (!isIsoDay(date) || !isIsoDay(referenceDate)) return null;
-	const days = daysBetween(referenceDate, date);
-	if (days === 0) return {
-		state: "today",
-		days: 0
-	};
-	return days < 0 ? {
-		state: "past",
-		days: -days
-	} : {
-		state: "future",
-		days
-	};
-}
-var LIFECYCLE_ORDER = [
-	{
-		key: "scheduled_on",
-		label: "On inspection"
-	},
-	{
-		key: "publication_date",
-		label: "Published"
-	},
-	{
-		key: "comments_close_on",
-		label: "Comments close"
-	},
-	{
-		key: "effective_on",
-		label: "Effective"
-	}
-];
-/** The document's own dates in reading order, skipping absent or malformed ones. */
-function lifecycleSteps(event) {
-	const steps = [];
-	for (const step of LIFECYCLE_ORDER) {
-		const date = event.lifecycle[step.key];
-		if (!date || !isIsoDay(date)) continue;
-		steps.push({
-			key: step.key,
-			label: step.label,
-			date: date.slice(0, 10)
-		});
-	}
-	return steps;
-}
-/** Events grouped by day key, each day in kind order, month-precision events dropped. */
-function eventsByDay(events) {
-	const out = /* @__PURE__ */ new Map();
-	const sorted = [...events].sort((a, b) => {
-		const ka = KIND_ORDER.indexOf(a.kind);
-		const kb = KIND_ORDER.indexOf(b.kind);
-		if (ka !== kb) return ka - kb;
-		return a.date.localeCompare(b.date) || a.document_number.localeCompare(b.document_number);
-	});
-	for (const event of sorted) {
-		const key = eventDayKey(event);
-		if (!key) continue;
-		const list = out.get(key);
-		if (list) list.push(event);
-		else out.set(key, [event]);
-	}
-	return out;
-}
-/** A readable agency from its FR slug (`osha` → `OSHA`, hyphenated names title-cased). */
-function agencyLabel(slug) {
-	if (!slug) return "";
-	const text = slug.replace(/[-_]+/g, " ").trim();
-	if (!text) return "";
-	if (!text.includes(" ") && text.length <= 5) return text.toUpperCase();
-	const small = /* @__PURE__ */ new Set([
-		"and",
-		"of",
-		"the",
-		"for",
-		"in",
-		"on",
-		"to"
-	]);
-	return text.split(" ").map((word, i) => {
-		if (i > 0 && small.has(word.toLowerCase())) return word.toLowerCase();
-		return word.charAt(0).toUpperCase() + word.slice(1);
-	}).join(" ");
-}
-/** The kinds the calendar asks for unless the query says otherwise. */
-var DEFAULT_CALENDAR_TYPES = [
-	"comment_deadline",
-	"effective_date",
-	"scheduled_pi"
-];
-/** The sources the calendar asks for unless the source chips say otherwise. */
-var DEFAULT_CALENDAR_SOURCES = ["fr", "pi"];
-/** Which kinds each source can emit — mirrors `calendar.SOURCE_KINDS` on the server. */
-var SOURCE_KINDS = {
-	fr: [
-		"comment_deadline",
-		"effective_date",
-		"publication"
-	],
-	pi: ["scheduled_pi"],
-	agenda: [
-		"agenda_nprm",
-		"agenda_final_rule",
-		"agenda_comment_end"
-	],
-	plaw: ["plaw_enacted"]
-};
-/** The kinds a window of these sources asks for by default: all of theirs but the opt-in publication. */
-function defaultKindsForSources(sources) {
-	return KIND_ORDER.filter((kind) => kind !== "publication" && sources.some((source) => SOURCE_KINDS[source].includes(kind)));
-}
-function defaultFilters() {
-	return {
-		types: [...DEFAULT_CALENDAR_TYPES],
-		sources: [...DEFAULT_CALENDAR_SOURCES],
-		agency: "",
-		title: "",
-		part: "",
-		doctype: ""
-	};
-}
-var isDefaultSourceSet = (sources) => sources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((source) => sources.includes(source));
-/** True when any filter narrows the fetched window. */
-function filtersActive(filters) {
-	return filters.types.length !== DEFAULT_CALENDAR_TYPES.length || DEFAULT_CALENDAR_TYPES.some((kind) => !filters.types.includes(kind)) || !isDefaultSourceSet(filters.sources) || Boolean(filters.agency || filters.title || filters.part || filters.doctype);
-}
-/** Month-precision milestones dated in `monthKey` (`YYYY-MM`), in stored order. */
-function projectedEvents(events, monthKey) {
-	return events.filter((event) => event.precision === "month" && event.date.slice(0, 7) === monthKey);
-}
-var byKindThenTitle = (a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.title.localeCompare(b.title) || a.document_number.localeCompare(b.document_number);
-/**
-* Split month-precision Agenda steps into the real month projections (grouped by agency,
-* largest first so the busiest desk leads) and the edition's run-month placeholders, which
-* share one "Date not yet set" group rather than reading as a claim about that month.
-*/
-function projectedPlan(events) {
-	const dated = /* @__PURE__ */ new Map();
-	const undated = [];
-	for (const event of events) {
-		if (event.undated) {
-			undated.push(event);
-			continue;
-		}
-		const key = event.agency || event.agencies[0] || "";
-		const group = dated.get(key);
-		if (group) group.push(event);
-		else dated.set(key, [event]);
-	}
-	const groups = [...dated.entries()].map(([key, list]) => ({
-		key,
-		label: agencyLabel(key) || "Other agencies",
-		events: list.sort(byKindThenTitle)
-	})).sort((a, b) => b.events.length - a.events.length || a.label.localeCompare(b.label));
-	undated.sort(byKindThenTitle);
-	return {
-		dated: groups,
-		undated: {
-			key: "undated",
-			label: "Date not yet set",
-			events: undated
-		}
-	};
-}
-/** The rows a group shows: its preview slice, or all of them once revealed. */
-function visibleProjectedRows(group, expanded) {
-	if (expanded || group.events.length <= 3) return {
-		rows: group.events,
-		more: 0
-	};
-	return {
-		rows: group.events.slice(0, 3),
-		more: group.events.length - 3
-	};
-}
-/** The agency groups a banner shows: the largest few, or all of them once revealed. */
-function visibleProjectedGroups(groups, expanded) {
-	if (expanded || groups.length <= 6) return {
-		groups,
-		more: 0
-	};
-	return {
-		groups: groups.slice(0, 6),
-		more: groups.length - 6
-	};
-}
-/** Enacted Public Laws of `monthKey` — a list, never a day cell. */
-function enactedEvents(events, monthKey) {
-	return events.filter((event) => event.kind === "plaw_enacted" && event.date.slice(0, 7) === monthKey);
-}
-var byDateThenKind = (a, b) => a.date.localeCompare(b.date) || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind) || a.document_number.localeCompare(b.document_number);
-/**
-* The next 90 days in three bands, one event per deadline. Past days and
-* month-precision events stay out — the radar only counts down to real days.
-*/
-function radarBuckets(events, referenceDate) {
-	const buckets = {
-		week: [],
-		days30: [],
-		days90: []
-	};
-	if (!isIsoDay(referenceDate)) return buckets;
-	for (const event of events) {
-		const day = eventDayKey(event);
-		if (!day) continue;
-		const days = daysBetween(referenceDate, day);
-		if (days < 0 || days > 90) continue;
-		if (days <= 7) buckets.week.push(event);
-		else if (days <= 30) buckets.days30.push(event);
-		else buckets.days90.push(event);
-	}
-	buckets.week.sort(byDateThenKind);
-	buckets.days30.sort(byDateThenKind);
-	buckets.days90.sort(byDateThenKind);
-	return buckets;
-}
-var hasText = (haystack, needle) => haystack.toLowerCase().includes(needle);
-/** Apply the toolbar filters to what the window already fetched. */
-function filterEvents(events, filters) {
-	const agency = filters.agency.trim().toLowerCase();
-	const title = filters.title.trim();
-	const part = filters.part.trim();
-	const doctype = filters.doctype.trim().toLowerCase();
-	return events.filter((event) => {
-		if (!filters.sources.includes(event.source)) return false;
-		if (!filters.types.includes(event.kind)) return false;
-		if (agency && !(event.agency && hasText(event.agency, agency)) && !event.agencies.some((a) => hasText(a, agency))) return false;
-		if (title && !event.cfr_refs.some((ref) => String(ref.title) === title)) return false;
-		if (part && !event.cfr_refs.some((ref) => ref.part === part || hasText(ref.part, part))) return false;
-		if (doctype && !(event.doc_type && hasText(event.doc_type, doctype))) return false;
-		return true;
-	});
-}
-var byCountThenLabel = (a, b) => b.count - a.count || a.label.localeCompare(b.label);
-/** How many events each toolbar option would keep, computed on the unfiltered window. */
-function facetCounts(events) {
-	const types = Object.fromEntries(KIND_ORDER.map((kind) => [kind, 0]));
-	const agencies = /* @__PURE__ */ new Map();
-	const doctypes = /* @__PURE__ */ new Map();
-	for (const event of events) {
-		types[event.kind] += 1;
-		if (event.agency) agencies.set(event.agency, (agencies.get(event.agency) || 0) + 1);
-		if (event.doc_type) doctypes.set(event.doc_type, (doctypes.get(event.doc_type) || 0) + 1);
-	}
-	return {
-		types,
-		agencies: [...agencies.entries()].map(([value, count]) => ({
-			value,
-			label: agencyLabel(value),
-			count
-		})).sort(byCountThenLabel),
-		doctypes: [...doctypes.entries()].map(([value, count]) => ({
-			value,
-			label: value,
-			count
-		})).sort(byCountThenLabel)
-	};
-}
-/** The part a pinned section id belongs to (`1910.1200` → `1910`). */
-function pinPart(id) {
-	const dot = id.indexOf(".");
-	return dot > 0 ? id.slice(0, dot) : id;
-}
-/** A deadline that cites the pinned section itself, or its part for part-level references. */
-function pinMatchesEvent(event, pin) {
-	const part = pinPart(pin.id);
-	return event.cfr_refs.some((ref) => ref.title === pin.title && (ref.section === pin.id || ref.part === part));
-}
-function scopeEvents(events, scope) {
-	if (scope.kind === "installed") {
-		const titles = new Set(scope.titles);
-		return events.filter((event) => event.cfr_refs.some((ref) => titles.has(ref.title)));
-	}
-	return events.filter((event) => scope.pins.some((pin) => pinMatchesEvent(event, pin)));
-}
-var parseSources = (raw) => {
-	if (raw === null) return [...DEFAULT_CALENDAR_SOURCES];
-	const picked = raw.split(",").map((part) => part.trim()).filter((source) => [
-		"fr",
-		"pi",
-		"agenda",
-		"plaw"
-	].includes(source));
-	return picked.length ? Array.from(new Set(picked)) : [...DEFAULT_CALENDAR_SOURCES];
-};
-var parseKinds = (raw) => {
-	if (raw === null) return [...DEFAULT_CALENDAR_TYPES];
-	return raw.split(",").map((part) => part.trim()).filter((kind) => KIND_ORDER.includes(kind));
-};
-/** Every typed field `#/calendar` reads off its hash query. */
-function decodeCalendarQuery(params) {
-	const date = params.get("date") || "";
-	const preset = params.get("preset");
-	const sources = parseSources(params.get("source"));
-	return {
-		view: params.get("view") === "radar" ? "radar" : "month",
-		date: isIsoDay(date) ? date : "",
-		filters: {
-			types: params.get("types") === null ? defaultKindsForSources(sources) : parseKinds(params.get("types")),
-			sources,
-			agency: (params.get("agency") || "").trim(),
-			title: (params.get("title") || "").trim(),
-			part: (params.get("part") || "").trim(),
-			doctype: (params.get("doctype") || "").trim()
-		},
-		preset: preset === "installed" || preset === "workspaces" ? preset : null
-	};
-}
-var isDefaultTypeSet = (types) => types.length === DEFAULT_CALENDAR_TYPES.length && DEFAULT_CALENDAR_TYPES.every((kind) => types.includes(kind));
-/** The query record, defaults and empties dropped. */
-function calendarQueryRecord(state) {
-	const types = state.filters.types;
-	const defaultTypes = isDefaultTypeSet(types);
-	return {
-		view: state.view === "radar" ? "radar" : void 0,
-		date: isIsoDay(state.date) ? state.date : void 0,
-		types: defaultTypes ? void 0 : types.join(","),
-		source: isDefaultSourceSet(state.filters.sources) ? void 0 : state.filters.sources.join(","),
-		agency: state.filters.agency.trim() || void 0,
-		title: state.filters.title.trim() || void 0,
-		part: state.filters.part.trim() || void 0,
-		doctype: state.filters.doctype.trim() || void 0,
-		preset: state.preset || void 0
-	};
-}
-/** `#/calendar` or `#/calendar?view=radar&…`, always in a stable key order. */
-function calendarHash(state) {
-	const params = new URLSearchParams();
-	for (const [key, value] of Object.entries(calendarQueryRecord(state))) if (value !== void 0) params.set(key, value);
-	const qs = params.toString();
-	return qs ? `#/calendar?${qs}` : "#/calendar";
-}
-/** Replace the address bar without a history entry; a no-op outside a browser. */
-function writeCalendarHash(state) {
-	if (typeof history === "undefined") return;
-	history.replaceState(null, "", calendarHash(state));
-}
-/**
-* The `.ics` download for one deadline (`{id}`) or for the whole view, carrying
-* the active filter bar so the file matches what the page shows. Only the
-* fields that narrow the window are sent; the server's defaults fill the rest.
-*/
-function exportHref(target) {
-	if ("id" in target) return `/api/calendar/export.ics?id=${encodeURIComponent(target.id)}`;
-	const params = new URLSearchParams();
-	params.set("start", target.start);
-	params.set("end", target.end);
-	if (!isDefaultTypeSet(target.filters.types)) params.set("types", target.filters.types.join(","));
-	if (!isDefaultSourceSet(target.filters.sources)) params.set("source", target.filters.sources.join(","));
-	const agency = target.filters.agency.trim();
-	if (agency) params.set("agency", agency);
-	const title = target.filters.title.trim();
-	if (title) params.set("title", title);
-	const part = target.filters.part.trim();
-	if (part) params.set("part", part);
-	const doctype = target.filters.doctype.trim();
-	if (doctype) params.set("doc_type", doctype);
-	return `/api/calendar/export.ics?${params.toString()}`;
-}
-/**
-* The APG date-grid keys: arrows move a day/week, Home/End the week's
-* Sunday/Saturday, PageUp/PageDown a month (Shift: a year) with the day
-* clamped, Enter/Space choose. Anything else returns null and is ignored.
-*/
-function gridKeyMove(key, shift, focusedDate) {
-	if (!isIsoDay(focusedDate)) return null;
-	switch (key) {
-		case "ArrowLeft": return {
-			date: addDays(focusedDate, -1),
-			monthDelta: 0
-		};
-		case "ArrowRight": return {
-			date: addDays(focusedDate, 1),
-			monthDelta: 0
-		};
-		case "ArrowUp": return {
-			date: addDays(focusedDate, -7),
-			monthDelta: 0
-		};
-		case "ArrowDown": return {
-			date: addDays(focusedDate, 7),
-			monthDelta: 0
-		};
-		case "Home": return {
-			date: addDays(focusedDate, -dayOfWeek(focusedDate)),
-			monthDelta: 0
-		};
-		case "End": return {
-			date: addDays(focusedDate, 6 - dayOfWeek(focusedDate)),
-			monthDelta: 0
-		};
-		case "PageUp": return {
-			date: shiftMonth(focusedDate, shift ? -12 : -1),
-			monthDelta: shift ? -12 : -1
-		};
-		case "PageDown": return {
-			date: shiftMonth(focusedDate, shift ? 12 : 1),
-			monthDelta: shift ? 12 : 1
-		};
-		case "Enter":
-		case " ": return { select: true };
-		default: return null;
-	}
-}
-/** title → the edition on disk, from the library rows (`installed.edition`). */
-function installedEditionMap(rows) {
-	const map = /* @__PURE__ */ new Map();
-	for (const row of rows || []) {
-		const edition = row.installed?.edition;
-		if (edition) map.set(row.title, edition);
-	}
-	return map;
-}
-/**
-* Plain-text freshness notes for an effective date that lands after the local
-* edition of a title it cites: the reader would be reading superseded text.
-* Only effective dates can outrun an edition; the other kinds say nothing.
-*/
-function staleEditionNotes(event, editions) {
-	if (event.kind !== "effective_date") return [];
-	const notes = [];
-	const seen = /* @__PURE__ */ new Set();
-	for (const ref of event.cfr_refs) {
-		if (seen.has(ref.title)) continue;
-		seen.add(ref.title);
-		const edition = editions.get(ref.title);
-		if (edition && event.date > edition) notes.push(`${ref.title} CFR local edition is ${edition} — this effective date is newer`);
-	}
-	return notes;
-}
-var MONTHS_SHORT = [
-	"Jan",
-	"Feb",
-	"Mar",
-	"Apr",
-	"May",
-	"Jun",
-	"Jul",
-	"Aug",
-	"Sep",
-	"Oct",
-	"Nov",
-	"Dec"
-];
-/** The Home card's rows: at most `limit`, each opening its own day in `#/calendar`. */
-function deadlineRows(items, limit = 3) {
-	const rows = [];
-	for (const item of items) {
-		if (rows.length >= limit) break;
-		if (!isIsoDay(item.date)) continue;
-		const date = item.date.slice(0, 10);
-		const month = MONTHS_SHORT[Number(date.slice(5, 7)) - 1] || "";
-		rows.push({
-			id: item.id,
-			date,
-			label: `${month} ${Number(date.slice(8, 10))}`.trim(),
-			href: `#/calendar?date=${date}`,
-			title: item.title,
-			agency: agencyLabel(item.agency),
-			citation: item.citation || ""
-		});
-	}
-	return rows;
-}
-// src/core/preferences.ts
-var CALENDAR_PREFS_KEY = "fw.calendarPrefs";
-var NOTIFICATION_PREFS_KEY = "fw.notificationPrefs";
-var FAVORITE_MODELS_KEY = "fw.favoriteModels";
-var VALID_SOURCES = [
-	"fr",
-	"pi",
-	"agenda",
-	"plaw"
-];
-var VALID_LEAD_DAYS = [
-	0,
-	3,
-	7,
-	14
-];
-var EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
-function defaultCalendarPrefs() {
-	return {
-		defaultView: "month",
-		defaultPreset: "all",
-		defaultSources: [...DEFAULT_CALENDAR_SOURCES],
-		reminderLeadDays: 7
-	};
-}
-function defaultNotificationPrefs(fallbackEmail = "") {
-	return {
-		triggers: {
-			followedUpdates: true,
-			commentDeadlines: true,
-			effectiveDates: true
-		},
-		email: {
-			enabled: false,
-			address: fallbackEmail.trim(),
-			cadence: "daily"
-		},
-		sms: {
-			enabled: false,
-			phone: "",
-			scope: "urgent",
-			quietHours: true
-		},
-		push: {
-			enabled: false,
-			scope: "deadlines"
-		}
-	};
-}
-function normalizeSources(raw) {
-	if (!Array.isArray(raw)) return [...DEFAULT_CALENDAR_SOURCES];
-	const out = /* @__PURE__ */ new Set();
-	for (const item of raw) if (typeof item === "string" && VALID_SOURCES.includes(item)) out.add(item);
-	if (!out.size) return [...DEFAULT_CALENDAR_SOURCES];
-	if (out.has("fr") && !out.has("pi")) out.add("pi");
-	if (out.has("pi") && !out.has("fr")) out.add("fr");
-	return VALID_SOURCES.filter((s) => out.has(s));
-}
-function hasSavedCalendarPrefs() {
-	return lsGet(CALENDAR_PREFS_KEY) !== null;
-}
-function loadCalendarPrefs() {
-	const base = defaultCalendarPrefs();
-	const raw = lsGetJSON(CALENDAR_PREFS_KEY, null);
-	if (!raw || typeof raw !== "object") return base;
-	const defaultView = raw.defaultView === "radar" ? "radar" : "month";
-	const defaultPreset = raw.defaultPreset === "installed" || raw.defaultPreset === "workspaces" ? raw.defaultPreset : "all";
-	const lead = Number(raw.reminderLeadDays);
-	const reminderLeadDays = VALID_LEAD_DAYS.includes(lead) ? lead : base.reminderLeadDays;
-	return {
-		defaultView,
-		defaultPreset,
-		defaultSources: normalizeSources(raw.defaultSources),
-		reminderLeadDays
-	};
-}
-function saveCalendarPrefs(patch) {
-	const cur = loadCalendarPrefs();
-	const next = {
-		defaultView: patch.defaultView === "radar" ? "radar" : patch.defaultView === "month" ? "month" : cur.defaultView,
-		defaultPreset: patch.defaultPreset === "all" || patch.defaultPreset === "installed" || patch.defaultPreset === "workspaces" ? patch.defaultPreset : cur.defaultPreset,
-		defaultSources: patch.defaultSources ? normalizeSources(patch.defaultSources) : cur.defaultSources,
-		reminderLeadDays: patch.reminderLeadDays !== void 0 && VALID_LEAD_DAYS.includes(patch.reminderLeadDays) ? patch.reminderLeadDays : cur.reminderLeadDays
-	};
-	lsSetJSON(CALENDAR_PREFS_KEY, next);
-	return next;
-}
-/**
-* Fill calendar URL defaults from saved preferences only when the query omits each key,
-* so deep links and explicit toolbar filters always win over saved defaults.
-*/
-function applyCalendarPrefsToParams(params, prefs = loadCalendarPrefs()) {
-	const next = new URLSearchParams(params);
-	if (!next.has("view") && prefs.defaultView !== "month") next.set("view", prefs.defaultView);
-	if (!next.has("preset") && prefs.defaultPreset !== "all") next.set("preset", prefs.defaultPreset);
-	if (!next.has("source")) {
-		if (!(prefs.defaultSources.length === DEFAULT_CALENDAR_SOURCES.length && DEFAULT_CALENDAR_SOURCES.every((s) => prefs.defaultSources.includes(s)))) next.set("source", prefs.defaultSources.join(","));
-	}
-	return next;
-}
-/** Export link for the next 90 days using the user's preferred calendar sources. */
-function calendarPrefsExportHref(prefs = loadCalendarPrefs(), now = /* @__PURE__ */ new Date()) {
-	const iso = (d) => d.toISOString().slice(0, 10);
-	const start = iso(now);
-	const end = iso(new Date(now.getTime() + 7776e6));
-	const sources = prefs.defaultSources.length ? prefs.defaultSources : [...DEFAULT_CALENDAR_SOURCES];
-	return exportHref({
-		start,
-		end,
-		filters: {
-			types: defaultKindsForSources(sources),
-			sources,
-			agency: "",
-			title: "",
-			part: "",
-			doctype: ""
-		}
-	});
-}
-function loadNotificationPrefs(fallbackEmail = "") {
-	const base = defaultNotificationPrefs(fallbackEmail);
-	const raw = lsGetJSON(NOTIFICATION_PREFS_KEY, null);
-	if (!raw || typeof raw !== "object") return base;
-	const triggers = raw.triggers && typeof raw.triggers === "object" ? raw.triggers : void 0;
-	const email = raw.email && typeof raw.email === "object" ? raw.email : void 0;
-	const sms = raw.sms && typeof raw.sms === "object" ? raw.sms : void 0;
-	const push = raw.push && typeof raw.push === "object" ? raw.push : void 0;
-	const emailAddress = typeof email?.address === "string" && email.address.trim() ? email.address.trim() : base.email.address;
-	return {
-		triggers: {
-			followedUpdates: triggers?.followedUpdates !== void 0 ? Boolean(triggers.followedUpdates) : base.triggers.followedUpdates,
-			commentDeadlines: triggers?.commentDeadlines !== void 0 ? Boolean(triggers.commentDeadlines) : base.triggers.commentDeadlines,
-			effectiveDates: triggers?.effectiveDates !== void 0 ? Boolean(triggers.effectiveDates) : base.triggers.effectiveDates
-		},
-		email: {
-			enabled: Boolean(email?.enabled),
-			address: emailAddress,
-			cadence: email?.cadence === "immediate" || email?.cadence === "weekly" ? email.cadence : "daily"
-		},
-		sms: {
-			enabled: Boolean(sms?.enabled),
-			phone: typeof sms?.phone === "string" ? sms.phone.trim() : "",
-			scope: sms?.scope === "all" ? "all" : "urgent",
-			quietHours: sms?.quietHours !== void 0 ? Boolean(sms.quietHours) : base.sms.quietHours
-		},
-		push: {
-			enabled: Boolean(push?.enabled),
-			scope: push?.scope === "all" ? "all" : "deadlines"
-		}
-	};
-}
-function saveNotificationPrefs(prefs) {
-	lsSetJSON(NOTIFICATION_PREFS_KEY, prefs);
-	return prefs;
-}
-function validateNotificationEmail(raw) {
-	const value = raw.trim();
-	if (!value) return "Enter an email address, for example name@example.com.";
-	if (!EMAIL_RE.test(value)) return "That email address looks incomplete. Write it as name@example.com.";
-	return "";
-}
-function validateNotificationPhone(raw) {
-	const value = raw.trim();
-	if (!value) return "Enter a mobile number with area code, for example +1 202 555 0143.";
-	const digits = value.replace(/\D/g, "");
-	if (digits.length < 7 || digits.length > 15) return "Enter a valid phone number (7 to 15 digits, including country code if outside the U.S.).";
-	if (!/^[+\d().\s-]+$/.test(value)) return "Use only digits, spaces, parentheses, hyphens, or a leading +.";
-	return "";
-}
-function normalizeFavoriteModelIds(raw) {
-	if (!Array.isArray(raw)) return [];
-	const seen = /* @__PURE__ */ new Set();
-	const out = [];
-	for (const item of raw) {
-		if (typeof item !== "string") continue;
-		const trimmed = item.trim();
-		if (!trimmed || seen.has(trimmed)) continue;
-		seen.add(trimmed);
-		out.push(trimmed);
-	}
-	return out;
-}
-function loadFavoriteModels() {
-	return normalizeFavoriteModelIds(lsGetJSON(FAVORITE_MODELS_KEY, []));
-}
-function saveFavoriteModels(ids) {
-	const normalized = normalizeFavoriteModelIds(ids);
-	lsSetJSON(FAVORITE_MODELS_KEY, normalized);
-	return normalized;
-}
-function toggleFavoriteModel(id, current = loadFavoriteModels()) {
-	const trimmed = id.trim();
-	if (!trimmed) return normalizeFavoriteModelIds(current);
-	const normalized = normalizeFavoriteModelIds(current);
-	const idx = normalized.indexOf(trimmed);
-	if (idx >= 0) normalized.splice(idx, 1);
-	else normalized.push(trimmed);
-	return saveFavoriteModels(normalized);
-}
-// src/components/model_modal.ts
-var modalEl = null;
-var dialogEl = null;
-var onSelectCallback = null;
-function currentSelectedModelId() {
-	return state.assistantSettings?.default_model || state.chatConfig.controller?.default_model || "";
-}
-function currentProviderPriority() {
-	return state.assistantSettings?.provider_priority || state.chatConfig.controller?.provider_priority || "ollama_first";
-}
-function modelPickerTriggerLabel(models, defaultModelId, autoDefaultId) {
-	if (!defaultModelId) return `Automatic (${autoDefaultId || "best available"})`;
-	const found = findModel(models, defaultModelId);
-	return found ? found.name : defaultModelId;
-}
-function modelPickerTriggerHtml(opts) {
-	const id = opts.id || "set-claude-model";
-	const ariaLabel = opts.ariaLabel || "Default model";
-	const label = modelPickerTriggerLabel(opts.models, opts.defaultModel, opts.autoDefault);
-	return `<button type="button" id="${escapeHtml(id)}" class="key-select model-picker-trigger" data-open-model-picker aria-haspopup="dialog" aria-expanded="${state.modelPickerOpen ? "true" : "false"}" aria-label="${escapeHtml(ariaLabel)}">
-    <span class="model-picker-trigger-text">${escapeHtml(label)}</span>
-  </button>`;
-}
-function modelRowHtml(m, opts) {
-	const isSelected = opts.selectedId === m.id;
-	const isFav = opts.favSet.has(m.id);
-	const ctxLabel = formatContextWindow(m.context_window);
-	const tags = [];
-	if (opts.showProvider) tags.push(`<span>${escapeHtml(providerDisplayName(m))}</span>`);
-	if (ctxLabel) tags.push(`<span>${escapeHtml(ctxLabel)}</span>`);
-	if (m.key_source === "byok") tags.push("<span>Your key</span>");
-	const metaHtml = tags.length ? `<span class="model-row-tags">${tags.join("")}</span>` : "";
-	const favAria = isFav ? `Remove ${m.name} from favorites` : `Favorite ${m.name}`;
-	return `<div class="model-row${isSelected ? " is-selected" : ""}" data-model-row="${escapeHtml(m.id)}">
-    <button type="button" class="model-row-pick" data-model-pick="${escapeHtml(m.id)}" aria-pressed="${isSelected ? "true" : "false"}">
-      <span class="model-row-main">
-        <span class="model-row-title">${escapeHtml(m.name)}</span>
-        ${metaHtml}
-      </span>
-      ${isSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
-    </button>
-    <button type="button" class="model-row-fav${isFav ? " is-fav" : ""}" data-model-fav="${escapeHtml(m.id)}" data-model-fav-group="${escapeHtml(opts.groupKey)}" aria-pressed="${isFav ? "true" : "false"}" aria-label="${escapeHtml(favAria)}">${icon(isFav ? "starFilled" : "star")}</button>
-  </div>`;
-}
-function groupSectionHtml(opts) {
-	const expanded = !(!opts.searching && state.modelPickerCollapsed.includes(opts.groupKey));
-	const titleHtml = opts.isFavorites ? `${icon("starFilled", "model-group-star")} ${escapeHtml(opts.label)}` : escapeHtml(opts.label);
-	return `<section class="model-group" data-model-group="${escapeHtml(opts.groupKey)}"${opts.isFavorites ? "" : ` data-provider-section="${escapeHtml(opts.groupKey)}"`}>
-    <button type="button" class="model-group-head" data-model-group-toggle="${escapeHtml(opts.groupKey)}" aria-expanded="${expanded ? "true" : "false"}">
-      ${icon("chevronDown", "model-group-chev")}
-      <span class="model-group-title">${titleHtml}</span>
-      <span class="model-group-count">${escapeHtml(opts.countLabel)}</span>
-    </button>
-    <div class="model-group-body"${expanded ? "" : " hidden"}>
-      ${opts.models.map((m) => modelRowHtml(m, {
-		selectedId: opts.selectedId,
-		favSet: opts.favSet,
-		showProvider: opts.showProvider,
-		groupKey: opts.groupKey
-	})).join("")}
-    </div>
-  </section>`;
-}
-function syncToolbarAndFooter() {
-	if (!dialogEl) return;
-	const selectedId = currentSelectedModelId();
-	const deselectBtn = dialogEl.querySelector("[data-model-deselect]");
-	if (deselectBtn) deselectBtn.disabled = !selectedId;
-	const footStatus = dialogEl.querySelector("#model-picker-foot-status");
-	if (footStatus) {
-		if (selectedId) {
-			const found = findModel(state.chatConfig.models, selectedId);
-			footStatus.textContent = `Selected: ${found ? found.name : selectedId}`;
-		} else footStatus.textContent = "Using Automatic model selection";
-	}
-}
-function renderResults() {
-	if (!dialogEl) return;
-	const listEl = dialogEl.querySelector("#model-picker-results");
-	if (!listEl) return;
-	const selectedId = currentSelectedModelId();
-	const autoDefault = state.chatConfig.default || "best available";
-	const query = state.modelPickerQuery;
-	const qLower = query.trim().toLowerCase();
-	const searching = qLower.length > 0;
-	const favSet = new Set(state.favoriteModels);
-	const grouped = groupModelsForPicker(state.chatConfig.models, {
-		query,
-		favorites: favSet,
-		providerPriority: currentProviderPriority()
-	});
-	const parts = [];
-	if (!searching || `automatic ${autoDefault}`.toLowerCase().includes(qLower)) {
-		const autoSelected = !selectedId;
-		parts.push(`<button type="button" id="model-picker-auto" class="model-auto-row${autoSelected ? " is-selected" : ""}" data-model-pick="" aria-pressed="${autoSelected ? "true" : "false"}">
-      <span class="model-row-main">
-        <span class="model-row-title">Automatic</span>
-        <span class="model-row-tags"><span>Uses ${escapeHtml(autoDefault)} from your preferred service</span></span>
-      </span>
-      ${autoSelected ? `<span class="model-row-state">${icon("check")} Selected</span>` : ""}
-    </button>`);
-	}
-	if (grouped.favorites.length > 0) parts.push(groupSectionHtml({
-		groupKey: "favorites",
-		label: "Favorites",
-		countLabel: String(grouped.favorites.length),
-		models: grouped.favorites,
-		selectedId,
-		favSet,
-		showProvider: true,
-		isFavorites: true,
-		searching
-	}));
-	for (const g of grouped.groups) parts.push(groupSectionHtml({
-		groupKey: g.provider,
-		label: g.label,
-		countLabel: plural(g.models.length, "model"),
-		models: g.models,
-		selectedId,
-		favSet,
-		showProvider: false,
-		searching
-	}));
-	if (grouped.totalMatched === 0) parts.push(`<div class="model-empty">
-      <p>No models match “${escapeHtml(query.trim())}”.</p>
-      <button type="button" class="btn btn-sm" data-model-clear-query>Clear filter</button>
-    </div>`);
-	listEl.innerHTML = parts.join("");
-	syncToolbarAndFooter();
-}
-function setTriggerExpanded(expanded) {
-	const trigger = document.getElementById("set-claude-model");
-	if (trigger) trigger.setAttribute("aria-expanded", expanded ? "true" : "false");
-}
-function handleBackdropClick(e) {
-	const t = e.target;
-	if (!t || !modalEl) return;
-	if (t === modalEl || t.closest("[data-model-modal-close]")) {
-		closeModelPickerModal(true);
-		return;
-	}
-	const toggleBtn = t.closest("[data-model-group-toggle]");
-	if (toggleBtn?.dataset.modelGroupToggle) {
-		const key = toggleBtn.dataset.modelGroupToggle;
-		const idx = state.modelPickerCollapsed.indexOf(key);
-		if (idx >= 0) state.modelPickerCollapsed.splice(idx, 1);
-		else state.modelPickerCollapsed.push(key);
-		renderResults();
-		dialogEl?.querySelector(`[data-model-group-toggle="${CSS.escape(key)}"]`)?.focus();
-		return;
-	}
-	const favBtn = t.closest("[data-model-fav]");
-	if (favBtn?.dataset.modelFav) {
-		const modelId = favBtn.dataset.modelFav;
-		const groupKey = favBtn.dataset.modelFavGroup || "";
-		state.favoriteModels = toggleFavoriteModel(modelId, state.favoriteModels);
-		renderResults();
-		((groupKey ? dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"][data-model-fav-group="${CSS.escape(groupKey)}"]`) : null) || dialogEl?.querySelector(`[data-model-fav="${CSS.escape(modelId)}"]`) || dialogEl?.querySelector("#model-picker-search"))?.focus();
-		return;
-	}
-	if (t.closest("[data-model-deselect]")) {
-		onSelectCallback?.("");
-		renderResults();
-		(dialogEl?.querySelector("#model-picker-auto") || dialogEl?.querySelector("#model-picker-search"))?.focus();
-		return;
-	}
-	if (t.closest("[data-model-clear-query]")) {
-		state.modelPickerQuery = "";
-		const search = dialogEl?.querySelector("#model-picker-search");
-		if (search) {
-			search.value = "";
-			search.focus();
-		}
-		renderResults();
-		return;
-	}
-	const pickBtn = t.closest("[data-model-pick]");
-	if (pickBtn) {
-		const pickedId = pickBtn.dataset.modelPick ?? "";
-		const curId = currentSelectedModelId();
-		if (pickedId !== "" && pickedId === curId) {
-			onSelectCallback?.("");
-			renderResults();
-			(dialogEl?.querySelector(`[data-model-pick="${CSS.escape(pickedId)}"]`) || dialogEl?.querySelector("#model-picker-auto"))?.focus();
-			return;
-		}
-		onSelectCallback?.(pickedId);
-		closeModelPickerModal(true);
-	}
-}
-function handleSearchInput(e) {
-	const input = e.target;
-	if (!input || input.id !== "model-picker-search") return;
-	state.modelPickerQuery = input.value;
-	renderResults();
-}
-function handleKeydown(e) {
-	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
-	if (e.key === "Escape") {
-		e.preventDefault();
-		e.stopPropagation();
-		closeModelPickerModal(true);
-		return;
-	}
-	trapFocusKeydown(dialogEl, e);
-}
-function ensureModalMounted() {
-	if (typeof document === "undefined") return;
-	if (modalEl && dialogEl && document.body.contains(modalEl)) return;
-	modalEl = document.createElement("div");
-	modalEl.id = "model-picker-modal";
-	modalEl.className = "modal-backdrop";
-	modalEl.hidden = true;
-	modalEl.innerHTML = `<div class="modal-dialog model-modal-dialog" role="dialog" aria-modal="true" aria-labelledby="model-picker-title">
-    <div class="modal-head">
-      <div>
-        <h2 id="model-picker-title" class="modal-title">Default model</h2>
-        <p class="model-modal-sub">Pick a preferred model across your connected services, star favorites, or leave on Automatic.</p>
-      </div>
-      <button type="button" class="icon-btn" data-model-modal-close aria-label="Close model picker">${icon("close")}</button>
-    </div>
-    <div class="model-modal-toolbar">
-      <div class="model-search-wrap">
-        ${icon("search")}
-        <input id="model-picker-search" class="key-input model-search-input" type="search" placeholder="Filter by model or provider…" autocomplete="off" spellcheck="false" aria-label="Filter models">
-      </div>
-      <button type="button" class="btn btn-sm model-deselect-btn" data-model-deselect>Deselect</button>
-    </div>
-    <div id="model-picker-results" class="model-modal-list"></div>
-    <div class="modal-foot model-modal-foot">
-      <span id="model-picker-foot-status" class="model-modal-foot-status" aria-live="polite"></span>
-      <button type="button" class="btn" data-model-modal-close>Done</button>
-    </div>
-  </div>`;
-	dialogEl = modalEl.querySelector(".modal-dialog");
-	modalEl.addEventListener("click", handleBackdropClick);
-	modalEl.addEventListener("input", handleSearchInput);
-	document.body.appendChild(modalEl);
-	document.addEventListener("keydown", handleKeydown);
-}
-function openModelPickerModal(onSelect, returnFocusEl) {
-	ensureModalMounted();
-	if (!modalEl || !dialogEl) return;
-	onSelectCallback = onSelect;
-	state.modelPickerReturnFocus = returnFocusEl || document.activeElement;
-	state.favoriteModels = loadFavoriteModels();
-	state.modelPickerQuery = "";
-	state.modelPickerOpen = true;
-	const search = dialogEl.querySelector("#model-picker-search");
-	if (search) search.value = "";
-	renderResults();
-	modalEl.hidden = false;
-	setTriggerExpanded(true);
-	setModalBackgroundInert(true);
-	requestAnimationFrame(() => {
-		search?.focus();
-	});
-}
-function closeModelPickerModal(restoreFocus = true) {
-	if (!modalEl || modalEl.hidden) {
-		state.modelPickerOpen = false;
-		return;
-	}
-	const returnRef = state.modelPickerReturnFocus;
-	const returnId = returnRef instanceof HTMLElement && returnRef.id ? returnRef.id : "set-claude-model";
-	modalEl.hidden = true;
-	state.modelPickerOpen = false;
-	state.modelPickerReturnFocus = null;
-	setTriggerExpanded(false);
-	const envModal = document.getElementById("env-modal");
-	if (!envModal || envModal.hidden) setModalBackgroundInert(false);
-	if (restoreFocus) (returnRef && document.contains(returnRef) ? returnRef : document.getElementById(returnId))?.focus?.();
-}
-function refreshModelPickerModalIfOpen() {
-	if (!state.modelPickerOpen || !modalEl || modalEl.hidden) return;
-	renderResults();
-}
 // src/panels/settings_panel.ts
 var SET_SEP = "<span class=\"sep\" aria-hidden=\"true\"> — </span>";
 var SHELL_ATTR = "data-settings-shell";
@@ -25505,6 +25545,1778 @@ onView("input", (e) => {
 		});
 	});
 });
+// src/core/plaw_text.ts
+var PLAW_LANDMARK_LAWS = [
+	{
+		label: "Fiscal Responsibility Act",
+		lawId: "118-5",
+		congress: 118,
+		cite: "Pub. L. 118-5",
+		why: "Suspends the debt ceiling, caps discretionary spending, and reforms permitting."
+	},
+	{
+		label: "National Security Supp.",
+		lawId: "118-50",
+		congress: 118,
+		cite: "Pub. L. 118-50",
+		why: "Enacts defense aid, sanctions, data-broker limits, and app divestiture rules."
+	},
+	{
+		label: "Electoral Count Reform",
+		lawId: "117-328",
+		congress: 117,
+		cite: "Pub. L. 117-328",
+		why: "Modernizes Electoral College vote counting inside the FY2023 omnibus act."
+	},
+	{
+		label: "Respect for Marriage Act",
+		lawId: "117-228",
+		congress: 117,
+		cite: "Pub. L. 117-228",
+		why: "Repeals DOMA and requires federal and interstate recognition of valid marriages."
+	},
+	{
+		label: "Inflation Reduction Act",
+		lawId: "117-169",
+		congress: 117,
+		cite: "Pub. L. 117-169",
+		why: "Enacts clean-energy tax credits, Medicare drug negotiation, and deficit measures."
+	},
+	{
+		label: "PACT Act",
+		lawId: "117-168",
+		congress: 117,
+		cite: "Pub. L. 117-168",
+		why: "Expands VA health care and presumptive benefits for toxic-exposed veterans."
+	},
+	{
+		label: "CHIPS and Science Act",
+		lawId: "117-167",
+		congress: 117,
+		cite: "Pub. L. 117-167",
+		why: "Funds domestic semiconductor fabrication, supply chains, and federal R&D."
+	},
+	{
+		label: "Infrastructure Act (IIJA)",
+		lawId: "117-58",
+		congress: 117,
+		cite: "Pub. L. 117-58",
+		why: "Authorizes multi-year investments in roads, rail, broadband, water, and power."
+	},
+	{
+		label: "American Rescue Plan",
+		lawId: "117-2",
+		congress: 117,
+		cite: "Pub. L. 117-2",
+		why: "Provides pandemic relief aid to households, schools, and local cities."
+	},
+	{
+		label: "CARES Act",
+		lawId: "116-136",
+		congress: 116,
+		cite: "Pub. L. 116-136",
+		why: "Creates Paycheck Protection loans, jobless aid, and health relief."
+	},
+	{
+		label: "First Step Act",
+		lawId: "115-391",
+		congress: 115,
+		cite: "Pub. L. 115-391",
+		why: "Reforms federal mandatory minimums, earned-time credits, and prison reentry."
+	},
+	{
+		label: "Tax Cuts and Jobs Act",
+		lawId: "115-97",
+		congress: 115,
+		cite: "Pub. L. 115-97",
+		why: "Overhauls individual tax brackets, standard deductions, and corporate tax rates."
+	}
+];
+function plawLandmarkHref(lm, installedCongresses) {
+	return installedCongresses.has(lm.congress) ? `#/law/${encodeURIComponent(lm.lawId)}` : `#/library/plaw/${lm.congress}`;
+}
+var PLAW_POPULAR_NAMES = {
+	"118-5": "Fiscal Responsibility Act of 2023",
+	"118-50": "National Security Supplemental Act of 2024",
+	"117-328": "Consolidated Appropriations Act, 2023 (Electoral Count Reform)",
+	"117-228": "Respect for Marriage Act",
+	"117-169": "Inflation Reduction Act of 2022",
+	"117-168": "Honoring our PACT Act of 2022",
+	"117-167": "CHIPS and Science Act",
+	"117-58": "Infrastructure Investment and Jobs Act (IIJA)",
+	"117-2": "American Rescue Plan Act of 2021",
+	"116-260": "Consolidated Appropriations Act, 2021",
+	"116-136": "CARES Act",
+	"115-391": "First Step Act of 2018",
+	"115-254": "FAA Reauthorization Act of 2018",
+	"115-174": "Economic Growth, Regulatory Relief, and Consumer Protection Act",
+	"115-97": "Tax Cuts and Jobs Act",
+	"114-255": "21st Century Cures Act",
+	"114-95": "Every Student Succeeds Act (ESSA)",
+	"114-94": "FAST Act",
+	"113-128": "Workforce Innovation and Opportunity Act (WIOA)",
+	"113-4": "Violence Against Women Reauthorization Act of 2013"
+};
+var plawPopularName = (lawId) => PLAW_POPULAR_NAMES[lawId] || "";
+/** Return YYYY-MM-DD only when the date is real (>= 1789), rejecting GovInfo's 0001-01-01 quirk. */
+function validPlawDate(iso) {
+	if (!iso || typeof iso !== "string") return "";
+	const d = iso.slice(0, 10);
+	if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return "";
+	return Number(d.slice(0, 4)) >= 1789 ? d : "";
+}
+/** Group a Congress's public laws into chronological half-year session chapters, newest first. */
+function groupCongressLawsByPeriod(congress, publicLaws) {
+	if (!publicLaws.length) return [];
+	const y1 = 1789 + (congress - 1) * 2;
+	const y2 = y1 + 1;
+	const sorted = [...publicLaws].sort((a, b) => b.number - a.number);
+	const dates = sorted.map((l) => validPlawDate(l.approved_date));
+	for (let i = 0; i < dates.length; i++) {
+		if (dates[i]) continue;
+		let found = "";
+		for (let j = i - 1; j >= 0; j--) if (dates[j]) {
+			found = dates[j];
+			break;
+		}
+		if (!found) {
+			for (let j = i + 1; j < dates.length; j++) if (dates[j]) {
+				found = dates[j];
+				break;
+			}
+		}
+		dates[i] = found;
+	}
+	let hasJanCloseout = false;
+	for (const d of dates) if (d && Number(d.slice(0, 4)) === y2 + 1) {
+		hasJanCloseout = true;
+		break;
+	}
+	const buckets = /* @__PURE__ */ new Map();
+	for (let i = 0; i < sorted.length; i++) {
+		const law = sorted[i];
+		const d = dates[i] || "";
+		let periodKey = "s1-h1";
+		let kicker = "First Session";
+		let title = `Jan–Jun ${y1}`;
+		let summary = "Early enactments of the first annual session of the Congress.";
+		let order = y1 * 10 + 1;
+		if (d) {
+			const year = Number(d.slice(0, 4));
+			const month = Number(d.slice(5, 7));
+			if (year >= y1 && year <= y2 + 1) {
+				if (year > y2 || year === y2 && month >= 7) {
+					periodKey = "s2-h2";
+					kicker = "Second Session";
+					title = hasJanCloseout ? `Jul ${y2} – Jan ${y2 + 1}` : `Jul–Dec ${y2}`;
+					summary = "Year-end enactments, omnibus packages, and second-session laws signed at the close of the Congress.";
+					order = y2 * 10 + 2;
+				} else if (year === y2) {
+					periodKey = "s2-h1";
+					kicker = "Second Session";
+					title = `Jan–Jun ${y2}`;
+					summary = "First-half enactments of the second annual session, including authorizations and spring legislation.";
+					order = y2 * 10 + 1;
+				} else if (month >= 7) {
+					periodKey = "s1-h2";
+					kicker = "First Session";
+					title = `Jul–Dec ${y1}`;
+					summary = "Second-half enactments and year-end legislation closing out the first session of the Congress.";
+					order = y1 * 10 + 2;
+				} else {
+					periodKey = "s1-h1";
+					kicker = "First Session";
+					title = `Jan–Jun ${y1}`;
+					summary = "Early enactments of the first annual session of the Congress.";
+					order = y1 * 10 + 1;
+				}
+			} else {
+				const half = month >= 7 ? 2 : 1;
+				periodKey = `y${year}-h${half}`;
+				kicker = year <= y1 ? "First Session" : "Second Session";
+				title = half === 2 ? `Jul–Dec ${year}` : `Jan–Jun ${year}`;
+				summary = half === 2 ? "Second-half public laws enacted during this session period." : "First-half public laws enacted during this session period.";
+				order = year * 10 + half;
+			}
+		}
+		const existing = buckets.get(periodKey);
+		if (existing) existing.group.laws.push(law);
+		else buckets.set(periodKey, {
+			order,
+			group: {
+				key: `plaw:${congress}:${periodKey}`,
+				kicker,
+				title,
+				ariaLabel: `${kicker} — ${title}`,
+				summary,
+				laws: [law]
+			}
+		});
+	}
+	return [...buckets.values()].sort((a, b) => b.order - a.order).map((b) => b.group);
+}
+/** Choose the clearest display heading + secondary official-title deck for a Public Law. */
+function plawDisplayHeadings(opts) {
+	const shortName = plawPopularName(opts.lawId) || (opts.xmlShortTitle || "").replace(/\s+/g, " ").trim();
+	const official = (opts.officialTitle || "").replace(/\s+/g, " ").trim();
+	if (shortName && shortName.toLowerCase() !== official.toLowerCase()) return {
+		title: shortName,
+		officialDeck: official
+	};
+	return {
+		title: official || "Public Law",
+		officialDeck: ""
+	};
+}
+/** Uppercase editorial eyebrow above a Public Law's display heading. */
+function plawEyebrow(law) {
+	return `${law.law_type === "private" ? "PRIVATE" : "PUBLIC"} LAW ${law.congress}-${law.number}`;
+}
+/** Normalize and de-shout GPO division/title breadcrumbs inside Public Laws. */
+function formatPlawGroupLabel(groupLabel) {
+	if (!groupLabel) return "";
+	return groupLabel.split(/\s*·\s*/).map((seg) => seg.trim()).filter(Boolean).map((seg) => {
+		const m = /^([A-Za-z]+\s+[A-Za-z0-9.-]+)\s*[—–-]\s*(.+)$/.exec(seg);
+		if (m) {
+			const prefix = formatUscDivisionText(m[1]);
+			const name = formatUscDivisionText(m[2]);
+			return name ? `${prefix}: ${name}` : prefix;
+		}
+		return formatUscDivisionText(seg);
+	}).join(" · ");
+}
+/** Normalize section markers (`SEC. 2`, `Sec. 2`, `SECTION 1`) to clean eyebrow form (`SECTION 2`). */
+function formatPlawSectionLabel(rawLabel) {
+	return (rawLabel || "").replace(/\.\s*$/, "").trim().replace(/^SEC\.?\s+/i, "SECTION ").toUpperCase();
+}
+// src/components/refs_popovers.ts
+var LEDGER_GROUPS = [
+	{
+		tier: "usc",
+		label: "Federal Statutes — U.S.C."
+	},
+	{
+		tier: "cfr",
+		label: "Current Title CFR"
+	},
+	{
+		tier: "cross",
+		label: "Cross-Title CFR"
+	},
+	{
+		tier: "state",
+		label: "State Authorities"
+	},
+	{
+		tier: "county",
+		label: "County & Municipal"
+	},
+	{
+		tier: "ibr",
+		label: "IBR Standards"
+	},
+	{
+		tier: "fr",
+		label: "Federal Register"
+	},
+	{
+		tier: "uninstalled",
+		label: "Uninstalled Corpora"
+	},
+	{
+		tier: "local",
+		label: "Clauses, Tables & Figures"
+	},
+	{
+		tier: "web",
+		label: "External Portals"
+	}
+];
+var activeLedgerItems = [];
+function renderCitedByListHtml(graphData, targetTitle = state.currentTitle, filter = "") {
+	const q = filter.trim().toLowerCase();
+	const rows = (graphData.cited_by || []).filter((c) => {
+		if (!q) return true;
+		return `${c.id} ${c.label} ${c.title} ${c.part}`.toLowerCase().includes(q);
+	});
+	if (!rows.length) return "<p class=\"peek-text is-empty\">No matching citing sections.</p>";
+	return `<div class="cited-list">${rows.slice(0, 50).map((c) => {
+		return `
+      <div class="cited-row">
+        <a class="cited-link" href="${cfrSectionHref(targetTitle, c.id)}">
+          <span class="cited-num">${escapeHtml(c.label)}</span>
+          <span class="cited-title">${escapeHtml(c.title)}</span>
+        </a>
+        <button type="button" class="lib-act cited-split" data-cited-tab="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open in reader tab">Tab</button>
+        <button type="button" class="lib-act cited-split" data-cited-split="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open side-by-side">Split</button>
+      </div>`;
+	}).join("")}</div>`;
+}
+function openCitedByPopover(btn, graphData, targetTitle = state.currentTitle) {
+	const total = graphData.cited_by_count || 0;
+	const filterHtml = total >= 6 ? `<input type="search" class="pop-filter" id="cited-pop-filter" placeholder="Filter ${total} citing sections…" aria-label="Filter citing sections" autocomplete="off">` : "";
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">Cited by ${plural(total, "section")} in Title ${targetTitle}</div>
+      <span class="peek-badge">CITED BY</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
+    </div>
+    ${filterHtml}
+    <div id="cited-pop-list">${renderCitedByListHtml(graphData, targetTitle)}</div>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: "#cited-pop-filter, .cited-link",
+		refTier: "cfr"
+	});
+	const filterEl = document.getElementById("cited-pop-filter");
+	if (filterEl) filterEl.addEventListener("input", () => {
+		const slot = document.getElementById("cited-pop-list");
+		if (slot) slot.innerHTML = renderCitedByListHtml(graphData, targetTitle, filterEl.value);
+		citePop.reposition(btn);
+	});
+}
+function classifyDomRef(el) {
+	if (el.classList.contains("xref-usc")) return "usc";
+	if (el.classList.contains("xref-fr")) return "fr";
+	if (el.classList.contains("xref-ibr")) return "ibr";
+	if (el.classList.contains("xref-state")) return "state";
+	if (el.classList.contains("xref-county")) return "county";
+	if (el.classList.contains("xref-external")) return "uninstalled";
+	if (el.classList.contains("xref-cross")) return "cross";
+	if (el.classList.contains("xref-local") || el.classList.contains("xref-anchor") || el.classList.contains("ftref")) return "local";
+	if (el.classList.contains("xref-web")) return "web";
+	return "cfr";
+}
+function collectSectionReferences(root = dom.view, fallbackTitle = state.currentTitle) {
+	const bodies = root ? [...root.querySelectorAll(".reg-body, .front-matter, .split-body")] : [];
+	const scopes = bodies.length ? bodies : root ? [root] : [];
+	if (!scopes.length) return [];
+	const seen = /* @__PURE__ */ new Map();
+	for (const scope of scopes) {
+		const nodes = scope.querySelectorAll("a.xref, button.xref-anchor, button.xref-ibr, .ftref[data-anchor]");
+		for (const el of nodes) {
+			const tier = classifyDomRef(el);
+			const label = cleanInlineLabel(el.textContent);
+			if (!label) continue;
+			const rawHref = el.getAttribute("href") || "";
+			const uscLocal = /^\/usc\/(\d+)\/([^?#]+)$/.exec(rawHref);
+			const href = uscLocal ? `#/usc/${uscLocal[1]}/section/${uscLocal[2]}` : rawHref;
+			const anchor = el.dataset.anchor || "";
+			const ibrCode = el.dataset.ibrCode || "";
+			const localPara = el.dataset.localPara || "";
+			const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
+			if (seen.has(dedupKey)) continue;
+			let sub;
+			if (tier === "usc") sub = el.getAttribute("title")?.replace(/^View\s+|\s+at Cornell LII$/g, "") || "United States Code";
+			else if (tier === "fr") sub = "Federal Register";
+			else if (tier === "ibr") sub = el.getAttribute("title") || "Incorporated consensus standard";
+			else if (tier === "uninstalled") sub = `Title ${el.dataset.cfrTitle || ""} CFR (click to download)`;
+			else if (tier === "local") sub = el.classList.contains("ftref") ? "Footnote in section" : localPara ? "Clause in section" : "Table / Figure / Appendix";
+			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
+			else {
+				const parsed = parseCfrHref(href, fallbackTitle);
+				sub = parsed?.kind === "section" ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ""}` : parsed?.kind === "part" ? `${parsed.title} CFR Part ${parsed.part}` : "CFR Reference";
+			}
+			const parsed = href.startsWith("#") ? parseCfrHref(href, fallbackTitle) : null;
+			const canSplit = Boolean(parsed?.kind === "section" || parsed?.kind === "part");
+			seen.set(dedupKey, {
+				idx: seen.size,
+				tier,
+				code: label,
+				sub,
+				href,
+				external: !uscLocal && el.getAttribute("target") === "_blank",
+				splitHref: canSplit ? href : "",
+				splitTitle: parsed?.title || fallbackTitle,
+				el
+			});
+		}
+	}
+	return [...seen.values()];
+}
+function renderRefsLedgerHtml(items, filter = "") {
+	const q = filter.trim().toLowerCase();
+	const filtered = q ? items.filter((x) => `${x.code} ${x.sub} ${x.tier}`.toLowerCase().includes(q)) : items;
+	if (!filtered.length) return "<p class=\"peek-text is-empty\">No matching references in this section.</p>";
+	const byTier = /* @__PURE__ */ new Map();
+	for (const item of filtered) {
+		let bucket = byTier.get(item.tier);
+		if (!bucket) {
+			bucket = [];
+			byTier.set(item.tier, bucket);
+		}
+		bucket.push(item);
+	}
+	return `<div class="refs-ledger-wrap">${LEDGER_GROUPS.filter((g) => byTier.has(g.tier)).map((g) => {
+		const groupItems = byTier.get(g.tier) || [];
+		return `
+      <div class="refs-ledger-group" data-ref-tier="${g.tier}">
+        <div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(g.label)}</span><span class="refs-ledger-count">${groupItems.length}</span></div>
+        ${groupItems.slice(0, 25).map((item) => `
+          <div class="refs-ledger-row">
+            ${item.external && item.href ? `<a class="refs-ledger-link" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></a>` : `<button type="button" class="refs-ledger-link" data-ledger-idx="${item.idx}"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></button>`}
+            ${item.splitHref ? `<button type="button" class="lib-act cited-split" data-ledger-tab="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open in reader tab">Tab</button><button type="button" class="lib-act cited-split" data-ledger-split="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open side-by-side">Split</button>` : ""}
+          </div>
+        `).join("")}
+      </div>`;
+	}).join("")}</div>`;
+}
+function openRefsLedgerPopover(btn, root = dom.view, fallbackTitle = state.currentTitle) {
+	activeLedgerItems = collectSectionReferences(root, fallbackTitle);
+	const total = activeLedgerItems.length;
+	const topTier = activeLedgerItems[0]?.tier || "cfr";
+	const filterHtml = total >= 8 ? `<input type="search" class="pop-filter" id="refs-ledger-filter" placeholder="Filter ${total} outgoing references…" aria-label="Filter section references" autocomplete="off">` : "";
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">Outgoing References (${total})</div>
+      <span class="peek-badge">LEDGER</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference ledger">${icon("close")}</button>
+    </div>
+    ${filterHtml}
+    <div id="refs-ledger-list">${renderRefsLedgerHtml(activeLedgerItems)}</div>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: "#refs-ledger-filter, .refs-ledger-link",
+		refTier: topTier
+	});
+	const filterEl = document.getElementById("refs-ledger-filter");
+	if (filterEl) filterEl.addEventListener("input", () => {
+		const slot = document.getElementById("refs-ledger-list");
+		if (slot) slot.innerHTML = renderRefsLedgerHtml(activeLedgerItems, filterEl.value);
+		citePop.reposition(btn);
+	});
+}
+if (dom.citePop) dom.citePop.addEventListener("click", (e) => {
+	const t = e.target;
+	const sp = t?.closest("[data-cited-split]");
+	if (sp) {
+		const secId = sp.dataset.citedSplit;
+		const tNum = Number(sp.dataset.citedTitle) || state.currentTitle;
+		citePop.close(false);
+		if (secId) emit("split:open", {
+			title: tNum,
+			sectionId: secId,
+			pushHistory: true
+		});
+		return;
+	}
+	const ctab = t?.closest("[data-cited-tab]");
+	if (ctab) {
+		const secId = ctab.dataset.citedTab;
+		const tNum = Number(ctab.dataset.citedTitle) || state.currentTitle;
+		citePop.close(false);
+		if (secId) openMainReaderTab({
+			kind: "section",
+			title: tNum,
+			sectionId: secId
+		});
+		return;
+	}
+	const lsp = t?.closest("[data-ledger-split]");
+	if (lsp) {
+		const baseTitle = Number(lsp.dataset.ledgerTitle) || state.currentTitle;
+		const parsed = parseCfrHref(lsp.dataset.ledgerSplit || "", baseTitle);
+		citePop.close(false);
+		if (parsed?.kind === "section") emit("split:open", {
+			title: parsed.title,
+			sectionId: parsed.section,
+			para: parsed.para,
+			unit: parsed.unit,
+			pushHistory: true
+		});
+		else if (parsed?.kind === "part") emit("split:open", {
+			kind: "part",
+			title: parsed.title,
+			partId: parsed.part,
+			pushHistory: true
+		});
+		return;
+	}
+	const ltab = t?.closest("[data-ledger-tab]");
+	if (ltab) {
+		const baseTitle = Number(ltab.dataset.ledgerTitle) || state.currentTitle;
+		const parsed = parseCfrHref(ltab.dataset.ledgerTab || "", baseTitle);
+		citePop.close(false);
+		if (parsed?.kind === "section") openMainReaderTab({
+			kind: "section",
+			title: parsed.title,
+			sectionId: parsed.section,
+			para: parsed.para,
+			unit: parsed.unit
+		});
+		else if (parsed?.kind === "part") openMainReaderTab({
+			kind: "part",
+			title: parsed.title,
+			partId: parsed.part
+		});
+		return;
+	}
+	const ljmp = t?.closest("[data-ledger-idx]");
+	if (ljmp) {
+		const idx = Number(ljmp.dataset.ledgerIdx);
+		const item = activeLedgerItems[idx];
+		if (!item) return;
+		if (item.el?.isConnected && (item.tier === "local" || item.tier === "ibr" || item.tier === "uninstalled")) {
+			citePop.close(false);
+			flashElements([item.el], true);
+		} else if (item.href && item.href.startsWith("#")) {
+			citePop.close(false);
+			window.location.hash = item.href;
+		}
+	}
+});
+// src/views/reader_plaw.ts
+var PLAW_MODE_KEY = "plawReadingMode:v1";
+function getPlawPreferredMode() {
+	return lsGet(PLAW_MODE_KEY) || null;
+}
+function savePlawPreferredMode(mode) {
+	lsSet(PLAW_MODE_KEY, mode);
+}
+var LINK_GROUPS = [
+	{
+		kind: "codified",
+		label: "Placed in the U.S. Code at",
+		pill: "Placed in Code",
+		hint: "Its margin notes say these sections now hold its text."
+	},
+	{
+		kind: "note",
+		label: "Added as notes to",
+		pill: "Statutory notes",
+		hint: "Provisions printed as statutory notes under these sections."
+	},
+	{
+		kind: "reference",
+		label: "Amends or cites",
+		pill: "Amends or cites",
+		hint: "U.S. Code sections its text refers to, usually the ones it amends."
+	}
+];
+var PLAW_USC_PREVIEW_LIMIT = 48;
+function setLawActiveCorpus(law) {
+	state.activeCorpusId = `us:plaw:${law.congress}`;
+	state.activeCorpus = {
+		corpus_id: `us:plaw:${law.congress}`,
+		tier: "federal-statute",
+		jurisdiction: "US",
+		jurisdiction_label: "Federal",
+		code: lawShort(law),
+		name: law.title || "Public Law",
+		desk: "all",
+		agencies: ["U.S. Congress"],
+		edition: `${ordinal$1(law.congress)} Congress`,
+		installed: true,
+		status_label: "Installed"
+	};
+}
+function uscChip$1(l, installed) {
+	const label = `${uscCite(l.title)} § ${l.section}`;
+	const hay = escapeHtml(label.toLowerCase());
+	return installed.has(l.title) ? `<a class="citation-chip" data-ref-tier="usc" data-plaw-usc-item data-hay="${hay}" href="#/usc/${l.title}/section/${encodeURIComponent(l.section)}">${escapeHtml(label)}</a>` : `<a class="citation-chip is-dim" data-ref-tier="uninstalled" data-plaw-usc-item data-hay="${hay}" href="#/library/usc/${l.title}" title="${escapeHtml(`${uscCite(l.title)} isn’t installed`)}">${escapeHtml(label)}</a>`;
+}
+function plawUscPanelHtml(links) {
+	if (!links.length) return "";
+	const installed = new Set((state.installedUscTitles || []).map((t) => t.title));
+	const counts = /* @__PURE__ */ new Map();
+	for (const l of links) counts.set(l.kind, (counts.get(l.kind) || 0) + 1);
+	const activeKinds = LINK_GROUPS.filter((g) => (counts.get(g.kind) || 0) > 0);
+	const groups = activeKinds.map((g) => {
+		const ls = links.filter((l) => l.kind === g.kind);
+		const headChips = ls.slice(0, PLAW_USC_PREVIEW_LIMIT).map((l) => uscChip$1(l, installed)).join("");
+		const rest = ls.slice(PLAW_USC_PREVIEW_LIMIT);
+		const overflowHtml = rest.length ? `<span class="plaw-usc-overflow" hidden>${rest.map((l) => uscChip$1(l, installed)).join("")}</span>` : "";
+		const moreLabel = `Show all ${ls.length} sections (+${rest.length} more)`;
+		const expandBtn = rest.length ? `<button type="button" class="inline-link plaw-usc-expand" data-plaw-usc-expand data-more-label="${escapeHtml(moreLabel)}" aria-expanded="false">${escapeHtml(moreLabel)}</button>` : "";
+		return `<div class="plaw-usc-group" data-plaw-usc-group="${escapeHtml(g.kind)}">
+        <h3 class="plaw-usc-head">${escapeHtml(g.label)} <span class="usc-notes-count">${ls.length}</span></h3>
+        <p class="plaw-usc-hint">${escapeHtml(g.hint)}</p>
+        <div class="story-links">${headChips}${overflowHtml}</div>
+        ${expandBtn}
+      </div>`;
+	}).join("");
+	const toolsHtml = links.length >= 8 ? `<div class="const-notes-tools">
+        <input type="search" class="lib-filter const-notes-filter" data-plaw-usc-filter placeholder="Filter U.S. Code sections…" aria-label="Filter U.S. Code sections" autocomplete="off" spellcheck="false">
+      </div>` : "";
+	const catsHtml = activeKinds.length >= 2 ? `<div class="usc-notes-cats" role="group" aria-label="Filter U.S. Code links by type">
+        <button type="button" class="sf-pill is-active" data-plaw-usc-kind="all" aria-pressed="true">All <span class="sf-pill-count">${links.length}</span></button>
+        ${activeKinds.map((g) => `<button type="button" class="sf-pill" data-plaw-usc-kind="${escapeHtml(g.kind)}" aria-pressed="false">${escapeHtml(g.pill)} <span class="sf-pill-count">${counts.get(g.kind) || 0}</span></button>`).join("")}
+      </div>` : "";
+	return `<section class="usc-notes plaw-usc" id="plaw-usc" data-active-kind="all" aria-label="Where it went in the U.S. Code">
+      <div class="const-notes-bar">
+        <h2 class="usc-notes-head">Where it went in the U.S. Code <span class="usc-notes-count">${links.length}</span></h2>
+        ${toolsHtml}
+      </div>
+      ${catsHtml}
+      ${groups}
+      <p class="lib-none plaw-usc-none" aria-live="polite" hidden>No U.S. Code section matches that filter.</p>
+    </section>`;
+}
+function filterPlawUsc(section) {
+	const activeKind = section.dataset.activeKind || "all";
+	const q = (section.querySelector("[data-plaw-usc-filter]")?.value || "").trim().toLowerCase();
+	section.classList.toggle("is-filtering", q.length > 0);
+	let totalShown = 0;
+	for (const grp of section.querySelectorAll("[data-plaw-usc-group]")) {
+		const kindOk = activeKind === "all" || grp.dataset.plawUscGroup === activeKind;
+		let grpShown = 0;
+		for (const item of grp.querySelectorAll("[data-plaw-usc-item]")) {
+			const match = kindOk && (!q || (item.dataset.hay || "").includes(q));
+			item.hidden = !match;
+			if (match) grpShown += 1;
+		}
+		grp.hidden = !kindOk || grpShown === 0;
+		totalShown += grpShown;
+	}
+	const none = section.querySelector(".plaw-usc-none");
+	if (none) none.hidden = totalShown > 0;
+}
+/** Polish rendered Public Law body DOM in place: remove GPO soft hyphens, insert division
+*  banners between structural group changes, upgrade `.plaw-sec-head` into two-tier eyebrows
+*  with de-shouted serif titles, and style the enacting formula & long title cleanly. */
+function enhancePlawBodyDom(regBody, outline) {
+	if (!regBody) return;
+	const walker = document.createTreeWalker(regBody, NodeFilter.SHOW_TEXT);
+	let node;
+	while (node = walker.nextNode()) if (node.nodeValue && node.nodeValue.includes("­")) node.nodeValue = node.nodeValue.replace(/\u00ad/g, "");
+	const byKey = new Map(outline.map((u) => [u.key, u]));
+	let lastGroup = "";
+	for (const secEl of regBody.querySelectorAll(":scope > section.reg-unit[data-unit]")) {
+		const formatted = formatPlawGroupLabel(byKey.get(secEl.dataset.unit || "")?.group_label);
+		if (formatted && formatted !== lastGroup) {
+			const banner = document.createElement("div");
+			banner.className = "plaw-group-banner";
+			banner.innerHTML = `<span class="plaw-group-eyebrow">${escapeHtml(formatted)}</span>`;
+			secEl.parentNode?.insertBefore(banner, secEl);
+			lastGroup = formatted;
+		}
+	}
+	for (const h2 of regBody.querySelectorAll("h2.plaw-sec-head")) {
+		const titleSpan = h2.querySelector(".plaw-sec-title");
+		const titleText = formatUscDivisionText((titleSpan?.textContent || "").trim());
+		let rawNum = "";
+		if (h2.firstChild && h2.firstChild.nodeType === Node.TEXT_NODE) rawNum = (h2.firstChild.nodeValue || "").trim();
+		else rawNum = (h2.textContent || "").replace(titleSpan?.textContent || "", "").trim();
+		h2.innerHTML = `<span class="plaw-sec-num">${escapeHtml(formatPlawSectionLabel(rawNum))}</span>${titleText ? `<span class="plaw-sec-title">${escapeHtml(titleText)}</span>` : ""}`;
+	}
+	let firstPreamble = true;
+	for (const p of regBody.querySelectorAll(".plaw-preamble")) {
+		const txt = (p.textContent || "").trim();
+		if (/^(?:Be it enacted|Resolved) by the Senate/i.test(txt)) p.classList.add("plaw-enacting");
+		else if (firstPreamble && /^(?:An Act|Joint Resolution)/i.test(txt)) p.classList.add("plaw-long-title");
+		firstPreamble = false;
+	}
+	for (const runin of regBody.querySelectorAll(".reg-p.lvl-1 > strong.runin")) {
+		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
+		if (txt) runin.textContent = txt;
+	}
+}
+var unitHref = (id, key) => lawHref(id, key);
+function stepHtml(law, t) {
+	const btn = (u, dir) => u ? docStepBtn("section", dir, unitHref(law.id, u.key), unitShort(u), formatUscDivisionText(unitName(u))) : "";
+	const left = btn(t.unit_prev, -1);
+	const right = btn(t.unit_next, 1);
+	if (!left && !right) return "";
+	return `<nav class="doc-step" aria-label="Previous and next">${left}<span class="spacer"></span>${right}</nav>`;
+}
+function renderLaw(law, t, full) {
+	const reading = t.mode === "units" && t.unit ? "units" : "scroll";
+	const outline = t.outline || [];
+	const idx = reading === "units" ? outline.findIndex((u) => u.key === t.unit) : -1;
+	const cur = idx >= 0 ? outline[idx] : null;
+	const cleanOutline = outline.map((u) => ({
+		...u,
+		title: formatUscDivisionText(u.title || ""),
+		group_label: formatPlawGroupLabel(u.group_label) || null
+	}));
+	setViewHead(stepHtml(law, t) + railHtml({
+		id: law.id,
+		outline: cleanOutline,
+		unit: t.unit || ""
+	}, reading, (key) => unitHref(law.id, key)));
+	const short = lawShort(law);
+	const cite = lawCitation(law);
+	const { title: displayTitle, officialDeck } = plawDisplayHeadings({
+		lawId: law.id,
+		officialTitle: law.title,
+		xmlShortTitle: t.short_title
+	});
+	const secCount = outline.filter((u) => u.key !== "preamble" && u.key !== "text").length;
+	const approvedDate = validPlawDate(law.approved_date);
+	const metaLine = [secCount >= 2 ? `${secCount} sections` : "", law.statute || ""].filter(Boolean).join(" · ");
+	const deckText = officialDeck ? metaLine ? `${officialDeck} — ${metaLine}` : officialDeck : [
+		`${ordinal$1(law.congress)} Congress`,
+		approvedDate ? `Enacted ${shortDate(approvedDate)}` : "",
+		metaLine
+	].filter(Boolean).join(" · ");
+	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `plaw:${law.id}`,
+		refTier: "usc",
+		frameworkLabel: "Public Laws",
+		parentLabel: `${ordinal$1(law.congress)} Congress`,
+		parentHref: plawLibHref(law.congress),
+		unitLabel: cur ? unitShort(cur) : void 0,
+		label: short,
+		heading: displayTitle || law.title || "",
+		href: cur ? unitHref(law.id, cur.key) : lawHref(law.id),
+		visitedAt: Date.now()
+	});
+	const plawRef = {
+		id: law.id,
+		congress: law.congress,
+		label: short,
+		title: displayTitle,
+		cite,
+		edition: `${ordinal$1(law.congress)} Congress`
+	};
+	state.currentPlaw = plawRef;
+	setLawActiveCorpus(law);
+	fillTitleSelect();
+	applyNav();
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
+	const toggle = t.mode !== "units" ? "" : full ? `<a class="btn" href="${lawHref(law.id)}" data-plaw-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${lawHref(law.id, "full")}" data-plaw-mode-pref="full">${icon("expand")} See full law</a>`;
+	const curGroup = formatPlawGroupLabel(cur?.group_label);
+	const banner = cur ? `<div class="unit-context"><span>${escapeHtml(curGroup || short)}</span>${sep}<span class="unit-pos">Section ${idx + 1} of ${outline.length}</span></div>` : "";
+	const head = cur && cur.key !== "preamble" && cur.label ? `<h2 class="plaw-sec-head">${escapeHtml(cur.label)}${cur.title ? ` <span class="plaw-sec-title">${escapeHtml(cur.title)}</span>` : ""}</h2>` : "";
+	const links = law.usc || [];
+	dom.view.innerHTML = `
+    <header class="const-doc-head plaw-doc-head">
+      <div class="doc-kicker" data-ref-tier="usc">
+        <a href="${plawLibHref(law.congress)}">Public Laws</a>${sep}<a href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress (${congressYears(law.congress)})</a>
+        ${approvedDate ? `${sep}<span>Signed ${escapeHtml(shortDate(approvedDate))}</span>` : ""}
+        ${law.bill ? `${sep}<span>${escapeHtml(law.bill)}</span>` : ""}
+      </div>
+      <h1 class="doc-title const-unit-title">
+        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(plawEyebrow(law))}</span>
+        <span class="const-title-name${displayTitle.length > 110 ? " is-long-title" : ""}">${escapeHtml(displayTitle)}</span>
+      </h1>
+      <p class="const-doc-deck"><span>${escapeHtml(deckText)}</span><span class="const-doc-cite">${escapeHtml(cite)}</span></p>
+    </header>
+    <div class="doc-actions">
+      ${toggle}
+      ${pinButtonHtml(plawSectionRef(plawRef))}
+      <button type="button" class="btn" id="plaw-btn-cite" data-plaw-cite="${escapeHtml(cite)}" title="Copy ${escapeHtml(cite)}">${icon("link")} Cite</button>
+      <button type="button" class="btn" id="plaw-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
+      ${links.length ? `<button type="button" class="btn" id="plaw-jump-usc">${icon("list")} U.S. Code (${links.length})</button>` : ""}
+      <div class="spacer"></div>
+      <div class="doc-actions-util">
+        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
+        <div class="size-ctl" role="group" aria-label="Text size">
+          <button type="button" id="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
+          <button type="button" id="font-inc" title="Larger text" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+    </div>
+    ${banner}
+    <div class="reg-body usc-body plaw-body" id="reg-body">${head}${t.html}</div>
+    ${plawUscPanelHtml(links)}
+    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} — SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
+	enhancePlawBodyDom(document.getElementById("reg-body"), outline);
+	enhanceDomAnchors(dom.view);
+	const refs = collectSectionReferences(dom.view);
+	const refsBtn = document.getElementById("plaw-btn-refs");
+	if (refsBtn && refs.length) {
+		const span = refsBtn.querySelector("span");
+		if (span) span.textContent = `Refs ${refs.length}`;
+		refsBtn.hidden = false;
+	}
+	syncMainTabFromRoute({
+		kind: "section",
+		tier: "plaw",
+		title: law.congress,
+		sectionId: law.id,
+		unit: t.unit || (full ? "full" : null),
+		label: short,
+		heading: displayTitle,
+		href: window.location.hash || (full ? lawHref(law.id, "full") : lawHref(law.id))
+	});
+	enterView();
+	bindRail();
+	if (reading === "scroll") watchRail();
+}
+function renderPlawDrawerHtml(law, t) {
+	const outline = t?.outline || [];
+	const cur = t?.unit || null;
+	let lastGroup = null;
+	const rows = outline.slice(0, 400).map((u) => {
+		const cleanGroup = formatPlawGroupLabel(u.group_label);
+		const groupHead = cleanGroup && cleanGroup !== lastGroup ? `<h3 class="dr-label"><span>${escapeHtml(cleanGroup)}</span></h3>` : "";
+		lastGroup = cleanGroup || lastGroup;
+		const active = cur === u.key;
+		const label = [u.label ? formatUscDivisionText(u.label) : "", formatUscDivisionText(u.title || "")].filter(Boolean).join(" — ");
+		return `${groupHead}<a class="dr-row${active ? " is-current" : ""}" href="${unitHref(law.id, u.key)}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label)}">
+        <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span><span class="dr-name">${escapeHtml(label || u.key)}</span></a>`;
+	}).join("");
+	return `<div class="side-filter dr-filter-wrap">
+      <input type="search" class="dr-filter" data-dr-filter placeholder="Filter contents…" aria-label="Filter framework contents" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="dr-scroll">
+    <section class="dr-sec">
+      <h3 class="dr-label"><span>${escapeHtml(lawShort(law))}</span><span class="dr-count">${outline.length}</span></h3>
+      ${rows || "<p class=\"dr-note\">This law is one page.</p>"}
+    </section>
+    <p class="dr-note" id="dr-filter-empty" hidden>Nothing matches.</p>
+    <div class="dr-foot">
+      <a class="dr-link" href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress</a>
+      <a class="dr-link" href="#/">Back to Home</a>
+    </div>
+  </div>`;
+}
+async function loadLawRoute(id, view) {
+	const seq = state.routeSeq;
+	const signal = state.routeAbort?.signal;
+	state.currentSection = null;
+	state.currentPart = null;
+	state.currentUscSection = null;
+	state.currentConstUnit = null;
+	state.currentPlaw = null;
+	plawParaTools.hide();
+	const prefMode = !view ? getPlawPreferredMode() : null;
+	const full = view === "full" || prefMode === "full";
+	const unitQ = full ? "" : `?unit=${encodeURIComponent(view || "")}`;
+	try {
+		const [law, text] = await Promise.all([getJSON(`/api/plaw/law/${encodeURIComponent(id)}?text=false`, { signal }), getJSON(`/api/plaw/law/${encodeURIComponent(id)}/text${unitQ}`, { signal })]);
+		if (seq !== state.routeSeq) return;
+		setLawActiveCorpus(law);
+		const drawer = document.getElementById("panel-corpus");
+		if (drawer) {
+			drawer.innerHTML = renderPlawDrawerHtml(law, text);
+			revealActiveCorpusDrawerRow();
+		}
+		renderLaw(law, text, full);
+	} catch (err) {
+		if (err?.name === "AbortError" || seq !== state.routeSeq) return;
+		setViewHead("");
+		const msg = err instanceof Error ? err.message : String(err);
+		if (/isn't installed|No such law/i.test(msg)) {
+			document.title = "Public Law — FRAMEWORK";
+			dom.view.innerHTML = emptyStateHtml({
+				title: "This law isn’t in your library",
+				body: "Public Laws download by Congress from the Library’s Public Laws tab.",
+				actionsHtml: `<a class="btn btn-accent" href="#/library/plaw">${icon("download")} Open the Public Laws tab</a>`
+			});
+			return;
+		}
+		renderViewError(dom.view, "Couldn’t open this law", msg);
+	}
+}
+var plawParaTools = createParaToolsController({
+	root: dom.view,
+	bodySelector: ".plaw-body",
+	paraSelector: ".plaw-body .reg-p[id]:not(.plaw-preamble)",
+	isActive: () => Boolean(state.currentPlaw),
+	getSectionRef: currentSectionRef,
+	allowUnmarked: true,
+	citeTitle: "Copy Public Law citation",
+	formatCite: (ref, para, el) => {
+		const unitHead = el.closest(".reg-unit")?.querySelector(".plaw-sec-num")?.textContent || document.querySelector(".plaw-body > .plaw-sec-head .plaw-sec-num")?.textContent || "";
+		const secMatch = /^(?:SEC\.?|SECTION)\s+([0-9A-Za-z-]+)\.?$/i.exec(unitHead.trim());
+		const secNum = secMatch ? secMatch[1] : "";
+		if (secNum) return `${ref.label}, § ${secNum}${para}`;
+		return para ? `${ref.label} ${para}` : ref.label;
+	}
+});
+onView("click", async (e) => {
+	if (await plawParaTools.handleClick(e)) return;
+	const t = e.target;
+	if (!t) return;
+	const modeBtn = t.closest("a[data-plaw-mode-pref]");
+	if (modeBtn?.dataset.plawModePref) savePlawPreferredMode(modeBtn.dataset.plawModePref);
+	const refsBtn = t.closest("#plaw-btn-refs");
+	if (refsBtn && state.currentPlaw) {
+		openRefsLedgerPopover(refsBtn);
+		return;
+	}
+	const cite = t.closest("#plaw-btn-cite");
+	if (cite) {
+		const text = cite.dataset.plawCite || "";
+		await copyText(text, `Copied ${text}`, "Couldn’t copy the citation");
+		return;
+	}
+	const kindBtn = t.closest("[data-plaw-usc-kind]");
+	if (kindBtn) {
+		const section = kindBtn.closest("#plaw-usc");
+		if (section) {
+			section.dataset.activeKind = kindBtn.dataset.plawUscKind || "all";
+			for (const pill of section.querySelectorAll("[data-plaw-usc-kind]")) {
+				const active = pill === kindBtn;
+				pill.classList.toggle("is-active", active);
+				pill.setAttribute("aria-pressed", String(active));
+			}
+			filterPlawUsc(section);
+		}
+		return;
+	}
+	const expBtn = t.closest("[data-plaw-usc-expand]");
+	if (expBtn) {
+		const overflow = expBtn.closest(".plaw-usc-group")?.querySelector(".plaw-usc-overflow");
+		if (overflow) {
+			const expanded = Boolean(overflow.hidden);
+			overflow.hidden = !expanded;
+			overflow.classList.toggle("is-expanded", expanded);
+			expBtn.setAttribute("aria-expanded", String(expanded));
+			expBtn.textContent = expanded ? "Show fewer" : expBtn.dataset.moreLabel || "Show all sections";
+		}
+		return;
+	}
+	if (t.closest("#plaw-jump-usc")) document.getElementById("plaw-usc")?.scrollIntoView({
+		behavior: reduceMotion.matches ? "auto" : "smooth",
+		block: "start"
+	});
+});
+onView("input", (e) => {
+	const inp = e.target?.closest("[data-plaw-usc-filter]");
+	if (!inp) return;
+	const section = inp.closest("#plaw-usc");
+	if (section) filterPlawUsc(section);
+});
+// src/views/reader_usc.ts
+var USC_MODE_KEY = "uscModeByTitle:v1";
+function getUscPreferredMode(titleNum) {
+	try {
+		const obj = JSON.parse(lsGet(USC_MODE_KEY) || "{}");
+		return obj && typeof obj === "object" ? obj[String(titleNum)] || null : null;
+	} catch {
+		return null;
+	}
+}
+function saveUscPreferredMode(titleNum, mode) {
+	try {
+		const obj = JSON.parse(lsGet(USC_MODE_KEY) || "{}");
+		obj[String(titleNum)] = mode;
+		lsSet(USC_MODE_KEY, JSON.stringify(obj));
+	} catch {}
+}
+var uscTitleHref = (title) => `#/usc/${title}/`;
+var uscNodeHref = (title, nodeId) => `#/usc/${title}/node/${encodeURIComponent(nodeId)}`;
+function findNodeAndParent(root, targetId, ancestors = []) {
+	if (!root) return null;
+	const kids = root.c || [];
+	for (let i = 0; i < kids.length; i++) {
+		const child = kids[i];
+		if (!child) continue;
+		if (child.id === targetId) return {
+			node: child,
+			ancestors,
+			siblings: kids,
+			index: i
+		};
+		const hit = findNodeAndParent(child, targetId, [...ancestors, child]);
+		if (hit) return hit;
+	}
+	return null;
+}
+function clipNotePreview(raw, max = 320) {
+	const s = (raw || "").replace(/\s+/g, " ").trim();
+	if (s.length <= max) return s;
+	const cut = s.slice(0, max);
+	const sp = cut.lastIndexOf(" ");
+	return `${(sp > 160 ? cut.slice(0, sp) : cut).trimEnd()}…`;
+}
+var USC_CAT_LABEL = {
+	statutory: "Statutory",
+	editorial: "Editorial",
+	executive: "Executive"
+};
+var USC_CAT_ORDER = [
+	"statutory",
+	"editorial",
+	"executive"
+];
+/** Editorial hairline notes ledger for U.S.C. sections and title/chapter notes (QUIRK-006):
+*  category pills, live filter, derived headings, duplicate-heading stripping, and smooth
+*  expand/collapse on long notes or notes carrying revision tables. */
+function uscNotesHtml(notes, id, title) {
+	if (!notes.length) return "";
+	const counts = /* @__PURE__ */ new Map();
+	for (const n of notes) {
+		const cat = (n.category || "editorial").toLowerCase();
+		counts.set(cat, (counts.get(cat) || 0) + 1);
+	}
+	const orderedCats = [...USC_CAT_ORDER.filter((c) => counts.has(c)), ...[...counts.keys()].filter((c) => !USC_CAT_ORDER.includes(c))];
+	let hasFoldable = false;
+	const rowsHtml = notes.map((n, idx) => {
+		const cat = (n.category || "editorial").toLowerCase();
+		const catLabel = USC_CAT_LABEL[cat] || cat.charAt(0).toUpperCase() + cat.slice(1);
+		const heading = uscNoteDisplayHeading(n);
+		const cleanedHtml = stripDuplicateUscNoteHeading(n.html || "", heading);
+		const hasTable = /<table\b/i.test(cleanedHtml);
+		const plainText = (n.text || "").replace(/\s+/g, " ").trim();
+		const foldable = hasTable || plainText.length > 520;
+		if (foldable) hasFoldable = true;
+		const moreLabel = hasTable ? "Show table & full note" : "Read full note";
+		const previewText = hasTable ? plainText ? clipNotePreview(plainText, 240) : "Includes a revision table." : clipNotePreview(plainText, 320);
+		const hay = `${catLabel} ${heading} ${plainText}`.toLowerCase();
+		const bodyHtml = foldable ? `<p class="usc-note-preview">${escapeHtml(previewText)}</p>
+        <div class="usc-note-extra">
+          <div class="usc-note-extra-clip">
+            <div class="usc-note-rich">${cleanedHtml}</div>
+          </div>
+        </div>
+        <button type="button" class="inline-link usc-note-toggle" data-usc-note-toggle data-more-label="${escapeHtml(moreLabel)}" aria-expanded="false">${escapeHtml(moreLabel)}</button>` : `<div class="usc-note-rich">${cleanedHtml}</div>`;
+		return `<article class="usc-note-item${foldable ? " is-foldable" : ""}" data-note-cat="${escapeHtml(cat)}" data-note-hay="${escapeHtml(hay)}">
+      <div class="usc-note-rail">
+        <span class="usc-note-badge${cat === "statutory" ? " is-statutory" : ""}">${escapeHtml(catLabel)}</span>
+        <span class="usc-note-num">Note ${idx + 1}</span>
+      </div>
+      <div class="usc-note-content">
+        <h3 class="usc-note-title">${escapeHtml(heading)}</h3>
+        ${bodyHtml}
+      </div>
+    </article>`;
+	}).join("");
+	const toolsHtml = notes.length >= 3 || hasFoldable ? `<div class="const-notes-tools">
+        ${notes.length >= 3 ? "<input type=\"search\" class=\"lib-filter const-notes-filter\" data-usc-notes-filter placeholder=\"Filter notes…\" aria-label=\"Filter notes\" autocomplete=\"off\" spellcheck=\"false\">" : ""}
+        ${hasFoldable ? "<button type=\"button\" class=\"inline-link const-notes-fold-all\" data-usc-notes-fold-all aria-expanded=\"false\">Expand all</button>" : ""}
+      </div>` : "";
+	const catsHtml = orderedCats.length >= 2 ? `<div class="usc-notes-cats" role="group" aria-label="Filter notes by category">
+        <button type="button" class="sf-pill is-active" data-usc-note-cat="all" aria-pressed="true">All <span class="sf-pill-count">${notes.length}</span></button>
+        ${orderedCats.map((cat) => {
+		const label = USC_CAT_LABEL[cat] || cat.charAt(0).toUpperCase() + cat.slice(1);
+		return `<button type="button" class="sf-pill" data-usc-note-cat="${escapeHtml(cat)}" aria-pressed="false">${escapeHtml(label)} <span class="sf-pill-count">${counts.get(cat) || 0}</span></button>`;
+	}).join("")}
+      </div>` : "";
+	return `<section class="usc-notes" id="${escapeHtml(id)}" data-active-cat="all" aria-label="Statutory and editorial notes">
+      <div class="const-notes-bar">
+        <h2 class="usc-notes-head">${escapeHtml(title)} <span class="usc-notes-count">${notes.length}</span></h2>
+        ${toolsHtml}
+      </div>
+      <p class="usc-notes-src">Statutory notes carry legal force alongside the text; editorial notes are prepared by the Law Revision Counsel.</p>
+      ${catsHtml}
+      <div class="usc-notes-list">${rowsHtml}</div>
+      <p class="lib-none usc-notes-none" aria-live="polite" hidden>No note matches that filter.</p>
+    </section>`;
+}
+function syncUscNotesFoldAll(section) {
+	const btn = section.querySelector("[data-usc-notes-fold-all]");
+	if (!btn) return;
+	const items = [...section.querySelectorAll(".usc-note-item.is-foldable:not([hidden])")];
+	const allExpanded = items.length > 0 && items.every((el) => el.classList.contains("is-expanded"));
+	btn.textContent = allExpanded ? "Collapse all" : "Expand all";
+	btn.setAttribute("aria-expanded", String(allExpanded));
+}
+function filterUscNotes(section) {
+	const activeCat = section.dataset.activeCat || "all";
+	const words = (section.querySelector("[data-usc-notes-filter]")?.value || "").toLowerCase().split(/\s+/).filter(Boolean);
+	const list = section.querySelector(".usc-notes-list");
+	const none = section.querySelector(".usc-notes-none");
+	if (!list) return;
+	list.classList.toggle("is-filtering", words.length > 0);
+	let shown = 0;
+	for (const item of list.querySelectorAll(".usc-note-item")) {
+		const catOk = activeCat === "all" || item.dataset.noteCat === activeCat;
+		const hay = item.dataset.noteHay || "";
+		const textOk = words.every((w) => hay.includes(w));
+		const ok = catOk && textOk;
+		item.hidden = !ok;
+		if (ok) shown += 1;
+	}
+	if (none) none.hidden = shown > 0;
+	syncUscNotesFoldAll(section);
+}
+/** Polish rendered USLM body DOM in place: tidy top-level run-in subsection headings and lift
+*  `.usc-sourceCredit` out of the final reading unit into a dedicated, foldable history footer. */
+function enhanceUscBodyDom(regBody) {
+	if (!regBody) return;
+	for (const runin of regBody.querySelectorAll(".reg-p.lvl-1 > strong.runin")) {
+		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
+		if (txt) runin.textContent = txt;
+	}
+	const credits = [...regBody.querySelectorAll(".usc-sourceCredit")];
+	if (!credits.length) return;
+	const bodyWrap = document.createElement("div");
+	bodyWrap.className = "usc-credit-body";
+	let totalLen = 0;
+	let actCount = 0;
+	for (const c of credits) {
+		const raw = (c.textContent || "").trim();
+		totalLen += raw.length;
+		if (raw) actCount += raw.split(";").filter((p) => p.trim()).length;
+		bodyWrap.appendChild(c);
+	}
+	const isLong = totalLen > 340;
+	const aside = document.createElement("aside");
+	aside.className = `usc-credit-block${isLong ? " is-foldable" : ""}`;
+	aside.setAttribute("aria-label", "Source credit and amendment history");
+	const countLabel = actCount > 1 ? `${actCount} enactments & amendments` : actCount === 1 ? "1 enactment" : "";
+	const head = document.createElement("div");
+	head.className = "usc-credit-head";
+	head.innerHTML = `<span class="usc-credit-title">Source credit &amp; amendment history</span>${countLabel ? `<span class="usc-credit-meta">${escapeHtml(countLabel)}</span>` : ""}`;
+	aside.appendChild(head);
+	aside.appendChild(bodyWrap);
+	if (isLong) {
+		const btn = document.createElement("button");
+		btn.type = "button";
+		btn.className = "inline-link usc-credit-toggle";
+		btn.dataset.uscCreditToggle = "1";
+		btn.setAttribute("aria-expanded", "false");
+		btn.textContent = "Show full history";
+		aside.appendChild(btn);
+	}
+	regBody.appendChild(aside);
+}
+/** Ensure any bare `<table>` inside rendered note HTML sits inside `.table-wrap > table.reg-table`
+*  (defense-in-depth if a running server hasn't reloaded `uslm_html.py` yet). */
+function enhanceUscNoteTables(root) {
+	if (!root) return;
+	for (const tbl of root.querySelectorAll(".usc-note-rich table")) {
+		tbl.classList.add("reg-table");
+		if (!tbl.parentElement?.classList.contains("table-wrap")) {
+			const wrap = document.createElement("div");
+			wrap.className = "table-wrap";
+			tbl.parentNode?.insertBefore(wrap, tbl);
+			wrap.appendChild(tbl);
+		}
+	}
+}
+/** Fill the title or chapter page's notes slot (FT-26) once the page has painted; silent on failure. */
+async function fillUscLevelNotes(titleNum, path, label, seq, signal) {
+	const data = await fetchUscLevelNotes(titleNum, path, { signal }).catch(() => null);
+	if (seq !== state.routeSeq) return;
+	const slot = document.getElementById("usc-level-notes");
+	if (slot && data?.notes?.length) {
+		slot.innerHTML = uscNotesHtml(data.notes, "usc-notes", `Notes on ${label}`);
+		enhanceUscNoteTables(slot);
+	}
+}
+function nodeStats(n) {
+	if (n.t === "section") return {
+		total: 1,
+		inactive: n.s ? 1 : 0,
+		first: n.s ? null : n.id
+	};
+	let total = 0;
+	let inactive = 0;
+	let first = null;
+	for (const c of n.c || []) {
+		const s = nodeStats(c);
+		total += s.total;
+		inactive += s.inactive;
+		if (!first && s.first) first = s.first;
+	}
+	return {
+		total,
+		inactive,
+		first
+	};
+}
+function nodeDisplayLabel(n) {
+	const raw = (n.l || n.id || "").trim();
+	return n.t === "section" ? raw.replace(/^§\s*/, "§ ") : raw;
+}
+function setUscActiveCorpus(titleNum, meta) {
+	const id = `us:usc:${titleNum}-u.s.c.`;
+	state.activeCorpusId = id;
+	state.activeCorpus = {
+		corpus_id: id,
+		tier: "federal-statute",
+		jurisdiction: "US",
+		jurisdiction_label: "Federal",
+		code: uscCite(titleNum),
+		title_num: titleNum,
+		name: meta?.title_name || `Title ${titleNum}`,
+		desk: "all",
+		agencies: ["U.S. Congress"],
+		edition: meta?.release_point || null,
+		section_count: meta?.section_count || 0,
+		installed: true,
+		status_label: "Installed"
+	};
+}
+async function ensureUscTitleData(titleNum, signal) {
+	let meta = state.installedUscTitles.find((t) => t.title === titleNum) || null;
+	let tree = state.uscTrees.get(titleNum) || null;
+	const [fetchedMeta, fetchedTree] = await Promise.all([meta ? Promise.resolve(meta) : fetchUscMeta(titleNum, { signal }), tree ? Promise.resolve(tree) : fetchUscTree(titleNum, { signal })]);
+	if (fetchedMeta) meta = fetchedMeta;
+	if (fetchedTree) {
+		tree = fetchedTree;
+		state.uscTrees.set(titleNum, fetchedTree);
+	}
+	return {
+		meta,
+		tree
+	};
+}
+function renderUscTitleStart(titleNum, meta, tree) {
+	setViewHead("");
+	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} — FRAMEWORK`;
+	const top = tree?.c || [];
+	const firstActive = tree ? nodeStats(tree).first : null;
+	const installedCfr = new Set(state.installedTitles.map((t) => t.title));
+	const citePrefix = uscCite(titleNum);
+	const linkedCfr = [...new Set(allSystemFrameworks().filter((c) => c.tier === "federal-statute" && (c.code || "").startsWith(citePrefix)).flatMap((c) => c.linked_titles || []))].sort((a, b) => a - b);
+	const rows = top.map((n) => {
+		const s = nodeStats(n);
+		const num = formatUscDivisionText(nodeDisplayLabel(n));
+		const name = formatUscDivisionText(n.d || "");
+		const dim = s.total > 0 && s.inactive === s.total;
+		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
+		const status = n.t === "section" ? n.s ? `<span class="lib-row-note">${escapeHtml(n.s)}</span>` : "" : `${escapeHtml(fmtSections(s.total - s.inactive) || "No active sections")}${s.inactive ? `<span class="lib-row-note">${s.inactive} repealed or omitted</span>` : ""}`;
+		return `<a class="lib-row${dim ? " is-dim" : ""}" href="${href}" data-hay="${escapeHtml(`${num} ${name}`.toLowerCase())}">
+      <span class="lib-main"><span class="lib-num">${escapeHtml(num)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
+      <span class="lib-status">${status}</span>
+    </a>`;
+	}).join("");
+	const recentProv = loadRecentProvisions().find((p) => p.key.startsWith(`usc:${titleNum}:`));
+	const primaryAction = recentProv ? `<a class="btn btn-sm btn-accent" href="${escapeHtml(recentProv.href)}">${icon("book")} Continue ${escapeHtml(recentProv.label)}</a>` : firstActive ? `<a class="btn btn-sm btn-accent" href="${uscSectionHref(titleNum, firstActive)}">${icon("book")} Start reading</a>` : "";
+	const deckParts = [
+		uscTitleSummary(titleNum) || "Permanent federal statutes enacted by Congress.",
+		meta?.positive_law ? "Positive law" : "",
+		meta?.current_through ? `Current through ${meta.current_through}` : ""
+	].filter(Boolean).join(" — ");
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
+	dom.view.innerHTML = `<div class="ts-front">
+    <header class="const-doc-head usc-doc-head cfr-ts-head">
+      <div class="doc-kicker" data-ref-tier="usc">
+        <a href="#/library/usc">U.S. Code</a>${sep}<span>${escapeHtml(uscCite(titleNum))}</span>${meta?.release_point ? `${sep}<span>Release ${escapeHtml(meta.release_point)}</span>` : ""}${meta?.section_count ? `${sep}<span>${meta.section_count.toLocaleString()} sections</span>` : ""}${sep}${statPill("synced", "Installed", { bare: true })}
+      </div>
+      <h1 class="const-unit-title">
+        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(`TITLE ${uscTitleLabel(titleNum).toUpperCase()}${isUscAppendix(titleNum) ? " APPENDIX" : ""} · UNITED STATES CODE`)}</span>
+        <span class="const-title-name">${escapeHtml(meta?.title_name || `Title ${titleNum}`)}</span>
+      </h1>
+      <p class="const-doc-deck">
+        <span>${escapeHtml(deckParts)}</span>
+        <span class="const-doc-cite">${escapeHtml(uscCite(titleNum))}</span>
+      </p>
+      <div class="doc-actions">
+        ${primaryAction}
+        <button type="button" class="btn btn-sm" id="usc-open-contents">${icon("book")} Contents</button>
+        <a class="btn btn-sm" href="${uscLibHref(titleNum)}">Title in Library</a>
+      </div>
+      ${linkedCfr.length ? `<div class="story-links usc-ts-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(linkedCfr, installedCfr)}</div>` : ""}
+    </header>
+    <section class="ts-section cfr-ts-dir" aria-label="Contents">
+      <div class="ts-sec-flag cfr-ts-dir-head">
+        <div class="cfr-ts-dir-title">
+          <span class="ts-flag-label">Chapters &amp; Divisions</span>
+          <span class="ts-flag-meta">${plural(top.length, "division")}</span>
+        </div>
+        <div class="cfr-ts-dir-tools">
+          <input class="search-filter-input cfr-ts-filter" id="usc-node-filter" type="search" placeholder="Filter chapters…" aria-label="Filter chapters" autocomplete="off" spellcheck="false">
+        </div>
+      </div>
+      <div class="lib-list" id="usc-node-list">${rows || "<p class=\"lib-none\">No contents found in this title.</p>"}</div>
+      <div class="lib-none" id="usc-node-none" aria-live="polite" hidden>Nothing matches that filter.</div>
+    </section>
+    <div id="usc-level-notes"></div>
+  </div>`;
+	enterView();
+}
+function renderUscNode(titleNum, meta, tree, nodeId) {
+	const hit = findNodeAndParent(tree, nodeId);
+	if (!hit) {
+		setViewHead("");
+		renderViewError(dom.view, "Chapter not found", `${uscCite(titleNum)} does not contain “${nodeId}”.`);
+		return;
+	}
+	const { node, ancestors, siblings, index } = hit;
+	const nodeLabel = formatUscDivisionText(nodeDisplayLabel(node));
+	const nodeName = formatUscDivisionText(node.d || "");
+	document.title = `${uscCite(titleNum)} ${nodeLabel}${nodeName ? " " + nodeName : ""} — FRAMEWORK`;
+	const prevSib = index > 0 ? siblings[index - 1] : null;
+	const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
+	setViewHead(prevSib || nextSib ? `<div class="doc-step">${prevSib ? docStepBtn("part", -1, uscNodeHref(titleNum, prevSib.id), formatUscDivisionText(nodeDisplayLabel(prevSib)), formatUscDivisionText(prevSib.d || "")) : "<span class=\"doc-step-spacer\"></span>"}<span class="doc-step-cur">${escapeHtml(nodeLabel)}</span>${nextSib ? docStepBtn("part", 1, uscNodeHref(titleNum, nextSib.id), formatUscDivisionText(nodeDisplayLabel(nextSib)), formatUscDivisionText(nextSib.d || "")) : "<span class=\"doc-step-spacer\"></span>"}</div>` : "");
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
+	const crumbs = [`<a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}${meta?.title_name ? ` · ${escapeHtml(meta.title_name)}` : ""}</a>`, ...ancestors.map((a) => `<a href="${uscNodeHref(titleNum, a.id)}">${escapeHtml(formatUscDivisionText(nodeDisplayLabel(a)))}</a>`)].join(sep);
+	const rows = (node.c || []).map((c) => {
+		const num = c.t === "section" ? nodeDisplayLabel(c) : formatUscDivisionText(nodeDisplayLabel(c));
+		const name = c.t === "section" ? c.d || "" : formatUscDivisionText(c.d || "");
+		const href = c.t === "section" ? uscSectionHref(titleNum, c.id) : uscNodeHref(titleNum, c.id);
+		const s = c.t === "section" ? null : nodeStats(c);
+		const dim = c.t === "section" ? Boolean(c.s) : Boolean(s && s.total > 0 && s.inactive === s.total);
+		const status = c.t === "section" ? c.s ? `<span class="lib-row-note">${escapeHtml(c.s)}</span>` : "" : `${escapeHtml(fmtSections((s?.total || 0) - (s?.inactive || 0)) || "No active sections")}`;
+		return `<a class="lib-row${dim ? " is-dim" : ""}" href="${href}" data-hay="${escapeHtml(`${num} ${name}`.toLowerCase())}">
+      <span class="lib-main"><span class="lib-num">${escapeHtml(num)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
+      <span class="lib-status">${status}</span>
+    </a>`;
+	}).join("");
+	const counts = nodeStats(node);
+	const deckParts = [
+		counts.total ? plural(counts.total - counts.inactive, "active section") : "",
+		counts.inactive ? `${counts.inactive} repealed or omitted` : "",
+		meta?.release_point ? `Release ${meta.release_point}` : ""
+	].filter(Boolean);
+	dom.view.innerHTML = `<div class="usc-node-page">
+    <header class="const-doc-head usc-doc-head">
+      <div class="doc-kicker" data-ref-tier="usc">${crumbs}</div>
+      <h1 class="doc-title const-unit-title">
+        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(`${uscCite(titleNum).toUpperCase()} · ${nodeLabel.toUpperCase()}`)}</span>
+        <span class="const-title-name">${escapeHtml(nodeName || nodeLabel)}</span>
+      </h1>
+      ${deckParts.length ? `<p class="const-doc-deck"><span>${escapeHtml(deckParts.join(" · "))}</span></p>` : ""}
+    </header>
+    <div class="doc-actions">
+      ${counts.first ? `<a class="btn btn-accent" href="${uscSectionHref(titleNum, counts.first)}">${icon("book")} Start reading</a>` : ""}
+      <div class="spacer"></div>
+      <div class="doc-actions-util">
+        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
+      </div>
+    </div>
+    <div class="usc-node-tools">
+      <input class="lib-filter" id="usc-node-filter" type="search" placeholder="Filter sections and subchapters…" aria-label="Filter sections" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="lib-list" id="usc-node-list">${rows || "<p class=\"lib-none\">No sections in this division.</p>"}</div>
+    <div class="lib-none" id="usc-node-none" aria-live="polite" hidden>Nothing matches that filter.</div>
+    <div id="usc-level-notes"></div>
+  </div>`;
+	enterView();
+}
+var uscUnitHref = (title, id, view) => `${uscSectionHref(title, id)}/${encodeURIComponent(view)}`;
+/** The pinned header, as the CFR builds it: ‹ section | ‹ unit … unit › | section › in units mode. */
+function uscStepHtml(titleNum, d, reading) {
+	const secBtn = (s, dir) => s ? docStepBtn("section", dir, uscSectionHref(titleNum, s.id), s.label, s.heading || "") : "";
+	const unitBtn = (u, dir) => u ? docStepBtn(unitKind(u), dir, uscUnitHref(titleNum, d.id, u.key), unitShort(u), unitName(u)) : "";
+	const sep = "<span class=\"doc-step-sep\" aria-hidden=\"true\"></span>";
+	const units = reading === "units";
+	const left = [secBtn(d.prev, -1), units ? unitBtn(d.unit_prev, -1) : ""].filter(Boolean).join(sep);
+	const right = [units ? unitBtn(d.unit_next, 1) : "", secBtn(d.next, 1)].filter(Boolean).join(sep);
+	if (!left && !right) return "";
+	return `<nav class="doc-step" aria-label="Previous and next">${left}<span class="spacer"></span>${right}</nav>`;
+}
+function renderUscSection(titleNum, meta, d, full) {
+	const outline = d.outline || [];
+	const reading = d.mode === "units" && d.unit ? "units" : "scroll";
+	const unitIdx = reading === "units" ? outline.findIndex((u) => u.key === d.unit) : -1;
+	const current = unitIdx >= 0 ? outline[unitIdx] : null;
+	setViewHead(uscStepHtml(titleNum, d, reading) + railHtml({
+		id: d.id,
+		outline,
+		unit: d.unit || ""
+	}, reading, (key) => uscUnitHref(titleNum, d.id, key)));
+	const chapter = [...d.path || []].reverse().find((p) => p.t === "chapter") || (d.path || [])[0] || null;
+	const chapterNum = chapter?.l ? formatUscDivisionText(chapter.l) : "";
+	const chapterLabel = [chapterNum, chapter?.d ? formatUscDivisionText(chapter.d) : ""].filter(Boolean).join(" · ");
+	const chapterLink = chapter && chapterLabel ? chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterNum || chapterLabel)}</a>` : escapeHtml(chapterNum || chapterLabel) : "";
+	const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, "");
+	const fullCite = `${uscCite(titleNum)} ${label}`;
+	const subhead = uscSectionSubhead({
+		titleNum,
+		titleName: meta?.title_name,
+		path: d.path,
+		positiveLaw: meta?.positive_law,
+		unitCount: outline.length
+	});
+	document.title = `${fullCite}${current ? " " + unitShort(current) : ""} — FRAMEWORK`;
+	recordProvisionVisit({
+		key: `usc:${titleNum}:${d.id}`,
+		refTier: "usc",
+		frameworkLabel: uscCite(titleNum),
+		parentLabel: chapterLabel || void 0,
+		parentHref: chapter?.id ? uscNodeHref(titleNum, chapter.id) : uscTitleHref(titleNum),
+		unitLabel: current ? unitShort(current) : void 0,
+		label,
+		heading: d.heading || "",
+		href: current ? uscUnitHref(titleNum, d.id, current.key) : uscSectionHref(titleNum, d.id),
+		visitedAt: Date.now()
+	});
+	const toggle = d.mode !== "units" ? "" : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}" data-usc-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${uscUnitHref(titleNum, d.id, "full")}" data-usc-mode-pref="full">${icon("expand")} See full section</a>`;
+	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
+	const notes = d.notes || [];
+	const notesHtml = uscNotesHtml(notes, "usc-notes", "Notes");
+	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
+	dom.view.innerHTML = `
+    <header class="const-doc-head usc-doc-head">
+      <div class="doc-kicker" data-ref-tier="usc">
+        <a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}${meta?.title_name ? ` · ${escapeHtml(meta.title_name)}` : ""}</a>${chapterLink ? `${sep}${chapterLink}` : ""}${meta?.release_point ? `${sep}<span>Release ${escapeHtml(meta.release_point)}</span>` : ""}
+      </div>
+      <h1 class="doc-title const-unit-title">
+        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(uscSectionEyebrow(titleNum, label))}</span>
+        <span class="const-title-name">${escapeHtml(d.heading || label)}</span>
+      </h1>
+      <p class="const-doc-deck"><span>${escapeHtml(subhead)}</span><span class="const-doc-cite">${escapeHtml(fullCite)}</span></p>
+    </header>
+
+    <div class="doc-actions">
+      ${toggle}
+      ${chapter?.id ? `<a class="btn" href="${uscNodeHref(titleNum, chapter.id)}" title="Chapter contents">${icon("list")} Chapter</a>` : ""}
+      ${pinButtonHtml(uscSectionRef(titleNum, d))}
+      <button type="button" class="btn" id="usc-btn-cite" data-usc-cite="${escapeHtml(fullCite)}" title="Copy ${escapeHtml(fullCite)}">${icon("link")} Cite</button>
+      ${notes.length ? `<button type="button" class="btn" id="usc-jump-notes">${icon("stack")} Notes (${notes.length})</button>` : ""}
+      <button type="button" class="btn" id="usc-btn-cited" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("link")} <span>Cited by</span></button>
+      <button type="button" class="btn" id="usc-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
+      <button type="button" class="btn" id="usc-btn-laws" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("stack")} <span>Public Laws</span></button>
+      <div class="spacer"></div>
+      <div class="doc-actions-util">
+        <a class="btn" href="/usc/${titleNum}/${encodeURIComponent(d.id)}" target="_blank" rel="noopener" title="Open a printable standalone page">${icon("external")} Standalone</a>
+        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
+        <div class="size-ctl" role="group" aria-label="Text size">
+          <button type="button" id="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
+          <button type="button" id="font-inc" title="Larger text" aria-label="Larger text">A+</button>
+        </div>
+      </div>
+    </div>
+
+    ${d.status ? `<div class="reserved-note">This section is ${escapeHtml(d.status.toLowerCase())}.</div>` : ""}
+    ${unitBanner}
+    <div class="reg-body usc-body" id="reg-body">${d.html}</div>
+    ${notesHtml}`;
+	enhanceUscBodyDom(document.getElementById("reg-body"));
+	enhanceUscNoteTables(dom.view);
+	enhanceDomAnchors(dom.view);
+	updateUscRefsButton();
+	syncMainTabFromRoute({
+		kind: "section",
+		tier: "usc",
+		title: titleNum,
+		sectionId: d.id,
+		unit: d.unit || (full ? "full" : null),
+		label: fullCite,
+		heading: d.heading || "",
+		href: window.location.hash || (full ? uscUnitHref(titleNum, d.id, "full") : uscSectionHref(titleNum, d.id))
+	});
+	enterView();
+	bindRail();
+	if (reading === "scroll") watchRail();
+}
+function updateUscRefsButton() {
+	const btn = document.getElementById("usc-btn-refs");
+	if (!btn) return;
+	const n = collectSectionReferences(dom.view).length;
+	const span = btn.querySelector("span");
+	if (span) span.textContent = n ? `Refs ${n}` : "Refs";
+	btn.hidden = n === 0;
+}
+var citedCache = /* @__PURE__ */ new Map();
+async function fillUscCitedBy(titleNum, sectionId, seq, signal) {
+	const key = `${titleNum}|${sectionId}`;
+	let data = citedCache.get(key) || null;
+	if (!data) {
+		try {
+			data = await fetchUscCitations(titleNum, sectionId, { signal });
+		} catch {
+			return;
+		}
+		if (data) citedCache.set(key, data);
+	}
+	if (!data || !data.count || seq !== state.routeSeq || state.currentUscSection?.id !== sectionId) return;
+	const btn = document.getElementById("usc-btn-cited");
+	if (!btn) return;
+	const span = btn.querySelector("span");
+	if (span) span.textContent = `Cited by ${data.count}`;
+	btn.hidden = false;
+}
+var lawsCache = /* @__PURE__ */ new Map();
+on$1("titles:refreshed", () => {
+	citedCache.clear();
+	lawsCache.clear();
+});
+async function fillUscLaws(titleNum, sectionId, seq, signal) {
+	const key = `${titleNum}|${sectionId}`;
+	let rows = lawsCache.get(key) || null;
+	if (!rows) try {
+		const d = await getJSON(`/api/plaw/usc/${titleNum}/${encodeURIComponent(sectionId)}`, { signal });
+		if (!d.installed) return;
+		rows = d.results;
+		lawsCache.set(key, rows);
+	} catch {
+		return;
+	}
+	if (!rows.length || seq !== state.routeSeq || state.currentUscSection?.id !== sectionId) return;
+	const btn = document.getElementById("usc-btn-laws");
+	if (!btn) return;
+	const span = btn.querySelector("span");
+	if (span) span.textContent = lawAction(rows).label;
+	btn.hidden = false;
+}
+var LAW_KIND = {
+	codified: "placed it here",
+	note: "added a note here",
+	reference: "amends or cites it"
+};
+function lawAction(rows) {
+	let codified = 0, note = 0;
+	for (const r of rows) for (const k of (r.kinds || "").split(",")) if (k === "codified") codified += 1;
+	else if (k === "note") note += 1;
+	if (codified) return {
+		label: `Enacted by ${rows.length}`,
+		badge: "ENACTED BY"
+	};
+	if (note) return {
+		label: `Note added by ${rows.length}`,
+		badge: "NOTE ADDED BY"
+	};
+	return {
+		label: `Cited in ${rows.length}`,
+		badge: "CITED IN"
+	};
+}
+function openUscLaws(btn, rows) {
+	const action = lawAction(rows);
+	const html = rows.slice(0, 60).map((l) => {
+		const how = (l.kinds || "").split(",").map((k) => LAW_KIND[k]).filter(Boolean).join(", ");
+		return citedRow(lawHref(l.id), lawShort(l), [
+			l.title || "",
+			l.approved_date ? shortDate(l.approved_date) : "",
+			how
+		].filter(Boolean).join(" — "));
+	}).join("");
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">${plural(rows.length, "Public Law")} touch this section</div>
+      <span class="peek-badge">${action.badge}</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close Public Laws">${icon("close")}</button>
+    </div>
+    <div class="refs-ledger-wrap"><div class="refs-ledger-group" data-ref-tier="usc">${html}</div></div>
+    <p class="peek-text">From the Public Laws installed on this computer (GovInfo has them from the 113th Congress, 2013, on).</p>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: ".refs-ledger-link",
+		refTier: "usc"
+	});
+}
+function citedRow(href, code, sub) {
+	return `<div class="refs-ledger-row"><a class="refs-ledger-link" href="${href}"><span class="refs-ledger-code">${escapeHtml(code)}</span><span class="refs-ledger-sub">${escapeHtml(sub)}</span></a></div>`;
+}
+function openUscCitedBy(btn, d) {
+	const group = (tier, label, rows) => rows.length ? `<div class="refs-ledger-group" data-ref-tier="${tier}"><div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(label)}</span><span class="refs-ledger-count">${rows.length}</span></div>${rows.slice(0, 60).join("")}</div>` : "";
+	const html = `<div class="refs-ledger-wrap">${[
+		group("cfr", "Regulations written under it (Authority)", d.authority.map((a) => citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, "Authority line cites this section"))),
+		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` — cites ${c.paragraphs.join(", ")}` : "")))),
+		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading)))
+	].join("")}</div>`;
+	citePop.open(btn, `
+    <div class="pop-head-row">
+      <div class="pop-kicker">Cited by ${plural(d.count, "item")} in your library</div>
+      <span class="peek-badge">CITED BY</span>
+      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
+    </div>
+    ${html}
+    <p class="peek-text">Only titles installed on this computer are searched.</p>
+  `, {
+		interactive: true,
+		returnFocus: btn,
+		focusSelector: ".refs-ledger-link",
+		refTier: "usc"
+	});
+}
+function renderUscDrawerHtml(titleNum) {
+	const top = state.uscTrees.get(titleNum)?.c || [];
+	const curSection = state.currentUscSection?.id || null;
+	const curNode = state.currentUscNode || null;
+	const isStart = !curSection && !curNode;
+	const chapters = top.map((n) => {
+		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
+		const active = curNode === n.id || curSection && n.t === "section" && curSection === n.id;
+		const label = formatUscDivisionText(nodeDisplayLabel(n));
+		const name = formatUscDivisionText(n.d || "");
+		const title = name ? ` — ${name}` : "";
+		return `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label + title)}">
+      <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
+      <span class="dr-name">${escapeHtml(label)}${name ? ` — ${escapeHtml(name)}` : ""}</span>
+    </a>`;
+	}).join("");
+	return `<div class="side-filter dr-filter-wrap">
+      <input type="search" class="dr-filter" data-dr-filter placeholder="Filter contents…" aria-label="Filter framework contents" autocomplete="off" spellcheck="false">
+    </div>
+    <div class="dr-scroll">
+    <section class="dr-sec">
+      <h3 class="dr-label"><span>Framework Navigation</span></h3>
+      <a class="dr-row${isStart ? " is-current" : ""}" href="${uscTitleHref(titleNum)}"${isStart ? " aria-current=\"page\"" : ""}>
+        <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
+        <span class="dr-name">Title ${uscTitleLabel(titleNum)} start page</span>
+      </a>
+      <a class="dr-row" href="${uscLibHref(titleNum)}">
+        <span class="dr-name">Manage in Library</span>${icon("chevronRight")}
+      </a>
+    </section>
+    <section class="dr-sec">
+      <h3 class="dr-label"><span>Chapters &amp; Divisions</span><span class="dr-count">${top.length}</span></h3>
+      ${chapters || "<p class=\"dr-note\">Loading contents…</p>"}
+    </section>
+    <p class="dr-note" id="dr-filter-empty" hidden>Nothing matches.</p>
+    <div class="dr-foot">
+      <a class="dr-link" href="#/library/usc">U.S. Code catalog</a>
+      <a class="dr-link" href="#/">Back to Home</a>
+    </div>
+  </div>`;
+}
+async function loadUscRoute(titleNum, opts = {}) {
+	const seq = state.routeSeq;
+	const signal = state.routeAbort?.signal;
+	state.currentUscTitle = titleNum;
+	state.currentUscNode = opts.nodeId || null;
+	state.currentUscSection = null;
+	state.currentPlaw = null;
+	state.currentSection = null;
+	const { meta, tree } = await ensureUscTitleData(titleNum, signal);
+	if (seq !== state.routeSeq) return;
+	if (!meta && !tree) {
+		setViewHead("");
+		renderViewError(dom.view, `${uscCite(titleNum)} is not installed`, "Download this U.S. Code title in the Library to read it inside FRAMEWORK.");
+		return;
+	}
+	setUscActiveCorpus(titleNum, meta);
+	const drawerPanel = document.getElementById("panel-corpus");
+	if (drawerPanel) {
+		drawerPanel.innerHTML = renderUscDrawerHtml(titleNum);
+		revealActiveCorpusDrawerRow();
+	}
+	if (opts.sectionId) {
+		try {
+			const prefMode = !opts.view && !opts.para ? getUscPreferredMode(titleNum) : null;
+			const full = opts.view === "full" || prefMode === "full";
+			const pTok = /^\(([0-9A-Za-z]{1,8})\)/.exec(opts.para || "");
+			const unit = full ? null : opts.view || (pTok ? pTok[1].toLowerCase() : "");
+			let sec;
+			try {
+				sec = await fetchUscSection(titleNum, opts.sectionId, { signal }, unit);
+			} catch (err) {
+				if (!pTok || opts.view || err?.name === "AbortError") throw err;
+				sec = await fetchUscSection(titleNum, opts.sectionId, { signal }, null);
+			}
+			if (seq !== state.routeSeq) return;
+			uscParaTools.hide();
+			state.currentUscSection = sec;
+			renderUscSection(titleNum, meta, sec, full);
+			if (opts.para) highlightTarget(dom.view, opts.para);
+			fillUscCitedBy(titleNum, sec.id, seq, signal);
+			fillUscLaws(titleNum, sec.id, seq, signal);
+			if (drawerPanel) drawerPanel.innerHTML = renderUscDrawerHtml(titleNum);
+		} catch (err) {
+			if (err?.name === "AbortError" || seq !== state.routeSeq) return;
+			setViewHead("");
+			renderViewError(dom.view, "Section not found", `${uscCite(titleNum)} § ${opts.sectionId} could not be loaded.`);
+		}
+		return;
+	}
+	if (opts.nodeId) {
+		renderUscNode(titleNum, meta, tree, opts.nodeId);
+		const hit = findNodeAndParent(tree, opts.nodeId);
+		if (hit) fillUscLevelNotes(titleNum, [...hit.ancestors.map((a) => a.id), hit.node.id], formatUscDivisionText(nodeDisplayLabel(hit.node)) || "this division", seq, signal);
+		return;
+	}
+	renderUscTitleStart(titleNum, meta, tree);
+	fillUscLevelNotes(titleNum, [], `Title ${uscTitleLabel(titleNum)}`, seq, signal);
+}
+var uscParaTools = createParaToolsController({
+	root: dom.view,
+	bodySelector: ".usc-body",
+	paraSelector: ".usc-body .reg-p[id]",
+	isActive: () => Boolean(state.currentUscSection && !state.currentSection),
+	getSectionRef: currentSectionRef,
+	citeTitle: "Copy U.S. Code citation"
+});
+onView("click", async (e) => {
+	if (await uscParaTools.handleClick(e)) return;
+	const t = e.target;
+	if (!t) return;
+	if (t.closest("#usc-open-contents")) {
+		openPanel("corpus", { focus: true });
+		return;
+	}
+	const modeBtn = t.closest("a[data-usc-mode-pref]");
+	if (modeBtn && state.currentUscTitle && modeBtn.dataset.uscModePref) saveUscPreferredMode(state.currentUscTitle, modeBtn.dataset.uscModePref);
+	const citeBtn = t.closest("#usc-btn-cite[data-usc-cite]");
+	if (citeBtn) {
+		const cite = citeBtn.dataset.uscCite || "";
+		if (cite) await copyText(cite, `Copied ${cite}`, "Couldn’t copy citation");
+		return;
+	}
+	const creditToggle = t.closest("[data-usc-credit-toggle]");
+	if (creditToggle) {
+		const block = creditToggle.closest(".usc-credit-block");
+		if (block) {
+			const expanded = block.classList.toggle("is-expanded");
+			creditToggle.setAttribute("aria-expanded", String(expanded));
+			creditToggle.textContent = expanded ? "Show less" : "Show full history";
+		}
+		return;
+	}
+	const noteToggle = t.closest("[data-usc-note-toggle]");
+	if (noteToggle) {
+		const item = noteToggle.closest(".usc-note-item");
+		const section = noteToggle.closest(".usc-notes");
+		if (item) {
+			const expanded = item.classList.toggle("is-expanded");
+			noteToggle.setAttribute("aria-expanded", String(expanded));
+			noteToggle.textContent = expanded ? "Show less" : noteToggle.dataset.moreLabel || "Read full note";
+			if (section) syncUscNotesFoldAll(section);
+		}
+		return;
+	}
+	const foldAllBtn = t.closest("[data-usc-notes-fold-all]");
+	if (foldAllBtn) {
+		const section = foldAllBtn.closest(".usc-notes");
+		if (section) {
+			const items = [...section.querySelectorAll(".usc-note-item.is-foldable:not([hidden])")];
+			const shouldExpand = !items.every((el) => el.classList.contains("is-expanded"));
+			for (const item of items) {
+				item.classList.toggle("is-expanded", shouldExpand);
+				const btn = item.querySelector("[data-usc-note-toggle]");
+				if (btn) {
+					btn.setAttribute("aria-expanded", String(shouldExpand));
+					btn.textContent = shouldExpand ? "Show less" : btn.dataset.moreLabel || "Read full note";
+				}
+			}
+			syncUscNotesFoldAll(section);
+		}
+		return;
+	}
+	const catBtn = t.closest("[data-usc-note-cat]");
+	if (catBtn) {
+		const section = catBtn.closest(".usc-notes");
+		if (section) {
+			const cat = catBtn.dataset.uscNoteCat || "all";
+			section.dataset.activeCat = cat;
+			for (const pill of section.querySelectorAll("[data-usc-note-cat]")) {
+				const active = pill === catBtn;
+				pill.classList.toggle("is-active", active);
+				pill.setAttribute("aria-pressed", String(active));
+			}
+			filterUscNotes(section);
+		}
+		return;
+	}
+	if (t.closest("#usc-jump-notes")) {
+		document.getElementById("usc-notes")?.scrollIntoView({
+			behavior: reduceMotion.matches ? "auto" : "smooth",
+			block: "start"
+		});
+		return;
+	}
+	const refsBtn = t.closest("#usc-btn-refs");
+	if (refsBtn && state.currentUscSection) {
+		openRefsLedgerPopover(refsBtn, dom.view);
+		return;
+	}
+	const lawsBtn = t.closest("#usc-btn-laws");
+	if (lawsBtn && state.currentUscSection && state.currentUscTitle) {
+		const rows = lawsCache.get(`${state.currentUscTitle}|${state.currentUscSection.id}`);
+		if (rows) openUscLaws(lawsBtn, rows);
+		return;
+	}
+	const citedBtn = t.closest("#usc-btn-cited");
+	if (citedBtn && state.currentUscSection && state.currentUscTitle) {
+		const data = citedCache.get(`${state.currentUscTitle}|${state.currentUscSection.id}`);
+		if (data) openUscCitedBy(citedBtn, data);
+	}
+});
+onView("input", (e) => {
+	const noteInp = e.target?.closest("[data-usc-notes-filter]");
+	if (noteInp) {
+		const section = noteInp.closest(".usc-notes");
+		if (section) filterUscNotes(section);
+		return;
+	}
+	const inp = e.target?.closest("#usc-node-filter");
+	if (!inp) return;
+	const list = document.getElementById("usc-node-list");
+	const none = document.getElementById("usc-node-none");
+	if (!list) return;
+	const q = inp.value.trim().toLowerCase();
+	let shown = 0;
+	for (const row of list.querySelectorAll(".lib-row")) {
+		const hay = row.dataset.hay || "";
+		const match = !q || hay.includes(q);
+		row.hidden = !match;
+		if (match) shown++;
+	}
+	if (none) none.hidden = shown > 0;
+});
 // src/components/news_activity.ts
 var newsPop = document.getElementById("news-pop");
 var newsActivityCache = /* @__PURE__ */ new Map();
@@ -25871,284 +27683,6 @@ function handlePartTocCarouselClick(e, root, _opts = {}) {
 	}
 	return false;
 }
-// src/components/refs_popovers.ts
-var LEDGER_GROUPS = [
-	{
-		tier: "usc",
-		label: "Federal Statutes — U.S.C."
-	},
-	{
-		tier: "cfr",
-		label: "Current Title CFR"
-	},
-	{
-		tier: "cross",
-		label: "Cross-Title CFR"
-	},
-	{
-		tier: "state",
-		label: "State Authorities"
-	},
-	{
-		tier: "county",
-		label: "County & Municipal"
-	},
-	{
-		tier: "ibr",
-		label: "IBR Standards"
-	},
-	{
-		tier: "fr",
-		label: "Federal Register"
-	},
-	{
-		tier: "uninstalled",
-		label: "Uninstalled Corpora"
-	},
-	{
-		tier: "local",
-		label: "Clauses, Tables & Figures"
-	},
-	{
-		tier: "web",
-		label: "External Portals"
-	}
-];
-var activeLedgerItems = [];
-function renderCitedByListHtml(graphData, targetTitle = state.currentTitle, filter = "") {
-	const q = filter.trim().toLowerCase();
-	const rows = (graphData.cited_by || []).filter((c) => {
-		if (!q) return true;
-		return `${c.id} ${c.label} ${c.title} ${c.part}`.toLowerCase().includes(q);
-	});
-	if (!rows.length) return "<p class=\"peek-text is-empty\">No matching citing sections.</p>";
-	return `<div class="cited-list">${rows.slice(0, 50).map((c) => {
-		return `
-      <div class="cited-row">
-        <a class="cited-link" href="${cfrSectionHref(targetTitle, c.id)}">
-          <span class="cited-num">${escapeHtml(c.label)}</span>
-          <span class="cited-title">${escapeHtml(c.title)}</span>
-        </a>
-        <button type="button" class="lib-act cited-split" data-cited-tab="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open in reader tab">Tab</button>
-        <button type="button" class="lib-act cited-split" data-cited-split="${escapeHtml(c.id)}" data-cited-title="${targetTitle}" title="Open side-by-side">Split</button>
-      </div>`;
-	}).join("")}</div>`;
-}
-function openCitedByPopover(btn, graphData, targetTitle = state.currentTitle) {
-	const total = graphData.cited_by_count || 0;
-	const filterHtml = total >= 6 ? `<input type="search" class="pop-filter" id="cited-pop-filter" placeholder="Filter ${total} citing sections…" aria-label="Filter citing sections" autocomplete="off">` : "";
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">Cited by ${plural(total, "section")} in Title ${targetTitle}</div>
-      <span class="peek-badge">CITED BY</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
-    </div>
-    ${filterHtml}
-    <div id="cited-pop-list">${renderCitedByListHtml(graphData, targetTitle)}</div>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: "#cited-pop-filter, .cited-link",
-		refTier: "cfr"
-	});
-	const filterEl = document.getElementById("cited-pop-filter");
-	if (filterEl) filterEl.addEventListener("input", () => {
-		const slot = document.getElementById("cited-pop-list");
-		if (slot) slot.innerHTML = renderCitedByListHtml(graphData, targetTitle, filterEl.value);
-		citePop.reposition(btn);
-	});
-}
-function classifyDomRef(el) {
-	if (el.classList.contains("xref-usc")) return "usc";
-	if (el.classList.contains("xref-fr")) return "fr";
-	if (el.classList.contains("xref-ibr")) return "ibr";
-	if (el.classList.contains("xref-state")) return "state";
-	if (el.classList.contains("xref-county")) return "county";
-	if (el.classList.contains("xref-external")) return "uninstalled";
-	if (el.classList.contains("xref-cross")) return "cross";
-	if (el.classList.contains("xref-local") || el.classList.contains("xref-anchor") || el.classList.contains("ftref")) return "local";
-	if (el.classList.contains("xref-web")) return "web";
-	return "cfr";
-}
-function collectSectionReferences(root = dom.view, fallbackTitle = state.currentTitle) {
-	const bodies = root ? [...root.querySelectorAll(".reg-body, .front-matter, .split-body")] : [];
-	const scopes = bodies.length ? bodies : root ? [root] : [];
-	if (!scopes.length) return [];
-	const seen = /* @__PURE__ */ new Map();
-	for (const scope of scopes) {
-		const nodes = scope.querySelectorAll("a.xref, button.xref-anchor, button.xref-ibr, .ftref[data-anchor]");
-		for (const el of nodes) {
-			const tier = classifyDomRef(el);
-			const label = cleanInlineLabel(el.textContent);
-			if (!label) continue;
-			const rawHref = el.getAttribute("href") || "";
-			const uscLocal = /^\/usc\/(\d+)\/([^?#]+)$/.exec(rawHref);
-			const href = uscLocal ? `#/usc/${uscLocal[1]}/section/${uscLocal[2]}` : rawHref;
-			const anchor = el.dataset.anchor || "";
-			const ibrCode = el.dataset.ibrCode || "";
-			const localPara = el.dataset.localPara || "";
-			const dedupKey = `${tier}|${href || anchor || ibrCode || localPara || label.toLowerCase()}`;
-			if (seen.has(dedupKey)) continue;
-			let sub;
-			if (tier === "usc") sub = el.getAttribute("title")?.replace(/^View\s+|\s+at Cornell LII$/g, "") || "United States Code";
-			else if (tier === "fr") sub = "Federal Register";
-			else if (tier === "ibr") sub = el.getAttribute("title") || "Incorporated consensus standard";
-			else if (tier === "uninstalled") sub = `Title ${el.dataset.cfrTitle || ""} CFR (click to download)`;
-			else if (tier === "local") sub = el.classList.contains("ftref") ? "Footnote in section" : localPara ? "Clause in section" : "Table / Figure / Appendix";
-			else if (tier === "web") sub = href.replace(/^https?:\/\//i, "").split("/")[0] ?? "";
-			else {
-				const parsed = parseCfrHref(href, fallbackTitle);
-				sub = parsed?.kind === "section" ? `${parsed.title} CFR § ${parsed.section}${parsed.para || ""}` : parsed?.kind === "part" ? `${parsed.title} CFR Part ${parsed.part}` : "CFR Reference";
-			}
-			const parsed = href.startsWith("#") ? parseCfrHref(href, fallbackTitle) : null;
-			const canSplit = Boolean(parsed?.kind === "section" || parsed?.kind === "part");
-			seen.set(dedupKey, {
-				idx: seen.size,
-				tier,
-				code: label,
-				sub,
-				href,
-				external: !uscLocal && el.getAttribute("target") === "_blank",
-				splitHref: canSplit ? href : "",
-				splitTitle: parsed?.title || fallbackTitle,
-				el
-			});
-		}
-	}
-	return [...seen.values()];
-}
-function renderRefsLedgerHtml(items, filter = "") {
-	const q = filter.trim().toLowerCase();
-	const filtered = q ? items.filter((x) => `${x.code} ${x.sub} ${x.tier}`.toLowerCase().includes(q)) : items;
-	if (!filtered.length) return "<p class=\"peek-text is-empty\">No matching references in this section.</p>";
-	const byTier = /* @__PURE__ */ new Map();
-	for (const item of filtered) {
-		let bucket = byTier.get(item.tier);
-		if (!bucket) {
-			bucket = [];
-			byTier.set(item.tier, bucket);
-		}
-		bucket.push(item);
-	}
-	return `<div class="refs-ledger-wrap">${LEDGER_GROUPS.filter((g) => byTier.has(g.tier)).map((g) => {
-		const groupItems = byTier.get(g.tier) || [];
-		return `
-      <div class="refs-ledger-group" data-ref-tier="${g.tier}">
-        <div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(g.label)}</span><span class="refs-ledger-count">${groupItems.length}</span></div>
-        ${groupItems.slice(0, 25).map((item) => `
-          <div class="refs-ledger-row">
-            ${item.external && item.href ? `<a class="refs-ledger-link" href="${escapeHtml(item.href)}" target="_blank" rel="noopener noreferrer"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></a>` : `<button type="button" class="refs-ledger-link" data-ledger-idx="${item.idx}"><span class="refs-ledger-code">${escapeHtml(item.code)}</span><span class="refs-ledger-sub">${escapeHtml(item.sub)}</span></button>`}
-            ${item.splitHref ? `<button type="button" class="lib-act cited-split" data-ledger-tab="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open in reader tab">Tab</button><button type="button" class="lib-act cited-split" data-ledger-split="${escapeHtml(item.splitHref)}" data-ledger-title="${item.splitTitle}" title="Open side-by-side">Split</button>` : ""}
-          </div>
-        `).join("")}
-      </div>`;
-	}).join("")}</div>`;
-}
-function openRefsLedgerPopover(btn, root = dom.view, fallbackTitle = state.currentTitle) {
-	activeLedgerItems = collectSectionReferences(root, fallbackTitle);
-	const total = activeLedgerItems.length;
-	const topTier = activeLedgerItems[0]?.tier || "cfr";
-	const filterHtml = total >= 8 ? `<input type="search" class="pop-filter" id="refs-ledger-filter" placeholder="Filter ${total} outgoing references…" aria-label="Filter section references" autocomplete="off">` : "";
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">Outgoing References (${total})</div>
-      <span class="peek-badge">LEDGER</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close reference ledger">${icon("close")}</button>
-    </div>
-    ${filterHtml}
-    <div id="refs-ledger-list">${renderRefsLedgerHtml(activeLedgerItems)}</div>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: "#refs-ledger-filter, .refs-ledger-link",
-		refTier: topTier
-	});
-	const filterEl = document.getElementById("refs-ledger-filter");
-	if (filterEl) filterEl.addEventListener("input", () => {
-		const slot = document.getElementById("refs-ledger-list");
-		if (slot) slot.innerHTML = renderRefsLedgerHtml(activeLedgerItems, filterEl.value);
-		citePop.reposition(btn);
-	});
-}
-if (dom.citePop) dom.citePop.addEventListener("click", (e) => {
-	const t = e.target;
-	const sp = t?.closest("[data-cited-split]");
-	if (sp) {
-		const secId = sp.dataset.citedSplit;
-		const tNum = Number(sp.dataset.citedTitle) || state.currentTitle;
-		citePop.close(false);
-		if (secId) emit("split:open", {
-			title: tNum,
-			sectionId: secId,
-			pushHistory: true
-		});
-		return;
-	}
-	const ctab = t?.closest("[data-cited-tab]");
-	if (ctab) {
-		const secId = ctab.dataset.citedTab;
-		const tNum = Number(ctab.dataset.citedTitle) || state.currentTitle;
-		citePop.close(false);
-		if (secId) openMainReaderTab({
-			kind: "section",
-			title: tNum,
-			sectionId: secId
-		});
-		return;
-	}
-	const lsp = t?.closest("[data-ledger-split]");
-	if (lsp) {
-		const baseTitle = Number(lsp.dataset.ledgerTitle) || state.currentTitle;
-		const parsed = parseCfrHref(lsp.dataset.ledgerSplit || "", baseTitle);
-		citePop.close(false);
-		if (parsed?.kind === "section") emit("split:open", {
-			title: parsed.title,
-			sectionId: parsed.section,
-			para: parsed.para,
-			unit: parsed.unit,
-			pushHistory: true
-		});
-		else if (parsed?.kind === "part") emit("split:open", {
-			kind: "part",
-			title: parsed.title,
-			partId: parsed.part,
-			pushHistory: true
-		});
-		return;
-	}
-	const ltab = t?.closest("[data-ledger-tab]");
-	if (ltab) {
-		const baseTitle = Number(ltab.dataset.ledgerTitle) || state.currentTitle;
-		const parsed = parseCfrHref(ltab.dataset.ledgerTab || "", baseTitle);
-		citePop.close(false);
-		if (parsed?.kind === "section") openMainReaderTab({
-			kind: "section",
-			title: parsed.title,
-			sectionId: parsed.section,
-			para: parsed.para,
-			unit: parsed.unit
-		});
-		else if (parsed?.kind === "part") openMainReaderTab({
-			kind: "part",
-			title: parsed.title,
-			partId: parsed.part
-		});
-		return;
-	}
-	const ljmp = t?.closest("[data-ledger-idx]");
-	if (ljmp) {
-		const idx = Number(ljmp.dataset.ledgerIdx);
-		const item = activeLedgerItems[idx];
-		if (!item) return;
-		if (item.el?.isConnected && (item.tier === "local" || item.tier === "ibr" || item.tier === "uninstalled")) {
-			citePop.close(false);
-			flashElements([item.el], true);
-		} else if (item.href && item.href.startsWith("#")) {
-			citePop.close(false);
-			window.location.hash = item.href;
-		}
-	}
-});
 // src/components/split_pane.ts
 var splitAbort = null;
 var splitSeq = 0;
@@ -26260,20 +27794,25 @@ function splitTabsBarHtml() {
 function canSwapSplitWithMain() {
 	return Boolean(state.currentSection || state.currentPart || state.currentUscSection && state.currentUscTitle || state.currentConstUnit || state.currentPlaw);
 }
-function splitHeaderHtml({ splitTier = "cfr", kickerHtml, titleText, hasBack = false, isLoading = false }) {
+function splitHeaderHtml({ splitTier = "cfr", kickerHtml, eyebrowText = "", titleText, citeText = "", deckText = "", hasBack = false, isLoading = false }) {
 	const acts = isLoading ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>` : `${canSwapSplitWithMain() ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon("stack")}</button>` : ""}
        <button type="button" class="icon-btn${state.splitWide ? " is-active" : ""}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon("expand")}</button>
-       <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon("plus")} Main tab</button>
+       <button type="button" class="btn btn-small split-act-label" data-split-act="to-main-tab" title="Move into a main reader tab">${icon("plus")} <span>Main tab</span></button>
        <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
        <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon("close")}</button>`;
+	const titleInner = eyebrowText ? `<span class="split-title-eyebrow">${escapeHtml(eyebrowText)}</span><span class="split-title-name">${escapeHtml(titleText)}</span>` : `<span class="split-title-name">${escapeHtml(titleText)}</span>`;
+	const deckHtml = deckText || citeText ? `<p class="split-doc-deck">${deckText ? `<span>${escapeHtml(deckText)}</span>` : ""}${citeText ? `<span class="const-doc-cite">${escapeHtml(citeText)}</span>` : ""}</p>` : "";
 	return `
     <header class="split-head" data-ref-tier="${splitTier}">
-      ${hasBack ? `<button type="button" class="icon-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon("chevronLeft")}</button>` : ""}
-      <div class="split-head-meta">
-        <div class="doc-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
-        <h2 class="split-head-title">${escapeHtml(titleText)}</h2>
+      <div class="split-head-top">
+        ${hasBack ? `<button type="button" class="icon-btn split-back-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon("chevronLeft")}</button>` : ""}
+        <div class="doc-kicker split-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
+        <div class="split-head-acts">${acts}</div>
       </div>
-      <div class="split-head-acts">${acts}</div>
+      <div class="split-head-meta">
+        <h2 class="split-head-title">${titleInner}</h2>
+        ${deckHtml}
+      </div>
     </header>`;
 }
 function closeSplitPane() {
@@ -26538,7 +28077,9 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
       ${splitHeaderHtml({
 			splitTier,
 			kickerHtml: `${tNum} CFR — Full Part ${escapeHtml(partId)}`,
+			eyebrowText: `TITLE ${tNum} · PART ${partId} · FULL TEXT`,
 			titleText: heading,
+			citeText: `${tNum} CFR pt. ${partId}`,
 			hasBack
 		})}
       ${splitActionsBarHtml({
@@ -26550,6 +28091,7 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
 		const bodyEl = dom.splitPane.querySelector(".split-body");
 		if (bodyEl) {
 			enhanceDomAnchors(bodyEl);
+			enhanceCfrSectionDom(bodyEl);
 			animateCalm(bodyEl, {
 				fromY: fromX ? 0 : 14,
 				fromX,
@@ -26591,7 +28133,9 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
     ${splitHeaderHtml({
 		splitTier,
 		kickerHtml: `${tNum} CFR — ${escapeHtml(partNode.l)}`,
-		titleText: partNode.d || partNode.l || `Part ${partId}`,
+		eyebrowText: `TITLE ${tNum} · PART ${partId}`,
+		titleText: cleanCfrHeading(partNode.d || partNode.l, partId) || `Part ${partId}`,
+		citeText: `${tNum} CFR pt. ${partId}`,
 		hasBack
 	})}
     ${splitActionsBarHtml({
@@ -26756,7 +28300,9 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
         ${splitHeaderHtml({
 				splitTier: "usc",
 				kickerHtml: escapeHtml(uscCite(tNum)),
-				titleText: `${docLabel}${docHeading ? ` ${docHeading}` : ""}`,
+				eyebrowText: uscSectionEyebrow(tNum, docLabel),
+				titleText: docHeading || docLabel,
+				citeText: fullCite,
 				hasBack
 			})}
         ${splitActionsBarHtml({ pinRef })}
@@ -26769,10 +28315,8 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
       `;
 			const bodyEl = dom.splitPane.querySelector(".split-body");
 			if (bodyEl) {
-				for (const runin of bodyEl.querySelectorAll(".lvl-1 > strong.runin")) {
-					const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
-					if (txt) runin.textContent = txt;
-				}
+				enhanceUscBodyDom(bodyEl.querySelector(".reg-body"));
+				enhanceUscNoteTables(bodyEl);
 				enhanceDomAnchors(bodyEl);
 				animateCalm(bodyEl, {
 					fromY: fromX ? 0 : 14,
@@ -26805,12 +28349,14 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
         ${splitHeaderHtml({
 				splitTier: "const",
 				kickerHtml: "U.S. Constitution",
-				titleText: `${data.label}${heading ? ` — ${heading}` : ""}`,
+				eyebrowText: constUnitEyebrow(data),
+				titleText: heading || data.label,
+				citeText: fullCite,
 				hasBack
 			})}
         ${splitActionsBarHtml({ pinRef })}
         <div class="split-body">
-          <div class="const-body">${renderConstUnitBodyHtml(data, "split-")}</div>
+          <div class="reg-body const-body">${renderConstUnitBodyHtml(data, "split-")}</div>
         </div>
       `;
 			const bodyEl = dom.splitPane.querySelector(".split-body");
@@ -26857,7 +28403,9 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
         ${splitHeaderHtml({
 				splitTier: "plaw",
 				kickerHtml: `${escapeHtml(ordinal$1(law.congress))} Congress${law.statute ? ` · ${escapeHtml(law.statute)}` : ""}`,
-				titleText: `${labelShort} — ${heading}`,
+				eyebrowText: labelShort,
+				titleText: heading,
+				citeText: lawCitation(law),
 				hasBack
 			})}
         ${splitActionsBarHtml({ pinRef })}
@@ -26868,6 +28416,7 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
       `;
 			const bodyEl = dom.splitPane.querySelector(".split-body");
 			if (bodyEl) {
+				enhancePlawBodyDom(bodyEl.querySelector(".reg-body"), outline);
 				enhanceDomAnchors(bodyEl);
 				animateCalm(bodyEl, {
 					fromY: fromX ? 0 : 14,
@@ -26910,12 +28459,21 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
 		const partKicker = data.part ? ` — <button type="button" class="split-kicker-link" data-split-part="${escapeHtml(data.part)}" data-split-full="0">Part ${escapeHtml(data.part)}</button>` : "";
 		const splitTier = tNum !== state.currentTitle ? "cross" : "cfr";
 		const pinRef = activeSplitSectionRef();
+		const cleanLblNoDot = docLabel.replace(/\.+$/, "").trim();
 		dom.splitPane.innerHTML = `
       ${splitTabsBarHtml()}
       ${splitHeaderHtml({
 			splitTier,
 			kickerHtml: `${tNum} CFR${partKicker}`,
-			titleText: `${docLabel} ${docHeading}`,
+			eyebrowText: cfrSectionEyebrow(tNum, docLabel, data.part, data.kind),
+			titleText: cleanCfrHeading(docHeading) || docLabel,
+			citeText: `${tNum} CFR ${cleanLblNoDot}`,
+			deckText: cfrSectionSubhead({
+				titleNum: tNum,
+				part: data.part,
+				path: data.path,
+				unitCount: outline.length
+			}),
 			hasBack
 		})}
       ${splitActionsBarHtml({
@@ -26927,12 +28485,13 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
       ${unitsHtml}
       <div class="split-body">
         ${data.reserved ? "<div class=\"reserved-note\">This section is reserved.</div>" : ""}
-        ${data.html || ""}
+        <div class="cfr-body-wrap">${data.html || ""}</div>
       </div>
     `;
 		const bodyEl = dom.splitPane.querySelector(".split-body");
 		if (bodyEl) {
 			enhanceDomAnchors(bodyEl);
+			enhanceCfrSectionDom(bodyEl);
 			animateCalm(bodyEl, {
 				fromY: fromX ? 0 : 14,
 				fromX,
@@ -26992,6 +28551,9 @@ registerSplitTabHandlers({
 });
 function getActiveSplitDoc() {
 	return activeSplitDoc;
+}
+function getActiveSplitSectionRef() {
+	return activeSplitSectionRef();
 }
 if (dom.splitPane) {
 	dom.splitPane.addEventListener("click", async (e) => {
@@ -29954,250 +31516,6 @@ async function renderFeed() {
 	paintFeed(root);
 	if (seq !== state.routeSeq) return;
 	await loadFeed(root);
-}
-// src/core/plaw_text.ts
-var PLAW_LANDMARK_LAWS = [
-	{
-		label: "Fiscal Responsibility Act",
-		lawId: "118-5",
-		congress: 118,
-		cite: "Pub. L. 118-5",
-		why: "Suspends the debt ceiling, caps discretionary spending, and reforms permitting."
-	},
-	{
-		label: "National Security Supp.",
-		lawId: "118-50",
-		congress: 118,
-		cite: "Pub. L. 118-50",
-		why: "Enacts defense aid, sanctions, data-broker limits, and app divestiture rules."
-	},
-	{
-		label: "Electoral Count Reform",
-		lawId: "117-328",
-		congress: 117,
-		cite: "Pub. L. 117-328",
-		why: "Modernizes Electoral College vote counting inside the FY2023 omnibus act."
-	},
-	{
-		label: "Respect for Marriage Act",
-		lawId: "117-228",
-		congress: 117,
-		cite: "Pub. L. 117-228",
-		why: "Repeals DOMA and requires federal and interstate recognition of valid marriages."
-	},
-	{
-		label: "Inflation Reduction Act",
-		lawId: "117-169",
-		congress: 117,
-		cite: "Pub. L. 117-169",
-		why: "Enacts clean-energy tax credits, Medicare drug negotiation, and deficit measures."
-	},
-	{
-		label: "PACT Act",
-		lawId: "117-168",
-		congress: 117,
-		cite: "Pub. L. 117-168",
-		why: "Expands VA health care and presumptive benefits for toxic-exposed veterans."
-	},
-	{
-		label: "CHIPS and Science Act",
-		lawId: "117-167",
-		congress: 117,
-		cite: "Pub. L. 117-167",
-		why: "Funds domestic semiconductor fabrication, supply chains, and federal R&D."
-	},
-	{
-		label: "Infrastructure Act (IIJA)",
-		lawId: "117-58",
-		congress: 117,
-		cite: "Pub. L. 117-58",
-		why: "Authorizes multi-year investments in roads, rail, broadband, water, and power."
-	},
-	{
-		label: "American Rescue Plan",
-		lawId: "117-2",
-		congress: 117,
-		cite: "Pub. L. 117-2",
-		why: "Provides pandemic relief aid to households, schools, and local cities."
-	},
-	{
-		label: "CARES Act",
-		lawId: "116-136",
-		congress: 116,
-		cite: "Pub. L. 116-136",
-		why: "Creates Paycheck Protection loans, jobless aid, and health relief."
-	},
-	{
-		label: "First Step Act",
-		lawId: "115-391",
-		congress: 115,
-		cite: "Pub. L. 115-391",
-		why: "Reforms federal mandatory minimums, earned-time credits, and prison reentry."
-	},
-	{
-		label: "Tax Cuts and Jobs Act",
-		lawId: "115-97",
-		congress: 115,
-		cite: "Pub. L. 115-97",
-		why: "Overhauls individual tax brackets, standard deductions, and corporate tax rates."
-	}
-];
-function plawLandmarkHref(lm, installedCongresses) {
-	return installedCongresses.has(lm.congress) ? `#/law/${encodeURIComponent(lm.lawId)}` : `#/library/plaw/${lm.congress}`;
-}
-var PLAW_POPULAR_NAMES = {
-	"118-5": "Fiscal Responsibility Act of 2023",
-	"118-50": "National Security Supplemental Act of 2024",
-	"117-328": "Consolidated Appropriations Act, 2023 (Electoral Count Reform)",
-	"117-228": "Respect for Marriage Act",
-	"117-169": "Inflation Reduction Act of 2022",
-	"117-168": "Honoring our PACT Act of 2022",
-	"117-167": "CHIPS and Science Act",
-	"117-58": "Infrastructure Investment and Jobs Act (IIJA)",
-	"117-2": "American Rescue Plan Act of 2021",
-	"116-260": "Consolidated Appropriations Act, 2021",
-	"116-136": "CARES Act",
-	"115-391": "First Step Act of 2018",
-	"115-254": "FAA Reauthorization Act of 2018",
-	"115-174": "Economic Growth, Regulatory Relief, and Consumer Protection Act",
-	"115-97": "Tax Cuts and Jobs Act",
-	"114-255": "21st Century Cures Act",
-	"114-95": "Every Student Succeeds Act (ESSA)",
-	"114-94": "FAST Act",
-	"113-128": "Workforce Innovation and Opportunity Act (WIOA)",
-	"113-4": "Violence Against Women Reauthorization Act of 2013"
-};
-var plawPopularName = (lawId) => PLAW_POPULAR_NAMES[lawId] || "";
-/** Return YYYY-MM-DD only when the date is real (>= 1789), rejecting GovInfo's 0001-01-01 quirk. */
-function validPlawDate(iso) {
-	if (!iso || typeof iso !== "string") return "";
-	const d = iso.slice(0, 10);
-	if (!/^\d{4}-\d{2}-\d{2}$/.test(d)) return "";
-	return Number(d.slice(0, 4)) >= 1789 ? d : "";
-}
-/** Group a Congress's public laws into chronological half-year session chapters, newest first. */
-function groupCongressLawsByPeriod(congress, publicLaws) {
-	if (!publicLaws.length) return [];
-	const y1 = 1789 + (congress - 1) * 2;
-	const y2 = y1 + 1;
-	const sorted = [...publicLaws].sort((a, b) => b.number - a.number);
-	const dates = sorted.map((l) => validPlawDate(l.approved_date));
-	for (let i = 0; i < dates.length; i++) {
-		if (dates[i]) continue;
-		let found = "";
-		for (let j = i - 1; j >= 0; j--) if (dates[j]) {
-			found = dates[j];
-			break;
-		}
-		if (!found) {
-			for (let j = i + 1; j < dates.length; j++) if (dates[j]) {
-				found = dates[j];
-				break;
-			}
-		}
-		dates[i] = found;
-	}
-	let hasJanCloseout = false;
-	for (const d of dates) if (d && Number(d.slice(0, 4)) === y2 + 1) {
-		hasJanCloseout = true;
-		break;
-	}
-	const buckets = /* @__PURE__ */ new Map();
-	for (let i = 0; i < sorted.length; i++) {
-		const law = sorted[i];
-		const d = dates[i] || "";
-		let periodKey = "s1-h1";
-		let kicker = "First Session";
-		let title = `Jan–Jun ${y1}`;
-		let summary = "Early enactments of the first annual session of the Congress.";
-		let order = y1 * 10 + 1;
-		if (d) {
-			const year = Number(d.slice(0, 4));
-			const month = Number(d.slice(5, 7));
-			if (year >= y1 && year <= y2 + 1) {
-				if (year > y2 || year === y2 && month >= 7) {
-					periodKey = "s2-h2";
-					kicker = "Second Session";
-					title = hasJanCloseout ? `Jul ${y2} – Jan ${y2 + 1}` : `Jul–Dec ${y2}`;
-					summary = "Year-end enactments, omnibus packages, and second-session laws signed at the close of the Congress.";
-					order = y2 * 10 + 2;
-				} else if (year === y2) {
-					periodKey = "s2-h1";
-					kicker = "Second Session";
-					title = `Jan–Jun ${y2}`;
-					summary = "First-half enactments of the second annual session, including authorizations and spring legislation.";
-					order = y2 * 10 + 1;
-				} else if (month >= 7) {
-					periodKey = "s1-h2";
-					kicker = "First Session";
-					title = `Jul–Dec ${y1}`;
-					summary = "Second-half enactments and year-end legislation closing out the first session of the Congress.";
-					order = y1 * 10 + 2;
-				} else {
-					periodKey = "s1-h1";
-					kicker = "First Session";
-					title = `Jan–Jun ${y1}`;
-					summary = "Early enactments of the first annual session of the Congress.";
-					order = y1 * 10 + 1;
-				}
-			} else {
-				const half = month >= 7 ? 2 : 1;
-				periodKey = `y${year}-h${half}`;
-				kicker = year <= y1 ? "First Session" : "Second Session";
-				title = half === 2 ? `Jul–Dec ${year}` : `Jan–Jun ${year}`;
-				summary = half === 2 ? "Second-half public laws enacted during this session period." : "First-half public laws enacted during this session period.";
-				order = year * 10 + half;
-			}
-		}
-		const existing = buckets.get(periodKey);
-		if (existing) existing.group.laws.push(law);
-		else buckets.set(periodKey, {
-			order,
-			group: {
-				key: `plaw:${congress}:${periodKey}`,
-				kicker,
-				title,
-				ariaLabel: `${kicker} — ${title}`,
-				summary,
-				laws: [law]
-			}
-		});
-	}
-	return [...buckets.values()].sort((a, b) => b.order - a.order).map((b) => b.group);
-}
-/** Choose the clearest display heading + secondary official-title deck for a Public Law. */
-function plawDisplayHeadings(opts) {
-	const shortName = plawPopularName(opts.lawId) || (opts.xmlShortTitle || "").replace(/\s+/g, " ").trim();
-	const official = (opts.officialTitle || "").replace(/\s+/g, " ").trim();
-	if (shortName && shortName.toLowerCase() !== official.toLowerCase()) return {
-		title: shortName,
-		officialDeck: official
-	};
-	return {
-		title: official || "Public Law",
-		officialDeck: ""
-	};
-}
-/** Uppercase editorial eyebrow above a Public Law's display heading. */
-function plawEyebrow(law) {
-	return `${law.law_type === "private" ? "PRIVATE" : "PUBLIC"} LAW ${law.congress}-${law.number}`;
-}
-/** Normalize and de-shout GPO division/title breadcrumbs inside Public Laws. */
-function formatPlawGroupLabel(groupLabel) {
-	if (!groupLabel) return "";
-	return groupLabel.split(/\s*·\s*/).map((seg) => seg.trim()).filter(Boolean).map((seg) => {
-		const m = /^([A-Za-z]+\s+[A-Za-z0-9.-]+)\s*[—–-]\s*(.+)$/.exec(seg);
-		if (m) {
-			const prefix = formatUscDivisionText(m[1]);
-			const name = formatUscDivisionText(m[2]);
-			return name ? `${prefix}: ${name}` : prefix;
-		}
-		return formatUscDivisionText(seg);
-	}).join(" · ");
-}
-/** Normalize section markers (`SEC. 2`, `Sec. 2`, `SECTION 1`) to clean eyebrow form (`SECTION 2`). */
-function formatPlawSectionLabel(rawLabel) {
-	return (rawLabel || "").replace(/\.\s*$/, "").trim().replace(/^SEC\.?\s+/i, "SECTION ").toUpperCase();
 }
 // src/views/library_plaw.ts
 var MB_PER_CONGRESS = 32;
@@ -33367,7 +34685,7 @@ function cfrChip(s) {
 	const href = c.section ? newsSectionHref(c.title, c.section) : newsPartHref(c.title, c.part);
 	return `<a class="citation-chip${dim ? " is-dim" : ""}" data-ref-tier="${dim ? "uninstalled" : "cfr"}" href="${href}">${escapeHtml(s)}</a>`;
 }
-function uscChip$1(s) {
+function uscChip(s) {
 	const u = parseAgendaUsc(s);
 	const installed = u && (state.installedUscTitles || []).some((t) => t.title === u.title);
 	if (!u) return `<span class="citation-chip is-dim">${escapeHtml(s)}</span>`;
@@ -33431,7 +34749,7 @@ function renderEntry(e) {
       ${e.abstract ? `<div class="agenda-abstract reg-body"><p class="reg-p">${escapeHtml(e.abstract)}</p></div>` : ""}
       ${e.cfr.length || e.authority.length ? `<section class="agenda-sec"><h2 class="agenda-sec-head">What it would change</h2>
         ${e.cfr.length ? `<p class="agenda-chips-label">CFR</p><div class="story-links">${e.cfr.map(cfrChip).join("")}</div>` : ""}
-        ${e.authority.length ? `<p class="agenda-chips-label">Legal authority</p><div class="story-links">${e.authority.map(uscChip$1).join("")}</div>` : ""}
+        ${e.authority.length ? `<p class="agenda-chips-label">Legal authority</p><div class="story-links">${e.authority.map(uscChip).join("")}</div>` : ""}
       </section>` : ""}
       ${timetableHtml(e)}
       ${frDocsHtml(e)}
@@ -34200,1256 +35518,6 @@ onView("click", async (e) => {
 	});
 });
 onView("keydown", (e) => {});
-// src/views/reader_usc.ts
-var USC_MODE_KEY = "uscModeByTitle:v1";
-function getUscPreferredMode(titleNum) {
-	try {
-		const obj = JSON.parse(lsGet(USC_MODE_KEY) || "{}");
-		return obj && typeof obj === "object" ? obj[String(titleNum)] || null : null;
-	} catch {
-		return null;
-	}
-}
-function saveUscPreferredMode(titleNum, mode) {
-	try {
-		const obj = JSON.parse(lsGet(USC_MODE_KEY) || "{}");
-		obj[String(titleNum)] = mode;
-		lsSet(USC_MODE_KEY, JSON.stringify(obj));
-	} catch {}
-}
-var uscTitleHref = (title) => `#/usc/${title}/`;
-var uscNodeHref = (title, nodeId) => `#/usc/${title}/node/${encodeURIComponent(nodeId)}`;
-function findNodeAndParent(root, targetId, ancestors = []) {
-	if (!root) return null;
-	const kids = root.c || [];
-	for (let i = 0; i < kids.length; i++) {
-		const child = kids[i];
-		if (!child) continue;
-		if (child.id === targetId) return {
-			node: child,
-			ancestors,
-			siblings: kids,
-			index: i
-		};
-		const hit = findNodeAndParent(child, targetId, [...ancestors, child]);
-		if (hit) return hit;
-	}
-	return null;
-}
-function clipNotePreview(raw, max = 320) {
-	const s = (raw || "").replace(/\s+/g, " ").trim();
-	if (s.length <= max) return s;
-	const cut = s.slice(0, max);
-	const sp = cut.lastIndexOf(" ");
-	return `${(sp > 160 ? cut.slice(0, sp) : cut).trimEnd()}…`;
-}
-var USC_CAT_LABEL = {
-	statutory: "Statutory",
-	editorial: "Editorial",
-	executive: "Executive"
-};
-var USC_CAT_ORDER = [
-	"statutory",
-	"editorial",
-	"executive"
-];
-/** Editorial hairline notes ledger for U.S.C. sections and title/chapter notes (QUIRK-006):
-*  category pills, live filter, derived headings, duplicate-heading stripping, and smooth
-*  expand/collapse on long notes or notes carrying revision tables. */
-function uscNotesHtml(notes, id, title) {
-	if (!notes.length) return "";
-	const counts = /* @__PURE__ */ new Map();
-	for (const n of notes) {
-		const cat = (n.category || "editorial").toLowerCase();
-		counts.set(cat, (counts.get(cat) || 0) + 1);
-	}
-	const orderedCats = [...USC_CAT_ORDER.filter((c) => counts.has(c)), ...[...counts.keys()].filter((c) => !USC_CAT_ORDER.includes(c))];
-	let hasFoldable = false;
-	const rowsHtml = notes.map((n, idx) => {
-		const cat = (n.category || "editorial").toLowerCase();
-		const catLabel = USC_CAT_LABEL[cat] || cat.charAt(0).toUpperCase() + cat.slice(1);
-		const heading = uscNoteDisplayHeading(n);
-		const cleanedHtml = stripDuplicateUscNoteHeading(n.html || "", heading);
-		const hasTable = /<table\b/i.test(cleanedHtml);
-		const plainText = (n.text || "").replace(/\s+/g, " ").trim();
-		const foldable = hasTable || plainText.length > 520;
-		if (foldable) hasFoldable = true;
-		const moreLabel = hasTable ? "Show table & full note" : "Read full note";
-		const previewText = hasTable ? plainText ? clipNotePreview(plainText, 240) : "Includes a revision table." : clipNotePreview(plainText, 320);
-		const hay = `${catLabel} ${heading} ${plainText}`.toLowerCase();
-		const bodyHtml = foldable ? `<p class="usc-note-preview">${escapeHtml(previewText)}</p>
-        <div class="usc-note-extra">
-          <div class="usc-note-extra-clip">
-            <div class="usc-note-rich">${cleanedHtml}</div>
-          </div>
-        </div>
-        <button type="button" class="inline-link usc-note-toggle" data-usc-note-toggle data-more-label="${escapeHtml(moreLabel)}" aria-expanded="false">${escapeHtml(moreLabel)}</button>` : `<div class="usc-note-rich">${cleanedHtml}</div>`;
-		return `<article class="usc-note-item${foldable ? " is-foldable" : ""}" data-note-cat="${escapeHtml(cat)}" data-note-hay="${escapeHtml(hay)}">
-      <div class="usc-note-rail">
-        <span class="usc-note-badge${cat === "statutory" ? " is-statutory" : ""}">${escapeHtml(catLabel)}</span>
-        <span class="usc-note-num">Note ${idx + 1}</span>
-      </div>
-      <div class="usc-note-content">
-        <h3 class="usc-note-title">${escapeHtml(heading)}</h3>
-        ${bodyHtml}
-      </div>
-    </article>`;
-	}).join("");
-	const toolsHtml = notes.length >= 3 || hasFoldable ? `<div class="const-notes-tools">
-        ${notes.length >= 3 ? "<input type=\"search\" class=\"lib-filter const-notes-filter\" data-usc-notes-filter placeholder=\"Filter notes…\" aria-label=\"Filter notes\" autocomplete=\"off\" spellcheck=\"false\">" : ""}
-        ${hasFoldable ? "<button type=\"button\" class=\"inline-link const-notes-fold-all\" data-usc-notes-fold-all aria-expanded=\"false\">Expand all</button>" : ""}
-      </div>` : "";
-	const catsHtml = orderedCats.length >= 2 ? `<div class="usc-notes-cats" role="group" aria-label="Filter notes by category">
-        <button type="button" class="sf-pill is-active" data-usc-note-cat="all" aria-pressed="true">All <span class="sf-pill-count">${notes.length}</span></button>
-        ${orderedCats.map((cat) => {
-		const label = USC_CAT_LABEL[cat] || cat.charAt(0).toUpperCase() + cat.slice(1);
-		return `<button type="button" class="sf-pill" data-usc-note-cat="${escapeHtml(cat)}" aria-pressed="false">${escapeHtml(label)} <span class="sf-pill-count">${counts.get(cat) || 0}</span></button>`;
-	}).join("")}
-      </div>` : "";
-	return `<section class="usc-notes" id="${escapeHtml(id)}" data-active-cat="all" aria-label="Statutory and editorial notes">
-      <div class="const-notes-bar">
-        <h2 class="usc-notes-head">${escapeHtml(title)} <span class="usc-notes-count">${notes.length}</span></h2>
-        ${toolsHtml}
-      </div>
-      <p class="usc-notes-src">Statutory notes carry legal force alongside the text; editorial notes are prepared by the Law Revision Counsel.</p>
-      ${catsHtml}
-      <div class="usc-notes-list">${rowsHtml}</div>
-      <p class="lib-none usc-notes-none" aria-live="polite" hidden>No note matches that filter.</p>
-    </section>`;
-}
-function syncUscNotesFoldAll(section) {
-	const btn = section.querySelector("[data-usc-notes-fold-all]");
-	if (!btn) return;
-	const items = [...section.querySelectorAll(".usc-note-item.is-foldable:not([hidden])")];
-	const allExpanded = items.length > 0 && items.every((el) => el.classList.contains("is-expanded"));
-	btn.textContent = allExpanded ? "Collapse all" : "Expand all";
-	btn.setAttribute("aria-expanded", String(allExpanded));
-}
-function filterUscNotes(section) {
-	const activeCat = section.dataset.activeCat || "all";
-	const words = (section.querySelector("[data-usc-notes-filter]")?.value || "").toLowerCase().split(/\s+/).filter(Boolean);
-	const list = section.querySelector(".usc-notes-list");
-	const none = section.querySelector(".usc-notes-none");
-	if (!list) return;
-	list.classList.toggle("is-filtering", words.length > 0);
-	let shown = 0;
-	for (const item of list.querySelectorAll(".usc-note-item")) {
-		const catOk = activeCat === "all" || item.dataset.noteCat === activeCat;
-		const hay = item.dataset.noteHay || "";
-		const textOk = words.every((w) => hay.includes(w));
-		const ok = catOk && textOk;
-		item.hidden = !ok;
-		if (ok) shown += 1;
-	}
-	if (none) none.hidden = shown > 0;
-	syncUscNotesFoldAll(section);
-}
-/** Polish rendered USLM body DOM in place: tidy top-level run-in subsection headings and lift
-*  `.usc-sourceCredit` out of the final reading unit into a dedicated, foldable history footer. */
-function enhanceUscBodyDom(regBody) {
-	if (!regBody) return;
-	for (const runin of regBody.querySelectorAll(".reg-p.lvl-1 > strong.runin")) {
-		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
-		if (txt) runin.textContent = txt;
-	}
-	const credits = [...regBody.querySelectorAll(".usc-sourceCredit")];
-	if (!credits.length) return;
-	const bodyWrap = document.createElement("div");
-	bodyWrap.className = "usc-credit-body";
-	let totalLen = 0;
-	let actCount = 0;
-	for (const c of credits) {
-		const raw = (c.textContent || "").trim();
-		totalLen += raw.length;
-		if (raw) actCount += raw.split(";").filter((p) => p.trim()).length;
-		bodyWrap.appendChild(c);
-	}
-	const isLong = totalLen > 340;
-	const aside = document.createElement("aside");
-	aside.className = `usc-credit-block${isLong ? " is-foldable" : ""}`;
-	aside.setAttribute("aria-label", "Source credit and amendment history");
-	const countLabel = actCount > 1 ? `${actCount} enactments & amendments` : actCount === 1 ? "1 enactment" : "";
-	const head = document.createElement("div");
-	head.className = "usc-credit-head";
-	head.innerHTML = `<span class="usc-credit-title">Source credit &amp; amendment history</span>${countLabel ? `<span class="usc-credit-meta">${escapeHtml(countLabel)}</span>` : ""}`;
-	aside.appendChild(head);
-	aside.appendChild(bodyWrap);
-	if (isLong) {
-		const btn = document.createElement("button");
-		btn.type = "button";
-		btn.className = "inline-link usc-credit-toggle";
-		btn.dataset.uscCreditToggle = "1";
-		btn.setAttribute("aria-expanded", "false");
-		btn.textContent = "Show full history";
-		aside.appendChild(btn);
-	}
-	regBody.appendChild(aside);
-}
-/** Ensure any bare `<table>` inside rendered note HTML sits inside `.table-wrap > table.reg-table`
-*  (defense-in-depth if a running server hasn't reloaded `uslm_html.py` yet). */
-function enhanceUscNoteTables(root) {
-	if (!root) return;
-	for (const tbl of root.querySelectorAll(".usc-note-rich table")) {
-		tbl.classList.add("reg-table");
-		if (!tbl.parentElement?.classList.contains("table-wrap")) {
-			const wrap = document.createElement("div");
-			wrap.className = "table-wrap";
-			tbl.parentNode?.insertBefore(wrap, tbl);
-			wrap.appendChild(tbl);
-		}
-	}
-}
-/** Fill the title or chapter page's notes slot (FT-26) once the page has painted; silent on failure. */
-async function fillUscLevelNotes(titleNum, path, label, seq, signal) {
-	const data = await fetchUscLevelNotes(titleNum, path, { signal }).catch(() => null);
-	if (seq !== state.routeSeq) return;
-	const slot = document.getElementById("usc-level-notes");
-	if (slot && data?.notes?.length) {
-		slot.innerHTML = uscNotesHtml(data.notes, "usc-notes", `Notes on ${label}`);
-		enhanceUscNoteTables(slot);
-	}
-}
-function nodeStats(n) {
-	if (n.t === "section") return {
-		total: 1,
-		inactive: n.s ? 1 : 0,
-		first: n.s ? null : n.id
-	};
-	let total = 0;
-	let inactive = 0;
-	let first = null;
-	for (const c of n.c || []) {
-		const s = nodeStats(c);
-		total += s.total;
-		inactive += s.inactive;
-		if (!first && s.first) first = s.first;
-	}
-	return {
-		total,
-		inactive,
-		first
-	};
-}
-function nodeDisplayLabel(n) {
-	const raw = (n.l || n.id || "").trim();
-	return n.t === "section" ? raw.replace(/^§\s*/, "§ ") : raw;
-}
-function setUscActiveCorpus(titleNum, meta) {
-	const id = `us:usc:${titleNum}-u.s.c.`;
-	state.activeCorpusId = id;
-	state.activeCorpus = {
-		corpus_id: id,
-		tier: "federal-statute",
-		jurisdiction: "US",
-		jurisdiction_label: "Federal",
-		code: uscCite(titleNum),
-		title_num: titleNum,
-		name: meta?.title_name || `Title ${titleNum}`,
-		desk: "all",
-		agencies: ["U.S. Congress"],
-		edition: meta?.release_point || null,
-		section_count: meta?.section_count || 0,
-		installed: true,
-		status_label: "Installed"
-	};
-}
-async function ensureUscTitleData(titleNum, signal) {
-	let meta = state.installedUscTitles.find((t) => t.title === titleNum) || null;
-	let tree = state.uscTrees.get(titleNum) || null;
-	const [fetchedMeta, fetchedTree] = await Promise.all([meta ? Promise.resolve(meta) : fetchUscMeta(titleNum, { signal }), tree ? Promise.resolve(tree) : fetchUscTree(titleNum, { signal })]);
-	if (fetchedMeta) meta = fetchedMeta;
-	if (fetchedTree) {
-		tree = fetchedTree;
-		state.uscTrees.set(titleNum, fetchedTree);
-	}
-	return {
-		meta,
-		tree
-	};
-}
-function renderUscTitleStart(titleNum, meta, tree) {
-	setViewHead("");
-	document.title = `${uscCite(titleNum)} ${meta?.title_name || `Title ${titleNum}`} — FRAMEWORK`;
-	const top = tree?.c || [];
-	const firstActive = tree ? nodeStats(tree).first : null;
-	const installedCfr = new Set(state.installedTitles.map((t) => t.title));
-	const citePrefix = uscCite(titleNum);
-	const linkedCfr = [...new Set(allSystemFrameworks().filter((c) => c.tier === "federal-statute" && (c.code || "").startsWith(citePrefix)).flatMap((c) => c.linked_titles || []))].sort((a, b) => a - b);
-	const rows = top.map((n) => {
-		const s = nodeStats(n);
-		const num = formatUscDivisionText(nodeDisplayLabel(n));
-		const name = formatUscDivisionText(n.d || "");
-		const dim = s.total > 0 && s.inactive === s.total;
-		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
-		const status = n.t === "section" ? n.s ? `<span class="lib-row-note">${escapeHtml(n.s)}</span>` : "" : `${escapeHtml(fmtSections(s.total - s.inactive) || "No active sections")}${s.inactive ? `<span class="lib-row-note">${s.inactive} repealed or omitted</span>` : ""}`;
-		return `<a class="lib-row${dim ? " is-dim" : ""}" href="${href}" data-hay="${escapeHtml(`${num} ${name}`.toLowerCase())}">
-      <span class="lib-main"><span class="lib-num">${escapeHtml(num)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
-      <span class="lib-status">${status}</span>
-    </a>`;
-	}).join("");
-	const recentProv = loadRecentProvisions().find((p) => p.key.startsWith(`usc:${titleNum}:`));
-	const primaryAction = recentProv ? `<a class="btn btn-sm btn-accent" href="${escapeHtml(recentProv.href)}">${icon("book")} Continue ${escapeHtml(recentProv.label)}</a>` : firstActive ? `<a class="btn btn-sm btn-accent" href="${uscSectionHref(titleNum, firstActive)}">${icon("book")} Start reading</a>` : "";
-	const deckParts = [
-		uscTitleSummary(titleNum) || "Permanent federal statutes enacted by Congress.",
-		meta?.positive_law ? "Positive law" : "",
-		meta?.current_through ? `Current through ${meta.current_through}` : ""
-	].filter(Boolean).join(" — ");
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
-	dom.view.innerHTML = `<div class="ts-front">
-    <header class="const-doc-head usc-doc-head cfr-ts-head">
-      <div class="doc-kicker" data-ref-tier="usc">
-        <a href="#/library/usc">U.S. Code</a>${sep}<span>${escapeHtml(uscCite(titleNum))}</span>${meta?.release_point ? `${sep}<span>Release ${escapeHtml(meta.release_point)}</span>` : ""}${meta?.section_count ? `${sep}<span>${meta.section_count.toLocaleString()} sections</span>` : ""}${sep}${statPill("synced", "Installed", { bare: true })}
-      </div>
-      <h1 class="const-unit-title">
-        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(`TITLE ${uscTitleLabel(titleNum).toUpperCase()}${isUscAppendix(titleNum) ? " APPENDIX" : ""} · UNITED STATES CODE`)}</span>
-        <span class="const-title-name">${escapeHtml(meta?.title_name || `Title ${titleNum}`)}</span>
-      </h1>
-      <p class="const-doc-deck">
-        <span>${escapeHtml(deckParts)}</span>
-        <span class="const-doc-cite">${escapeHtml(uscCite(titleNum))}</span>
-      </p>
-      <div class="doc-actions">
-        ${primaryAction}
-        <button type="button" class="btn btn-sm" id="usc-open-contents">${icon("book")} Contents</button>
-        <a class="btn btn-sm" href="${uscLibHref(titleNum)}">Title in Library</a>
-      </div>
-      ${linkedCfr.length ? `<div class="story-links usc-ts-links"><span class="story-links-lbl">Implemented by</span>${cfrChipsHtml(linkedCfr, installedCfr)}</div>` : ""}
-    </header>
-    <section class="ts-section cfr-ts-dir" aria-label="Contents">
-      <div class="ts-sec-flag cfr-ts-dir-head">
-        <div class="cfr-ts-dir-title">
-          <span class="ts-flag-label">Chapters &amp; Divisions</span>
-          <span class="ts-flag-meta">${plural(top.length, "division")}</span>
-        </div>
-        <div class="cfr-ts-dir-tools">
-          <input class="search-filter-input cfr-ts-filter" id="usc-node-filter" type="search" placeholder="Filter chapters…" aria-label="Filter chapters" autocomplete="off" spellcheck="false">
-        </div>
-      </div>
-      <div class="lib-list" id="usc-node-list">${rows || "<p class=\"lib-none\">No contents found in this title.</p>"}</div>
-      <div class="lib-none" id="usc-node-none" aria-live="polite" hidden>Nothing matches that filter.</div>
-    </section>
-    <div id="usc-level-notes"></div>
-  </div>`;
-	enterView();
-}
-function renderUscNode(titleNum, meta, tree, nodeId) {
-	const hit = findNodeAndParent(tree, nodeId);
-	if (!hit) {
-		setViewHead("");
-		renderViewError(dom.view, "Chapter not found", `${uscCite(titleNum)} does not contain “${nodeId}”.`);
-		return;
-	}
-	const { node, ancestors, siblings, index } = hit;
-	const nodeLabel = formatUscDivisionText(nodeDisplayLabel(node));
-	const nodeName = formatUscDivisionText(node.d || "");
-	document.title = `${uscCite(titleNum)} ${nodeLabel}${nodeName ? " " + nodeName : ""} — FRAMEWORK`;
-	const prevSib = index > 0 ? siblings[index - 1] : null;
-	const nextSib = index >= 0 && index < siblings.length - 1 ? siblings[index + 1] : null;
-	setViewHead(prevSib || nextSib ? `<div class="doc-step">${prevSib ? docStepBtn("part", -1, uscNodeHref(titleNum, prevSib.id), formatUscDivisionText(nodeDisplayLabel(prevSib)), formatUscDivisionText(prevSib.d || "")) : "<span class=\"doc-step-spacer\"></span>"}<span class="doc-step-cur">${escapeHtml(nodeLabel)}</span>${nextSib ? docStepBtn("part", 1, uscNodeHref(titleNum, nextSib.id), formatUscDivisionText(nodeDisplayLabel(nextSib)), formatUscDivisionText(nextSib.d || "")) : "<span class=\"doc-step-spacer\"></span>"}</div>` : "");
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
-	const crumbs = [`<a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}${meta?.title_name ? ` · ${escapeHtml(meta.title_name)}` : ""}</a>`, ...ancestors.map((a) => `<a href="${uscNodeHref(titleNum, a.id)}">${escapeHtml(formatUscDivisionText(nodeDisplayLabel(a)))}</a>`)].join(sep);
-	const rows = (node.c || []).map((c) => {
-		const num = c.t === "section" ? nodeDisplayLabel(c) : formatUscDivisionText(nodeDisplayLabel(c));
-		const name = c.t === "section" ? c.d || "" : formatUscDivisionText(c.d || "");
-		const href = c.t === "section" ? uscSectionHref(titleNum, c.id) : uscNodeHref(titleNum, c.id);
-		const s = c.t === "section" ? null : nodeStats(c);
-		const dim = c.t === "section" ? Boolean(c.s) : Boolean(s && s.total > 0 && s.inactive === s.total);
-		const status = c.t === "section" ? c.s ? `<span class="lib-row-note">${escapeHtml(c.s)}</span>` : "" : `${escapeHtml(fmtSections((s?.total || 0) - (s?.inactive || 0)) || "No active sections")}`;
-		return `<a class="lib-row${dim ? " is-dim" : ""}" href="${href}" data-hay="${escapeHtml(`${num} ${name}`.toLowerCase())}">
-      <span class="lib-main"><span class="lib-num">${escapeHtml(num)}</span><span class="lib-name">${escapeHtml(name)}</span></span>
-      <span class="lib-status">${status}</span>
-    </a>`;
-	}).join("");
-	const counts = nodeStats(node);
-	const deckParts = [
-		counts.total ? plural(counts.total - counts.inactive, "active section") : "",
-		counts.inactive ? `${counts.inactive} repealed or omitted` : "",
-		meta?.release_point ? `Release ${meta.release_point}` : ""
-	].filter(Boolean);
-	dom.view.innerHTML = `<div class="usc-node-page">
-    <header class="const-doc-head usc-doc-head">
-      <div class="doc-kicker" data-ref-tier="usc">${crumbs}</div>
-      <h1 class="doc-title const-unit-title">
-        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(`${uscCite(titleNum).toUpperCase()} · ${nodeLabel.toUpperCase()}`)}</span>
-        <span class="const-title-name">${escapeHtml(nodeName || nodeLabel)}</span>
-      </h1>
-      ${deckParts.length ? `<p class="const-doc-deck"><span>${escapeHtml(deckParts.join(" · "))}</span></p>` : ""}
-    </header>
-    <div class="doc-actions">
-      ${counts.first ? `<a class="btn btn-accent" href="${uscSectionHref(titleNum, counts.first)}">${icon("book")} Start reading</a>` : ""}
-      <div class="spacer"></div>
-      <div class="doc-actions-util">
-        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
-      </div>
-    </div>
-    <div class="usc-node-tools">
-      <input class="lib-filter" id="usc-node-filter" type="search" placeholder="Filter sections and subchapters…" aria-label="Filter sections" autocomplete="off" spellcheck="false">
-    </div>
-    <div class="lib-list" id="usc-node-list">${rows || "<p class=\"lib-none\">No sections in this division.</p>"}</div>
-    <div class="lib-none" id="usc-node-none" aria-live="polite" hidden>Nothing matches that filter.</div>
-    <div id="usc-level-notes"></div>
-  </div>`;
-	enterView();
-}
-var uscUnitHref = (title, id, view) => `${uscSectionHref(title, id)}/${encodeURIComponent(view)}`;
-/** The pinned header, as the CFR builds it: ‹ section | ‹ unit … unit › | section › in units mode. */
-function uscStepHtml(titleNum, d, reading) {
-	const secBtn = (s, dir) => s ? docStepBtn("section", dir, uscSectionHref(titleNum, s.id), s.label, s.heading || "") : "";
-	const unitBtn = (u, dir) => u ? docStepBtn(unitKind(u), dir, uscUnitHref(titleNum, d.id, u.key), unitShort(u), unitName(u)) : "";
-	const sep = "<span class=\"doc-step-sep\" aria-hidden=\"true\"></span>";
-	const units = reading === "units";
-	const left = [secBtn(d.prev, -1), units ? unitBtn(d.unit_prev, -1) : ""].filter(Boolean).join(sep);
-	const right = [units ? unitBtn(d.unit_next, 1) : "", secBtn(d.next, 1)].filter(Boolean).join(sep);
-	if (!left && !right) return "";
-	return `<nav class="doc-step" aria-label="Previous and next">${left}<span class="spacer"></span>${right}</nav>`;
-}
-function renderUscSection(titleNum, meta, d, full) {
-	const outline = d.outline || [];
-	const reading = d.mode === "units" && d.unit ? "units" : "scroll";
-	const unitIdx = reading === "units" ? outline.findIndex((u) => u.key === d.unit) : -1;
-	const current = unitIdx >= 0 ? outline[unitIdx] : null;
-	setViewHead(uscStepHtml(titleNum, d, reading) + railHtml({
-		id: d.id,
-		outline,
-		unit: d.unit || ""
-	}, reading, (key) => uscUnitHref(titleNum, d.id, key)));
-	const chapter = [...d.path || []].reverse().find((p) => p.t === "chapter") || (d.path || [])[0] || null;
-	const chapterNum = chapter?.l ? formatUscDivisionText(chapter.l) : "";
-	const chapterLabel = [chapterNum, chapter?.d ? formatUscDivisionText(chapter.d) : ""].filter(Boolean).join(" · ");
-	const chapterLink = chapter && chapterLabel ? chapter.id ? `<a href="${uscNodeHref(titleNum, chapter.id)}">${escapeHtml(chapterNum || chapterLabel)}</a>` : escapeHtml(chapterNum || chapterLabel) : "";
-	const label = (d.label || `§ ${d.id}`).replace(/\.\s*$/, "");
-	const fullCite = `${uscCite(titleNum)} ${label}`;
-	const subhead = uscSectionSubhead({
-		titleNum,
-		titleName: meta?.title_name,
-		path: d.path,
-		positiveLaw: meta?.positive_law,
-		unitCount: outline.length
-	});
-	document.title = `${fullCite}${current ? " " + unitShort(current) : ""} — FRAMEWORK`;
-	recordProvisionVisit({
-		key: `usc:${titleNum}:${d.id}`,
-		refTier: "usc",
-		frameworkLabel: uscCite(titleNum),
-		parentLabel: chapterLabel || void 0,
-		parentHref: chapter?.id ? uscNodeHref(titleNum, chapter.id) : uscTitleHref(titleNum),
-		unitLabel: current ? unitShort(current) : void 0,
-		label,
-		heading: d.heading || "",
-		href: current ? uscUnitHref(titleNum, d.id, current.key) : uscSectionHref(titleNum, d.id),
-		visitedAt: Date.now()
-	});
-	const toggle = d.mode !== "units" ? "" : full ? `<a class="btn" href="${uscSectionHref(titleNum, d.id)}" data-usc-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${uscUnitHref(titleNum, d.id, "full")}" data-usc-mode-pref="full">${icon("expand")} See full section</a>`;
-	const unitBanner = current ? `<div class="unit-context"><span>${escapeHtml(current.label ? `Subdivision ${current.label}` : current.title || "")}</span><span class="sep" aria-hidden="true">—</span><span class="unit-pos">Unit ${unitIdx + 1} of ${outline.length}</span></div>` : "";
-	const notes = d.notes || [];
-	const notesHtml = uscNotesHtml(notes, "usc-notes", "Notes");
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
-	dom.view.innerHTML = `
-    <header class="const-doc-head usc-doc-head">
-      <div class="doc-kicker" data-ref-tier="usc">
-        <a href="${uscTitleHref(titleNum)}">${escapeHtml(uscCite(titleNum))}${meta?.title_name ? ` · ${escapeHtml(meta.title_name)}` : ""}</a>${chapterLink ? `${sep}${chapterLink}` : ""}${meta?.release_point ? `${sep}<span>Release ${escapeHtml(meta.release_point)}</span>` : ""}
-      </div>
-      <h1 class="doc-title const-unit-title">
-        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(uscSectionEyebrow(titleNum, label))}</span>
-        <span class="const-title-name">${escapeHtml(d.heading || label)}</span>
-      </h1>
-      <p class="const-doc-deck"><span>${escapeHtml(subhead)}</span><span class="const-doc-cite">${escapeHtml(fullCite)}</span></p>
-    </header>
-
-    <div class="doc-actions">
-      ${toggle}
-      ${chapter?.id ? `<a class="btn" href="${uscNodeHref(titleNum, chapter.id)}" title="Chapter contents">${icon("list")} Chapter</a>` : ""}
-      ${pinButtonHtml(uscSectionRef(titleNum, d))}
-      <button type="button" class="btn" id="usc-btn-cite" data-usc-cite="${escapeHtml(fullCite)}" title="Copy ${escapeHtml(fullCite)}">${icon("link")} Cite</button>
-      ${notes.length ? `<button type="button" class="btn" id="usc-jump-notes">${icon("stack")} Notes (${notes.length})</button>` : ""}
-      <button type="button" class="btn" id="usc-btn-cited" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("link")} <span>Cited by</span></button>
-      <button type="button" class="btn" id="usc-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
-      <button type="button" class="btn" id="usc-btn-laws" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("stack")} <span>Public Laws</span></button>
-      <div class="spacer"></div>
-      <div class="doc-actions-util">
-        <a class="btn" href="/usc/${titleNum}/${encodeURIComponent(d.id)}" target="_blank" rel="noopener" title="Open a printable standalone page">${icon("external")} Standalone</a>
-        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
-        <div class="size-ctl" role="group" aria-label="Text size">
-          <button type="button" id="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
-          <button type="button" id="font-inc" title="Larger text" aria-label="Larger text">A+</button>
-        </div>
-      </div>
-    </div>
-
-    ${d.status ? `<div class="reserved-note">This section is ${escapeHtml(d.status.toLowerCase())}.</div>` : ""}
-    ${unitBanner}
-    <div class="reg-body usc-body" id="reg-body">${d.html}</div>
-    ${notesHtml}`;
-	enhanceUscBodyDom(document.getElementById("reg-body"));
-	enhanceUscNoteTables(dom.view);
-	enhanceDomAnchors(dom.view);
-	updateUscRefsButton();
-	syncMainTabFromRoute({
-		kind: "section",
-		tier: "usc",
-		title: titleNum,
-		sectionId: d.id,
-		unit: d.unit || (full ? "full" : null),
-		label: fullCite,
-		heading: d.heading || "",
-		href: window.location.hash || (full ? uscUnitHref(titleNum, d.id, "full") : uscSectionHref(titleNum, d.id))
-	});
-	enterView();
-	bindRail();
-	if (reading === "scroll") watchRail();
-}
-function updateUscRefsButton() {
-	const btn = document.getElementById("usc-btn-refs");
-	if (!btn) return;
-	const n = collectSectionReferences(dom.view).length;
-	const span = btn.querySelector("span");
-	if (span) span.textContent = n ? `Refs ${n}` : "Refs";
-	btn.hidden = n === 0;
-}
-var citedCache = /* @__PURE__ */ new Map();
-async function fillUscCitedBy(titleNum, sectionId, seq, signal) {
-	const key = `${titleNum}|${sectionId}`;
-	let data = citedCache.get(key) || null;
-	if (!data) {
-		try {
-			data = await fetchUscCitations(titleNum, sectionId, { signal });
-		} catch {
-			return;
-		}
-		if (data) citedCache.set(key, data);
-	}
-	if (!data || !data.count || seq !== state.routeSeq || state.currentUscSection?.id !== sectionId) return;
-	const btn = document.getElementById("usc-btn-cited");
-	if (!btn) return;
-	const span = btn.querySelector("span");
-	if (span) span.textContent = `Cited by ${data.count}`;
-	btn.hidden = false;
-}
-var lawsCache = /* @__PURE__ */ new Map();
-on$1("titles:refreshed", () => {
-	citedCache.clear();
-	lawsCache.clear();
-});
-async function fillUscLaws(titleNum, sectionId, seq, signal) {
-	const key = `${titleNum}|${sectionId}`;
-	let rows = lawsCache.get(key) || null;
-	if (!rows) try {
-		const d = await getJSON(`/api/plaw/usc/${titleNum}/${encodeURIComponent(sectionId)}`, { signal });
-		if (!d.installed) return;
-		rows = d.results;
-		lawsCache.set(key, rows);
-	} catch {
-		return;
-	}
-	if (!rows.length || seq !== state.routeSeq || state.currentUscSection?.id !== sectionId) return;
-	const btn = document.getElementById("usc-btn-laws");
-	if (!btn) return;
-	const span = btn.querySelector("span");
-	if (span) span.textContent = lawAction(rows).label;
-	btn.hidden = false;
-}
-var LAW_KIND = {
-	codified: "placed it here",
-	note: "added a note here",
-	reference: "amends or cites it"
-};
-function lawAction(rows) {
-	let codified = 0, note = 0;
-	for (const r of rows) for (const k of (r.kinds || "").split(",")) if (k === "codified") codified += 1;
-	else if (k === "note") note += 1;
-	if (codified) return {
-		label: `Enacted by ${rows.length}`,
-		badge: "ENACTED BY"
-	};
-	if (note) return {
-		label: `Note added by ${rows.length}`,
-		badge: "NOTE ADDED BY"
-	};
-	return {
-		label: `Cited in ${rows.length}`,
-		badge: "CITED IN"
-	};
-}
-function openUscLaws(btn, rows) {
-	const action = lawAction(rows);
-	const html = rows.slice(0, 60).map((l) => {
-		const how = (l.kinds || "").split(",").map((k) => LAW_KIND[k]).filter(Boolean).join(", ");
-		return citedRow(lawHref(l.id), lawShort(l), [
-			l.title || "",
-			l.approved_date ? shortDate(l.approved_date) : "",
-			how
-		].filter(Boolean).join(" — "));
-	}).join("");
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">${plural(rows.length, "Public Law")} touch this section</div>
-      <span class="peek-badge">${action.badge}</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close Public Laws">${icon("close")}</button>
-    </div>
-    <div class="refs-ledger-wrap"><div class="refs-ledger-group" data-ref-tier="usc">${html}</div></div>
-    <p class="peek-text">From the Public Laws installed on this computer (GovInfo has them from the 113th Congress, 2013, on).</p>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: ".refs-ledger-link",
-		refTier: "usc"
-	});
-}
-function citedRow(href, code, sub) {
-	return `<div class="refs-ledger-row"><a class="refs-ledger-link" href="${href}"><span class="refs-ledger-code">${escapeHtml(code)}</span><span class="refs-ledger-sub">${escapeHtml(sub)}</span></a></div>`;
-}
-function openUscCitedBy(btn, d) {
-	const group = (tier, label, rows) => rows.length ? `<div class="refs-ledger-group" data-ref-tier="${tier}"><div class="refs-ledger-head"><span class="tier-pip" aria-hidden="true"></span><span>${escapeHtml(label)}</span><span class="refs-ledger-count">${rows.length}</span></div>${rows.slice(0, 60).join("")}</div>` : "";
-	const html = `<div class="refs-ledger-wrap">${[
-		group("cfr", "Regulations written under it (Authority)", d.authority.map((a) => citedRow(`#/title/${a.title}/part/${encodeURIComponent(a.part)}`, `${a.title} CFR Part ${a.part}`, "Authority line cites this section"))),
-		group("cross", "CFR sections citing it", d.cfr.map((c) => citedRow(`#/title/${c.title}/section/${encodeURIComponent(c.id)}`, `${c.title} CFR ${c.label}`, c.heading + (c.paragraphs.length ? ` — cites ${c.paragraphs.join(", ")}` : "")))),
-		group("usc", "U.S. Code sections citing it", d.usc.map((u) => citedRow(uscSectionHref(u.title, u.id), `${uscCite(u.title)} ${u.label}`, u.heading)))
-	].join("")}</div>`;
-	citePop.open(btn, `
-    <div class="pop-head-row">
-      <div class="pop-kicker">Cited by ${plural(d.count, "item")} in your library</div>
-      <span class="peek-badge">CITED BY</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close citing sections">${icon("close")}</button>
-    </div>
-    ${html}
-    <p class="peek-text">Only titles installed on this computer are searched.</p>
-  `, {
-		interactive: true,
-		returnFocus: btn,
-		focusSelector: ".refs-ledger-link",
-		refTier: "usc"
-	});
-}
-function renderUscDrawerHtml(titleNum) {
-	const top = state.uscTrees.get(titleNum)?.c || [];
-	const curSection = state.currentUscSection?.id || null;
-	const curNode = state.currentUscNode || null;
-	const isStart = !curSection && !curNode;
-	const chapters = top.map((n) => {
-		const href = n.t === "section" ? uscSectionHref(titleNum, n.id) : uscNodeHref(titleNum, n.id);
-		const active = curNode === n.id || curSection && n.t === "section" && curSection === n.id;
-		const label = formatUscDivisionText(nodeDisplayLabel(n));
-		const name = formatUscDivisionText(n.d || "");
-		const title = name ? ` — ${name}` : "";
-		return `<a class="dr-row${active ? " is-current" : ""}" href="${href}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label + title)}">
-      <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
-      <span class="dr-name">${escapeHtml(label)}${name ? ` — ${escapeHtml(name)}` : ""}</span>
-    </a>`;
-	}).join("");
-	return `<div class="side-filter dr-filter-wrap">
-      <input type="search" class="dr-filter" data-dr-filter placeholder="Filter contents…" aria-label="Filter framework contents" autocomplete="off" spellcheck="false">
-    </div>
-    <div class="dr-scroll">
-    <section class="dr-sec">
-      <h3 class="dr-label"><span>Framework Navigation</span></h3>
-      <a class="dr-row${isStart ? " is-current" : ""}" href="${uscTitleHref(titleNum)}"${isStart ? " aria-current=\"page\"" : ""}>
-        <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span>
-        <span class="dr-name">Title ${uscTitleLabel(titleNum)} start page</span>
-      </a>
-      <a class="dr-row" href="${uscLibHref(titleNum)}">
-        <span class="dr-name">Manage in Library</span>${icon("chevronRight")}
-      </a>
-    </section>
-    <section class="dr-sec">
-      <h3 class="dr-label"><span>Chapters &amp; Divisions</span><span class="dr-count">${top.length}</span></h3>
-      ${chapters || "<p class=\"dr-note\">Loading contents…</p>"}
-    </section>
-    <p class="dr-note" id="dr-filter-empty" hidden>Nothing matches.</p>
-    <div class="dr-foot">
-      <a class="dr-link" href="#/library/usc">U.S. Code catalog</a>
-      <a class="dr-link" href="#/">Back to Home</a>
-    </div>
-  </div>`;
-}
-async function loadUscRoute(titleNum, opts = {}) {
-	const seq = state.routeSeq;
-	const signal = state.routeAbort?.signal;
-	state.currentUscTitle = titleNum;
-	state.currentUscNode = opts.nodeId || null;
-	state.currentUscSection = null;
-	state.currentPlaw = null;
-	state.currentSection = null;
-	const { meta, tree } = await ensureUscTitleData(titleNum, signal);
-	if (seq !== state.routeSeq) return;
-	if (!meta && !tree) {
-		setViewHead("");
-		renderViewError(dom.view, `${uscCite(titleNum)} is not installed`, "Download this U.S. Code title in the Library to read it inside FRAMEWORK.");
-		return;
-	}
-	setUscActiveCorpus(titleNum, meta);
-	const drawerPanel = document.getElementById("panel-corpus");
-	if (drawerPanel) {
-		drawerPanel.innerHTML = renderUscDrawerHtml(titleNum);
-		revealActiveCorpusDrawerRow();
-	}
-	if (opts.sectionId) {
-		try {
-			const prefMode = !opts.view && !opts.para ? getUscPreferredMode(titleNum) : null;
-			const full = opts.view === "full" || prefMode === "full";
-			const pTok = /^\(([0-9A-Za-z]{1,8})\)/.exec(opts.para || "");
-			const unit = full ? null : opts.view || (pTok ? pTok[1].toLowerCase() : "");
-			let sec;
-			try {
-				sec = await fetchUscSection(titleNum, opts.sectionId, { signal }, unit);
-			} catch (err) {
-				if (!pTok || opts.view || err?.name === "AbortError") throw err;
-				sec = await fetchUscSection(titleNum, opts.sectionId, { signal }, null);
-			}
-			if (seq !== state.routeSeq) return;
-			uscParaTools.hide();
-			state.currentUscSection = sec;
-			renderUscSection(titleNum, meta, sec, full);
-			if (opts.para) highlightTarget(dom.view, opts.para);
-			fillUscCitedBy(titleNum, sec.id, seq, signal);
-			fillUscLaws(titleNum, sec.id, seq, signal);
-			if (drawerPanel) drawerPanel.innerHTML = renderUscDrawerHtml(titleNum);
-		} catch (err) {
-			if (err?.name === "AbortError" || seq !== state.routeSeq) return;
-			setViewHead("");
-			renderViewError(dom.view, "Section not found", `${uscCite(titleNum)} § ${opts.sectionId} could not be loaded.`);
-		}
-		return;
-	}
-	if (opts.nodeId) {
-		renderUscNode(titleNum, meta, tree, opts.nodeId);
-		const hit = findNodeAndParent(tree, opts.nodeId);
-		if (hit) fillUscLevelNotes(titleNum, [...hit.ancestors.map((a) => a.id), hit.node.id], formatUscDivisionText(nodeDisplayLabel(hit.node)) || "this division", seq, signal);
-		return;
-	}
-	renderUscTitleStart(titleNum, meta, tree);
-	fillUscLevelNotes(titleNum, [], `Title ${uscTitleLabel(titleNum)}`, seq, signal);
-}
-var uscParaTools = createParaToolsController({
-	root: dom.view,
-	bodySelector: ".usc-body",
-	paraSelector: ".usc-body .reg-p[id]",
-	isActive: () => Boolean(state.currentUscSection && !state.currentSection),
-	getSectionRef: currentSectionRef,
-	citeTitle: "Copy U.S. Code citation"
-});
-onView("click", async (e) => {
-	if (await uscParaTools.handleClick(e)) return;
-	const t = e.target;
-	if (!t) return;
-	if (t.closest("#usc-open-contents")) {
-		openPanel("corpus", { focus: true });
-		return;
-	}
-	const modeBtn = t.closest("a[data-usc-mode-pref]");
-	if (modeBtn && state.currentUscTitle && modeBtn.dataset.uscModePref) saveUscPreferredMode(state.currentUscTitle, modeBtn.dataset.uscModePref);
-	const citeBtn = t.closest("#usc-btn-cite[data-usc-cite]");
-	if (citeBtn) {
-		const cite = citeBtn.dataset.uscCite || "";
-		if (cite) await copyText(cite, `Copied ${cite}`, "Couldn’t copy citation");
-		return;
-	}
-	const creditToggle = t.closest("[data-usc-credit-toggle]");
-	if (creditToggle) {
-		const block = creditToggle.closest(".usc-credit-block");
-		if (block) {
-			const expanded = block.classList.toggle("is-expanded");
-			creditToggle.setAttribute("aria-expanded", String(expanded));
-			creditToggle.textContent = expanded ? "Show less" : "Show full history";
-		}
-		return;
-	}
-	const noteToggle = t.closest("[data-usc-note-toggle]");
-	if (noteToggle) {
-		const item = noteToggle.closest(".usc-note-item");
-		const section = noteToggle.closest(".usc-notes");
-		if (item) {
-			const expanded = item.classList.toggle("is-expanded");
-			noteToggle.setAttribute("aria-expanded", String(expanded));
-			noteToggle.textContent = expanded ? "Show less" : noteToggle.dataset.moreLabel || "Read full note";
-			if (section) syncUscNotesFoldAll(section);
-		}
-		return;
-	}
-	const foldAllBtn = t.closest("[data-usc-notes-fold-all]");
-	if (foldAllBtn) {
-		const section = foldAllBtn.closest(".usc-notes");
-		if (section) {
-			const items = [...section.querySelectorAll(".usc-note-item.is-foldable:not([hidden])")];
-			const shouldExpand = !items.every((el) => el.classList.contains("is-expanded"));
-			for (const item of items) {
-				item.classList.toggle("is-expanded", shouldExpand);
-				const btn = item.querySelector("[data-usc-note-toggle]");
-				if (btn) {
-					btn.setAttribute("aria-expanded", String(shouldExpand));
-					btn.textContent = shouldExpand ? "Show less" : btn.dataset.moreLabel || "Read full note";
-				}
-			}
-			syncUscNotesFoldAll(section);
-		}
-		return;
-	}
-	const catBtn = t.closest("[data-usc-note-cat]");
-	if (catBtn) {
-		const section = catBtn.closest(".usc-notes");
-		if (section) {
-			const cat = catBtn.dataset.uscNoteCat || "all";
-			section.dataset.activeCat = cat;
-			for (const pill of section.querySelectorAll("[data-usc-note-cat]")) {
-				const active = pill === catBtn;
-				pill.classList.toggle("is-active", active);
-				pill.setAttribute("aria-pressed", String(active));
-			}
-			filterUscNotes(section);
-		}
-		return;
-	}
-	if (t.closest("#usc-jump-notes")) {
-		document.getElementById("usc-notes")?.scrollIntoView({
-			behavior: reduceMotion.matches ? "auto" : "smooth",
-			block: "start"
-		});
-		return;
-	}
-	const refsBtn = t.closest("#usc-btn-refs");
-	if (refsBtn && state.currentUscSection) {
-		openRefsLedgerPopover(refsBtn, dom.view);
-		return;
-	}
-	const lawsBtn = t.closest("#usc-btn-laws");
-	if (lawsBtn && state.currentUscSection && state.currentUscTitle) {
-		const rows = lawsCache.get(`${state.currentUscTitle}|${state.currentUscSection.id}`);
-		if (rows) openUscLaws(lawsBtn, rows);
-		return;
-	}
-	const citedBtn = t.closest("#usc-btn-cited");
-	if (citedBtn && state.currentUscSection && state.currentUscTitle) {
-		const data = citedCache.get(`${state.currentUscTitle}|${state.currentUscSection.id}`);
-		if (data) openUscCitedBy(citedBtn, data);
-	}
-});
-onView("input", (e) => {
-	const noteInp = e.target?.closest("[data-usc-notes-filter]");
-	if (noteInp) {
-		const section = noteInp.closest(".usc-notes");
-		if (section) filterUscNotes(section);
-		return;
-	}
-	const inp = e.target?.closest("#usc-node-filter");
-	if (!inp) return;
-	const list = document.getElementById("usc-node-list");
-	const none = document.getElementById("usc-node-none");
-	if (!list) return;
-	const q = inp.value.trim().toLowerCase();
-	let shown = 0;
-	for (const row of list.querySelectorAll(".lib-row")) {
-		const hay = row.dataset.hay || "";
-		const match = !q || hay.includes(q);
-		row.hidden = !match;
-		if (match) shown++;
-	}
-	if (none) none.hidden = shown > 0;
-});
-// src/views/reader_plaw.ts
-var PLAW_MODE_KEY = "plawReadingMode:v1";
-function getPlawPreferredMode() {
-	return lsGet(PLAW_MODE_KEY) || null;
-}
-function savePlawPreferredMode(mode) {
-	lsSet(PLAW_MODE_KEY, mode);
-}
-var LINK_GROUPS = [
-	{
-		kind: "codified",
-		label: "Placed in the U.S. Code at",
-		pill: "Placed in Code",
-		hint: "Its margin notes say these sections now hold its text."
-	},
-	{
-		kind: "note",
-		label: "Added as notes to",
-		pill: "Statutory notes",
-		hint: "Provisions printed as statutory notes under these sections."
-	},
-	{
-		kind: "reference",
-		label: "Amends or cites",
-		pill: "Amends or cites",
-		hint: "U.S. Code sections its text refers to, usually the ones it amends."
-	}
-];
-var PLAW_USC_PREVIEW_LIMIT = 48;
-function setLawActiveCorpus(law) {
-	state.activeCorpusId = `us:plaw:${law.congress}`;
-	state.activeCorpus = {
-		corpus_id: `us:plaw:${law.congress}`,
-		tier: "federal-statute",
-		jurisdiction: "US",
-		jurisdiction_label: "Federal",
-		code: lawShort(law),
-		name: law.title || "Public Law",
-		desk: "all",
-		agencies: ["U.S. Congress"],
-		edition: `${ordinal$1(law.congress)} Congress`,
-		installed: true,
-		status_label: "Installed"
-	};
-}
-function uscChip(l, installed) {
-	const label = `${uscCite(l.title)} § ${l.section}`;
-	const hay = escapeHtml(label.toLowerCase());
-	return installed.has(l.title) ? `<a class="citation-chip" data-ref-tier="usc" data-plaw-usc-item data-hay="${hay}" href="#/usc/${l.title}/section/${encodeURIComponent(l.section)}">${escapeHtml(label)}</a>` : `<a class="citation-chip is-dim" data-ref-tier="uninstalled" data-plaw-usc-item data-hay="${hay}" href="#/library/usc/${l.title}" title="${escapeHtml(`${uscCite(l.title)} isn’t installed`)}">${escapeHtml(label)}</a>`;
-}
-function plawUscPanelHtml(links) {
-	if (!links.length) return "";
-	const installed = new Set((state.installedUscTitles || []).map((t) => t.title));
-	const counts = /* @__PURE__ */ new Map();
-	for (const l of links) counts.set(l.kind, (counts.get(l.kind) || 0) + 1);
-	const activeKinds = LINK_GROUPS.filter((g) => (counts.get(g.kind) || 0) > 0);
-	const groups = activeKinds.map((g) => {
-		const ls = links.filter((l) => l.kind === g.kind);
-		const headChips = ls.slice(0, PLAW_USC_PREVIEW_LIMIT).map((l) => uscChip(l, installed)).join("");
-		const rest = ls.slice(PLAW_USC_PREVIEW_LIMIT);
-		const overflowHtml = rest.length ? `<span class="plaw-usc-overflow" hidden>${rest.map((l) => uscChip(l, installed)).join("")}</span>` : "";
-		const moreLabel = `Show all ${ls.length} sections (+${rest.length} more)`;
-		const expandBtn = rest.length ? `<button type="button" class="inline-link plaw-usc-expand" data-plaw-usc-expand data-more-label="${escapeHtml(moreLabel)}" aria-expanded="false">${escapeHtml(moreLabel)}</button>` : "";
-		return `<div class="plaw-usc-group" data-plaw-usc-group="${escapeHtml(g.kind)}">
-        <h3 class="plaw-usc-head">${escapeHtml(g.label)} <span class="usc-notes-count">${ls.length}</span></h3>
-        <p class="plaw-usc-hint">${escapeHtml(g.hint)}</p>
-        <div class="story-links">${headChips}${overflowHtml}</div>
-        ${expandBtn}
-      </div>`;
-	}).join("");
-	const toolsHtml = links.length >= 8 ? `<div class="const-notes-tools">
-        <input type="search" class="lib-filter const-notes-filter" data-plaw-usc-filter placeholder="Filter U.S. Code sections…" aria-label="Filter U.S. Code sections" autocomplete="off" spellcheck="false">
-      </div>` : "";
-	const catsHtml = activeKinds.length >= 2 ? `<div class="usc-notes-cats" role="group" aria-label="Filter U.S. Code links by type">
-        <button type="button" class="sf-pill is-active" data-plaw-usc-kind="all" aria-pressed="true">All <span class="sf-pill-count">${links.length}</span></button>
-        ${activeKinds.map((g) => `<button type="button" class="sf-pill" data-plaw-usc-kind="${escapeHtml(g.kind)}" aria-pressed="false">${escapeHtml(g.pill)} <span class="sf-pill-count">${counts.get(g.kind) || 0}</span></button>`).join("")}
-      </div>` : "";
-	return `<section class="usc-notes plaw-usc" id="plaw-usc" data-active-kind="all" aria-label="Where it went in the U.S. Code">
-      <div class="const-notes-bar">
-        <h2 class="usc-notes-head">Where it went in the U.S. Code <span class="usc-notes-count">${links.length}</span></h2>
-        ${toolsHtml}
-      </div>
-      ${catsHtml}
-      ${groups}
-      <p class="lib-none plaw-usc-none" aria-live="polite" hidden>No U.S. Code section matches that filter.</p>
-    </section>`;
-}
-function filterPlawUsc(section) {
-	const activeKind = section.dataset.activeKind || "all";
-	const q = (section.querySelector("[data-plaw-usc-filter]")?.value || "").trim().toLowerCase();
-	section.classList.toggle("is-filtering", q.length > 0);
-	let totalShown = 0;
-	for (const grp of section.querySelectorAll("[data-plaw-usc-group]")) {
-		const kindOk = activeKind === "all" || grp.dataset.plawUscGroup === activeKind;
-		let grpShown = 0;
-		for (const item of grp.querySelectorAll("[data-plaw-usc-item]")) {
-			const match = kindOk && (!q || (item.dataset.hay || "").includes(q));
-			item.hidden = !match;
-			if (match) grpShown += 1;
-		}
-		grp.hidden = !kindOk || grpShown === 0;
-		totalShown += grpShown;
-	}
-	const none = section.querySelector(".plaw-usc-none");
-	if (none) none.hidden = totalShown > 0;
-}
-/** Polish rendered Public Law body DOM in place: remove GPO soft hyphens, insert division
-*  banners between structural group changes, upgrade `.plaw-sec-head` into two-tier eyebrows
-*  with de-shouted serif titles, and style the enacting formula & long title cleanly. */
-function enhancePlawBodyDom(regBody, outline) {
-	if (!regBody) return;
-	const walker = document.createTreeWalker(regBody, NodeFilter.SHOW_TEXT);
-	let node;
-	while (node = walker.nextNode()) if (node.nodeValue && node.nodeValue.includes("­")) node.nodeValue = node.nodeValue.replace(/\u00ad/g, "");
-	const byKey = new Map(outline.map((u) => [u.key, u]));
-	let lastGroup = "";
-	for (const secEl of regBody.querySelectorAll(":scope > section.reg-unit[data-unit]")) {
-		const formatted = formatPlawGroupLabel(byKey.get(secEl.dataset.unit || "")?.group_label);
-		if (formatted && formatted !== lastGroup) {
-			const banner = document.createElement("div");
-			banner.className = "plaw-group-banner";
-			banner.innerHTML = `<span class="plaw-group-eyebrow">${escapeHtml(formatted)}</span>`;
-			secEl.parentNode?.insertBefore(banner, secEl);
-			lastGroup = formatted;
-		}
-	}
-	for (const h2 of regBody.querySelectorAll("h2.plaw-sec-head")) {
-		const titleSpan = h2.querySelector(".plaw-sec-title");
-		const titleText = formatUscDivisionText((titleSpan?.textContent || "").trim());
-		let rawNum = "";
-		if (h2.firstChild && h2.firstChild.nodeType === Node.TEXT_NODE) rawNum = (h2.firstChild.nodeValue || "").trim();
-		else rawNum = (h2.textContent || "").replace(titleSpan?.textContent || "", "").trim();
-		h2.innerHTML = `<span class="plaw-sec-num">${escapeHtml(formatPlawSectionLabel(rawNum))}</span>${titleText ? `<span class="plaw-sec-title">${escapeHtml(titleText)}</span>` : ""}`;
-	}
-	let firstPreamble = true;
-	for (const p of regBody.querySelectorAll(".plaw-preamble")) {
-		const txt = (p.textContent || "").trim();
-		if (/^(?:Be it enacted|Resolved) by the Senate/i.test(txt)) p.classList.add("plaw-enacting");
-		else if (firstPreamble && /^(?:An Act|Joint Resolution)/i.test(txt)) p.classList.add("plaw-long-title");
-		firstPreamble = false;
-	}
-	for (const runin of regBody.querySelectorAll(".reg-p.lvl-1 > strong.runin")) {
-		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
-		if (txt) runin.textContent = txt;
-	}
-}
-var unitHref = (id, key) => lawHref(id, key);
-function stepHtml(law, t) {
-	const btn = (u, dir) => u ? docStepBtn("section", dir, unitHref(law.id, u.key), unitShort(u), formatUscDivisionText(unitName(u))) : "";
-	const left = btn(t.unit_prev, -1);
-	const right = btn(t.unit_next, 1);
-	if (!left && !right) return "";
-	return `<nav class="doc-step" aria-label="Previous and next">${left}<span class="spacer"></span>${right}</nav>`;
-}
-function renderLaw(law, t, full) {
-	const reading = t.mode === "units" && t.unit ? "units" : "scroll";
-	const outline = t.outline || [];
-	const idx = reading === "units" ? outline.findIndex((u) => u.key === t.unit) : -1;
-	const cur = idx >= 0 ? outline[idx] : null;
-	const cleanOutline = outline.map((u) => ({
-		...u,
-		title: formatUscDivisionText(u.title || ""),
-		group_label: formatPlawGroupLabel(u.group_label) || null
-	}));
-	setViewHead(stepHtml(law, t) + railHtml({
-		id: law.id,
-		outline: cleanOutline,
-		unit: t.unit || ""
-	}, reading, (key) => unitHref(law.id, key)));
-	const short = lawShort(law);
-	const cite = lawCitation(law);
-	const { title: displayTitle, officialDeck } = plawDisplayHeadings({
-		lawId: law.id,
-		officialTitle: law.title,
-		xmlShortTitle: t.short_title
-	});
-	const secCount = outline.filter((u) => u.key !== "preamble" && u.key !== "text").length;
-	const approvedDate = validPlawDate(law.approved_date);
-	const metaLine = [secCount >= 2 ? `${secCount} sections` : "", law.statute || ""].filter(Boolean).join(" · ");
-	const deckText = officialDeck ? metaLine ? `${officialDeck} — ${metaLine}` : officialDeck : [
-		`${ordinal$1(law.congress)} Congress`,
-		approvedDate ? `Enacted ${shortDate(approvedDate)}` : "",
-		metaLine
-	].filter(Boolean).join(" · ");
-	document.title = `${short}${cur ? ` ${unitShort(cur)}` : ""} — FRAMEWORK`;
-	recordProvisionVisit({
-		key: `plaw:${law.id}`,
-		refTier: "usc",
-		frameworkLabel: "Public Laws",
-		parentLabel: `${ordinal$1(law.congress)} Congress`,
-		parentHref: plawLibHref(law.congress),
-		unitLabel: cur ? unitShort(cur) : void 0,
-		label: short,
-		heading: displayTitle || law.title || "",
-		href: cur ? unitHref(law.id, cur.key) : lawHref(law.id),
-		visitedAt: Date.now()
-	});
-	const plawRef = {
-		id: law.id,
-		congress: law.congress,
-		label: short,
-		title: displayTitle,
-		cite,
-		edition: `${ordinal$1(law.congress)} Congress`
-	};
-	state.currentPlaw = plawRef;
-	setLawActiveCorpus(law);
-	fillTitleSelect();
-	applyNav();
-	const sep = "<span class=\"sep\" aria-hidden=\"true\">—</span>";
-	const toggle = t.mode !== "units" ? "" : full ? `<a class="btn" href="${lawHref(law.id)}" data-plaw-mode-pref="units">${icon("stack")} Read in parts</a>` : `<a class="btn" href="${lawHref(law.id, "full")}" data-plaw-mode-pref="full">${icon("expand")} See full law</a>`;
-	const curGroup = formatPlawGroupLabel(cur?.group_label);
-	const banner = cur ? `<div class="unit-context"><span>${escapeHtml(curGroup || short)}</span>${sep}<span class="unit-pos">Section ${idx + 1} of ${outline.length}</span></div>` : "";
-	const head = cur && cur.key !== "preamble" && cur.label ? `<h2 class="plaw-sec-head">${escapeHtml(cur.label)}${cur.title ? ` <span class="plaw-sec-title">${escapeHtml(cur.title)}</span>` : ""}</h2>` : "";
-	const links = law.usc || [];
-	dom.view.innerHTML = `
-    <header class="const-doc-head plaw-doc-head">
-      <div class="doc-kicker" data-ref-tier="usc">
-        <a href="${plawLibHref(law.congress)}">Public Laws</a>${sep}<a href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress (${congressYears(law.congress)})</a>
-        ${approvedDate ? `${sep}<span>Signed ${escapeHtml(shortDate(approvedDate))}</span>` : ""}
-        ${law.bill ? `${sep}<span>${escapeHtml(law.bill)}</span>` : ""}
-      </div>
-      <h1 class="doc-title const-unit-title">
-        <span class="const-title-eyebrow usc-title-eyebrow">${escapeHtml(plawEyebrow(law))}</span>
-        <span class="const-title-name${displayTitle.length > 110 ? " is-long-title" : ""}">${escapeHtml(displayTitle)}</span>
-      </h1>
-      <p class="const-doc-deck"><span>${escapeHtml(deckText)}</span><span class="const-doc-cite">${escapeHtml(cite)}</span></p>
-    </header>
-    <div class="doc-actions">
-      ${toggle}
-      ${pinButtonHtml(plawSectionRef(plawRef))}
-      <button type="button" class="btn" id="plaw-btn-cite" data-plaw-cite="${escapeHtml(cite)}" title="Copy ${escapeHtml(cite)}">${icon("link")} Cite</button>
-      <button type="button" class="btn" id="plaw-btn-refs" aria-haspopup="dialog" aria-expanded="false" hidden>${icon("list")} <span>Refs</span></button>
-      ${links.length ? `<button type="button" class="btn" id="plaw-jump-usc">${icon("list")} U.S. Code (${links.length})</button>` : ""}
-      <div class="spacer"></div>
-      <div class="doc-actions-util">
-        <button type="button" class="btn" id="btn-copy-link" title="Copy direct link">${icon("link")} Copy link</button>
-        <div class="size-ctl" role="group" aria-label="Text size">
-          <button type="button" id="font-dec" title="Smaller text" aria-label="Smaller text">A−</button>
-          <button type="button" id="font-inc" title="Larger text" aria-label="Larger text">A+</button>
-        </div>
-      </div>
-    </div>
-    ${banner}
-    <div class="reg-body usc-body plaw-body" id="reg-body">${head}${t.html}</div>
-    ${plawUscPanelHtml(links)}
-    <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} — SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
-	enhancePlawBodyDom(document.getElementById("reg-body"), outline);
-	enhanceDomAnchors(dom.view);
-	const refs = collectSectionReferences(dom.view);
-	const refsBtn = document.getElementById("plaw-btn-refs");
-	if (refsBtn && refs.length) {
-		const span = refsBtn.querySelector("span");
-		if (span) span.textContent = `Refs ${refs.length}`;
-		refsBtn.hidden = false;
-	}
-	syncMainTabFromRoute({
-		kind: "section",
-		tier: "usc",
-		title: law.congress,
-		sectionId: `plaw:${law.id}`,
-		unit: t.unit || (full ? "full" : null),
-		label: short,
-		heading: displayTitle,
-		href: window.location.hash || (full ? lawHref(law.id, "full") : lawHref(law.id))
-	});
-	enterView();
-	bindRail();
-	if (reading === "scroll") watchRail();
-}
-function renderPlawDrawerHtml(law, t) {
-	const outline = t?.outline || [];
-	const cur = t?.unit || null;
-	let lastGroup = null;
-	const rows = outline.slice(0, 400).map((u) => {
-		const cleanGroup = formatPlawGroupLabel(u.group_label);
-		const groupHead = cleanGroup && cleanGroup !== lastGroup ? `<h3 class="dr-label"><span>${escapeHtml(cleanGroup)}</span></h3>` : "";
-		lastGroup = cleanGroup || lastGroup;
-		const active = cur === u.key;
-		const label = [u.label ? formatUscDivisionText(u.label) : "", formatUscDivisionText(u.title || "")].filter(Boolean).join(" — ");
-		return `${groupHead}<a class="dr-row${active ? " is-current" : ""}" href="${unitHref(law.id, u.key)}"${active ? " aria-current=\"page\"" : ""} title="${escapeHtml(label)}">
-        <span class="tier-pip" data-ref-tier="usc" aria-hidden="true"></span><span class="dr-name">${escapeHtml(label || u.key)}</span></a>`;
-	}).join("");
-	return `<div class="side-filter dr-filter-wrap">
-      <input type="search" class="dr-filter" data-dr-filter placeholder="Filter contents…" aria-label="Filter framework contents" autocomplete="off" spellcheck="false">
-    </div>
-    <div class="dr-scroll">
-    <section class="dr-sec">
-      <h3 class="dr-label"><span>${escapeHtml(lawShort(law))}</span><span class="dr-count">${outline.length}</span></h3>
-      ${rows || "<p class=\"dr-note\">This law is one page.</p>"}
-    </section>
-    <p class="dr-note" id="dr-filter-empty" hidden>Nothing matches.</p>
-    <div class="dr-foot">
-      <a class="dr-link" href="${plawLibHref(law.congress)}">${ordinal$1(law.congress)} Congress</a>
-      <a class="dr-link" href="#/">Back to Home</a>
-    </div>
-  </div>`;
-}
-async function loadLawRoute(id, view) {
-	const seq = state.routeSeq;
-	const signal = state.routeAbort?.signal;
-	state.currentSection = null;
-	state.currentPart = null;
-	state.currentUscSection = null;
-	state.currentConstUnit = null;
-	state.currentPlaw = null;
-	plawParaTools.hide();
-	const prefMode = !view ? getPlawPreferredMode() : null;
-	const full = view === "full" || prefMode === "full";
-	const unitQ = full ? "" : `?unit=${encodeURIComponent(view || "")}`;
-	try {
-		const [law, text] = await Promise.all([getJSON(`/api/plaw/law/${encodeURIComponent(id)}?text=false`, { signal }), getJSON(`/api/plaw/law/${encodeURIComponent(id)}/text${unitQ}`, { signal })]);
-		if (seq !== state.routeSeq) return;
-		setLawActiveCorpus(law);
-		const drawer = document.getElementById("panel-corpus");
-		if (drawer) {
-			drawer.innerHTML = renderPlawDrawerHtml(law, text);
-			revealActiveCorpusDrawerRow();
-		}
-		renderLaw(law, text, full);
-	} catch (err) {
-		if (err?.name === "AbortError" || seq !== state.routeSeq) return;
-		setViewHead("");
-		const msg = err instanceof Error ? err.message : String(err);
-		if (/isn't installed|No such law/i.test(msg)) {
-			document.title = "Public Law — FRAMEWORK";
-			dom.view.innerHTML = emptyStateHtml({
-				title: "This law isn’t in your library",
-				body: "Public Laws download by Congress from the Library’s Public Laws tab.",
-				actionsHtml: `<a class="btn btn-accent" href="#/library/plaw">${icon("download")} Open the Public Laws tab</a>`
-			});
-			return;
-		}
-		renderViewError(dom.view, "Couldn’t open this law", msg);
-	}
-}
-var plawParaTools = createParaToolsController({
-	root: dom.view,
-	bodySelector: ".plaw-body",
-	paraSelector: ".plaw-body .reg-p[id]:not(.plaw-preamble)",
-	isActive: () => Boolean(state.currentPlaw),
-	getSectionRef: currentSectionRef,
-	allowUnmarked: true,
-	citeTitle: "Copy Public Law citation",
-	formatCite: (ref, para, el) => {
-		const unitHead = el.closest(".reg-unit")?.querySelector(".plaw-sec-num")?.textContent || document.querySelector(".plaw-body > .plaw-sec-head .plaw-sec-num")?.textContent || "";
-		const secMatch = /^(?:SEC\.?|SECTION)\s+([0-9A-Za-z-]+)\.?$/i.exec(unitHead.trim());
-		const secNum = secMatch ? secMatch[1] : "";
-		if (secNum) return `${ref.label}, § ${secNum}${para}`;
-		return para ? `${ref.label} ${para}` : ref.label;
-	}
-});
-onView("click", async (e) => {
-	if (await plawParaTools.handleClick(e)) return;
-	const t = e.target;
-	if (!t) return;
-	const modeBtn = t.closest("a[data-plaw-mode-pref]");
-	if (modeBtn?.dataset.plawModePref) savePlawPreferredMode(modeBtn.dataset.plawModePref);
-	const refsBtn = t.closest("#plaw-btn-refs");
-	if (refsBtn && state.currentPlaw) {
-		openRefsLedgerPopover(refsBtn);
-		return;
-	}
-	const cite = t.closest("#plaw-btn-cite");
-	if (cite) {
-		const text = cite.dataset.plawCite || "";
-		await copyText(text, `Copied ${text}`, "Couldn’t copy the citation");
-		return;
-	}
-	const kindBtn = t.closest("[data-plaw-usc-kind]");
-	if (kindBtn) {
-		const section = kindBtn.closest("#plaw-usc");
-		if (section) {
-			section.dataset.activeKind = kindBtn.dataset.plawUscKind || "all";
-			for (const pill of section.querySelectorAll("[data-plaw-usc-kind]")) {
-				const active = pill === kindBtn;
-				pill.classList.toggle("is-active", active);
-				pill.setAttribute("aria-pressed", String(active));
-			}
-			filterPlawUsc(section);
-		}
-		return;
-	}
-	const expBtn = t.closest("[data-plaw-usc-expand]");
-	if (expBtn) {
-		const overflow = expBtn.closest(".plaw-usc-group")?.querySelector(".plaw-usc-overflow");
-		if (overflow) {
-			const expanded = Boolean(overflow.hidden);
-			overflow.hidden = !expanded;
-			overflow.classList.toggle("is-expanded", expanded);
-			expBtn.setAttribute("aria-expanded", String(expanded));
-			expBtn.textContent = expanded ? "Show fewer" : expBtn.dataset.moreLabel || "Show all sections";
-		}
-		return;
-	}
-	if (t.closest("#plaw-jump-usc")) document.getElementById("plaw-usc")?.scrollIntoView({
-		behavior: reduceMotion.matches ? "auto" : "smooth",
-		block: "start"
-	});
-});
-onView("input", (e) => {
-	const inp = e.target?.closest("[data-plaw-usc-filter]");
-	if (!inp) return;
-	const section = inp.closest("#plaw-usc");
-	if (section) filterPlawUsc(section);
-});
 // src/views/framework_landings.ts
 var USC_HISTORY_TEXT = "First enacted as a unified codification in 1926 to replace the 1874 Revised Statutes and decades of scattered session laws, the United States Code is the official subject-matter compilation of general and permanent federal statutory law. Prepared by the Office of the Law Revision Counsel of the House of Representatives, it integrates new Public Laws as Congress amends, adds, or repeals statutory text across 54 titles.";
 var USC_BRIEF_COLUMNS = [
@@ -37508,7 +37576,7 @@ document.addEventListener("mouseup", () => {
 	const str = sel.toString().trim();
 	const inMain = dom.view.contains(sel.anchorNode);
 	const inSplit = Boolean(dom.splitPane && dom.splitPane.contains(sel.anchorNode));
-	const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPart);
+	const inReader = Boolean(state.currentSection || state.currentUscSection || state.currentConstUnit || state.currentPlaw || state.currentPart);
 	if (str.length > 10 && (inMain && inReader || inSplit) && sel.rangeCount > 0) {
 		state.selectedText = str;
 		selectedFromSplit = inSplit;
@@ -37556,7 +37624,7 @@ dom.askFloat.addEventListener("click", (e) => {
 	if (!action || !state.selectedText) return;
 	if (action === "clip") {
 		const splitDoc = selectedFromSplit ? getActiveSplitDoc() : null;
-		const ref = selectedFromSplit ? splitDoc ? {
+		const ref = selectedFromSplit ? getActiveSplitSectionRef() || (splitDoc ? {
 			title: splitDoc.title,
 			id: splitDoc.id,
 			label: splitDoc.label || `§ ${splitDoc.id}`,
@@ -37568,7 +37636,7 @@ dom.askFloat.addEventListener("click", (e) => {
 			fetched_at: splitDoc.fetched_at ?? null,
 			source_status: splitDoc.source_status ?? null,
 			ecfr_url: splitDoc.ecfr_url ?? null
-		} : selectedSplitRef : currentSectionRef();
+		} : selectedSplitRef) : currentSectionRef();
 		if (ref) clipToWorkspace(ref, {
 			para: selectedPara,
 			quote: state.selectedText,

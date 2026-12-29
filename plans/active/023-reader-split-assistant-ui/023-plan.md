@@ -6,12 +6,12 @@
 - Linear issue: `DEV-167` (`[RDR-1]`)
 - Domain: frontend
 - Lifecycle: implementation
-- Status: active
+- Status: in-review
 - Owner: TBD
-- Source revision: `9d052b9` (`feat/reader-readability`, [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59))
+- Source revision: `76e13a8` (`main`, [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) merged)
 - Target: `reader/frontend/index.html`, `reader/frontend/src/styles/03_layout.css`, `reader/frontend/src/styles/07_reader.css`, `reader/frontend/src/styles/08_chat.css`, `reader/frontend/src/styles/16_cards.css`, `reader/frontend/src/styles/17_external_web.css`, `reader/frontend/src/components/view_head.ts`, `reader/frontend/src/components/rail.ts`, `reader/frontend/src/components/reader_tabs.ts`, `reader/frontend/src/components/split_pane.ts`, `reader/frontend/src/components/chat.ts`, `reader/frontend/src/components/result_cards.ts`, `reader/frontend/src/views/reader.ts`, `reader/frontend/src/views/reader_constitution.ts`, `reader/frontend/src/views/reader_usc.ts`, `reader/frontend/src/views/reader_plaw.ts`, `reader/static/dist/`
 - Branch or PR: `feat/reader-split-assistant-ui`
-- Depends on: `DEV-166` (PR #59)
+- Depends on: `DEV-166` (`76e13a8`)
 - Line budget: 1,650 changed lines (500 + 600 + 550)
 
 ## Description
@@ -62,8 +62,20 @@ Opening a provision, a side-by-side reference, and the Assistant panel side by s
 
 ## Acceptance criteria
 
-- [ ] Sticky `#main-tabs` + `#view-head` and `.doc-actions` align cleanly across Constitution, U.S.C., Public Laws, and CFR.
-- [ ] `#split-pane` and `#split-tabs` match primary reader typography, spacing, and quiet toolbars across all four frameworks.
-- [ ] `#chat` sits cleanly as an inset pane with polished header, messages, Markdown, tool activity, result cards, context strip, and composer.
-- [ ] Multi-pane layouts (drawer + main + split + chat) reflow smoothly at 1280px–1600px+ and 390px mobile with zero horizontal overflow.
-- [ ] `npx tsc --noEmit && npm run lint && npm test && npm run build`, `ruff check app tests && mypy app`, `pytest tests/test_build_stamp.py -q`, and Playwright E2E pass with zero CSP violations.
+- [x] Sticky `#main-tabs` + `#view-head` and `.doc-actions` align cleanly across Constitution, U.S.C., Public Laws, and CFR.
+- [x] `#split-pane` and `#split-tabs` match primary reader typography, spacing, and quiet toolbars across all four frameworks.
+- [x] `#chat` sits cleanly as an inset pane with polished header, messages, Markdown, tool activity, result cards, context strip, and composer.
+- [x] Multi-pane layouts (drawer + main + split + chat) reflow smoothly at 1280px–1600px+ and 390px mobile with zero horizontal overflow.
+- [x] `npx tsc --noEmit && npm run lint && npm test && npm run build`, `ruff check app tests && mypy app`, `pytest tests/test_build_stamp.py -q`, and Playwright E2E pass with zero CSP violations.
+
+## Evidence
+
+- **Frontend gates (`reader/frontend`):** `npx tsc --noEmit`, `npm run lint` (`0` warnings/errors), `npm test` (`77/77` passed), `npm run build` (`vite build` into `reader/static/dist/`).
+- **Backend gates (`reader/`):** `ruff check app tests` (`All checks passed!`), `mypy app` (`0` issues across 119 files), `pytest tests/test_build_stamp.py -q` (`2 passed`), fast non-browser `pytest` (`1001 passed, 620 subtests passed`; `11` sandbox-only failures were `test_hosted_browser.py` needing loopback, re-run outside sandbox below).
+- **Playwright E2E (`REQUIRE_BROWSER=1`):**
+  - `tests/test_milestone2_browser.py`, `tests/test_milestone3_browser.py`, `tests/test_hosted_browser.py`: `24 passed in 58.33s`.
+  - `tests/test_browser_parity.py`: `53 passed, 10 subtests passed in 30.06s` (zero CSP violations).
+  - Refreshed Darwin visual baselines: `reader/tests/baselines/darwin/section-units-dark-desktop.png` and `section-units-dark-mobile.png`.
+  - **Note on Linux baselines:** `make baselines-linux` in Docker failed transiently while fetching `deb.debian.org:80` apt packages for Chromium (`Failed to fetch ... Unable to connect to deb.debian.org:http`), leaving `reader/tests/baselines/linux/*.png` untouched. Refresh `linux/section-units-dark-{desktop,mobile}.png` via CI `failing-screens-ubuntu-latest` artifact, `workflow_dispatch` (`record_baselines=true`), or a retry of `make baselines-linux`.
+- **Live multi-pane browser QA (`http://127.0.0.1:8000/?nocache=rdr023b#/title/29/section/1910.1200`):**
+  - Verified `1440×900` (3-pane: `#main` + `#split-pane` with `7 U.S.C. 136` + `#chat`), `1280×800` (compact 3-pane), and `390×844` (mobile reader + docked `#chat`) with `0` console errors, `0` CSP violations, `0` failed network requests, zero horizontal overflow, and zero overlap after moving `#chat-model-trigger` + `#model-source-badge` into `.chat-model-bar` and summarizing `> 5` CFR titles in `.chat-empty p` as `49 CFR titles`.

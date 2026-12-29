@@ -6,15 +6,19 @@ import {
   fetchPartFront, fetchPartFull, fetchSectionGraph, fetchSectionRaw,
   fetchTitleTree, fetchUscSection, getJSON, titleTreeCache,
 } from '../api/client';
-import { constCitation, constHref, constUnitName, constUnitSubhead } from '../core/constitution';
+import { cfrSectionEyebrow, cfrSectionSubhead, cleanCfrHeading } from '../core/cfr_text';
+import { constCitation, constHref, constUnitEyebrow, constUnitName, constUnitSubhead } from '../core/constitution';
 import { on } from '../core/events';
-import { lawHref, lawShort, ordinal, PlawLawDetail, PlawText } from '../core/plaw';
+import { lawCitation, lawHref, lawShort, ordinal, PlawLawDetail, PlawText } from '../core/plaw';
 import {
   constSectionRef, currentSectionRef, plawSectionRef, uscSectionRef, WorkspaceSectionRef,
 } from '../core/projects_store';
 import { uscCite } from '../core/usc_label';
+import { uscSectionEyebrow } from '../core/usc_text';
 import { animateCalm, cleanInlineLabel, copyText, escapeHtml, findPartInTree, icon, skeletonHtml } from '../dom';
 import { renderConstUnitBodyHtml } from '../views/reader_constitution';
+import { enhancePlawBodyDom } from '../views/reader_plaw';
+import { enhanceUscBodyDom, enhanceUscNoteTables } from '../views/reader_usc';
 import { fetchNewsActivity, openNewsActivityFor } from './news_activity';
 import {
   buildPartTocView, handlePartTocCarouselClick, handlePartTocCarouselKeydown, initPartTocCarousels, PartFrontData,
@@ -28,7 +32,7 @@ import {
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
 import { dom } from '../state_init';
 import {
-  bindBrokenImageFallback, createParaToolsController, enhanceDomAnchors, hasAnchorTarget, highlightTarget,
+  bindBrokenImageFallback, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors, hasAnchorTarget, highlightTarget,
   openFigureModal, parseCfrHref, wrapIbrMentions,
 } from '../views/doc_utils';
 
@@ -158,25 +162,46 @@ function canSwapSplitWithMain(): boolean {
 function splitHeaderHtml({
   splitTier = 'cfr',
   kickerHtml,
+  eyebrowText = '',
   titleText,
+  citeText = '',
+  deckText = '',
   hasBack = false,
   isLoading = false,
-}: { splitTier?: string; kickerHtml: string; titleText: string; hasBack?: boolean; isLoading?: boolean }): string {
+}: {
+  splitTier?: string;
+  kickerHtml: string;
+  eyebrowText?: string;
+  titleText: string;
+  citeText?: string;
+  deckText?: string;
+  hasBack?: boolean;
+  isLoading?: boolean;
+}): string {
   const acts = isLoading
     ? `<button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`
     : `${canSwapSplitWithMain() ? `<button type="button" class="icon-btn" data-split-act="swap" title="Swap with main reader" aria-label="Swap panes">${icon('stack')}</button>` : ''}
        <button type="button" class="icon-btn${state.splitWide ? ' is-active' : ''}" data-split-act="wide" title="Toggle split width" aria-label="Toggle width">${icon('expand')}</button>
-       <button type="button" class="btn btn-small" data-split-act="to-main-tab" title="Move into a main reader tab">${icon('plus')} Main tab</button>
+       <button type="button" class="btn btn-small split-act-label" data-split-act="to-main-tab" title="Move into a main reader tab">${icon('plus')} <span>Main tab</span></button>
        <button type="button" class="btn btn-small" data-split-act="promote" title="Open in main reading pane">Open</button>
        <button type="button" class="icon-btn" data-split-act="close" title="Close split view" aria-label="Close split view">${icon('close')}</button>`;
+  const titleInner = eyebrowText
+    ? `<span class="split-title-eyebrow">${escapeHtml(eyebrowText)}</span><span class="split-title-name">${escapeHtml(titleText)}</span>`
+    : `<span class="split-title-name">${escapeHtml(titleText)}</span>`;
+  const deckHtml = (deckText || citeText)
+    ? `<p class="split-doc-deck">${deckText ? `<span>${escapeHtml(deckText)}</span>` : ''}${citeText ? `<span class="const-doc-cite">${escapeHtml(citeText)}</span>` : ''}</p>`
+    : '';
   return `
     <header class="split-head" data-ref-tier="${splitTier}">
-      ${hasBack ? `<button type="button" class="icon-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon('chevronLeft')}</button>` : ''}
-      <div class="split-head-meta">
-        <div class="doc-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
-        <h2 class="split-head-title">${escapeHtml(titleText)}</h2>
+      <div class="split-head-top">
+        ${hasBack ? `<button type="button" class="icon-btn split-back-btn" data-split-act="back" title="Back in split pane" aria-label="Back">${icon('chevronLeft')}</button>` : ''}
+        <div class="doc-kicker split-kicker"><span class="tier-pip" aria-hidden="true"></span> ${kickerHtml}</div>
+        <div class="split-head-acts">${acts}</div>
       </div>
-      <div class="split-head-acts">${acts}</div>
+      <div class="split-head-meta">
+        <h2 class="split-head-title">${titleInner}</h2>
+        ${deckHtml}
+      </div>
     </header>`;
 }
 
@@ -444,13 +469,14 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
 
     dom.splitPane.innerHTML = `
       ${splitTabsBarHtml()}
-      ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — Full Part ${escapeHtml(partId)}`, titleText: heading, hasBack })}
+      ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — Full Part ${escapeHtml(partId)}`, eyebrowText: `TITLE ${tNum} · PART ${partId} · FULL TEXT`, titleText: heading, citeText: `${tNum} CFR pt. ${partId}`, hasBack })}
       ${splitActionsBarHtml({ partId, partFull: false })}
       <div class="split-body">${sectionsHtml || '<p class="muted">No sections in this part.</p>'}</div>
     `;
     const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
     if (bodyEl) {
       enhanceDomAnchors(bodyEl);
+      enhanceCfrSectionDom(bodyEl);
       animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: 640 });
     }
     updateSplitRefsBtn();
@@ -486,7 +512,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
 
   dom.splitPane.innerHTML = `
     ${splitTabsBarHtml()}
-    ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — ${escapeHtml(partNode.l)}`, titleText: partNode.d || partNode.l || `Part ${partId}`, hasBack })}
+    ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR — ${escapeHtml(partNode.l)}`, eyebrowText: `TITLE ${tNum} · PART ${partId}`, titleText: cleanCfrHeading(partNode.d || partNode.l, partId) || `Part ${partId}`, citeText: `${tNum} CFR pt. ${partId}`, hasBack })}
     ${splitActionsBarHtml({ partId, partFull: true })}
     <div class="split-body">
       <div class="toc-groups-wrap">
@@ -666,7 +692,7 @@ export async function openSplitPane({
 
       dom.splitPane.innerHTML = `
         ${splitTabsBarHtml()}
-        ${splitHeaderHtml({ splitTier: 'usc', kickerHtml: escapeHtml(uscCite(tNum)), titleText: `${docLabel}${docHeading ? ` ${docHeading}` : ''}`, hasBack })}
+        ${splitHeaderHtml({ splitTier: 'usc', kickerHtml: escapeHtml(uscCite(tNum)), eyebrowText: uscSectionEyebrow(tNum, docLabel), titleText: docHeading || docLabel, citeText: fullCite, hasBack })}
         ${splitActionsBarHtml({ pinRef })}
         ${unitsHtml}
         <div class="split-body">
@@ -677,10 +703,9 @@ export async function openSplitPane({
       `;
       const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
       if (bodyEl) {
-        for (const runin of bodyEl.querySelectorAll<HTMLElement>('.lvl-1 > strong.runin')) {
-          const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
-          if (txt) runin.textContent = txt;
-        }
+        const regBody = bodyEl.querySelector<HTMLElement>('.reg-body');
+        enhanceUscBodyDom(regBody);
+        enhanceUscNoteTables(bodyEl);
         enhanceDomAnchors(bodyEl);
         animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
         updateSplitRefsBtn();
@@ -708,10 +733,10 @@ export async function openSplitPane({
       const pinRef = activeSplitSectionRef();
       dom.splitPane.innerHTML = `
         ${splitTabsBarHtml()}
-        ${splitHeaderHtml({ splitTier: 'const', kickerHtml: 'U.S. Constitution', titleText: `${data.label}${heading ? ` — ${heading}` : ''}`, hasBack })}
+        ${splitHeaderHtml({ splitTier: 'const', kickerHtml: 'U.S. Constitution', eyebrowText: constUnitEyebrow(data), titleText: heading || data.label, citeText: fullCite, hasBack })}
         ${splitActionsBarHtml({ pinRef })}
         <div class="split-body">
-          <div class="const-body">${renderConstUnitBodyHtml(data, 'split-')}</div>
+          <div class="reg-body const-body">${renderConstUnitBodyHtml(data, 'split-')}</div>
         </div>
       `;
       const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
@@ -754,7 +779,7 @@ export async function openSplitPane({
       const pinRef = activeSplitSectionRef();
       dom.splitPane.innerHTML = `
         ${splitTabsBarHtml()}
-        ${splitHeaderHtml({ splitTier: 'plaw', kickerHtml: `${escapeHtml(ordinal(law.congress))} Congress${law.statute ? ` · ${escapeHtml(law.statute)}` : ''}`, titleText: `${labelShort} — ${heading}`, hasBack })}
+        ${splitHeaderHtml({ splitTier: 'plaw', kickerHtml: `${escapeHtml(ordinal(law.congress))} Congress${law.statute ? ` · ${escapeHtml(law.statute)}` : ''}`, eyebrowText: labelShort, titleText: heading, citeText: lawCitation(law), hasBack })}
         ${splitActionsBarHtml({ pinRef })}
         ${unitsHtml}
         <div class="split-body">
@@ -763,6 +788,7 @@ export async function openSplitPane({
       `;
       const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
       if (bodyEl) {
+        enhancePlawBodyDom(bodyEl.querySelector<HTMLElement>('.reg-body'), outline);
         enhanceDomAnchors(bodyEl);
         animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
         updateSplitRefsBtn();
@@ -815,20 +841,30 @@ export async function openSplitPane({
     const splitTier = isCrossTitle ? 'cross' : 'cfr';
     const pinRef = activeSplitSectionRef();
 
+    const cleanLblNoDot = docLabel.replace(/\.+$/, '').trim();
     dom.splitPane.innerHTML = `
       ${splitTabsBarHtml()}
-      ${splitHeaderHtml({ splitTier, kickerHtml: `${tNum} CFR${partKicker}`, titleText: `${docLabel} ${docHeading}`, hasBack })}
+      ${splitHeaderHtml({
+        splitTier,
+        kickerHtml: `${tNum} CFR${partKicker}`,
+        eyebrowText: cfrSectionEyebrow(tNum, docLabel, data.part, data.kind),
+        titleText: cleanCfrHeading(docHeading) || docLabel,
+        citeText: `${tNum} CFR ${cleanLblNoDot}`,
+        deckText: cfrSectionSubhead({ titleNum: tNum, part: data.part, path: data.path, unitCount: outline.length }),
+        hasBack,
+      })}
       ${splitActionsBarHtml({ pinRef, partId: data.part, ecfrUrl: data.ecfr_url || '', partFull: false })}
       ${unitsHtml}
       <div class="split-body">
         ${data.reserved ? '<div class="reserved-note">This section is reserved.</div>' : ''}
-        ${data.html || ''}
+        <div class="cfr-body-wrap">${data.html || ''}</div>
       </div>
     `;
 
     const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
     if (bodyEl) {
       enhanceDomAnchors(bodyEl);
+      enhanceCfrSectionDom(bodyEl);
       animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
       updateSplitRefsBtn();
       const applyGraph = (g: SectionGraphData | null) => {
@@ -888,6 +924,10 @@ registerSplitTabHandlers({
 
 export function getActiveSplitDoc(): SectionDocData | null {
   return activeSplitDoc;
+}
+
+export function getActiveSplitSectionRef(): WorkspaceSectionRef | null {
+  return activeSplitSectionRef();
 }
 
 if (dom.splitPane) {

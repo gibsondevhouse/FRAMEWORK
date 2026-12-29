@@ -14,12 +14,15 @@
 | [M6](#m6--calendar--federal-deadlines--regulatory-timeline) | Calendar · Federal Deadlines & Regulatory Timeline | `done` | `010`, `011`, `012` | Open-standard, local-first regulatory calendar aggregating Federal Register deadlines, Unified Agenda timetables, and Public Law enactments with Month Grid, Upcoming Radar, cross-app links, and RFC 5545 `.ics` export for Google Calendar, Outlook, and Apple Calendar. |
 | [M7](#m7--home-hero--linear--split-flap-dispatch-board) | Home Hero · Linear × Split-Flap Dispatch Board | `done` | `013`, `014`, `015` | Portfolio-grade Home hero section (`.hm-ticker-hero` only): zero-dependency mechanical split-flap telemetry engine, numbered hairline index rail (`01`–`05`), `--serif` editorial headline, live offline D.C. (ET) Register clock & 8:45 AM drop plate, 14-day SVG micro-histogram, keyboard-first micro-interactions, and locked accessibility/motion/baseline verification. |
 | [M8](#m8--hosted-feed-service--automated-ingest-follows--chat-first-shell) | Hosted Feed Service · Automated Ingest, Follows & Chat-First Shell | `done` | `016`–`022` | One hosted server refreshes every served federal corpus on a schedule behind an integrity gate; subscribers never download or update — they follow whole titles, read a cited section-level change feed, and work from a chat-first assistant that opens each corpus as a mini app, on operator keys or BYOK. |
+| [M9](#m9--editorial-ui-settings-app-shell-home-library--readability) | Editorial UI: Settings, App Shell, Home, Library & Readability | `done` | `DEV-157`–`DEV-158`, `DEV-163`–`DEV-166` | Editorial Obsidian redesign across Settings, outer app shell, Home, Library, Frameworks directories, and four-framework reader readability (plus cross-framework peek cards, `#main-tabs`, and `#split-pane` foundation). |
+| [M10](#m10--notifications--byok-integrations) | Notifications & BYOK Integrations | `planned` | `DEV-159`–`DEV-162` | End-to-end regulatory alert dispatch (Email, Web Push, optional SMS) and free ($0) BYOK integrations (Discord webhooks, Telegram Bot API, Linear issue creation). |
+| [M11](#m11--reader-side-by-side--assistant-workstation) | Reader, Side-by-Side & Assistant Workstation | `active` | `023`, `024` | Unified Obsidian Editorial workstation across primary reader, `#split-pane`, and `#chat`, followed by runtime hardening, multi-framework context management, and controller sync. |
 
 ## Execution sequencing
 
-M1–M8 are complete (M8 closed 2026-12-26 with campaigns `016`–`022` merged): automated ingest,
-section-level change log, whole-title follows, chat-first shell with corpus mini apps,
-multi-provider assistant + BYOK, and opt-in external web research.
+M1–M9 are complete (`M9` closed with `DEV-166` PR #59 merged in `76e13a8`). **M11 — Reader,
+Side-by-Side & Assistant Workstation** is active (`023` → `024`); **M10 — Notifications & BYOK
+Integrations** follows.
 
 ## M1 — Design System Foundation & Global Chrome
 
@@ -225,7 +228,7 @@ multi-provider assistant + BYOK, and opt-in external web research.
 
 ## M9 — Editorial UI: Settings, App Shell, Home, Library & Readability
 
-- **Status:** `in-review` (`DEV-166` PR #59 open against `main`)
+- **Status:** `done` (`DEV-166` PR #59 merged in `76e13a8`)
 - **Linear milestone:** [M9 · Editorial UI: Settings, App Shell, Home & Library](https://linear.app/gibson-apps/project/framework-ce4bc630db49/overview#milestone-1bfe023b-64e3-43eb-87fd-f85bfe2c6990) (`1bfe023b-64e3-43eb-87fd-f85bfe2c6990`, `DEV-157`–`DEV-158`, `DEV-163`–`DEV-166`)
 - **Working toward:** Editorial Obsidian redesign across Settings, outer app shell, Home, Library, Frameworks directories, and four-framework reader readability (plus cross-framework peek cards, `#main-tabs`, and `#split-pane` foundation).
 - **Issues:**
@@ -234,7 +237,7 @@ multi-provider assistant + BYOK, and opt-in external web research.
   - `DEV-163` — `[UI-1]` De-chrome outer app shell around inset main pane (`Done`)
   - `DEV-164` — `[UI-2]` Editorial Home & Library interfaces (`Done`)
   - `DEV-165` — `[UI-3]` Frameworks UI Round 1: vocabulary sweep & 4-framework Library polish (`Done`)
-  - `DEV-166` — `[UI-4]` Reader readability across articles, codes, and titles (`In Review`, [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59))
+  - `DEV-166` — `[UI-4]` Reader readability across articles, codes, and titles (`Done`, [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) merged in `76e13a8`)
 
 ## M10 — Notifications & BYOK Integrations
 
