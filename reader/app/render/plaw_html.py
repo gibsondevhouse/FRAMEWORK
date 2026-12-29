@@ -15,9 +15,10 @@ import re
 import xml.etree.ElementTree as ET
 from html import escape
 
-from .uslm_html import _FlatBody, _children, _plain
+from .uslm_html import _FlatBody, _children, _heading_children, _plain
 
 _GROUPS = ("division", "title", "subtitle", "part", "subpart", "chapter", "subchapter")
+_SOFT_HYPHEN = "\u00ad"
 
 
 def _strip_ns(root: ET.Element) -> ET.Element:
@@ -27,6 +28,35 @@ def _strip_ns(root: ET.Element) -> ET.Element:
         for k in [k for k in el.attrib if "}" in k]:
             el.attrib[k.rsplit("}", 1)[1]] = el.attrib.pop(k)
     return root
+
+
+def _parse_clean(xml: str | bytes) -> ET.Element:
+    raw = xml.decode("utf-8", "replace") if isinstance(xml, bytes) else xml
+    return _strip_ns(ET.fromstring(raw.replace(_SOFT_HYPHEN, "")))
+
+
+def extract_short_title(xml: str | bytes) -> str | None:
+    """Extract the Act's own `<shortTitle role="act">` outside quoted amending text."""
+    try:
+        root = _parse_clean(xml)
+    except ET.ParseError:
+        return None
+    skip = {"quotedContent", "quotedText"}
+
+    def walk(el: ET.Element) -> str | None:
+        if el.tag in skip:
+            return None
+        if el.tag == "shortTitle" and (el.get("role") or "").lower() == "act":
+            txt = " ".join("".join(el.itertext()).split()).strip()
+            if txt:
+                return txt
+        for ch in el:
+            hit = walk(ch)
+            if hit:
+                return hit
+        return None
+
+    return walk(root)
 
 
 def _sidenotes_to_blocks(root: ET.Element) -> None:
@@ -44,7 +74,7 @@ def _sidenotes_to_blocks(root: ET.Element) -> None:
 
 def _child_text(el: ET.Element, tag: str) -> str:
     c = el.find(tag)
-    return _plain(_children(c)) if c is not None else ""
+    return _plain(_heading_children(c)) if c is not None else ""
 
 
 def _section_html(sec: ET.Element) -> str:
@@ -55,6 +85,9 @@ def _section_html(sec: ET.Element) -> str:
 
 def _plain_block(el: ET.Element) -> list[str]:
     """A preamble element as paragraphs: its text, then each margin note on its own line."""
+    if el.tag == "plawSidenote":
+        text = _plain(_children(el))
+        return [f'<p class="plaw-sidenote">{escape(text, quote=False)}</p>'] if text else []
     notes = []
     for parent in el.iter():
         prev = None
@@ -83,7 +116,7 @@ def _plain_block(el: ET.Element) -> list[str]:
 
 def law_units(xml: str | bytes) -> list[dict]:
     """[{key, label, title, kind, group, group_label, group_title, chars, html}] in reading order."""
-    root = _strip_ns(ET.fromstring(xml))
+    root = _parse_clean(xml)
     _sidenotes_to_blocks(root)
     main = root.find(".//main")
     if main is None:

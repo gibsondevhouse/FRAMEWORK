@@ -16,6 +16,7 @@ state.profilesData = undefined;
 state.treeData = null;
 state.currentSection = null;
 state.currentPart = null;
+state.currentPlaw = null;
 state.activeRoute = '';
 state.metaInfo = {};
 state.chatConfig = { configured: false, models: [], default: null };

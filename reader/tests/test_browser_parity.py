@@ -873,7 +873,7 @@ class BehaviorTests(BrowserCase):
             page.wait_for_selector(ready, timeout=15000)
             self.assertTrue(page.evaluate("document.documentElement.classList.contains('drawer-retracted')"), f"drawer should be closed on {route_hash}")
         # Federal framework views (Start page, Part TOC, Section Reader, and FR/U.S.C. Corpus) open the secondary drawer
-        for route_hash, ready in [("#/title/29/", ".ts-front"), ("#/title/29/part/1910", ".toc-atlas"), ("#/title/29/section/1910.135", ".reg-body"), ("#/corpus/federal-register/US/FR/", ".resolver-card")]:
+        for route_hash, ready in [("#/title/29/", ".ts-front"), ("#/title/29/part/1910", ".toc-groups-wrap"), ("#/title/29/section/1910.135", ".reg-body"), ("#/corpus/federal-register/US/FR/", ".resolver-card")]:
             page.goto(f"{ENV.base_url}/{route_hash}")
             page.wait_for_selector(ready, timeout=15000)
             self.assertTrue(page.evaluate("document.documentElement.classList.contains('in-framework')"), f"in-framework missing on {route_hash}")
@@ -1272,88 +1272,52 @@ class BehaviorTests(BrowserCase):
         page.locator(".proj-task-status").click()
         self.assertEqual(page.inner_text(".proj-task-status"), "In progress")
 
-        # 6. Visual Part TOC Atlas (Vertical-oriented thumbnails, >3 carousel initiation), See Full Part, and Title Start.
+        # 6. Editorial Part TOC: hairline subpart accordions, quick-jump pills on collapse, live filter, split launch.
         page.goto(f"{ENV.base_url}/#/title/29/part/1910")
-        page.wait_for_selector(".toc-atlas .toc-map-bar", timeout=5000)
-        page.wait_for_selector(".toc-carousel.is-static .toc-card", timeout=5000)
-        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "CFR")
-        self.assertGreaterEqual(page.locator(".toc-group-count").count(), 1)
-        self.assertGreaterEqual(page.locator(".toc-card").count(), 4)
-        self.assertGreaterEqual(page.locator(".toc-sub-chip").count(), 2)
-        # All subparts in fake Part 1910 have <= 3 sections, so no carousel is initiated yet.
-        self.assertEqual(page.locator(".toc-carousel.is-carousel").count(), 0)
-        # Cards must be vertically oriented (portrait: height > width) and display hydrated section info.
-        page.wait_for_function(
-            "() => [...document.querySelectorAll('.toc-card-excerpt')].every(el => el.textContent.trim().length > 0)",
-            timeout=5000,
-        )
-        card_box = page.locator(".toc-card").first.bounding_box()
-        self.assertIsNotNone(card_box)
-        self.assertGreater(card_box["height"], card_box["width"])
-        # Toggle between Thumbnails and Compact Index modes cleanly.
-        page.locator("[data-toc-view='compact']").click()
-        self.assertTrue(page.evaluate(
-            "document.querySelector('.toc-groups-wrap').classList.contains('is-compact')"
-        ))
-        page.locator("[data-toc-view='cards']").click()
+        page.wait_for_selector(".cfr-subpart-desk .cfr-sec-row", timeout=5000)
+        self.assertIn("29 CFR", page.inner_text(".doc-kicker"))
+        self.assertIn("TITLE 29 · PART 1910", page.inner_text(".const-title-eyebrow"))
+        self.assertIn("Occupational Safety and Health Standards", page.inner_text(".const-title-name"))
+        self.assertEqual(page.locator(".toc-atlas").count(), 0)
+        self.assertEqual(page.locator(".toc-map-bar").count(), 0)
+        self.assertEqual(page.locator("[data-toc-view]").count(), 0)
+        self.assertGreaterEqual(page.locator(".cfr-subpart-desk").count(), 2)
+        total_rows = page.locator(".cfr-sec-row").count()
+        self.assertGreaterEqual(total_rows, 4)
+        # Collapse all reveals quick-jump pills; expand all restores expanded accordions.
+        fold_btn = page.locator("[data-part-fold-all]")
+        self.assertEqual(fold_btn.inner_text().strip(), "Collapse all")
+        fold_btn.click()
+        self.assertEqual(fold_btn.inner_text().strip(), "Expand all")
+        self.assertEqual(page.locator(".cfr-subpart-desk.is-collapsed").count(), page.locator(".cfr-subpart-desk").count())
+        self.assertGreaterEqual(page.locator(".cfr-subpart-desk.is-collapsed .const-ch-pill").count(), 1)
+        fold_btn.click()
+        self.assertEqual(page.locator(".cfr-subpart-desk.is-collapsed").count(), 0)
+        # Live filter narrows rows and restores all when cleared.
+        page.fill("#part-toc-filter", "respiratory")
+        self.assertEqual(page.locator(".cfr-sec-row:not([hidden])").count(), 1)
+        page.wait_for_selector(".cfr-sec-row:not([hidden])", state="visible", timeout=5000)
+        self.assertIn("1910.134", page.locator(".cfr-sec-row:not([hidden])").text_content())
+        page.fill("#part-toc-filter", "")
+        self.assertEqual(page.locator(".cfr-sec-row:not([hidden])").count(), total_rows)
+        # Hovering the row reveals Side-by-side and clicking it opens the split pane.
+        page.locator(".cfr-sec-row[data-sec-id='1910.120']").hover()
         page.locator("[data-toc-split='1910.120']").click()
         page.wait_for_selector(".main-stage.is-split #split-pane .split-body", timeout=5000)
         page.locator("[data-split-act='close']").click()
 
-        # Verify >3 cards initiates the carousel while 3 cards stays static.
-        import json as _json
-        def _expand_tree(route):
-            resp = route.fetch()
-            tree = _json.loads(resp.text())
-            subparts = tree["c"][0]["c"][0]["c"][0]["c"]
-            # Subpart H -> 3 sections (must NOT initiate carousel); Subpart I -> 5 sections (MUST initiate carousel).
-            subparts[0]["c"] = [
-                {"t": "section", "id": "1910.120", "l": "§ 1910.120", "d": "HAZWOPER"},
-                {"t": "section", "id": "1910.134", "l": "§ 1910.134", "d": "Respiratory protection."},
-                {"t": "section", "id": "1910.135", "l": "§ 1910.135", "d": "Head protection."},
-            ]
-            subparts[1]["c"] = [
-                {"t": "section", "id": "1910.134", "l": "§ 1910.134", "d": "Respiratory protection."},
-                {"t": "section", "id": "1910.135", "l": "§ 1910.135", "d": "Head protection."},
-                {"t": "section", "id": "1910.120", "l": "§ 1910.120", "d": "HAZWOPER"},
-                {"t": "section", "id": "1910.1200", "l": "§ 1910.1200", "d": "Hazard communication."},
-                {"t": "section", "id": "1910.134", "l": "§ 1910.134", "d": "Respiratory follow-up."},
-            ]
-            route.fulfill(status=200, content_type="application/json", body=_json.dumps(tree))
-
-        car_page = self.context.new_page()
-        car_page.clock.set_fixed_time(FROZEN)
-        car_page.route("**/api/29/tree", _expand_tree)
-        car_page.goto(f"{ENV.base_url}/#/title/29/part/1910")
-        car_page.wait_for_selector(".toc-carousel.is-carousel .toc-slide", timeout=5000)
-        # Only the 5-card subpart initiates a carousel; the 3-card and 1-card subparts remain static.
-        self.assertEqual(car_page.locator(".toc-carousel.is-carousel").count(), 1)
-        self.assertEqual(car_page.locator(".toc-carousel.is-static").count(), 2)
-        grp = car_page.locator(".toc-group").nth(1)
-        car = grp.locator(".toc-carousel.is-carousel")
-        self.assertIn("01–03 / 05", grp.locator(".toc-ccnt").inner_text())
-        grp.locator("[data-car-dir='1']").click()
-        self.assertEqual(car.get_attribute("data-active-idx"), "2")
-        self.assertIn("03–05 / 05", grp.locator(".toc-ccnt").inner_text())
-        grp.locator("[data-car-dir='-1']").click()
-        self.assertEqual(car.get_attribute("data-active-idx"), "0")
-        car_box = car.locator(".toc-card").first.bounding_box()
-        self.assertIsNotNone(car_box)
-        self.assertGreater(car_box["height"], car_box["width"])
-        car_page.close()
-
         page.goto(f"{ENV.base_url}/#/title/40/part/261/full")
         page.wait_for_selector("#btn-part-refs-ledger:not([hidden])", timeout=10000)
-        self.assertEqual(page.inner_text(".doc-kicker .ref-badge"), "Full part")
+        self.assertIn("40 CFR", page.inner_text(".doc-kicker"))
         self.assertGreaterEqual(page.locator(".full-section-head.has-tier-bar[data-ref-tier='cfr']").count(), 1)
         page.locator("#btn-part-refs-ledger").click()
         page.wait_for_selector("#cite-pop[data-ref-tier]:not([hidden])", timeout=5000)
 
         page.goto(f"{ENV.base_url}/#/title/29/")
-        page.wait_for_selector(".ts-auth-stack", timeout=5000)
-        self.assertGreaterEqual(page.locator(".ts-lead.has-tier-bar[data-ref-tier='cfr']").count(), 1)
-        self.assertGreaterEqual(page.locator(".ts-rail[data-ref-tier='cfr']").count(), 1)
-        self.assertEqual(page.inner_text(".ts-folio .ref-badge"), "CFR")
+        page.wait_for_selector(".cfr-ts-head", timeout=5000)
+        self.assertGreaterEqual(page.locator(".cfr-ts-dir .cfr-ch-desk").count(), 1)
+        self.assertGreaterEqual(page.locator("#ts-almanac.is-collapsed").count(), 1)
+        self.assertIn("29 CFR", page.inner_text(".cfr-ts-head .doc-kicker"))
         self.assert_no_external_requests()
 
     def test_secondary_reader_and_ref_launch(self):

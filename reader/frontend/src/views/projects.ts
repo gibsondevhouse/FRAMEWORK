@@ -7,7 +7,7 @@ import {
   parseSecKey, projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
   mergeWorkspaceRecords, normalizeWorkspace, rememberDeleted,
   WorkspaceRecord, WorkspaceSectionRef,
-  USC_TIER, CONST_TIER,
+  USC_TIER, CONST_TIER, PLAW_TIER,
 } from '../core/projects_store';
 import { launchChatPrompt, updateChatContext } from '../components/chat';
 import { clearTreeSelection } from '../components/sidebar';
@@ -219,9 +219,11 @@ function buildWorkspaceCitationsText(p: WorkspaceRecord): string {
     for (const s of p.sections) {
       const isConst = s.tier === CONST_TIER;
       const isUsc = s.tier === USC_TIER;
-      const prefix = isConst ? 'U.S. Const.' : isUsc ? `${s.title} U.S.C.` : `${s.title} C.F.R.`;
+      const isPlaw = s.tier === PLAW_TIER;
+      const prefix = isConst ? 'U.S. Const.' : isUsc ? `${s.title} U.S.C.` : isPlaw ? '' : `${s.title} C.F.R.`;
       const ed = s.edition ? ` [edition ${s.edition}]` : '';
-      lines.push(`- ${prefix} ${s.label || '§ ' + s.id}${s.heading ? ` — ${s.heading}` : ''}${ed}`);
+      const citeLabel = isPlaw ? (s.label || s.id) : `${prefix} ${s.label || '§ ' + s.id}`;
+      lines.push(`- ${citeLabel}${s.heading ? ` — ${s.heading}` : ''}${ed}`);
       if (s.note?.trim()) lines.push(`  Note: ${s.note.trim()}`);
       for (const c of (s.clips || [])) {
         if (c.excerpt?.trim()) lines.push(`  > "${c.excerpt.trim()}" (${c.cite}${c.edition ? `, ed. ${c.edition}` : ''})`);
@@ -241,13 +243,15 @@ function openAllPinnedInTabs(p: WorkspaceRecord): void {
   const installed = new Set(state.installedTitles.map(t => t.title));
   const installedUsc = new Set((state.installedUscTitles || []).map(t => t.title));
   const constInstalled = constCached()?.installed !== false;
+  const plawInstalled = Boolean(state.installedFrameworks?.plaw);
   const mainTabs: ReaderTabEntry[] = [];
   for (const s of p.sections) {
     const isConst = s.tier === CONST_TIER;
     const isUsc = s.tier === USC_TIER;
-    const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
+    const isPlaw = s.tier === PLAW_TIER;
+    const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : isPlaw ? plawInstalled : installed.has(s.title);
     if (!have) continue;
-    const href = isConst ? constHref(s.id) : isUsc ? uscSectionHref(s.title, s.id) : cfrSectionHref(s.title, s.id);
+    const href = isConst ? constHref(s.id) : isUsc ? uscSectionHref(s.title, s.id) : isPlaw ? `#/law/${encodeURIComponent(s.id)}` : cfrSectionHref(s.title, s.id);
     mainTabs.push({
       id: `ws_${Date.now().toString(36)}_${mainTabs.length}`,
       kind: 'section',
@@ -429,6 +433,7 @@ function metaSpans(items: string[]): string {
 function sectionHrefForRef(s: WorkspaceSectionRef): string {
   if (s.tier === CONST_TIER) return constHref(s.id);
   if (s.tier === USC_TIER) return uscSectionHref(s.title, s.id);
+  if (s.tier === PLAW_TIER) return `#/law/${encodeURIComponent(s.id)}`;
   return cfrSectionHref(s.title, s.id);
 }
 
@@ -438,7 +443,7 @@ function renderTaskLinks(task: ActionProjectItem, secMap: Map<string, WorkspaceS
     const ref = secMap.get(k);
     if (!ref) return '';
     const href = sectionHrefForRef(ref);
-    const label = ref.tier === CONST_TIER ? ref.label : ref.tier === USC_TIER ? `${ref.title} U.S.C. ${ref.label}` : `${ref.title} CFR ${ref.label}`;
+    const label = ref.tier === CONST_TIER || ref.tier === PLAW_TIER ? ref.label : ref.tier === USC_TIER ? `${ref.title} U.S.C. ${ref.label}` : `${ref.title} CFR ${ref.label}`;
     return `<a class="proj-task-ref" href="${href}">${escapeHtml(label)}</a>`;
   }).filter(Boolean).join('');
   return chips ? `<span class="proj-task-refs">${chips}</span>` : '';
@@ -448,10 +453,10 @@ function renderWorkspaceTasksHtml(p: WorkspaceRecord): string {
   const tasks = p.projects || [];
   const doneCount = tasks.filter(t => t.status === 'done').length;
   const pct = tasks.length ? Math.round((doneCount / tasks.length) * 100) : 0;
-  const secMap = new Map<string, WorkspaceSectionRef>(p.sections.map(s => [secKey(s.title, s.id), s]));
+  const secMap = new Map<string, WorkspaceSectionRef>(p.sections.map(s => [secKey(s.title, s.id, s.tier), s]));
   const linkOpts = p.sections.map(s => {
-    const label = s.tier === CONST_TIER ? s.label : s.tier === USC_TIER ? `${s.title} U.S.C. ${s.label}` : `${s.title} CFR ${s.label}`;
-    return `<option value="${escapeHtml(secKey(s.title, s.id))}">${escapeHtml(label)}</option>`;
+    const label = s.tier === CONST_TIER || s.tier === PLAW_TIER ? s.label : s.tier === USC_TIER ? `${s.title} U.S.C. ${s.label}` : `${s.title} CFR ${s.label}`;
+    return `<option value="${escapeHtml(secKey(s.title, s.id, s.tier))}">${escapeHtml(label)}</option>`;
   }).join('');
   const rows = tasks.map(t => `
     <div class="proj-task-row is-${escapeHtml(t.status || 'open')}">
@@ -619,6 +624,7 @@ export function titlesOf(p: WorkspaceRecord): string {
   if (cfrTs.length) parts.push(`${cfrTs.length === 1 ? 'Title' : 'Titles'} ${cfrTs.join(', ')} CFR`);
   if (uscTs.length) parts.push(uscTs.map(uscCite).join(', '));
   if (p.sections.some(s => s.tier === CONST_TIER)) parts.push('Constitution');
+  if (p.sections.some(s => s.tier === PLAW_TIER)) parts.push('Public Laws');
   return parts.join(', ');
 }
 
@@ -691,6 +697,7 @@ export function renderProjects(id: string | null): void {
   const installed = new Set(state.installedTitles.map(t => t.title));
   const installedUsc = new Set((state.installedUscTitles || []).map(t => t.title));
   const constInstalled = constCached()?.installed !== false;
+  const plawInstalled = Boolean(state.installedFrameworks?.plaw);
   const groupedHtml = TIER_ORDER.map(tier => {
     const tierSecs = p.sections.filter(s => (s.tier || 'federal-reg') === tier);
     if (!tierSecs.length) return '';
@@ -699,25 +706,29 @@ export function renderProjects(id: string | null): void {
     const rows = tierSecs.map(s => {
       const isUsc = s.tier === USC_TIER;
       const isConst = s.tier === CONST_TIER;
+      const isPlaw = s.tier === PLAW_TIER;
       const href = isConst ? constHref(s.id)
-        : isUsc ? uscSectionHref(s.title, s.id) : cfrSectionHref(s.title, s.id);
-      const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : installed.has(s.title);
-      const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : `#/library/${s.title}`;
-      const where = isConst ? 'U.S. Constitution' : `Title ${s.title}`;
+        : isUsc ? uscSectionHref(s.title, s.id)
+          : isPlaw ? `#/law/${encodeURIComponent(s.id)}`
+            : cfrSectionHref(s.title, s.id);
+      const have = isConst ? constInstalled : isUsc ? installedUsc.has(s.title) : isPlaw ? plawInstalled : installed.has(s.title);
+      const libHref = isConst ? CONST_LIB_HREF : isUsc ? `#/library/usc/${s.title}` : isPlaw ? '#/library/plaw' : `#/library/${s.title}`;
+      const where = isConst ? 'U.S. Constitution' : isPlaw ? `${s.title}th Congress` : `Title ${s.title}`;
       const edLabel = s.edition ? `Edition ${escapeHtml(s.edition)}` : '';
+      const sk = secKey(s.title, s.id, s.tier);
       return `<article class="proj-item" data-ref-tier="${rTier}">
         <div class="proj-item-top">
           <span class="proj-item-cite proj-meta-row"><span class="ref-badge">${escapeHtml(tMeta.tag)}</span><span>${where}</span>${s.part ? `<span>Part ${escapeHtml(s.part)}</span>` : ''}${edLabel ? `<span class="proj-item-ed">${edLabel}</span>` : ''}</span>
           <span class="proj-item-meta">
             <span class="proj-item-date">Pinned ${escapeHtml(shortDate((s.pinned_at || '').slice(0, 10)))}</span>
-            ${have && !isConst && !isUsc ? `<button type="button" class="lib-act proj-item-split" data-proj-act="open-split" data-sec="${escapeHtml(secKey(s.title, s.id))}" data-label="${escapeHtml(s.label || '§ ' + s.id)}" data-heading="${escapeHtml(s.heading || '')}">Compare</button>` : ''}
-            <button type="button" class="lib-act is-danger proj-item-del" data-proj-act="unpin" data-sec="${escapeHtml(secKey(s.title, s.id))}">Remove</button>
+            ${have && !isConst && !isUsc && !isPlaw ? `<button type="button" class="lib-act proj-item-split" data-proj-act="open-split" data-sec="${escapeHtml(sk)}" data-label="${escapeHtml(s.label || '§ ' + s.id)}" data-heading="${escapeHtml(s.heading || '')}">Compare</button>` : ''}
+            <button type="button" class="lib-act is-danger proj-item-del" data-proj-act="unpin" data-sec="${escapeHtml(sk)}">Remove</button>
           </span>
         </div>
         <h3 class="story-name">${have ? `<a href="${href}">${escapeHtml(s.label || '§ ' + s.id)} ${escapeHtml(s.heading || '')}</a>`
           : `${escapeHtml(s.label || '§ ' + s.id)} ${escapeHtml(s.heading || '')}`}</h3>
-        ${have ? '' : `<p class="proj-missing">${isConst ? 'The Constitution' : isUsc ? uscCite(s.title) : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
-        <textarea class="proj-note" rows="1" data-sec="${escapeHtml(secKey(s.title, s.id))}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || '')}</textarea>
+        ${have ? '' : `<p class="proj-missing">${isConst ? 'The Constitution' : isUsc ? uscCite(s.title) : isPlaw ? 'Public Laws' : `Title ${s.title}`} isn’t installed. <a href="${libHref}">Download it</a> to read this section.</p>`}
+        <textarea class="proj-note" rows="1" data-sec="${escapeHtml(sk)}" placeholder="Add a note…" aria-label="Note on ${escapeHtml(s.label || s.id)}">${escapeHtml(s.note || '')}</textarea>
         ${renderSectionClips(s)}
       </article>`;
     }).join('');
@@ -729,7 +740,7 @@ export function renderProjects(id: string | null): void {
   const mod = isMac ? '⌘' : 'Ctrl ';
   const scopeLabel = titlesOf(p);
   const activeTabCount = state.mainTabs.length + state.splitTabs.length;
-  const hasInstalled = p.sections.some(s => (s.tier === CONST_TIER ? constInstalled : s.tier === USC_TIER ? installedUsc.has(s.title) : installed.has(s.title)));
+  const hasInstalled = p.sections.some(s => (s.tier === CONST_TIER ? constInstalled : s.tier === USC_TIER ? installedUsc.has(s.title) : s.tier === PLAW_TIER ? plawInstalled : installed.has(s.title)));
   const canChat = anyFrameworkInstalled(state.installedFrameworks);
   const frPairs = cfrPartsForWorkspace(p);
   const frSectionHtml = frPairs.length ? `

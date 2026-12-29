@@ -169,20 +169,25 @@ class Milestone3BrowserTests(HermeticTestCase):
     def test_title_start_references_resume_and_dynamic_fallback(self):
         page = self._new_page()
 
-        # Record real reading activity in Title 29 so the Continue bar appears.
+        # Record real reading activity in Title 29 so the Continue button appears.
         page.goto(f"{self.base_url}/#/title/29/section/1910.1200", wait_until="networkidle")
-        page.wait_for_selector(".doc-title:has-text('1910.1200')", timeout=10000)
+        page.wait_for_selector(".const-unit-title:has-text('1910.1200')", timeout=10000)
 
-        # Title 29 Start Page: broadsheet lead, editorial rail resume & most-cited, categorized Almanac
+        # Title 29 Start Page: editorial masthead, Chapters & Parts directory, folded References & Authorities
         page.goto(f"{self.base_url}/#/title/29/", wait_until="networkidle")
-        page.wait_for_selector(".home-hero", timeout=10000)
-        page.wait_for_selector(".ts-lead:has-text('Part 1910')", timeout=5000)
+        page.wait_for_selector(".cfr-ts-head", timeout=10000)
+        page.wait_for_selector(".cfr-ts-dir:has-text('Part 1910')", timeout=5000)
         page.wait_for_selector(".title-resume:has-text('Continue in Title 29')", timeout=5000)
+        page.wait_for_selector("#ts-almanac.is-collapsed", timeout=5000)
+        page.locator("#ref-hub-toggle").click()
+        page.wait_for_selector("#ts-almanac.is-open", timeout=5000)
         page.wait_for_selector("#ts-cited-slot .ts-cited-row", timeout=10000)
         page.wait_for_selector(".ref-hub .ref-item", timeout=10000)
 
         view_text = page.locator("#view").inner_text()
         self.assertNotIn("Getting around", view_text)
+        self.assertNotIn("ALMANAC", view_text.upper())
+        self.assertNotIn("LEAD BEAT", view_text.upper())
         self.assertIn("REFERENCES & AUTHORITIES", view_text.upper())
         self.assertIn("MOST-CITED IN TITLE 29", view_text.upper())
         self.assertIn("safetyequipment.org", view_text)
@@ -208,10 +213,10 @@ class Milestone3BrowserTests(HermeticTestCase):
         self.assertIn("wdol.gov", hub_text)
         self.assertNotIn("safetyequipment.org", hub_text)
 
-        # Uncurated Title 40 dynamically generates lead/briefs from TOC without hand-authored prose
+        # Uncurated Title 40 dynamically renders its Chapters & Parts directory from the tree
         page.goto(f"{self.base_url}/#/title/40/", wait_until="networkidle")
-        page.wait_for_selector(".ts-lead:has-text('Part 261')", timeout=10000)
-        self.assertIn("Identification and Listing of Hazardous Waste", page.locator(".ts-main-col").inner_text())
+        page.wait_for_selector("#ts-main-slot:has-text('Part 261')", timeout=10000)
+        self.assertIn("Identification and Listing of Hazardous Waste", page.locator("#ts-main-slot").inner_text())
         self.assertEqual(page._page_errors, [])
         self.assertEqual(self.external, [])
 
@@ -900,7 +905,7 @@ class Milestone3BrowserTests(HermeticTestCase):
         self.assertTrue(page.locator(".const-ch-pill[data-const-jump='#/constitution/art1-s2']").is_visible())
         # Clicking a quick-jump pill navigates straight to that section even while collapsed.
         page.locator(".const-ch-pill[data-const-jump='#/constitution/art1-s2']").click()
-        page.wait_for_selector("h1.doc-title:has-text('Art. I, § 2')", timeout=10000)
+        page.wait_for_selector("h1.doc-title:has-text('The House of Representatives')", timeout=10000)
         # Return and expand all chapters before testing filters.
         page.goto(f"{self.base_url}/#/library/constitution", wait_until="networkidle")
         page.wait_for_selector("[data-const-fold-all]", timeout=10000)
@@ -931,7 +936,8 @@ class Milestone3BrowserTests(HermeticTestCase):
         # The reader: numbered clauses that copy their citation, ?cl= deep-link highlight, annotations below, prev/next.
         page.goto(f"{self.base_url}/#/constitution/art1-s2?cl=2", wait_until="networkidle")
         page.wait_for_selector(".const-body #cl2.is-target", timeout=10000)
-        self.assertEqual(page.locator("h1.doc-title").inner_text().strip(), "Art. I, § 2 The House of Representatives")
+        self.assertEqual(page.locator("h1.doc-title .const-title-eyebrow").inner_text().strip().upper(), "ARTICLE I · SECTION 2")
+        self.assertEqual(page.locator("h1.doc-title .const-title-name").inner_text().strip(), "The House of Representatives")
         self.assertEqual(page.locator("#cl2 .const-cl").get_attribute("data-const-cite"), "U.S. Const. art. I, § 2, cl. 2")
         self.assertEqual(page.locator("#const-btn-cite").get_attribute("data-const-cite"), "U.S. Const. art. I, § 2")
         self.assertIn("This clause requires election by the people.", page.locator("#const-notes").inner_text())
@@ -1023,7 +1029,8 @@ class Milestone3BrowserTests(HermeticTestCase):
         # The law reader: heading, citation, and where it went in the U.S. Code.
         page.goto(f"{self.base_url}/#/law/114-1", wait_until="networkidle")
         page.wait_for_selector("#plaw-usc", timeout=10000)
-        self.assertEqual(page.locator("h1.doc-title").inner_text().strip(), "Pub. L. 114-1 Second law")
+        self.assertEqual(page.locator("h1.doc-title .const-title-eyebrow").inner_text().strip(), "PUBLIC LAW 114-1")
+        self.assertEqual(page.locator("h1.doc-title .const-title-name").inner_text().strip(), "Second law")
         self.assertEqual(page.locator("#plaw-btn-cite").get_attribute("data-plaw-cite"), "Pub. L. No. 114-1, 137 Stat. 10 (2023)")
         usc = page.locator("#plaw-usc").inner_text()
         self.assertIn("42 U.S.C. § 6921a", usc)

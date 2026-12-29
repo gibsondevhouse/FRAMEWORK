@@ -257,6 +257,23 @@ class ConstitutionTests(CorpusTestCase):
         self.assertEqual(items["counts"]["status"], "OK")
         self.assertEqual(items["completeness"]["status"], "FAIL")          # the fixture has 3 articles, 2 amendments
 
+    def test_parse_preserves_note_paragraphs_cleans_punctuation_and_strips_stray_amendment_number(self):
+        xml = f"""<?xml version="1.0" encoding="UTF-8"?><document xmlns="{U}"><main>
+        <article id="article-I"><num>ARTICLE I.</num>
+        <section id="article-I-1"><num>Section 1.</num><text>All legislative Powers, * * * * * * herein granted.</text>
+        <note><p>First note paragraph , see §1106 .</p><p>Second note paragraph ; preserved .</p></note></section></article>
+        <level><level><num>AMENDMENT XVII.</num><text>8 The Senate of the United States shall be composed.</text>
+        <note><p>8 See article I, section 3 of the Constitution.</p></note></level></level>
+        </main></document>""".encode()
+        units = {u["id"]: u for u in constitution.parse(xml)}
+        self.assertEqual(units["art1-s1"]["text"], "All legislative Powers, herein granted.")
+        self.assertEqual(
+            units["art1-s1"]["notes"],
+            ["First note paragraph, see §1106.\n\nSecond note paragraph; preserved."],
+        )
+        self.assertEqual(units["amdt17"]["text"], "The Senate of the United States shall be composed.")
+        self.assertEqual(units["amdt17"]["notes"], ["See article I, section 3 of the Constitution."])
+
     def test_zip_member_cap_reads_decompressed_bytes_not_the_header(self):
         with mock.patch.object(zipfile.ZipFile, "read",
                                side_effect=AssertionError("members must be streamed with a byte cap, not read()")):
@@ -369,6 +386,24 @@ class PublicLawTests(CorpusTestCase):
         html = "".join(plaw_html._plain_block(el))
         self.assertIn("Be it enacted by the Senate and the House.", html)
         self.assertIn("(a) Note.", html)
+
+    def test_plaw_short_title_soft_hyphens_and_sidenote_cleanup(self):
+        from app.render import plaw_html
+        xml = f"""<pLaw xmlns="{PLAW_NS}"><main>
+<longTitle><docTitle>An Act</docTitle><officialTitle>To test cleanup.</officialTitle></longTitle>
+<sidenote><p>Common Cents Act. 31 USC 5112 note.</p></sidenote>
+<enactingFormula>Be it enacted by the Senate and House of Representa\u00adtives.</enactingFormula>
+<division><num>DIVISION A—</num><heading>SURFACE TRANSPORTATION<sidenote><p>Reauth Act.</p></sidenote></heading>
+<section><num>SEC. 1.</num><heading>Short title.</heading>
+<content><quotedContent><shortTitle role="act">Wrong Quoted Act</shortTitle></quotedContent>
+This Act may be cited as the <shortTitle role="act">Sample Reform Act of 2026</shortTitle>.</content></section>
+</division></main></pLaw>""".encode()
+        self.assertEqual(plaw_html.extract_short_title(xml), "Sample Reform Act of 2026")
+        units = plaw_html.law_units(xml)
+        self.assertIn("Representatives", units[0]["html"])
+        self.assertNotIn("\u00ad", units[0]["html"])
+        self.assertIn('<p class="plaw-sidenote">Common Cents Act. 31 USC 5112 note.</p>', units[0]["html"])
+        self.assertEqual(units[1]["group_label"], "DIVISION A— SURFACE TRANSPORTATION")
 
     def test_scope_and_estimate(self):
         self.assertEqual(plaw.resolve_scope("all", None, 119)["congresses"][0], 113)

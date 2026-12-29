@@ -1,6 +1,6 @@
 /* ---------- Title Start (#/title/{n}/): Broadsheet Newsroom Front Page ---------- */
 .view:has(> .home-hero),
-.view:has(> .ts-front) { max-width: 1180px; padding-top: var(--space-6); padding-bottom: 84px; }
+.view:has(> .ts-front) { max-width: 920px; padding-top: var(--space-6); padding-bottom: 84px; }
 .ts-front { container: title-start / inline-size; display: flex; flex-direction: column; gap: 26px; }
 .home-hero { padding: 0; }
 .ts-folio {

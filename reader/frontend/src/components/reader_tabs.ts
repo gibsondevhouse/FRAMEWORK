@@ -1,5 +1,7 @@
 import { ReaderTabEntry, RefTier, SplitState, state, TabGroupRecord } from '../state';
 import { emit } from '../core/events';
+import { constCitation } from '../core/constitution';
+import { uscCite } from '../core/usc_label';
 import { cleanInlineLabel, escapeHtml, icon, showToast } from '../dom';
 import { dom } from '../state_init';
 
@@ -37,8 +39,38 @@ export interface TabHrefTarget {
   id?: string;
 }
 
+function isNonCfrTier(tier: string | undefined): boolean {
+  return tier === 'usc' || tier === 'const' || tier === 'plaw';
+}
+
+function resolveTabTitle(meta: TabHrefTarget): number {
+  if (isNonCfrTier(meta.tier)) {
+    const n = Number(meta.title);
+    return Number.isFinite(n) ? n : 0;
+  }
+  return Number(meta.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
+}
+
 export function buildReaderHref(entry: TabHrefTarget | null | undefined): string {
   if (!entry) return '#/';
+  if (entry.href && entry.tier && entry.tier !== 'cfr' && entry.tier !== 'cross') return entry.href;
+  if (entry.tier === 'const') {
+    return `#/constitution/${encodeURIComponent(String(entry.sectionId || ''))}`;
+  }
+  if (entry.tier === 'plaw') {
+    let h = `#/law/${encodeURIComponent(String(entry.sectionId || ''))}`;
+    if (entry.unit === 'full') h += '/full';
+    else if (entry.unit) h += `/${encodeURIComponent(String(entry.unit))}`;
+    return h;
+  }
+  if (entry.tier === 'usc') {
+    const t = Number(entry.title);
+    let h = `#/usc/${t}/section/${encodeURIComponent(String(entry.sectionId || ''))}`;
+    if (entry.unit === 'full') h += '/full';
+    else if (entry.unit) h += `/${encodeURIComponent(String(entry.unit))}`;
+    if (entry.para) h += `?p=${encodeURIComponent(String(entry.para))}`;
+    return h;
+  }
   const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   if (!t) return '#/';
   if (entry.kind === 'part' && entry.partId) {
@@ -55,6 +87,13 @@ export function tabIdentityMatch(a: TabHrefTarget | null | undefined, b: TabHref
   if (!a || !b) return false;
   const ka = a.kind || (a.partId && !a.sectionId ? 'part' : 'section');
   const kb = b.kind || (b.partId && !b.sectionId ? 'part' : 'section');
+  const ta = a.tier || 'cfr';
+  const tb = b.tier || 'cfr';
+  if (isNonCfrTier(ta) || isNonCfrTier(tb)) {
+    if (ta !== tb || ka !== kb || Number(a.title || 0) !== Number(b.title || 0)) return false;
+    if (ka === 'part') return String(a.partId || '') === String(b.partId || '') && Boolean(a.full) === Boolean(b.full);
+    return String(a.sectionId || '') === String(b.sectionId || '');
+  }
   if (ka !== kb || Number(a.title) !== Number(b.title)) return false;
   if (ka === 'part') return String(a.partId) === String(b.partId) && Boolean(a.full) === Boolean(b.full);
   return String(a.sectionId) === String(b.sectionId);
@@ -62,6 +101,9 @@ export function tabIdentityMatch(a: TabHrefTarget | null | undefined, b: TabHref
 
 export function formatTabLabel(entry: TabHrefTarget): string {
   if (entry.label) return entry.label;
+  if (entry.tier === 'usc') return `${uscCite(Number(entry.title))} § ${entry.sectionId || ''}`;
+  if (entry.tier === 'const') return 'U.S. Const.';
+  if (entry.tier === 'plaw') return `Pub. L. ${entry.sectionId || ''}`;
   const t = Number(entry.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
   if (entry.kind === 'part' && entry.partId) {
     return `${t} CFR Part ${entry.partId}${entry.full ? ' — Full' : ''}`;
@@ -106,7 +148,8 @@ export function restoreSessionTabsSnapshot(): SessionTabsSnapshot | null {
 
 function makeMainTabEntry(meta: TabHrefTarget): ReaderTabEntry {
   const kind: 'section' | 'part' = meta.kind || (meta.partId && !meta.sectionId ? 'part' : 'section');
-  const title = Number(meta.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
+  const tier = (meta.tier || 'cfr') as RefTier;
+  const title = resolveTabTitle({ ...meta, tier });
   return {
     id: meta.id || `mtab_${Date.now().toString(36)}${Math.random().toString(36).slice(2, 5)}`,
     kind,
@@ -116,10 +159,10 @@ function makeMainTabEntry(meta: TabHrefTarget): ReaderTabEntry {
     unit: meta.unit || null,
     full: Boolean(meta.full),
     para: meta.para || null,
-    label: cleanInlineLabel(meta.label || '') || formatTabLabel({ kind, title, sectionId: meta.sectionId, partId: meta.partId, full: meta.full }),
+    label: cleanInlineLabel(meta.label || '') || formatTabLabel({ kind, title, sectionId: meta.sectionId, partId: meta.partId, full: meta.full, tier }),
     heading: cleanInlineLabel(meta.heading || ''),
-    tier: (meta.tier || 'cfr') as RefTier,
-    href: meta.href || buildReaderHref({ kind, title, sectionId: meta.sectionId, partId: meta.partId, unit: meta.unit, full: meta.full, para: meta.para }),
+    tier,
+    href: meta.href || buildReaderHref({ kind, title, sectionId: meta.sectionId, partId: meta.partId, unit: meta.unit, full: meta.full, para: meta.para, tier }),
   };
 }
 
@@ -162,7 +205,10 @@ export function hideMainTabs(): void {
 
 export function renderMainTabs(): void {
   if (!dom.mainTabs) return;
-  const isReader = Boolean(state.currentSection || state.currentPart);
+  const isReader = Boolean(
+    state.currentSection || state.currentPart || state.currentUscSection
+    || state.currentConstUnit || state.currentPlaw,
+  );
   const show = isReader && (state.mainTabs.length > 1 || (state.mainTabs.length >= 1 && state.splitTabs.length > 0));
   dom.mainTabs.hidden = !show;
   if (!show) {
@@ -173,7 +219,10 @@ export function renderMainTabs(): void {
   const canClose = state.mainTabs.length > 1;
   const pillsHtml = state.mainTabs.map(t => {
     const active = t.id === state.activeMainTabId;
-    const tier = Number(t.title) !== Number(state.currentTitle) ? 'cross' : (t.tier || 'cfr');
+    const rawTier = t.tier || 'cfr';
+    const tier = rawTier === 'cfr' && state.currentSection && Number(t.title) !== Number(state.currentTitle)
+      ? 'cross'
+      : rawTier;
     const titleAttr = `${formatTabLabel(t)}${t.heading ? ` — ${t.heading}` : ''}`;
     return `
       <div class="reader-tab${active ? ' is-active' : ''}" data-ref-tier="${tier}" role="presentation">
@@ -194,7 +243,9 @@ export function renderMainTabs(): void {
 
 export function openMainReaderTab(opts: TabHrefTarget = {}): ReaderTabEntry | null {
   const kind: 'section' | 'part' = opts.kind || (opts.partId && !opts.sectionId ? 'part' : 'section');
-  const title = Number(opts.title) || state.currentTitle || state.installedTitles[0]?.title || 0;
+  const provisionalTier = opts.tier;
+  const title = resolveTabTitle(opts);
+  const tier = provisionalTier || (title !== state.currentTitle ? 'cross' : 'cfr');
   const target: TabHrefTarget = {
     kind,
     title,
@@ -203,30 +254,66 @@ export function openMainReaderTab(opts: TabHrefTarget = {}): ReaderTabEntry | nu
     unit: opts.unit || null,
     full: Boolean(opts.full),
     para: opts.para || null,
-    label: opts.label || formatTabLabel({ kind, title, sectionId: opts.sectionId || opts.section, partId: opts.partId || opts.part, full: opts.full }),
+    label: opts.label || formatTabLabel({ kind, title, sectionId: opts.sectionId || opts.section, partId: opts.partId || opts.part, full: opts.full, tier }),
     heading: opts.heading || '',
-    tier: opts.tier || (title !== state.currentTitle ? 'cross' : 'cfr'),
+    tier,
   };
   const href = opts.href || buildReaderHref(target);
   target.href = href;
 
-  if (state.mainTabs.length === 0 && (state.currentSection || state.currentPart)) {
-    syncMainTabFromRoute(state.currentSection ? {
-      kind: 'section',
-      title: state.currentTitle,
-      sectionId: state.currentSection.id,
-      unit: state.currentSection.unit,
-      label: `${state.currentTitle} CFR ${cleanInlineLabel(state.currentSection.label)}`,
-      heading: state.currentSection.section_title || '',
-      href: window.location.hash || buildReaderHref({ kind: 'section', title: state.currentTitle, sectionId: state.currentSection.id, unit: state.currentSection.unit }),
-    } : {
-      kind: 'part',
-      title: state.currentTitle,
-      partId: state.currentPart || undefined,
-      full: state.activeRoute.endsWith('/full'),
-      label: `${state.currentTitle} CFR Part ${state.currentPart}`,
-      href: window.location.hash || buildReaderHref({ kind: 'part', title: state.currentTitle, partId: state.currentPart || undefined, full: state.activeRoute.endsWith('/full') }),
-    });
+  if (state.mainTabs.length === 0) {
+    if (state.currentSection) {
+      syncMainTabFromRoute({
+        kind: 'section',
+        tier: 'cfr',
+        title: state.currentTitle,
+        sectionId: state.currentSection.id,
+        unit: state.currentSection.unit,
+        label: `${state.currentTitle} CFR ${cleanInlineLabel(state.currentSection.label)}`,
+        heading: state.currentSection.section_title || '',
+        href: window.location.hash || buildReaderHref({ kind: 'section', tier: 'cfr', title: state.currentTitle, sectionId: state.currentSection.id, unit: state.currentSection.unit }),
+      });
+    } else if (state.currentPart) {
+      syncMainTabFromRoute({
+        kind: 'part',
+        tier: 'cfr',
+        title: state.currentTitle,
+        partId: state.currentPart || undefined,
+        full: state.activeRoute.endsWith('/full'),
+        label: `${state.currentTitle} CFR Part ${state.currentPart}`,
+        href: window.location.hash || buildReaderHref({ kind: 'part', tier: 'cfr', title: state.currentTitle, partId: state.currentPart || undefined, full: state.activeRoute.endsWith('/full') }),
+      });
+    } else if (state.currentConstUnit) {
+      syncMainTabFromRoute({
+        kind: 'section',
+        tier: 'const',
+        title: 0,
+        sectionId: state.currentConstUnit.id,
+        label: constCitation(state.currentConstUnit.label),
+        href: window.location.hash || buildReaderHref({ kind: 'section', tier: 'const', title: 0, sectionId: state.currentConstUnit.id }),
+      });
+    } else if (state.currentUscSection && state.currentUscTitle) {
+      syncMainTabFromRoute({
+        kind: 'section',
+        tier: 'usc',
+        title: state.currentUscTitle,
+        sectionId: state.currentUscSection.id,
+        unit: state.currentUscSection.unit || null,
+        label: `${uscCite(state.currentUscTitle)} ${cleanInlineLabel(state.currentUscSection.label)}`,
+        heading: state.currentUscSection.heading || '',
+        href: window.location.hash || buildReaderHref({ kind: 'section', tier: 'usc', title: state.currentUscTitle, sectionId: state.currentUscSection.id, unit: state.currentUscSection.unit }),
+      });
+    } else if (state.currentPlaw) {
+      syncMainTabFromRoute({
+        kind: 'section',
+        tier: 'plaw',
+        title: state.currentPlaw.congress,
+        sectionId: state.currentPlaw.id,
+        label: state.currentPlaw.label,
+        heading: state.currentPlaw.title || '',
+        href: window.location.hash || buildReaderHref({ kind: 'section', tier: 'plaw', title: state.currentPlaw.congress, sectionId: state.currentPlaw.id }),
+      });
+    }
   }
 
   const existing = state.mainTabs.find(t => tabIdentityMatch(t, target));
@@ -318,6 +405,8 @@ export function buildTabGroupSnapshot(customName = ''): TabGroupRecord {
     splitTabs: state.splitTabs.map(s => ({
       id: s.id,
       kind: s.kind || (s.partId && !s.sectionId ? 'part' : 'section'),
+      tier: s.tier || 'cfr',
+      href: s.href || buildReaderHref(s),
       title: Number(s.title),
       sectionId: s.sectionId,
       partId: s.partId,

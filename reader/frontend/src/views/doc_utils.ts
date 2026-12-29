@@ -3,7 +3,7 @@ import {
   cleanInlineLabel, copyText, escapeHtml, icon, safeHttpUrl,
   setModalBackgroundInert, smoothScrollToTarget, trapFocusKeydown,
 } from '../dom';
-import { clipToWorkspace, CONST_TIER, USC_TIER, WorkspaceSectionRef } from '../core/projects_store';
+import { clipToWorkspace, CONST_TIER, PLAW_TIER, USC_TIER, WorkspaceSectionRef } from '../core/projects_store';
 import { constCitation } from '../core/constitution_text';
 import { uscCite } from '../core/usc_label';
 import { paragraphPathFrom } from '../citations';
@@ -281,7 +281,8 @@ export function enhanceDomAnchors(root: Element | null = dom.view): void {
 
 export function resolveParagraphPath(root: Element | null | undefined, paraEl: Element | null | undefined): string {
   if (!root || !paraEl) return '';
-  const paras = [...root.querySelectorAll('.reg-p')];
+  const scope = paraEl.closest('.reg-unit') || root;
+  const paras = [...scope.querySelectorAll('.reg-p')];
   const idx = paras.indexOf(paraEl);
   const levelOf = (el: Element): number => Number(/\blvl-(\d+)\b/.exec(el.className)?.[1] || 0);
   const marksOf = (el: Element): string => el.querySelector('.pmark')?.textContent || '';
@@ -299,6 +300,7 @@ export function formatCfrCitation(title: number | string, sectionLabelOrId: stri
 export function formatRefCitation(ref: WorkspaceSectionRef, para = ''): string {
   if (ref.tier === USC_TIER) return `${uscCite(ref.title)} § ${ref.id}${para || ''}`;
   if (ref.tier === CONST_TIER) return constCitation(ref.label);
+  if (ref.tier === PLAW_TIER) return `${ref.label}${para ? ` ${para}` : ''}`;
   return formatCfrCitation(ref.title, cleanInlineLabel(ref.label), para);
 }
 
@@ -357,6 +359,30 @@ export function wrapIbrMentions(root: Element | null | undefined, ibrList: IbrMa
     }
     if (last < val.length) frag.appendChild(document.createTextNode(val.slice(last)));
     textNode.parentNode?.replaceChild(frag, textNode);
+  }
+}
+
+export function enhanceCfrSectionDom(root: ParentNode | null): void {
+  if (!root) return;
+  for (const runin of root.querySelectorAll<HTMLElement>('.reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin')) {
+    const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
+    if (txt) runin.textContent = txt;
+  }
+  for (const details of [...root.querySelectorAll<HTMLDetailsElement>('details.reg-history')]) {
+    const clone = details.cloneNode(true) as HTMLDetailsElement;
+    clone.querySelector('summary')?.remove();
+    const bodyHtml = clone.innerHTML.trim();
+    const plainLen = (clone.textContent || '').replace(/\s+/g, ' ').trim().length;
+    const foldable = plainLen > 260;
+    const footer = document.createElement('footer');
+    footer.className = `usc-credit-block cfr-history-block${foldable ? ' is-foldable' : ''}`;
+    footer.setAttribute('aria-label', 'Source and amendment history');
+    footer.innerHTML = `<div class="usc-credit-head">
+        <span class="usc-credit-title">Source &amp; Amendment History</span>
+      </div>
+      <div class="usc-credit-body">${bodyHtml}</div>
+      ${foldable ? '<button type="button" class="inline-link usc-credit-toggle" data-cfr-history-toggle aria-expanded="false">Show full history</button>' : ''}`;
+    details.replaceWith(footer);
   }
 }
 
@@ -467,6 +493,7 @@ export function createParaToolsController({
   getSectionRef,
   formatCite = formatRefCitation,
   citeTitle = 'Copy legal citation',
+  allowUnmarked = false,
 }: {
   root: Element | null | undefined;
   bodySelector?: string;
@@ -474,8 +501,10 @@ export function createParaToolsController({
   isActive: () => boolean;
   getSectionRef: () => WorkspaceSectionRef | null;
   /** The citation Cite copies and Clip records; CFR form unless a corpus passes its own. */
-  formatCite?: (ref: WorkspaceSectionRef, para: string) => string;
+  formatCite?: (ref: WorkspaceSectionRef, para: string, el: Element) => string;
   citeTitle?: string;
+  /** Allow paragraph tools on unlettered paragraphs without `.pmark` (e.g. short Public Law sections). */
+  allowUnmarked?: boolean;
 }) {
   let bar: HTMLDivElement | null = null;
   let target: Element | null = null;
@@ -485,8 +514,11 @@ export function createParaToolsController({
     target = null;
   };
 
+  const canAttach = (pEl: Element | null | undefined): pEl is Element =>
+    Boolean(pEl && (allowUnmarked || pEl.querySelector('.pmark')));
+
   const show = (pEl: Element) => {
-    if (!root?.querySelector(bodySelector) || !pEl?.querySelector('.pmark')) {
+    if (!root?.querySelector(bodySelector) || !canAttach(pEl)) {
       hide();
       return;
     }
@@ -510,7 +542,7 @@ export function createParaToolsController({
       const t = e.target as Element | null;
       if (bar && t && bar.contains(t)) return;
       const p = t?.closest(paraSelector);
-      if (p && p.querySelector('.pmark')) {
+      if (canAttach(p)) {
         if (p !== target) show(p);
       } else {
         hide();
@@ -524,7 +556,7 @@ export function createParaToolsController({
       const t = e.target as Element | null;
       if (bar && t && bar.contains(t)) return;
       const p = t?.closest<HTMLElement>(paraSelector);
-      if (p && p.querySelector('.pmark')) show(p);
+      if (canAttach(p)) show(p);
     });
     root.addEventListener('focusout', (e) => {
       const next = (e as FocusEvent).relatedTarget as Element | null;
@@ -540,7 +572,7 @@ export function createParaToolsController({
     const ref = getSectionRef();
     if (!ref) return true;
     const para = resolveParagraphPath(root, target);
-    const cite = formatCite(ref, para);
+    const cite = formatCite(ref, para, target);
     if (btn.dataset.paraAct === 'copy') {
       await copyText(cite, `Copied ${cite}`, 'Couldn’t copy citation');
     } else if (btn.dataset.paraAct === 'clip') {

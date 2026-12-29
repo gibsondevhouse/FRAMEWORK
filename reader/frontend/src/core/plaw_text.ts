@@ -1,3 +1,5 @@
+import { formatUscDivisionText } from './usc_text';
+
 // Pure editorial metadata for the Public Laws directory (#/library/plaw): landmark
 // enactments across Congresses 113–118, popular short names for procedural shell-bill
 // titles, date guards, and chronological session grouping. Zero DOM and zero fetches.
@@ -261,4 +263,50 @@ export function groupCongressLawsByPeriod<T extends PlawDateLike>(
   return [...buckets.values()]
     .sort((a, b) => b.order - a.order)
     .map(b => b.group);
+}
+
+// --- Pure editorial display helpers for the Public Law reader (#/law/{id}) ---
+
+/** Choose the clearest display heading + secondary official-title deck for a Public Law. */
+export function plawDisplayHeadings(opts: {
+  lawId: string;
+  officialTitle?: string | null;
+  xmlShortTitle?: string | null;
+}): { title: string; officialDeck: string } {
+  const shortName = plawPopularName(opts.lawId) || (opts.xmlShortTitle || '').replace(/\s+/g, ' ').trim();
+  const official = (opts.officialTitle || '').replace(/\s+/g, ' ').trim();
+  if (shortName && shortName.toLowerCase() !== official.toLowerCase()) {
+    return { title: shortName, officialDeck: official };
+  }
+  return { title: official || 'Public Law', officialDeck: '' };
+}
+
+/** Uppercase editorial eyebrow above a Public Law's display heading. */
+export function plawEyebrow(law: { congress: number; number: number; law_type: 'public' | 'private' }): string {
+  return `${law.law_type === 'private' ? 'PRIVATE' : 'PUBLIC'} LAW ${law.congress}-${law.number}`;
+}
+
+/** Normalize and de-shout GPO division/title breadcrumbs inside Public Laws. */
+export function formatPlawGroupLabel(groupLabel: string | null | undefined): string {
+  if (!groupLabel) return '';
+  return groupLabel
+    .split(/\s*·\s*/)
+    .map(seg => seg.trim())
+    .filter(Boolean)
+    .map(seg => {
+      const m = /^([A-Za-z]+\s+[A-Za-z0-9.-]+)\s*[—–-]\s*(.+)$/.exec(seg);
+      if (m) {
+        const prefix = formatUscDivisionText(m[1]!);
+        const name = formatUscDivisionText(m[2]!);
+        return name ? `${prefix}: ${name}` : prefix;
+      }
+      return formatUscDivisionText(seg);
+    })
+    .join(' · ');
+}
+
+/** Normalize section markers (`SEC. 2`, `Sec. 2`, `SECTION 1`) to clean eyebrow form (`SECTION 2`). */
+export function formatPlawSectionLabel(rawLabel: string): string {
+  const s = (rawLabel || '').replace(/\.\s*$/, '').trim();
+  return s.replace(/^SEC\.?\s+/i, 'SECTION ').toUpperCase();
 }

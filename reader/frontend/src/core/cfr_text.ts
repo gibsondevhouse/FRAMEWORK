@@ -1,5 +1,6 @@
 // Pure editorial copy, landmark regulations, and practitioner search aliases
-// for the Regulations (CFR) Library directory (#/library/cfr).
+// for the Regulations (CFR) Library directory (#/library/cfr) and reader views.
+import { formatUscDivisionText } from './usc_text';
 
 export interface CfrLandmarkRegulation {
   label: string;
@@ -163,4 +164,188 @@ export const CFR_SEARCH_ALIASES: Readonly<Record<number, string>> = {
 
 export function cfrTitleSearchTerms(title: number): string {
   return CFR_SEARCH_ALIASES[title] || '';
+}
+
+// --- Pure editorial display helpers for CFR Title / Part / Section readers ---
+
+/** Strip inline tags, optional leading "Part N —" prefix, and trailing GPO periods;
+ *  convert ALL-CAPS headings to editorial title case while keeping mixed case intact. */
+export function cleanCfrHeading(raw: string | null | undefined, stripPartId?: string | number | null): string {
+  let s = String(raw || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  if (stripPartId !== undefined && stripPartId !== null && String(stripPartId).trim() !== '') {
+    const pid = String(stripPartId).trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    s = s.replace(new RegExp(`^PART\\s+${pid}\\s*(?:[—–:-]+\\s*)?`, 'i'), '').trim();
+  }
+  s = s.replace(/\.+$/, '').trim();
+  if (!s) return '';
+  if (/[A-Z]/.test(s) && !/[a-z]/.test(s)) {
+    return formatUscDivisionText(s);
+  }
+  return s;
+}
+
+/** Spelled-out eyebrow preserving exact case of CFR section/appendix identifiers (`1910.134`, `1.1a`). */
+export function cfrSectionEyebrow(
+  titleNum: number,
+  label: string | null | undefined,
+  part?: string | null,
+  kind?: string | null,
+): string {
+  const cleanLbl = String(label || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+  const base = `TITLE ${titleNum}`;
+  if (!cleanLbl) return part ? `${base} · PART ${part}` : base;
+  if (kind === 'appendix' || /^Appendix\b/i.test(cleanLbl)) {
+    const cleanPart = String(part || '').trim();
+    return cleanPart ? `${base} · PART ${cleanPart} · ${cleanLbl}` : `${base} · ${cleanLbl}`;
+  }
+  const sec = cleanLbl.replace(/^§\s*/, '').replace(/\.+$/, '').trim();
+  return sec ? `${base} · SECTION ${sec}` : base;
+}
+
+/** Editorial deck line showing CFR division trail (chapter/subchapter/part/subpart) and unit count. */
+export function cfrSectionSubhead(opts: {
+  titleNum: number;
+  titleName?: string | null;
+  part?: string | null;
+  path?: ReadonlyArray<Record<string, unknown>> | null;
+  unitCount?: number | null;
+}): string {
+  const trail: string[] = [];
+  for (const node of opts.path || []) {
+    const t = String(node.t || '').toLowerCase();
+    if (t === 'title' || t === 'section' || t === 'appendix') continue;
+    const rawL = String(node.l || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const rawD = String(node.d || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+    const l = cleanCfrHeading(rawL);
+    const d = cleanCfrHeading(rawD);
+    if (l && d && d.toLowerCase() !== l.toLowerCase()) {
+      const stripped = d.toLowerCase().startsWith(l.toLowerCase())
+        ? d.slice(l.length).replace(/^[\s—–:-]+/, '').trim()
+        : d;
+      trail.push(stripped ? `${l}: ${stripped}` : l);
+    } else if (l || d) {
+      trail.push(l || d);
+    }
+  }
+  let base = trail.join(' · ');
+  if (!base) {
+    const parts: string[] = [];
+    if (opts.titleName) parts.push(cleanCfrHeading(opts.titleName));
+    if (opts.part) parts.push(`Part ${opts.part}`);
+    base = parts.join(' · ');
+  }
+  const unitCount = Number(opts.unitCount || 0);
+  const meta = unitCount >= 2 ? `${unitCount} units` : '';
+  if (!base) return meta;
+  return meta ? `${base} — ${meta}` : base;
+}
+
+function stripInlineTags(raw: string | null | undefined): string {
+  return String(raw || '').replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim();
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function stripLeadingPrefix(text: string, prefix: string): string {
+  if (!text || !prefix) return text;
+  const rx = new RegExp(`^${escapeRegExp(prefix)}\\s*(?:[—–:-]+\\s*)?`, 'i');
+  return text.replace(rx, '').trim();
+}
+
+/** Normalize a CFR subpart / subject-group heading so duplicate labels like
+ *  `Subpart C` + `Subpart C [Reserved]` or `Subparts V-Y` render cleanly. */
+export function formatCfrSubpartHeader(
+  rawLabel: string | null | undefined,
+  rawDesc: string | null | undefined,
+): { kicker: string; title: string; reserved: boolean } {
+  const label = stripInlineTags(rawLabel);
+  const desc = stripInlineTags(rawDesc);
+  const kicker = label.replace(/([A-Za-z0-9])-([A-Za-z0-9])/g, '$1–$2');
+  const reserved = /\[reserved\]/i.test(label) || /\[reserved\]/i.test(desc);
+
+  let title = desc;
+  if (label) {
+    title = stripLeadingPrefix(title, label);
+    title = stripLeadingPrefix(title, kicker);
+  }
+  title = title
+    .replace(/^(?:Subparts?|Subject Group)\s+[A-Z0-9]+(?:[–-][A-Z0-9]+)?\s*(?:[—–:-]+\s*)?/i, '')
+    .replace(/\[reserved\]/gi, '')
+    .replace(/^[\s—–:-]+|[\s—–:-]+$/g, '')
+    .trim();
+
+  const cleaned = title ? cleanCfrHeading(title) : '';
+  return {
+    kicker,
+    title: cleaned || (reserved ? 'Reserved' : (cleanCfrHeading(kicker) || kicker)),
+    reserved,
+  };
+}
+
+/** Normalize a CFR Part TOC row (section, appendix, or reserved range) for editorial display. */
+export function formatCfrTocItem(node: {
+  t?: string;
+  id?: string | number;
+  l?: string;
+  d?: string;
+  r?: boolean | number | null;
+}): { code: string; title: string; subtitle: string; reserved: boolean; isAppendix: boolean } {
+  const rawLabel = stripInlineTags(node.l);
+  const rawDesc = stripInlineTags(node.d);
+  const isAppendix = node.t === 'appendix' || /^Appendi(?:x|ces|xes)\b/i.test(rawLabel);
+  const reserved = Boolean(node.r) || /\[reserved\]/i.test(rawLabel) || /\[reserved\]/i.test(rawDesc);
+
+  if (isAppendix) {
+    const letterMatch = /^Appendix\s+(?!to\b)([A-Z0-9-]+)\b/i.exec(rawLabel);
+    const code = letterMatch
+      ? `App. ${letterMatch[1]}`
+      : /^Appendi(?:ces|xes)\b/i.test(rawLabel)
+        ? 'Appendices'
+        : 'Appendix';
+    const scope = rawLabel
+      .replace(/\s+of\s+Part\s+[0-9A-Za-z.-]+$/i, '')
+      .replace(/([A-Za-z0-9])-([A-Za-z0-9])/g, '$1–$2')
+      .trim();
+    const stripped = stripLeadingPrefix(rawDesc, rawLabel);
+    const cleanedTitle = cleanCfrHeading(stripped);
+    const title = cleanedTitle || scope || code;
+    const subtitle = scope && scope.toLowerCase() !== code.toLowerCase() && scope.toLowerCase() !== title.toLowerCase()
+      ? scope
+      : '';
+    return { code, title, subtitle, reserved, isAppendix: true };
+  }
+
+  if (reserved) {
+    const code = rawLabel.replace(/([0-9A-Za-z])-([0-9A-Za-z])/g, '$1–$2');
+    let rest = stripLeadingPrefix(rawDesc, rawLabel);
+    rest = rest.replace(/\[reserved\]/gi, '').replace(/^[\s—–:-]+|[\s—–:-]+$/g, '').trim();
+    const cleanedRest = rest ? cleanCfrHeading(rest) : '';
+    const title = cleanedRest ? `${cleanedRest} [Reserved]` : 'Reserved';
+    return { code, title, subtitle: '', reserved: true, isAppendix: false };
+  }
+
+  const code = rawLabel;
+  const stripped = stripLeadingPrefix(rawDesc, rawLabel);
+  const title = cleanCfrHeading(stripped) || code;
+  return { code, title, subtitle: '', reserved: false, isAppendix: false };
+}
+
+/** Drop exact duplicate `<aside>…</aside>` blocks from CFR front-matter HTML (e.g. repeated Source lines). */
+export function dedupeCfrFrontHtml(html: string | null | undefined): string {
+  const raw = String(html || '').trim();
+  if (!raw) return '';
+  const blocks = raw.match(/<aside\b[\s\S]*?<\/aside>/gi);
+  if (!blocks || !blocks.length) return raw;
+  const seen = new Set<string>();
+  const kept: string[] = [];
+  for (const blk of blocks) {
+    const key = blk.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().toLowerCase();
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    kept.push(blk.trim());
+  }
+  return kept.join('\n');
 }

@@ -1,3 +1,4 @@
+import { escapeHtml } from '../dom';
 import type { ConstitutionOutlineItem } from '../state';
 
 // Pure helpers for the U.S. Constitution (names, Bluebook citations, grouping, clause
@@ -177,7 +178,7 @@ export function splitClauses(text: string): Array<{ n: number | null; text: stri
   }
   let n = 1;
   for (;;) {
-    const next = new RegExp(`([.;:]|—\\s*And)\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"[])`).exec(rest);
+    const next = new RegExp(`([.;:][\\]”"'\\)]*|—\\s*And)\\s+\\[?${n + 1}\\]?\\s+(?=[A-Z“"[])`).exec(rest);
     if (!next) { out.push({ n, text: rest.trim() }); break; }
     out.push({ n, text: rest.slice(0, next.index + next[1]!.length).trim() });
     rest = rest.slice(next.index + next[0].length);
@@ -185,6 +186,251 @@ export function splitClauses(text: string): Array<{ n: number | null; text: stri
   }
   const numbered = out.filter(c => c.n !== null).length;
   return numbered > 1 ? out : [{ n: null, text: t }];
+}
+
+/** Strip stray GPO House Manual footnote numbers on single-unit amendments (e.g.
+ *  amdt17's "8 The Senate…"), orphan outer brackets split across Amdt. XVIII's sections,
+ *  and GPO House Manual commentary-interruption asterisk runs (`* * * * * *`). */
+export function cleanConstUnitText(unitId: string, text: string): string {
+  let t = (text || '').trim();
+  if (unitId.startsWith('amdt')) {
+    t = t.replace(/^\d{1,2}\s+(?=[A-Z“"[])/, '');
+  }
+  if (t.startsWith('[') && !t.includes(']')) {
+    t = t.slice(1).trimStart();
+  }
+  if (t.endsWith(']') && !t.includes('[')) {
+    t = t.slice(0, -1).trimEnd();
+  }
+  return t.replace(/\s*\*(?:\s*\*)+\s*/g, ' ').replace(/\s+([.,;:])/g, '$1').trim();
+}
+
+const CONST_UNNUMBERED_BREAKS: Readonly<Record<string, ReadonlyArray<string>>> = {
+  amdt12: [
+    'The person having the greatest number of votes as Vice-President',
+    'But no person constitutionally ineligible to the Office of President',
+  ],
+  amdt17: [
+    'When vacancies happen in the representation',
+    'This amendment shall not be so construed',
+  ],
+  'amdt25-s4': [
+    'Thereafter, when the President transmits',
+  ],
+};
+
+/** Split a cleaned Constitution unit into numbered clauses when present, or restore
+ *  authentic paragraph breaks on long unnumbered amendments (XII and XVII). */
+export function splitConstParagraphs(unitId: string, cleanedText: string): Array<{ n: number | null; text: string }> {
+  const clauses = splitClauses(cleanedText);
+  if (clauses.length > 1) return clauses;
+  const markers = CONST_UNNUMBERED_BREAKS[unitId];
+  if (!markers) return [{ n: null, text: cleanedText }];
+  const paras: string[] = [];
+  let rest = cleanedText;
+  for (const marker of markers) {
+    const idx = rest.indexOf(marker);
+    if (idx > 0) {
+      const head = rest.slice(0, idx).trim();
+      if (head) paras.push(head);
+      rest = rest.slice(idx).trim();
+    }
+  }
+  if (rest) paras.push(rest);
+  return paras.map(p => ({ n: null, text: p }));
+}
+
+export const CONST_SUPERSEDED_BY: Readonly<Record<string, { label: string; targetUnitId: string }>> = {
+  'art1-s2': { label: 'Modified by Amdt. XIV, § 2', targetUnitId: 'amdt14-s2' },
+  'art1-s3': { label: 'Changed by Amdt. XVII', targetUnitId: 'amdt17' },
+  'art1-s4': { label: 'Changed by Amdt. XX, § 2', targetUnitId: 'amdt20-s2' },
+  'art1-s9': { label: 'Modified by Amdt. XVI', targetUnitId: 'amdt16' },
+  'art2-s1': { label: 'Changed by Amdt. XII', targetUnitId: 'amdt12' },
+};
+
+/** Render one Constitution clause/paragraph safely: escape HTML, soften GPO asterisk
+ *  elisions, dim long bracketed superseded clauses with a link to the modifying amendment,
+ *  and style short House Manual editorial clarifications subtly. */
+export function formatConstClauseHtml(unitId: string, rawText: string): string {
+  const escaped = markAsteriskElisions(escapeHtml(rawText));
+  const sup = CONST_SUPERSEDED_BY[unitId];
+  return escaped.replace(/\[([^\]]+)\]/g, (_match, inner: string) => {
+    if (inner.length >= 80) {
+      const tag = sup
+        ? ` <a class="const-superseded-tag" href="#/constitution/${encodeURIComponent(sup.targetUnitId)}" title="Open ${escapeHtml(sup.label)}">${escapeHtml(sup.label)}</a>`
+        : '';
+      return `<span class="const-superseded" title="Historical provision superseded or modified by later amendment">[${inner}]</span>${tag}`;
+    }
+    return `<span class="const-interp" title="Editorial clarification in the House Manual">[${inner}]</span>`;
+  });
+}
+
+const NOTE_ABBREVS = new Set([
+  'u.s', 'u.s.c', 'stat', 'ch', 'sec', 'pt', 'vol', 'p', 'pp',
+  'cong', 'sess', 'rept', 'res', 'doc', 'h', 's', 'art', 'amdt', 'amend', 'cl',
+  'no', 'nos', 'v', 'vs', 'cf', 'e.g', 'i.e', 'viz', 'et', 'al', 'seq',
+  'infra', 'supra', 'id', 'ibid', 'ct', 'app', 'fed', 'supp', 'ed',
+  'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec',
+  'ala', 'ariz', 'ark', 'cal', 'colo', 'conn', 'del', 'fla', 'ga', 'ill', 'ind',
+  'kan', 'ky', 'la', 'md', 'mass', 'mich', 'minn', 'miss', 'mo', 'mont', 'neb',
+  'nev', 'n.h', 'n.j', 'n.m', 'n.y', 'n.c', 'n.d', 'okla', 'ore', 'pa', 'r.i',
+  's.c', 's.d', 'tenn', 'tex', 'vt', 'va', 'wash', 'w.va', 'wis', 'wyo', 'd.c',
+  'mr', 'mrs', 'ms', 'dr', 'st', 'jr', 'sr', 'hon', 'rep', 'sen', 'gov', 'gen',
+]);
+
+/** Clean GPO XML-join artifacts and stray leading footnote digits inside Parliamentarian
+ *  annotations while preserving explicit paragraph breaks (`\n\n`). */
+export function normalizeConstNoteText(raw: string): string {
+  return (raw || '')
+    .replace(/\r\n?/g, '\n')
+    .split(/\n{2,}/)
+    .map(block => block
+      .replace(/[ \t\n]+/g, ' ')
+      .replace(/\s+([.,;:])/g, '$1')
+      .replace(/§(?=\d)/g, '§ ')
+      .trim())
+    .filter(Boolean)
+    .join('\n\n')
+    .replace(/^\d{1,2}\s+(?!U\.S\.C\.|Stat\.|States\b)(?=[A-Z“"[])/, '');
+}
+
+function isSentenceAbbrev(textBeforeDot: string): boolean {
+  const m = /([A-Za-z][A-Za-z.]*)$/.exec(textBeforeDot);
+  if (!m) return false;
+  const tok = m[1]!;
+  if (/^[A-Z]$/.test(tok)) return true;
+  const lower = tok.toLowerCase().replace(/\.+$/, '');
+  return NOTE_ABBREVS.has(lower);
+}
+
+/** Break long single-block Parliamentarian essays into scannable ~360–580-char paragraphs
+ *  at true sentence boundaries without splitting inside parentheses or abbreviations. */
+export function splitConstNoteParagraphs(raw: string): string[] {
+  const norm = normalizeConstNoteText(raw);
+  if (!norm) return [];
+  const out: string[] = [];
+  for (const block of norm.split(/\n{2,}/)) {
+    if (block.length <= 480) {
+      out.push(block);
+      continue;
+    }
+    let depth = 0;
+    let start = 0;
+    let i = 0;
+    while (i < block.length) {
+      const ch = block[i]!;
+      if (ch === '(') depth += 1;
+      else if (ch === ')' && depth > 0) depth -= 1;
+      else if ((ch === '.' || ch === '!' || ch === '?') && depth === 0 && i - start >= 360) {
+        let j = i + 1;
+        while (j < block.length && /[”"’'\])]/.test(block[j]!)) j += 1;
+        if (j < block.length && block[j] === ' ') {
+          let k = j;
+          while (k < block.length && block[k] === ' ') k += 1;
+          if (k < block.length && /[A-Z“"[]/.test(block[k]!)) {
+            if (ch !== '.' || !isSentenceAbbrev(block.slice(Math.max(start, i - 16), i))) {
+              const piece = block.slice(start, j).trim();
+              if (piece) out.push(piece);
+              start = k;
+              i = k;
+              continue;
+            }
+          }
+        }
+      }
+      i += 1;
+    }
+    const tail = block.slice(start).trim();
+    if (tail) out.push(tail);
+  }
+  return out;
+}
+
+const CONST_ROMAN_ARTICLES: Readonly<Record<string, number>> = {
+  I: 1, II: 2, III: 3, IV: 4, V: 5, VI: 6, VII: 7,
+};
+
+const CONST_ROMAN_AMENDMENTS: Readonly<Record<string, number>> = Object.fromEntries(
+  Array.from({ length: 27 }, (_, i) => [toRoman(i + 1), i + 1]),
+);
+
+/** Render one Parliamentarian note paragraph safely: escape HTML first, then stash
+ *  formatted U.S.C. cites, Constitutional cross-references, italicized case names, and muted precedents. */
+export function formatConstNoteParagraphHtml(
+  para: string,
+  opts: { installedUsc?: ReadonlySet<number>; validConstUnits?: ReadonlySet<string> } = {},
+): string {
+  const tokens: string[] = [];
+  const stash = (html: string): string => {
+    const idx = tokens.push(html) - 1;
+    return `\x00CN${idx}\x00`;
+  };
+  const resolveConstRef = (candidates: string[]): string => {
+    const valid = opts.validConstUnits;
+    return valid ? (candidates.find(id => valid.has(id)) || candidates[0]!) : candidates[0]!;
+  };
+  let s = escapeHtml(para);
+
+  // 1. U.S. Code citations
+  s = s.replace(/\b(\d{1,2})\s+U\.S\.C\.\s*(?:§§?\s*)?(\d+[0-9A-Za-z.-]*)\b/g, (full, tStr: string, sec: string) => {
+    const t = Number(tStr);
+    if (opts.installedUsc?.has(t)) {
+      return stash(`<a class="xref xref-usc xref-usc-local" href="#/usc/${t}/section/${encodeURIComponent(sec)}">${full}</a>`);
+    }
+    return stash(`<a class="xref xref-usc" target="_blank" rel="noopener noreferrer" href="https://www.law.cornell.edu/uscode/text/${t}/${encodeURIComponent(sec)}">${full}</a>`);
+  });
+
+  // 2. Constitutional references ("20th amendment", "section 2 of the 14th amendment",
+  //    "article I, section 3", "amendment XXI")
+  s = s.replace(/\b(?:section\s+(\d+)\s+of\s+the\s+)?(\d{1,2})(?:st|d|nd|rd|th)\s+amendment\b/gi, (full, secStr: string | undefined, nStr: string) => {
+    const n = Number(nStr);
+    if (n < 1 || n > 27) return full;
+    const candidates = [
+      secStr ? `amdt${n}-s${secStr}` : '',
+      `amdt${n}`,
+      `amdt${n}-s1`,
+    ].filter(Boolean);
+    return stash(`<a class="const-amdt-ref" href="#/constitution/${encodeURIComponent(resolveConstRef(candidates))}">${full}</a>`);
+  });
+  s = s.replace(/\barticle\s+([IVX]{1,3})(?:,\s*section\s+(\d+))?\b/gi, (full, rom: string, secStr: string | undefined) => {
+    const a = CONST_ROMAN_ARTICLES[rom.toUpperCase()];
+    if (!a) return full;
+    const candidates = [
+      secStr ? `art${a}-s${secStr}` : '',
+      `art${a}`,
+      `art${a}-s1`,
+    ].filter(Boolean);
+    return stash(`<a class="const-amdt-ref" href="#/constitution/${encodeURIComponent(resolveConstRef(candidates))}">${full}</a>`);
+  });
+  s = s.replace(/\bamendment\s+([IVX]{1,7})(?:,\s*section\s+(\d+))?\b/gi, (full, rom: string, secStr: string | undefined) => {
+    const n = CONST_ROMAN_AMENDMENTS[rom.toUpperCase()];
+    if (!n) return full;
+    const candidates = [
+      secStr ? `amdt${n}-s${secStr}` : '',
+      `amdt${n}`,
+      `amdt${n}-s1`,
+    ].filter(Boolean);
+    return stash(`<a class="const-amdt-ref" href="#/constitution/${encodeURIComponent(resolveConstRef(candidates))}">${full}</a>`);
+  });
+
+  // 3. Supreme Court & lower court case names ("Wesberry v. Sanders")
+  const CASE_LEAD_STOP = /^(?:(?:See|In|Compare|Accord|Also|Under|Cf\.?|For|But|And|As|The|When|Where|While|After|Before|During)\s+)+/i;
+  s = s.replace(/\b([A-Z][A-Za-z&#39;’.-]+(?:\s+(?:of|ex\s+rel\.|in\s+re|[A-Z][A-Za-z&#39;’.-]+)){0,4})\s+v\.\s+([A-Z][A-Za-z&#39;’.-]+(?:\s+(?:of|&amp;|and|[A-Z][A-Za-z&#39;’.-]+)){0,5})\b/g,
+    (_full, p1: string, p2: string) => {
+      const lead = CASE_LEAD_STOP.exec(p1);
+      const prefix = lead ? lead[0] : '';
+      const cleanP1 = lead ? p1.slice(prefix.length) : p1;
+      if (!cleanP1) return _full;
+      return `${prefix}${stash(`<em class="const-case">${cleanP1} v. ${p2}</em>`)}`;
+    });
+
+  // 4. House Manual & precedent citations ("(I, 775)", "(see H. Rept. 1431)", "see § 1106, infra")
+  s = s.replace(/\((?:[IVX]{1,4},\s*\d[\d–,\s;IVX]*|(?:see\s+)?H\.\s*(?:Rept|Res|Doc|Con\.\s*Res)\.[^)]+)\)/g,
+    (full) => stash(`<span class="const-precedent">${full}</span>`));
+  s = s.replace(/\bsee\s+§§?\s*\d[\d–-]*(?:\s*,\s*\d[\d–-]*)*(?:,\s*(?:infra|supra))?/gi,
+    (full) => stash(`<span class="const-precedent">${full}</span>`));
+
+  return s.replace(/\x00CN(\d+)\x00/g, (_m, iStr: string) => tokens[Number(iStr)] || '');
 }
 
 /** Replace a run of GPO's `* * * * * *` omission markers (escaped text) with one quiet
@@ -308,10 +554,23 @@ export const CONST_LANDMARK_CLAUSES: ReadonlyArray<ConstLandmarkClause> = [
   { label: 'Equal Protection', unitId: 'amdt14-s1', cite: 'Amdt. XIV, § 1', why: 'Applies core liberties and equal treatment against the States.' },
 ];
 
+export const CONST_AMENDMENT_YEAR: Readonly<Record<number, number>> = {
+  1: 1791, 2: 1791, 3: 1791, 4: 1791, 5: 1791,
+  6: 1791, 7: 1791, 8: 1791, 9: 1791, 10: 1791,
+  11: 1795, 12: 1804,
+  13: 1865, 14: 1868, 15: 1870,
+  16: 1913, 17: 1913, 18: 1919, 19: 1920, 20: 1933, 21: 1933,
+  22: 1951, 23: 1961, 24: 1964, 25: 1967, 26: 1971, 27: 1992,
+};
+
+export const constAmendmentYear = (n: number): number | null => CONST_AMENDMENT_YEAR[n] ?? null;
+
 const CONST_UNIT_CLAUSES: Record<string, string> = {
+  preamble: 'Declares “We the People” as sovereign and states the six civic purposes of the federal union',
   'art1-s1': 'Legislative Vesting Clause — bicameral Congress',
   'art1-s2': 'House composition, qualifications, apportionment, Speaker, sole power of impeachment',
   'art1-s3': 'Senate composition, staggered classes, Vice President, impeachment trials & conviction',
+  'art1-s4': 'Times, places, and manner of congressional elections; mandatory annual assembly of Congress',
   'art1-s5': 'Quorum, journal, internal rules, expulsion',
   'art1-s6': 'Compensation, Speech or Debate Clause, Incompatibility & Emoluments',
   'art1-s7': 'Origination Clause, Presentment Clause, presidential veto and two-thirds override',
@@ -334,6 +593,7 @@ const CONST_UNIT_CLAUSES: Record<string, string> = {
   'art7': 'Establishment upon ratification by nine state conventions',
   'amdt1': 'Establishment Clause, Free Exercise, Free Speech, Free Press, Peaceable Assembly, Petition',
   'amdt2': 'Well-regulated Militia, Right to Keep and Bear Arms',
+  'amdt3': 'Prohibits peacetime quartering of soldiers in private homes without the owner’s consent',
   'amdt4': 'Unreasonable Searches and Seizures, Warrants, Probable Cause',
   'amdt5': 'Grand Jury, Double Jeopardy, Self-Incrimination, Due Process, Takings & Just Compensation',
   'amdt6': 'Speedy & Public Trial, Impartial Jury, Notice, Confrontation, Compulsory Process, Counsel',
@@ -343,13 +603,87 @@ const CONST_UNIT_CLAUSES: Record<string, string> = {
   'amdt10': 'Reserved Powers — Federalism boundary between federal and state authority',
   'amdt11': 'State Sovereign Immunity in federal court',
   'amdt12': 'Separate Electoral College ballots for President and Vice President; contingent elections',
+  'amdt13-s1': 'Abolishes slavery and involuntary servitude throughout the United States',
+  'amdt13-s2': 'Grants Congress power to enforce abolition by appropriate legislation',
+  'amdt14-s1': 'Birthright citizenship, Privileges or Immunities, Due Process, and Equal Protection Clauses',
+  'amdt14-s2': 'Apportions House seats by whole population and penalizes denial of the vote',
+  'amdt14-s3': 'Bars officeholders who engaged in insurrection or rebellion after taking a constitutional oath',
+  'amdt14-s4': 'Confirms validity of authorized federal public debt and voids Confederate or emancipation claims',
+  'amdt14-s5': 'Grants Congress power to enforce Fourteenth Amendment guarantees by legislation',
+  'amdt15-s1': 'Prohibits denying or abridging the right to vote on account of race, color, or previous servitude',
+  'amdt15-s2': 'Grants Congress power to enforce voting rights against racial discrimination',
   'amdt16': 'Federal Income Tax without apportionment among the States',
   'amdt17': 'Popular election of Senators and gubernatorial vacancy appointments',
+  'amdt18-s1': 'Prohibited manufacture, sale, or transportation of intoxicating liquors for beverage purposes',
+  'amdt18-s2': 'Granted Congress and the States concurrent power to enforce Prohibition',
+  'amdt18-s3': 'Set a seven-year state ratification deadline (first constitutional time limit)',
   'amdt19': 'Women’s Suffrage',
+  'amdt20-s1': 'Sets end of presidential terms at noon Jan. 20 and congressional terms at noon Jan. 3',
+  'amdt20-s2': 'Requires Congress to assemble at least once every year beginning at noon on January 3',
+  'amdt20-s3': 'Provides Vice President-elect and statutory succession if President-elect dies or fails to qualify',
+  'amdt20-s4': 'Lets Congress provide for candidate death during contingent House or Senate elections',
+  'amdt20-s5': 'Set October 15 following ratification as the effective date for Sections 1 and 2',
+  'amdt20-s6': 'Required ratification by three-fourths of State legislatures within seven years',
+  'amdt21-s1': 'Repeals the Eighteenth Amendment to the Constitution',
+  'amdt21-s2': 'Bars importation or transport of intoxicating liquors in violation of State or territorial laws',
+  'amdt21-s3': 'Required ratification by State conventions within seven years (only amendment ratified by convention)',
+  'amdt22-s1': 'Limits any person to two elected presidential terms (or one if serving over two years of another’s term)',
+  'amdt22-s2': 'Required ratification by three-fourths of State legislatures within seven years',
+  'amdt23-s1': 'Grants the District of Columbia presidential electors capped at the least populous State’s count',
+  'amdt23-s2': 'Grants Congress power to enforce D.C. presidential representation by legislation',
+  'amdt24-s1': 'Bars denying or abridging the right to vote in federal elections for failure to pay a poll or other tax',
+  'amdt24-s2': 'Grants Congress power to enforce the federal poll-tax prohibition',
+  'amdt25-s1': 'Confirms the Vice President becomes President upon removal, death, or resignation of the President',
+  'amdt25-s2': 'Fills a Vice-Presidential vacancy by presidential nomination and majority vote of both Houses',
+  'amdt25-s3': 'Allows voluntary transfer of power to the Vice President as Acting President by written declaration',
+  'amdt25-s4': 'Cabinet & Vice-Presidential written inability declaration, resumption notice, and 21-day two-thirds vote of Congress',
+  'amdt26-s1': 'Guarantees citizens eighteen years of age or older the right to vote without age abridgment',
+  'amdt26-s2': 'Grants Congress power to enforce the eighteen-year-old voting age',
   'amdt27': 'Congressional pay changes take effect only after an intervening House election',
 };
 
 export const constUnitClauses = (unitId: string): string => CONST_UNIT_CLAUSES[unitId] || '';
+
+/** Spelled-out editorial eyebrow above a single-unit display heading. */
+export function constUnitEyebrow(
+  u: Pick<ConstitutionOutlineItem, 'kind' | 'article' | 'amendment' | 'section'>,
+): string {
+  if (u.kind === 'preamble') return 'Preamble';
+  if (u.amendment) {
+    return u.section != null
+      ? `Amendment ${toRoman(u.amendment)} · Section ${u.section}`
+      : `Amendment ${toRoman(u.amendment)}`;
+  }
+  if (u.article) {
+    return u.section != null
+      ? `Article ${toRoman(u.article)} · Section ${u.section}`
+      : `Article ${toRoman(u.article)}`;
+  }
+  return 'U.S. Constitution';
+}
+
+/** Editorial deck line beneath a single-unit display title on `#/constitution/{unitId}`. */
+export function constUnitSubhead(
+  u: Pick<ConstitutionOutlineItem, 'id' | 'kind' | 'article' | 'amendment' | 'section' | 'label'>,
+  clauseCount: number,
+): string {
+  const summary = constUnitClauses(u.id);
+  const year = u.amendment ? constAmendmentYear(u.amendment) : 1788;
+  let base = summary;
+  if (!base && u.amendment) {
+    const amdtTitle = amendmentName(u.amendment);
+    base = amdtTitle
+      ? `Part of Amendment ${toRoman(u.amendment)}: ${amdtTitle}`
+      : `Part of Amendment ${toRoman(u.amendment)}`;
+  } else if (!base && u.article) {
+    base = constArticleSummary(u.article) || articleName(u.article);
+  }
+  const tail: string[] = [];
+  if (year) tail.push(`Ratified ${year}`);
+  if (clauseCount >= 2) tail.push(`${clauseCount} clauses`);
+  if (!base) return tail.join(' · ');
+  return tail.length ? `${base} — ${tail.join(' · ')}` : base;
+}
 
 const CONST_SECTION_SHORT: Record<string, string> = {
   'amdt13-s1': 'Slavery abolished',

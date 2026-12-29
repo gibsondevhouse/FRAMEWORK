@@ -29,6 +29,8 @@ import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
 import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
+import { extractUscStatusAndNotePreview, parseLegalRefHref } from '../src/core/legal_ref';
+import { PLAW_TIER, plawSectionRef } from '../src/core/projects_store';
 import {
   findModel,
   formatContextWindow,
@@ -335,15 +337,19 @@ import { CONST_FULL_HREF } from '../src/core/constitution';
 import {
   CONST_AMENDMENT_ERAS, CONST_CHARTER_PARTS, CONST_LANDMARK_CLAUSES, CONST_PREAMBLE_TEXT,
   CONST_SINGLE_ARTICLES_SUMMARY,
-  amendmentName, constAmendmentStatusNote, constArticleSummary, constCitation, constGroups,
-  constSectionShortName, constUnitClauses, constUnitName, markAsteriskElisions, splitClauses, toRoman,
+  amendmentName, cleanConstUnitText, constAmendmentStatusNote, constAmendmentYear, constArticleSummary,
+  constCitation, constGroups, constSectionShortName, constUnitClauses, constUnitEyebrow, constUnitName,
+  constUnitSubhead, formatConstClauseHtml, formatConstNoteParagraphHtml, markAsteriskElisions,
+  normalizeConstNoteText, splitClauses, splitConstNoteParagraphs, splitConstParagraphs, toRoman,
 } from '../src/core/constitution_text';
 import { constContentsHtml } from '../src/views/library_constitution';
 import {
-  USC_LANDMARK_STATUTES, uscDeskSummary, uscLandmarkHref, uscTitleSummary,
+  USC_LANDMARK_STATUTES, formatUscDivisionText, stripDuplicateUscNoteHeading, uscDeskSummary,
+  uscLandmarkHref, uscNoteDisplayHeading, uscSectionEyebrow, uscSectionSubhead, uscTitleSummary,
 } from '../src/core/usc_text';
 import {
-  PLAW_LANDMARK_LAWS, groupCongressLawsByPeriod, plawLandmarkHref, plawPopularName, validPlawDate,
+  PLAW_LANDMARK_LAWS, formatPlawGroupLabel, formatPlawSectionLabel, groupCongressLawsByPeriod,
+  plawDisplayHeadings, plawEyebrow, plawLandmarkHref, plawPopularName, validPlawDate,
 } from '../src/core/plaw_text';
 import { plawTabHtml } from '../src/views/library_plaw';
 import { uscTabHtml } from '../src/views/library_usc';
@@ -351,7 +357,13 @@ import {
   CFR_LANDMARK_REGULATIONS,
   cfrDeskSummary,
   cfrLandmarkHref,
+  cfrSectionEyebrow,
+  cfrSectionSubhead,
   cfrTitleSearchTerms,
+  cleanCfrHeading,
+  dedupeCfrFrontHtml,
+  formatCfrSubpartHeader,
+  formatCfrTocItem,
 } from '../src/core/cfr_text';
 import { libFrontHtml } from '../src/views/library';
 import { frameworkLandingHtml } from '../src/components/framework_landing';
@@ -1987,4 +1999,462 @@ test('CFR landmarks, desk summaries, search aliases, and tab rendering', () => {
   assert.ok(html.includes('href="#/title/29/">Read</a>'));
   assert.ok(html.includes('rcra'));
   assert.ok(html.includes('data-const-jump="#/title/29/"'));
+});
+
+test('Constitution reader splits bracketed clauses, cleans amendments, and formats Parliamentarian notes', () => {
+  // Art. I, § 3 style: period inside closing bracket before Clause 2.
+  const art1s3 = '1 [The Senate shall have one Vote.] 2 Immediately after they shall be assembled. 3 No Person shall be a Senator.';
+  assert.deepEqual(splitClauses(art1s3).map(c => c.n), [1, 2, 3]);
+
+  // Art. I, § 9 style: Clauses 4 -> 5 after "taken.]".
+  const art1s9 = '1 First clause. 2 Second clause. 3 Third clause. 4 [No Capitation shall be laid, unless to be taken.] 5 No Tax shall be laid.';
+  assert.deepEqual(splitClauses(art1s9).map(c => c.n), [1, 2, 3, 4, 5]);
+
+  // Art. II, § 1 style: Clauses 3 -> 4 after "-President.]".
+  const art2s1 = '1 Executive power. 2 Each State appoints. 3 [The Electors vote for Vice-President.] 4 The Congress may determine.';
+  assert.deepEqual(splitClauses(art2s1).map(c => c.n), [1, 2, 3, 4]);
+
+  // Stray leading footnote numbers, orphan Amdt. XVIII brackets, and House Manual asterisk runs.
+  assert.equal(cleanConstUnitText('amdt17', '8 The Senate of the United States.'), 'The Senate of the United States.');
+  assert.equal(cleanConstUnitText('amdt18-s1', '[After one year prohibited.'), 'After one year prohibited.');
+  assert.equal(cleanConstUnitText('amdt18-s3', 'Seven years from submission.]'), 'Seven years from submission.');
+  assert.equal(cleanConstUnitText('art1-s3', '1 [The Senate.] 2 Next.'), '1 [The Senate.] 2 Next.');
+  assert.equal(
+    cleanConstUnitText('art1-s2', 'the several States, * * * * * * and the Electors'),
+    'the several States, and the Electors',
+  );
+
+  // Multi-paragraph restoration on unnumbered amendments XII, XVII, and XXV § 4.
+  const amdt17 = splitConstParagraphs(
+    'amdt17',
+    'The Senate shall be composed. When vacancies happen in the representation of any State. This amendment shall not be so construed.',
+  );
+  assert.equal(amdt17.length, 3);
+  assert.equal(amdt17[0]!.n, null);
+  assert.ok(amdt17[1]!.text.startsWith('When vacancies happen'));
+  assert.ok(amdt17[2]!.text.startsWith('This amendment shall not'));
+
+  const amdt25s4 = splitConstParagraphs(
+    'amdt25-s4',
+    'Whenever the Vice President transmits. Thereafter, when the President transmits his declaration.',
+  );
+  assert.equal(amdt25s4.length, 2);
+  assert.ok(amdt25s4[1]!.text.startsWith('Thereafter, when the President transmits'));
+
+  const amdt12 = splitConstParagraphs(
+    'amdt12',
+    'The Electors shall meet. The person having the greatest number of votes as Vice-President shall serve. But no person constitutionally ineligible to the Office of President shall serve.',
+  );
+  assert.equal(amdt12.length, 3);
+
+  // Superseded long bracket vs short editorial clarification.
+  const supText = '[The Senate of the United States shall be composed of two Senators from each State, chosen by the Legislature thereof, for six Years; and each Senator shall have one Vote.]';
+  const supHtml = formatConstClauseHtml('art1-s3', supText);
+  assert.ok(supHtml.includes('class="const-superseded"'));
+  assert.ok(supHtml.includes('href="#/constitution/amdt17"'));
+  assert.ok(supHtml.includes('Changed by Amdt. XVII'));
+
+  const interpHtml = formatConstClauseHtml('art1-s5', 'Each [House] may determine rules.');
+  assert.ok(interpHtml.includes('class="const-interp"'));
+  assert.equal(interpHtml.includes('const-superseded'), false);
+
+  // Note normalization & smart sentence paragraph splitting (respecting U.S., U.S.C., Pa.).
+  assert.equal(normalizeConstNoteText('see §1106 , infra .  Next'), 'see § 1106, infra. Next');
+  assert.equal(normalizeConstNoteText('8 See article I, section 3.'), 'See article I, section 3.');
+  assert.equal(normalizeConstNoteText('2 U.S.C. 2a applies.'), '2 U.S.C. 2a applies.');
+  const longNote = [
+    'This clause requires election by the people and State authority may not determine a tie by lot (I, 775).',
+    'The phrase means one person’s vote is worth as much as another’s in Wesberry v. Sanders, 376 U.S. 1 (1964).',
+    'Henry Ellenbogen, Pa., had not been a citizen for seven years under 2 U.S.C. 2a when elected to Congress.',
+    'For more detail on elections and congressional qualifications across the States, see Deschler, ch. 8.',
+    'The term of a Congress, before ratification of the 20th amendment to the Constitution, began on March 4 of odd-numbered years and ran two years.',
+    'Soon after the first Congress assembled a joint committee determined when terms commenced under the charter (I, 3).',
+  ].join(' ');
+  const paras = splitConstNoteParagraphs(longNote);
+  assert.ok(paras.length >= 2, `expected multi-paragraph split, got ${paras.length}`);
+  assert.ok(paras[0]!.includes('Wesberry v. Sanders, 376 U.S. 1 (1964).'));
+  assert.ok(paras.every(p => !p.endsWith('U.S.')));
+
+  const noteHtml = formatConstNoteParagraphHtml(
+    'See Wesberry v. Sanders, 376 U.S. 1 (1964); 2 U.S.C. 2a; the 20th amendment; article I, section 3; amendment XXI; (I, 775); see § 1106, infra.',
+    { installedUsc: new Set([2]), validConstUnits: new Set(['amdt20-s1', 'art1-s3', 'amdt21-s1']) },
+  );
+  assert.ok(noteHtml.includes('<em class="const-case">Wesberry v. Sanders</em>'));
+  assert.ok(noteHtml.includes('href="#/usc/2/section/2a"'));
+  assert.ok(noteHtml.includes('href="#/constitution/amdt20-s1"'));
+  assert.ok(noteHtml.includes('href="#/constitution/art1-s3"'));
+  assert.ok(noteHtml.includes('href="#/constitution/amdt21-s1"'));
+  assert.ok(noteHtml.includes('<span class="const-precedent">(I, 775)</span>'));
+  assert.ok(noteHtml.includes('<span class="const-precedent">see § 1106, infra</span>'));
+  // Ensure raw script payloads are always escaped.
+  const xssHtml = formatConstNoteParagraphHtml('<img src=x onerror=alert(1)>');
+  assert.equal(xssHtml.includes('<img'), false);
+  assert.ok(xssHtml.includes('&lt;img'));
+
+  // Uninstalled U.S.C. citations in Parliamentarian annotations still emit an anchor so hover/click offers Download.
+  const uninstalledNote = formatConstNoteParagraphHtml(
+    'See 28 U.S.C. 2284.',
+    { installedUsc: new Set([2]) },
+  );
+  assert.ok(uninstalledNote.includes('<a class="xref xref-usc"'));
+  assert.ok(uninstalledNote.includes('uscode/text/28/2284'));
+
+  // Editorial display hierarchy helpers.
+  assert.equal(constAmendmentYear(1), 1791);
+  assert.equal(constAmendmentYear(14), 1868);
+  assert.equal(constAmendmentYear(27), 1992);
+  assert.equal(constAmendmentYear(99), null);
+
+  assert.equal(constUnitEyebrow({ kind: 'preamble', article: null, amendment: null, section: null }), 'Preamble');
+  assert.equal(constUnitEyebrow({ kind: 'section', article: 1, amendment: null, section: 2 }), 'Article I · Section 2');
+  assert.equal(constUnitEyebrow({ kind: 'article', article: 5, amendment: null, section: null }), 'Article V');
+  assert.equal(constUnitEyebrow({ kind: 'amendment', article: null, amendment: 17, section: null }), 'Amendment XVII');
+  assert.equal(constUnitEyebrow({ kind: 'section', article: null, amendment: 25, section: 4 }), 'Amendment XXV · Section 4');
+
+  const s8Deck = constUnitSubhead(
+    { id: 'art1-s8', kind: 'section', article: 1, amendment: null, section: 8, label: 'Art. I, § 8' },
+    18,
+  );
+  assert.ok(s8Deck.includes('Commerce'));
+  assert.ok(s8Deck.includes('Ratified 1788'));
+  assert.ok(s8Deck.includes('18 clauses'));
+
+  const amdt25s4Deck = constUnitSubhead(
+    { id: 'amdt25-s4', kind: 'section', article: null, amendment: 25, section: 4, label: 'Amdt. XXV, § 4' },
+    0,
+  );
+  assert.ok(amdt25s4Deck.includes('Cabinet & Vice-Presidential written inability declaration'));
+  assert.ok(amdt25s4Deck.includes('Ratified 1967'));
+  assert.equal(amdt25s4Deck.includes('clauses'), false);
+
+  const fallbackDeck = constUnitSubhead(
+    { id: 'amdt25-s99', kind: 'section', article: null, amendment: 25, section: 99, label: 'Amdt. XXV, § 99' },
+    0,
+  );
+  assert.ok(fallbackDeck.includes('Part of Amendment XXV'));
+  assert.ok(fallbackDeck.includes('Ratified 1967'));
+});
+
+test('U.S. Code reader helpers de-shout divisions, preserve section case, and tidy note headings', () => {
+  assert.equal(formatUscDivisionText('CHAPTER 1'), 'Chapter 1');
+  assert.equal(formatUscDivisionText('PART I'), 'Part I');
+  assert.equal(formatUscDivisionText('SUBCHAPTER II-A'), 'Subchapter II-A');
+  assert.equal(formatUscDivisionText('CIVIL SERVICE FUNCTIONS AND RESPONSIBILITIES'), 'Civil Service Functions and Responsibilities');
+  assert.equal(formatUscDivisionText('HOMELAND SECURITY ORGANIZATION'), 'Homeland Security Organization');
+  assert.equal(formatUscDivisionText('OCCUPATIONAL SAFETY AND HEALTH'), 'Occupational Safety and Health');
+  assert.equal(formatUscDivisionText('THE AGENCIES OF THE U.S. GOVERNMENT'), 'The Agencies of the U.S. Government');
+  assert.equal(formatUscDivisionText('Already Mixed Case'), 'Already Mixed Case');
+
+  assert.equal(uscSectionEyebrow(6, '§ 103a.'), 'TITLE 6 · SECTION 103a');
+  assert.equal(uscSectionEyebrow(26, '§ 409A'), 'TITLE 26 · SECTION 409A');
+  assert.equal(uscSectionEyebrow(105, '§ 3'), 'TITLE 5 APPENDIX · SECTION 3');
+
+  const deck = uscSectionSubhead({
+    titleNum: 5,
+    titleName: 'Government Organization and Employees',
+    path: [
+      { t: 'part', l: 'PART I', d: 'THE AGENCIES GENERALLY' },
+      { t: 'chapter', l: 'CHAPTER 5', d: 'ADMINISTRATIVE PROCEDURE' },
+      { t: 'subchapter', l: 'SUBCHAPTER II', d: 'ADMINISTRATIVE PROCEDURE' },
+    ],
+    positiveLaw: true,
+    unitCount: 13,
+  });
+  assert.equal(
+    deck,
+    'Part I: The Agencies Generally · Chapter 5: Administrative Procedure · Subchapter II: Administrative Procedure — Positive law · 13 subsections',
+  );
+
+  assert.equal(uscNoteDisplayHeading({ category: 'editorial', topic: 'historicalAndRevision', heading: '' }), 'Historical and Revision Notes');
+  assert.equal(uscNoteDisplayHeading({ category: 'statutory', topic: 'effectiveDateOfAmendment', heading: '' }), 'Effective Date of Amendment');
+  assert.equal(uscNoteDisplayHeading({ category: 'statutory', topic: 'customNoteTopic', heading: '' }), 'Custom Note Topic');
+  assert.equal(uscNoteDisplayHeading({ category: 'statutory', topic: 'miscellaneous', heading: 'Transfer of Funds' }), 'Transfer of Funds');
+
+  const stripped = stripDuplicateUscNoteHeading(
+    '<section class="usc-note-codification"><span class="usc-heading">Codification</span> \n<p class="usc-p">Text.</p></section>',
+    'Codification',
+  );
+  assert.equal(stripped.includes('usc-heading'), false);
+  assert.ok(stripped.includes('<p class="usc-p">Text.</p>'));
+
+  const kept = stripDuplicateUscNoteHeading(
+    '<section class="usc-note-miscellaneous"><span class="usc-heading">Other Heading</span> <p>Body.</p></section>',
+    'Codification',
+  );
+  assert.ok(kept.includes('Other Heading'));
+});
+
+test('Public Law reader helpers resolve short titles, eyebrows, division paths, and section labels', () => {
+  assert.equal(plawEyebrow({ congress: 119, number: 143, law_type: 'public' }), 'PUBLIC LAW 119-143');
+  assert.equal(plawEyebrow({ congress: 118, number: 1, law_type: 'private' }), 'PRIVATE LAW 118-1');
+
+  const popular = plawDisplayHeadings({
+    lawId: '117-169',
+    officialTitle: 'To provide for reconciliation pursuant to title II of S. Con. Res. 14.',
+    xmlShortTitle: null,
+  });
+  assert.equal(popular.title, 'Inflation Reduction Act of 2022');
+  assert.ok(popular.officialDeck.startsWith('To provide for reconciliation'));
+
+  const fromXml = plawDisplayHeadings({
+    lawId: '119-143',
+    officialTitle: 'To direct the Secretary of the Treasury to stop minting the penny.',
+    xmlShortTitle: 'Common Cents Act',
+  });
+  assert.equal(fromXml.title, 'Common Cents Act');
+  assert.ok(fromXml.officialDeck.includes('stop minting the penny'));
+
+  const fallback = plawDisplayHeadings({
+    lawId: '119-999',
+    officialTitle: 'To transfer federal land.',
+    xmlShortTitle: null,
+  });
+  assert.equal(fallback.title, 'To transfer federal land.');
+  assert.equal(fallback.officialDeck, '');
+
+  assert.equal(
+    formatPlawGroupLabel('TITLE I— COMMITTEE ON FINANCE · Subtitle A— Deficit Reduction · PART 1— CORPORATE TAX REFORM'),
+    'Title I: Committee on Finance · Subtitle A: Deficit Reduction · Part 1: Corporate Tax Reform',
+  );
+  assert.equal(formatPlawSectionLabel('SEC. 2'), 'SECTION 2');
+  assert.equal(formatPlawSectionLabel('SECTION 10001.'), 'SECTION 10001');
+});
+
+test('CFR reader helpers clean headings, build eyebrows/decks, and preserve MA-PD / CHIP acronyms', () => {
+  assert.equal(formatUscDivisionText('MA-PD AND CHIP PLANS'), 'MA-PD and CHIP Plans');
+  assert.equal(formatUscDivisionText('MA–PD COVERAGE'), 'MA–PD Coverage');
+
+  assert.equal(cleanCfrHeading('PART 1910 — OCCUPATIONAL SAFETY AND HEALTH STANDARDS.', '1910'), 'Occupational Safety and Health Standards');
+  assert.equal(cleanCfrHeading('Respiratory protection.'), 'Respiratory protection');
+  assert.equal(cleanCfrHeading('Definitions.'), 'Definitions');
+
+  assert.equal(cfrSectionEyebrow(29, '§ 1910.134', '1910', 'section'), 'TITLE 29 · SECTION 1910.134');
+  assert.equal(cfrSectionEyebrow(29, '§ 1910.1000a', '1910', 'section'), 'TITLE 29 · SECTION 1910.1000a');
+  assert.equal(cfrSectionEyebrow(29, 'Appendix A to § 1910.134', '1910', 'appendix'), 'TITLE 29 · PART 1910 · Appendix A to § 1910.134');
+
+  const deck = cfrSectionSubhead({
+    titleNum: 29,
+    titleName: 'Labor',
+    part: '1910',
+    path: [
+      { t: 'subtitle', l: 'Subtitle B', d: 'Regulations Relating to Labor' },
+      { t: 'chapter', l: 'Chapter XVII', d: 'Occupational Safety and Health Administration' },
+      { t: 'part', l: 'Part 1910', d: 'Occupational Safety and Health Standards' },
+      { t: 'subpart', l: 'Subpart I', d: 'Personal Protective Equipment' },
+    ],
+    unitCount: 15,
+  });
+  assert.equal(
+    deck,
+    'Subtitle B: Regulations Relating to Labor · Chapter XVII: Occupational Safety and Health Administration · Part 1910: Occupational Safety and Health Standards · Subpart I: Personal Protective Equipment — 15 units',
+  );
+
+  // Part TOC subpart headers & deduplicated items.
+  assert.deepEqual(
+    formatCfrSubpartHeader('Subpart C', 'Subpart C [Reserved]'),
+    { kicker: 'Subpart C', title: 'Reserved', reserved: true },
+  );
+  assert.deepEqual(
+    formatCfrSubpartHeader('Subparts V-Y', 'Subparts V-Y [Reserved]'),
+    { kicker: 'Subparts V–Y', title: 'Reserved', reserved: true },
+  );
+  assert.deepEqual(
+    formatCfrSubpartHeader('Subpart D', 'Walking-Working Surfaces'),
+    { kicker: 'Subpart D', title: 'Walking-Working Surfaces', reserved: false },
+  );
+
+  assert.deepEqual(
+    formatCfrTocItem({ t: 'section', id: '1910.134', l: '§ 1910.134', d: 'Respiratory protection.' }),
+    { code: '§ 1910.134', title: 'Respiratory protection', subtitle: '', reserved: false, isAppendix: false },
+  );
+  assert.deepEqual(
+    formatCfrTocItem({
+      t: 'appendix',
+      id: 'Appendix to Subpart E of Part 1910',
+      l: 'Appendix to Subpart E of Part 1910',
+      d: 'Exit Routes, Emergency Action Plans, and Fire Prevention Plans',
+    }),
+    {
+      code: 'Appendix',
+      title: 'Exit Routes, Emergency Action Plans, and Fire Prevention Plans',
+      subtitle: 'Appendix to Subpart E',
+      reserved: false,
+      isAppendix: true,
+    },
+  );
+  assert.deepEqual(
+    formatCfrTocItem({
+      t: 'appendix',
+      id: 'Appendix A to Subpart I of Part 1910',
+      l: 'Appendix A to Subpart I of Part 1910',
+      d: 'References for Further Information (Non-mandatory)',
+    }),
+    {
+      code: 'App. A',
+      title: 'References for Further Information (Non-mandatory)',
+      subtitle: 'Appendix A to Subpart I',
+      reserved: false,
+      isAppendix: true,
+    },
+  );
+  assert.deepEqual(
+    formatCfrTocItem({
+      t: 'section',
+      id: '1910.901-1910.999',
+      l: '§§ 1910.901-1910.999',
+      d: '§§ 1910.901-1910.999 [Reserved]',
+      r: 1,
+    }),
+    {
+      code: '§§ 1910.901–1910.999',
+      title: 'Reserved',
+      subtitle: '',
+      reserved: true,
+      isAppendix: false,
+    },
+  );
+
+  // Deduplicate exact repeated <aside> blocks while keeping distinct notes.
+  const deduped = dedupeCfrFrontHtml(
+    '<aside class="reg-callout reg-ednote"><p class="reg-label">Editorial Note:</p><p class="reg-p">Note A.</p></aside>'
+    + ' <aside class="reg-callout reg-source"><p class="reg-label">Source:</p><p class="reg-p">39 FR 23502, June 27, 1974.</p></aside>'
+    + ' <aside class="reg-callout reg-source"><p class="reg-label">Source:</p><p class="reg-p">39 FR 23502, June 27, 1974.</p></aside>'
+    + ' <aside class="reg-callout reg-auth"><p class="reg-label">Authority:</p><p class="reg-p">29 U.S.C. 653.</p></aside>',
+  );
+  assert.equal((deduped.match(/39 FR 23502/g) || []).length, 1);
+  assert.ok(deduped.includes('Note A.'));
+  assert.ok(deduped.includes('29 U.S.C. 653.'));
+});
+
+test('Public Laws workspace refs (PLAW_TIER) and cross-framework reader tabs stay isolated', () => {
+  const plawRef = plawSectionRef({
+    id: '119-143',
+    congress: 119,
+    label: 'Pub. L. 119-143',
+    title: 'Common Cents Act',
+    edition: '119th Congress',
+  });
+  assert.equal(plawRef.tier, PLAW_TIER);
+  assert.equal(plawRef.title, 119);
+  assert.equal(plawRef.id, '119-143');
+  assert.equal(secKey(plawRef.title, plawRef.id, plawRef.tier), 'federal-plaw|119|119-143');
+
+  const cfrTab = { kind: 'section' as const, tier: 'cfr' as const, title: 29, sectionId: '655', href: '#/title/29/section/655' };
+  const uscTab = { kind: 'section' as const, tier: 'usc' as const, title: 29, sectionId: '655', href: '#/usc/29/section/655' };
+  const constTab = { kind: 'section' as const, tier: 'const' as const, title: 0, sectionId: 'art1-s8', href: '#/constitution/art1-s8' };
+  const plawTab = { kind: 'section' as const, tier: 'plaw' as const, title: 119, sectionId: '119-143', href: '#/law/119-143' };
+
+  assert.equal(tabIdentityMatch(cfrTab, uscTab), false);
+  assert.equal(tabIdentityMatch(uscTab, plawTab), false);
+  assert.equal(tabIdentityMatch(constTab, { ...constTab }), true);
+  assert.equal(tabIdentityMatch(plawTab, { ...plawTab }), true);
+  assert.equal(buildReaderHref(uscTab), '#/usc/29/section/655');
+  assert.equal(buildReaderHref(constTab), '#/constitution/art1-s8');
+  assert.equal(buildReaderHref(plawTab), '#/law/119-143');
+  assert.equal(formatTabLabel({ kind: 'section', tier: 'usc', title: 2, sectionId: '7' }), '2 U.S.C. § 7');
+  assert.equal(formatTabLabel({ kind: 'section', tier: 'const', title: 0, sectionId: 'art1-s4' }), 'U.S. Const.');
+  assert.equal(formatTabLabel({ kind: 'section', tier: 'plaw', title: 119, sectionId: '119-143' }), 'Pub. L. 119-143');
+});
+
+test('parseLegalRefHref resolves U.S.C. (in-app, local, Cornell), Constitution, and Public Law links', () => {
+  // In-app hash link from Constitution Parliamentarian annotations (#/usc/2/section/7)
+  assert.deepEqual(
+    parseLegalRefHref('#/usc/2/section/7'),
+    {
+      kind: 'usc',
+      title: 2,
+      section: '7',
+      para: null,
+      installed: true,
+      href: '#/usc/2/section/7',
+      externalUrl: 'https://www.law.cornell.edu/uscode/text/2/7',
+    },
+  );
+
+  // Backend standalone local U.S.C. link (/usc/29/653) maps into the in-app reader
+  assert.deepEqual(
+    parseLegalRefHref('/usc/29/653'),
+    {
+      kind: 'usc',
+      title: 29,
+      section: '653',
+      para: null,
+      installed: true,
+      href: '#/usc/29/section/653',
+      externalUrl: 'https://www.law.cornell.edu/uscode/text/29/653',
+    },
+  );
+
+  // Cornell link when Title 2 IS installed locally -> resolves locally, not external
+  const cornellLocal = parseLegalRefHref('https://www.law.cornell.edu/uscode/text/2/7', { installedUscTitles: [2, 29] });
+  assert.equal(cornellLocal?.kind, 'usc');
+  if (cornellLocal?.kind === 'usc') {
+    assert.equal(cornellLocal.installed, true);
+    assert.equal(cornellLocal.href, '#/usc/2/section/7');
+  }
+
+  // Cornell link when Title 99 is NOT installed -> stays uninstalled with Cornell fallback URL
+  const cornellRemote = parseLegalRefHref('https://www.law.cornell.edu/uscode/text/99/123', { installedUscTitles: [2, 29] });
+  assert.equal(cornellRemote?.kind, 'usc');
+  if (cornellRemote?.kind === 'usc') {
+    assert.equal(cornellRemote.installed, false);
+    assert.equal(cornellRemote.href, 'https://www.law.cornell.edu/uscode/text/99/123');
+  }
+
+  // Constitution unit link resolves; landing and /full return null
+  assert.deepEqual(
+    parseLegalRefHref('#/constitution/amdt20-s2', { constitutionInstalled: true }),
+    { kind: 'const', unitId: 'amdt20-s2', installed: true, href: '#/constitution/amdt20-s2' },
+  );
+  assert.equal(parseLegalRefHref('#/constitution/'), null);
+  assert.equal(parseLegalRefHref('#/constitution/full'), null);
+
+  // Public Law link
+  assert.deepEqual(
+    parseLegalRefHref('#/law/119-143/s2'),
+    { kind: 'plaw', lawId: '119-143', unit: 's2', installed: true, href: '#/law/119-143/s2' },
+  );
+
+  // Uninstalled Library U.S.C. chip extracts optional section number from linkText
+  const libUsc = parseLegalRefHref('#/library/usc/28', { linkText: '28 U.S.C. § 2284', installedUscTitles: [2, 42] });
+  assert.deepEqual(libUsc, {
+    kind: 'usc',
+    title: 28,
+    section: '2284',
+    para: null,
+    installed: false,
+    href: 'https://www.law.cornell.edu/uscode/text/28/2284',
+    externalUrl: 'https://www.law.cornell.edu/uscode/text/28/2284',
+  });
+
+  // Uninstalled Library CFR chip resolves to cfr-uninstalled
+  assert.deepEqual(
+    parseLegalRefHref('#/library/cfr/40/part/261', { installedCfrTitles: [29] }),
+    { kind: 'cfr-uninstalled', title: 40, part: '261' },
+  );
+});
+
+test('extractUscStatusAndNotePreview enriches transferred U.S.C. sections with codification note text', () => {
+  const res = extractUscStatusAndNotePreview({
+    heading: 'Transferred',
+    status: 'transferred',
+    source_credit: '',
+    path: [
+      { l: 'CHAPTER 20', d: 'ELECTIVE FRANCHISE' },
+      { l: 'SUBCHAPTER I–A', d: 'ENFORCEMENT OF VOTING RIGHTS' },
+    ],
+    notes: [
+      {
+        category: 'editorial',
+        topic: 'codification',
+        heading: 'Codification',
+        text: 'Codification Section 1973 was editorially reclassified as section 10301 of Title 52 , Voting and Elections.',
+      },
+    ],
+  });
+  assert.equal(res.heading, 'Transferred — Enforcement of Voting Rights');
+  assert.equal(
+    res.noteSnippet,
+    'Section 1973 was editorially reclassified as section 10301 of Title 52, Voting and Elections.',
+  );
 });

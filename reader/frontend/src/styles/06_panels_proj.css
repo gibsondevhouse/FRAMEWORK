@@ -6,6 +6,19 @@
    labels with a count, 30px rows (number · name · status), editorial two-line items
    (kicker + headline) for history, a raised call-to-action card. */
 .dr-scroll { flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-2) var(--space-2) var(--space-8); font-size: 13px; }
+.dr-filter-wrap { padding: var(--space-3) var(--space-3) var(--space-1); }
+.dr-filter {
+  width: 100%; height: 30px; padding: 0 10px;
+  border: 1px solid var(--line); border-radius: var(--r-6);
+  background: var(--field); color: var(--fg); font: var(--w-regular) 12.5px/1 var(--sans);
+  outline: none; box-shadow: var(--shadow-inset-field);
+  transition: border-color var(--t-quick) var(--ease), background-color var(--t-quick) var(--ease), box-shadow var(--t-quick) var(--ease);
+}
+.dr-filter:hover { border-color: var(--line-strong); }
+.dr-filter:focus { border-color: var(--line-strong); background: var(--panel); box-shadow: var(--shadow-inset-field), var(--field-focus); }
+.dr-filter::placeholder { color: var(--fg-4); opacity: 1; }
+.dr-row[hidden], .dr-sec[hidden] { display: none; }
+.side-item.is-overview { margin-bottom: var(--space-1); border-bottom: 1px solid var(--line-soft); border-radius: var(--r-6) var(--r-6) 0 0; padding-bottom: var(--space-2); }
 .dr-sec { margin-top: var(--space-4); }
 .dr-sec:first-child { margin-top: var(--space-1); }
 .dr-label {

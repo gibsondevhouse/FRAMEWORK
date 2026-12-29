@@ -27,6 +27,7 @@ export type RefTier =
   | 'uninstalled'
   | 'const'
   | 'usc'
+  | 'plaw'
   | 'fr'
   | 'ibr'
   | 'state'
@@ -607,6 +608,8 @@ export interface JobsSnapshot {
 export interface SplitState {
   id?: string;
   kind?: 'section' | 'part';
+  tier?: RefTier;
+  href?: string;
   title: number;
   sectionId?: string;
   partId?: string;
@@ -989,6 +992,16 @@ export interface HostedInvite {
 export type SettingsTab = 'general' | 'keys' | 'usage' | 'sources' | 'downloads' | 'integrity';
 export type DownloadsSubTab = 'queued' | 'recent';
 
+export interface CurrentPlawRef {
+  id: string;
+  congress: number;
+  label: string;
+  title: string;
+  cite: string;
+  edition?: string | null;
+  fetched_at?: string | null;
+}
+
 export interface AppState {
   currentTitle: number;
   activeCorpusId: string;
@@ -1016,6 +1029,8 @@ export interface AppState {
   currentUscNode: string | null;
   /** The Constitution unit on screen (`#/constitution/{id}`), so Pin, ⌘D and Clip cite it. */
   currentConstUnit: ConstitutionUnitData | null;
+  /** The Public Law on screen (`#/law/{id}`), so Pin, ⌘D, Clip, and tabs cite it. */
+  currentPlaw: CurrentPlawRef | null;
   uscTrees: Map<number, UscTreeNodeData>;
   homeSnapshot: HomeSnapshot | undefined;
   noTitles: boolean;
@@ -1162,6 +1177,7 @@ export const state: AppState = {
   currentUscSection: null,
   currentUscNode: null,
   currentConstUnit: null,
+  currentPlaw: null,
   uscTrees: new Map(),
   homeSnapshot: undefined,
   noTitles: false,

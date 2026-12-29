@@ -1,13 +1,14 @@
 import { state, TreeNode } from '../state';
 import { fetchPartFront, fetchPartFull } from '../api/client';
+import { cleanCfrHeading } from '../core/cfr_text';
 import { emit } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import { renderResolverPage } from '../components/cfr_resolver';
 import { updateChatContext } from '../components/chat';
 import { fillNewsActivity, newsActivityButtonHtml } from '../components/news_activity';
 import {
-  buildPartTocView, getTocViewMode, handlePartTocCarouselClick, handlePartTocCarouselKeydown,
-  initPartTocCarousels, PartFrontData, positionCarousel, TOC_VIEW_KEY,
+  buildPartTocView, handlePartTocCarouselClick, handlePartTocCarouselKeydown,
+  initPartTocCarousels, PartFrontData,
 } from '../components/part_toc';
 import { adjustFontSize, sectionHref } from '../components/rail';
 import { syncMainTabFromRoute } from '../components/reader_tabs';
@@ -15,11 +16,10 @@ import { collectSectionReferences, openRefsLedgerPopover } from '../components/r
 import { clearTreeSelection, ensureTreeLoaded, plural, selectTreeNode } from '../components/sidebar';
 import { renderNotFound } from '../components/title_switcher';
 import { docStepBtn, docStepHtml, firstSectionOf, partNeighbors, setViewHead } from '../components/view_head';
-import { copyText, enterView, escapeHtml, findPartInTree, icon, lsSet, skeletonHtml, tocTitle } from '../dom';
+import { copyText, enterView, escapeHtml, findPartInTree, icon, skeletonHtml, tocTitle } from '../dom';
 import { dom } from '../state_init';
 import { recordPartVisit } from '../usage';
-import { segmentedHtml } from '../components/ui';
-import { enhanceDomAnchors, renderViewError } from './doc_utils';
+import { enhanceCfrSectionDom, enhanceDomAnchors, renderViewError } from './doc_utils';
 
 export { buildPartTocView, findPartInTree, initPartTocCarousels, tocTitle };
 
@@ -27,6 +27,7 @@ export async function loadPart(partId: string): Promise<void> {
   dom.view.innerHTML = skeletonHtml('list', 'Loading Part ' + partId + '…');
   state.currentSection = null;
   state.currentPart = partId;
+  state.currentPlaw = null;
   updateChatContext();
 
   try {
@@ -59,47 +60,62 @@ export async function loadPart(partId: string): Promise<void> {
       tier: 'cfr',
       isSplit: false,
     });
-    const viewMode = getTocViewMode();
     document.title = `Part ${partId} — Title ${state.currentTitle}`;
     setViewHead(docStepHtml(partId, null, firstSectionOf(partId)));
     const sep = '<span class="sep" aria-hidden="true">—</span>';
-    const toolsHtml = toc.sectionCount >= 2
-      ? `<div class="part-toc-tools">
-          ${toc.sectionCount >= 6
-            ? `<input type="search" id="part-toc-filter" class="ui-input part-toc-filter" placeholder="Filter ${plural(toc.sectionCount, 'section')} in Part ${escapeHtml(partId)}…" aria-label="Filter sections in part" autocomplete="off" spellcheck="false">`
-            : '<span class="toc-tools-label">Sections index</span>'}
-          <span class="toc-filter-meta" id="part-toc-matches" aria-live="polite"></span>
-          ${segmentedHtml({
-            label: 'Table of contents layout',
-            value: viewMode,
-            cls: 'seg toc-view-toggle',
-            dataAttr: 'data-toc-view',
-            items: [{ value: 'cards', label: 'Thumbnails' }, { value: 'compact', label: 'Index' }],
-          })}
-        </div>`
-      : '';
+    const partHeading = cleanCfrHeading(partNode.d || partNode.l, partId) || partNode.l || `Part ${partId}`;
+    const partMetaParts = [
+      toc.activeSubpartCount ? plural(toc.activeSubpartCount, 'subpart') : '',
+      toc.activeCount ? plural(toc.activeCount, 'active section') : '',
+      toc.appendixCount ? `${toc.appendixCount} ${toc.appendixCount === 1 ? 'appendix' : 'appendices'}` : '',
+      toc.reservedCount ? `${toc.reservedCount} reserved` : '',
+    ].filter(Boolean);
+    const partMeta = partMetaParts.join(' · ');
+    const defaultSummary = toc.subpartCount
+      ? `${plural(toc.activeSubpartCount || toc.subpartCount, 'subpart')} · ${plural(toc.sectionCount, 'section')}`
+      : plural(toc.sectionCount, 'section');
+    const partCite = `${state.currentTitle} CFR pt. ${partId}`;
+    const partTitleName = cleanCfrHeading(state.metaInfo?.name || '');
     dom.view.innerHTML = `
-      <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">CFR</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>
-        ${toc.sectionCount ? `${sep}<span>${plural(toc.sectionCount, 'section')}</span>` : ''}
-        ${toc.subpartCount ? `${sep}<span>${plural(toc.subpartCount, 'subpart')}</span>` : ''}
-      </div>
-      <h1 class="doc-title">${escapeHtml(partNode.d || partNode.l)}</h1>
+      <header class="const-doc-head cfr-doc-head">
+        <div class="doc-kicker" data-ref-tier="cfr">
+          <a href="#/title/${state.currentTitle}/">${state.currentTitle} CFR${partTitleName ? ` · ${escapeHtml(partTitleName)}` : ''}</a>${sep}<span>Part ${escapeHtml(partId)}</span>
+        </div>
+        <h1 class="const-unit-title">
+          <span class="const-title-eyebrow cfr-title-eyebrow">TITLE ${state.currentTitle} · PART ${escapeHtml(partId)}</span>
+          <span class="const-title-name">${escapeHtml(partHeading)}</span>
+        </h1>
+        <p class="const-doc-deck">
+          ${partMeta ? `<span>${escapeHtml(partMeta)}</span>` : ''}
+          <span class="const-doc-cite">${escapeHtml(partCite)}</span>
+        </p>
+      </header>
       <div class="doc-actions">
-        <a class="btn btn-accent" href="#/part/${encodeURIComponent(partId)}/full">${icon('list')} See full part</a>
+        ${toc.firstActiveSectionId ? `<a class="btn btn-accent" href="#/section/${encodeURIComponent(toc.firstActiveSectionId)}">${icon('book')} Start reading</a>` : ''}
+        <a class="btn" href="#/part/${encodeURIComponent(partId)}/full">${icon('list')} See full part</a>
         ${newsActivityButtonHtml()}
         <div class="spacer"></div>
         <div class="doc-actions-util">
           <button type="button" class="btn" id="btn-part-copy" title="Copy part link">${icon('link')} Copy link</button>
         </div>
       </div>
-      ${front.part ? `<div class="front-matter"><details><summary>Authority and source</summary>${front.part}</details></div>` : ''}
-      ${toc.atlasHtml}
-      ${toolsHtml}
-      <div class="toc-groups-wrap${viewMode === 'compact' ? ' is-compact' : ''}">
-        ${toc.groupsHtml || '<p class="muted">No sections listed in this part.</p>'}
-      </div>
-      <p class="part-toc-empty muted" id="part-toc-empty" hidden>No matching sections in Part ${escapeHtml(partId)}.</p>
+      <section class="cfr-part-dir" aria-label="Part table of contents">
+        <div class="ts-sec-flag cfr-ts-dir-head cfr-part-dir-head">
+          <div class="cfr-ts-dir-title">
+            <span class="ts-flag-label">${toc.subpartCount ? 'Subparts &amp; Sections' : 'Sections'}</span>
+            <span class="ts-flag-meta" id="part-toc-matches" data-default-summary="${escapeHtml(defaultSummary)}" aria-live="polite">${escapeHtml(defaultSummary)}</span>
+          </div>
+          <div class="cfr-ts-dir-tools">
+            ${toc.sectionCount >= 4 ? `<input type="search" id="part-toc-filter" class="search-filter-input cfr-ts-filter" placeholder="Filter ${toc.subpartCount ? 'subparts or sections' : 'sections'}…" aria-label="Filter sections in part" autocomplete="off" spellcheck="false">` : ''}
+            ${toc.activeSubpartCount >= 2 ? '<button type="button" class="inline-link cfr-ts-fold-all" data-part-fold-all>Collapse all</button>' : ''}
+          </div>
+        </div>
+        <div class="toc-groups-wrap">
+          ${toc.groupsHtml || '<p class="muted">No sections listed in this part.</p>'}
+        </div>
+        <p class="part-toc-empty muted" id="part-toc-empty" hidden>No matching sections in Part ${escapeHtml(partId)}.</p>
+      </section>
+      ${toc.partAuthHtml}
     `;
 
     syncMainTabFromRoute({
@@ -114,7 +130,6 @@ export async function loadPart(partId: string): Promise<void> {
     const swapX = state.swapMotionX || 0;
     state.swapMotionX = 0;
     enterView({ fromX: swapX });
-    initPartTocCarousels(dom.view, { titleNum: state.currentTitle, signal });
     selectTreeNode('p-' + partId);
     recordPartVisit(partId, partNode.d);
     fillNewsActivity('part', partId, seq);
@@ -162,7 +177,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
     const sections = data.sections || [];
     const sectionsHtml = sections.map(s => {
       const num = escapeHtml(s.label);
-      const title = escapeHtml(s.title || '');
+      const title = escapeHtml(cleanCfrHeading(s.title || ''));
       const body = s.reserved ? '<div class="reserved-note">This section is reserved.</div>' : (s.html || '');
       return `<article class="full-section${s.id === from ? ' is-from' : ''}" id="${anchorId(s.id)}">
         <header class="full-section-head has-tier-bar" data-ref-tier="cfr">
@@ -188,11 +203,23 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
     setViewHead(headRow);
 
     const sep = '<span class="sep" aria-hidden="true">—</span>';
+    const fullHeading = cleanCfrHeading(partNode.d || partNode.l, partId) || partNode.l || `Part ${partId}`;
+    const fullCite = `${state.currentTitle} CFR pt. ${partId}`;
+    const fullTitleName = cleanCfrHeading(state.metaInfo?.name || '');
     dom.view.innerHTML = `
-      <div class="doc-kicker" data-ref-tier="cfr">
-        <span class="ref-badge">Full part</span>${sep}<span>${state.currentTitle} CFR ${escapeHtml(partNode.l)}</span>${sep}<span>${plural(sections.length, 'section')}</span>${sep}<a href="#/part/${encodeURIComponent(partId)}">Table of contents</a>
-      </div>
-      <h1 class="doc-title">${escapeHtml(partNode.d || partNode.l)}</h1>
+      <header class="const-doc-head cfr-doc-head">
+        <div class="doc-kicker" data-ref-tier="cfr">
+          <a href="#/title/${state.currentTitle}/">${state.currentTitle} CFR${fullTitleName ? ` · ${escapeHtml(fullTitleName)}` : ''}</a>${sep}<a href="#/part/${encodeURIComponent(partId)}">Part ${escapeHtml(partId)}</a>${sep}<span>Full text</span>
+        </div>
+        <h1 class="const-unit-title">
+          <span class="const-title-eyebrow cfr-title-eyebrow">TITLE ${state.currentTitle} · PART ${escapeHtml(partId)} · FULL TEXT</span>
+          <span class="const-title-name">${escapeHtml(fullHeading)}</span>
+        </h1>
+        <p class="const-doc-deck">
+          <span>${plural(sections.length, 'section')} in continuous reading order</span>
+          <span class="const-doc-cite">${escapeHtml(fullCite)}</span>
+        </p>
+      </header>
       <div class="doc-actions">
         <a class="btn" href="#/part/${encodeURIComponent(partId)}">${icon('list')} Table of contents</a>
         ${newsActivityButtonHtml()}
@@ -209,6 +236,7 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
       ${sectionsHtml || '<p class="muted">No sections in this part.</p>'}
     `;
     enhanceDomAnchors(dom.view);
+    enhanceCfrSectionDom(dom.view);
     state.swapMotionX = 0;
     syncMainTabFromRoute({
       kind: 'part',
@@ -279,48 +307,61 @@ onView('input', (e) => {
   const input = e.target as HTMLInputElement | null;
   if (!input || input.id !== 'part-toc-filter') return;
   const q = input.value.trim().toLowerCase();
-  const wrap = dom.view.querySelector('.toc-groups-wrap');
-  if (wrap) wrap.classList.toggle('is-filtering', Boolean(q));
+  const isFiltering = Boolean(q);
   let visible = 0;
   let total = 0;
-  for (const grp of dom.view.querySelectorAll<HTMLElement>('.toc-group')) {
+  let visibleReserved = 0;
+
+  for (const desk of dom.view.querySelectorAll<HTMLElement>('.cfr-subpart-desk')) {
+    const subpartHay = desk.dataset.subpartHay || '';
+    const subpartMatch = isFiltering && subpartHay.includes(q);
     let grpShown = 0;
-    for (const li of grp.querySelectorAll<HTMLElement>('li[data-hay]')) {
+    for (const row of desk.querySelectorAll<HTMLElement>('.cfr-sec-row')) {
       total++;
-      const show = !q || (li.dataset.hay || '').includes(q);
-      li.hidden = !show;
+      const show = !isFiltering || subpartMatch || (row.dataset.hay || '').includes(q);
+      row.hidden = !show;
       if (show) { grpShown++; visible++; }
     }
-    grp.hidden = grpShown === 0;
-    const cnt = grp.querySelector('.toc-group-count');
-    if (cnt) cnt.textContent = String(grpShown);
+    desk.classList.toggle('is-filtering', isFiltering);
+    desk.hidden = isFiltering && grpShown === 0;
+    const cnt = desk.querySelector<HTMLElement>('.lib-desk-count[data-subpart-count]');
+    if (cnt) {
+      const baseCount = Number(cnt.dataset.subpartCount || grpShown);
+      cnt.textContent = plural(isFiltering ? grpShown : baseCount, 'section');
+    }
   }
-  if (!q) initPartTocCarousels(dom.view, { titleNum: state.currentTitle });
-  else {
-    for (const car of dom.view.querySelectorAll<HTMLElement>('.toc-carousel')) positionCarousel(car);
+
+  for (const list of dom.view.querySelectorAll<HTMLElement>('.cfr-flat-list')) {
+    let flatShown = 0;
+    for (const row of list.querySelectorAll<HTMLElement>('.cfr-sec-row')) {
+      total++;
+      const show = !isFiltering || (row.dataset.hay || '').includes(q);
+      row.hidden = !show;
+      if (show) { flatShown++; visible++; }
+    }
+    list.hidden = isFiltering && flatShown === 0;
   }
+
+  for (const res of dom.view.querySelectorAll<HTMLElement>('.cfr-subpart-reserved')) {
+    const show = !isFiltering || (res.dataset.hay || '').includes(q);
+    res.hidden = !show;
+    if (isFiltering && show) visibleReserved++;
+  }
+
   const metaEl = document.getElementById('part-toc-matches');
-  if (metaEl) metaEl.textContent = q ? `${visible} of ${total} shown` : '';
+  if (metaEl) {
+    metaEl.textContent = isFiltering
+      ? `${visible} of ${total} shown`
+      : (metaEl.dataset.defaultSummary || '');
+  }
   const emptyEl = document.getElementById('part-toc-empty');
-  if (emptyEl) emptyEl.hidden = visible > 0 || !q;
+  if (emptyEl) emptyEl.hidden = !isFiltering || visible > 0 || visibleReserved > 0;
 });
 
 onView('click', async (e) => {
   if (handlePartTocCarouselClick(e, dom.view)) return;
   const t = e.target as Element | null;
   if (!t) return;
-  const viewBtn = t.closest<HTMLElement>('[data-toc-view]');
-  if (viewBtn) {
-    const mode = viewBtn.dataset.tocView === 'compact' ? 'compact' : 'cards';
-    lsSet(TOC_VIEW_KEY, mode);
-    const wrap = dom.view.querySelector('.toc-groups-wrap');
-    if (wrap) wrap.classList.toggle('is-compact', mode === 'compact');
-    for (const b of dom.view.querySelectorAll<HTMLElement>('[data-toc-view]')) {
-      b.setAttribute('aria-pressed', String(b.dataset.tocView === mode));
-    }
-    initPartTocCarousels(dom.view, { titleNum: state.currentTitle });
-    return;
-  }
   const tocSplit = t.closest<HTMLElement>('[data-toc-split]');
   if (tocSplit) {
     e.preventDefault();
@@ -331,6 +372,16 @@ onView('click', async (e) => {
   const ledgerBtn = t.closest('#btn-part-refs-ledger');
   if (ledgerBtn) {
     openRefsLedgerPopover(ledgerBtn);
+    return;
+  }
+  const histToggle = t.closest<HTMLButtonElement>('[data-cfr-history-toggle]');
+  if (histToggle) {
+    const block = histToggle.closest<HTMLElement>('.cfr-history-block');
+    if (block) {
+      const expanded = block.classList.toggle('is-expanded');
+      histToggle.setAttribute('aria-expanded', String(expanded));
+      histToggle.textContent = expanded ? 'Collapse' : 'Show full history';
+    }
     return;
   }
   if (t.closest('#btn-part-copy')) {

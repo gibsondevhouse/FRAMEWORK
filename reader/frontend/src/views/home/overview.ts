@@ -1,6 +1,6 @@
 import { type NewsStatusSnapshot, state, type TitleSnapshotRow } from '../../state';
 import { titleInstalled } from '../../core/news_format';
-import { projDot, type WorkspaceRecord, CONST_TIER, USC_TIER } from '../../core/projects_store';
+import { projDot, type WorkspaceRecord, CONST_TIER, PLAW_TIER, USC_TIER } from '../../core/projects_store';
 import { plural } from '../../components/sidebar';
 import { escapeHtml, icon, lsGetJSON } from '../../dom';
 import { loadCalendarSummary } from '../../nav';
@@ -216,6 +216,12 @@ export function yourDeskPanelHtml(
             const ok = (state.installedUscTitles || []).some(t => t.title === s.title);
             const href = ok ? uscSectionHref(s.title, s.id) : `#/library/usc/${s.title}`;
             const tip = ok ? '' : ` title="${escapeHtml(uscCite(s.title))} isn’t installed. Open Library"`;
+            return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'usc' : 'uninstalled'}" href="${href}"${tip}>${label}</a>`;
+          }
+          if (tier === PLAW_TIER) {
+            const ok = state.installedFrameworks?.plaw !== false;
+            const href = ok ? `#/law/${encodeURIComponent(s.id)}` : '#/library/plaw';
+            const tip = ok ? '' : ' title="Public Laws aren’t installed. Open Library"';
             return `<a class="citation-chip${ok ? '' : ' is-dim'}" data-ref-tier="${ok ? 'usc' : 'uninstalled'}" href="${href}"${tip}>${label}</a>`;
           }
           const ok = titleInstalled(s.title);

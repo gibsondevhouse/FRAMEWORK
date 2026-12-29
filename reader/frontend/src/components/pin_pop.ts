@@ -2,9 +2,10 @@ import { state } from '../state';
 import { on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import {
-  addTabGroupToWorkspace, createProject, currentSectionRef,
-  loadProjects, projDot, projectsWith, togglePin, WorkspaceSectionRef,
+  addTabGroupToWorkspace, CONST_TIER, createProject, currentSectionRef, DEFAULT_TIER,
+  loadProjects, PLAW_TIER, projDot, projectsWith, sameSection, togglePin, USC_TIER, WorkspaceSectionRef,
 } from '../core/projects_store';
+import { uscCite } from '../core/usc_label';
 import { createPopover } from './popover';
 import { escapeHtml, icon, isMac } from '../dom';
 import { buildTabGroupSnapshot, suggestTabGroupName } from './reader_tabs';
@@ -14,6 +15,23 @@ export const pinPop = document.getElementById('pin-pop') as HTMLElement;
 let pinTargetOverride: WorkspaceSectionRef | null = null;
 let pinAnchorOverride: Element | null = null;
 let pinPopMode: 'pin' | 'tabgroup' = 'pin';
+
+function splitWorkspaceTier(refTier?: string): string {
+  if (refTier === 'usc') return USC_TIER;
+  if (refTier === 'const') return CONST_TIER;
+  if (refTier === 'plaw') return PLAW_TIER;
+  return DEFAULT_TIER;
+}
+
+function pinDisplayLabel(sec: WorkspaceSectionRef): string {
+  if (sec.tier === USC_TIER && !sec.label.includes('U.S.C.')) {
+    return `${uscCite(sec.title)} ${sec.label}`;
+  }
+  if ((!sec.tier || sec.tier === DEFAULT_TIER) && sec.title && !sec.label.includes('CFR')) {
+    return `${sec.title} CFR ${sec.label}`;
+  }
+  return sec.label;
+}
 
 function activePinSection(): WorkspaceSectionRef | null {
   return pinTargetOverride || currentSectionRef();
@@ -41,7 +59,11 @@ export function updatePinButton(): void {
   paint(document.getElementById('btn-pin'), pinButtonHtml());
   const sb = document.getElementById('split-btn-pin');
   if (sb && state.splitState?.sectionId) {
-    paint(sb, pinButtonHtml({ title: state.splitState.title, id: state.splitState.sectionId }, 'split-btn-pin'));
+    paint(sb, pinButtonHtml({
+      title: state.splitState.title,
+      id: state.splitState.sectionId,
+      tier: splitWorkspaceTier(state.splitState.tier),
+    }, 'split-btn-pin'));
   }
 }
 
@@ -50,11 +72,11 @@ export function renderPinMenu(): void {
   if (!sec) return;
   const list = loadProjects();
   pinPop.innerHTML = `<div class="pin-head">
-      <span>Pin <strong>${escapeHtml(sec.label)}</strong> to</span>
+      <span>Pin <strong>${escapeHtml(pinDisplayLabel(sec))}</strong> to</span>
       <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close pin menu">${icon('close')}</button>
     </div>
     ${list.length ? `<div class="pin-list" role="group" aria-label="Workspaces">${list.map(p => {
-      const on = p.sections.some(s => s.title === sec.title && s.id === sec.id);
+      const on = p.sections.some(s => sameSection(s, sec));
       return `<button type="button" class="pin-opt" role="menuitemcheckbox" aria-checked="${on}" data-proj="${escapeHtml(p.id)}">
         <span class="pin-check">${on ? icon('check') : ''}</span>${projDot(p)}<span class="pin-name">${escapeHtml(p.name)}</span><span class="pin-count">${p.sections.length}</span></button>`;
     }).join('')}</div>` : '<p class="pin-none">No workspaces yet. Name one to start.</p>'}

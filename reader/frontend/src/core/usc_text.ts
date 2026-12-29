@@ -1,3 +1,5 @@
+import { isUscAppendix, uscTitleLabel } from './usc_label';
+
 // Pure editorial metadata for the U.S. Code directory (#/library/usc): landmark
 // statutes, subject-domain summaries, and plain-English title blurbs naming major acts.
 // No DOM and no fetches, so Node unit tests import this directly.
@@ -182,3 +184,153 @@ export const USC_TITLE_BLURBS: Record<number, string> = {
 };
 
 export const uscTitleSummary = (title: number): string => USC_TITLE_BLURBS[title] || '';
+
+// --- Pure editorial display helpers for the U.S. Code reader (#/usc/...) ---
+
+const USC_UPPER_ACRONYMS = new Set([
+  'U.S.', 'U.S.C.', 'D.C.', 'FBI', 'CIA', 'NASA', 'EPA', 'OSHA', 'FDA', 'FCC', 'SEC', 'FTC',
+  'IRS', 'VA', 'DOD', 'DOE', 'DHS', 'HHS', 'HUD', 'DOT', 'DOJ', 'USDA', 'GSA', 'SBA', 'FEMA',
+  'NATO', 'HIV', 'AIDS', 'DNA', 'RNA', 'TVA', 'FDIC', 'NOAA', 'NIST', 'FISA', 'FLSA', 'ERISA',
+  'FMLA', 'ADA', 'NLRA', 'FOIA', 'USA', 'OMB', 'OPM', 'GAO', 'FAA', 'FRA', 'DEA',
+  'MA-PD', 'MA–PD', 'CHIP',
+]);
+
+const USC_LOWER_WORDS = new Set([
+  'a', 'an', 'and', 'as', 'at', 'by', 'for', 'from', 'in', 'into', 'nor', 'of', 'on', 'onto',
+  'or', 'over', 'per', 'the', 'to', 'upon', 'with',
+]);
+
+const USC_ROMAN_RE = /^(?=[IVXLC])(?:XC|XL|L?X{0,3})(?:IX|IV|V?I{0,3})(?:-[A-Z0-9]+)?$/;
+
+function titleCaseUscWord(word: string, keepCap: boolean): string {
+  const m = /^([([“"']*)(.*?)([),.;:?”"']*)$/.exec(word);
+  if (!m) return word;
+  const [, pre = '', core = '', post = ''] = m;
+  if (!core) return word;
+  const upper = core.toUpperCase();
+  if (USC_UPPER_ACRONYMS.has(upper) || USC_UPPER_ACRONYMS.has(`${upper}.`)) {
+    return `${pre}${core}${post}`;
+  }
+  if (USC_ROMAN_RE.test(core)) {
+    return `${pre}${core}${post}`;
+  }
+  if (core.includes('-')) {
+    const parts = core.split('-').map((p, idx) => titleCaseUscWord(p, keepCap || idx > 0));
+    return `${pre}${parts.join('-')}${post}`;
+  }
+  const lower = core.toLowerCase();
+  if (!keepCap && USC_LOWER_WORDS.has(lower)) {
+    return `${pre}${lower}${post}`;
+  }
+  return `${pre}${lower.charAt(0).toUpperCase()}${lower.slice(1)}${post}`;
+}
+
+/** Convert OLRC ALL-CAPS division headings ("CHAPTER 1", "HOMELAND SECURITY ORGANIZATION")
+ *  to editorial title case while leaving already mixed-case strings untouched. */
+export function formatUscDivisionText(raw: string): string {
+  const s = (raw || '').replace(/\s+/g, ' ').trim();
+  if (!s) return '';
+  // Leave strings that already contain lowercase letters untouched (e.g. mixed-case catalog names).
+  if (/[a-z]/.test(s)) return s;
+  const tokens = s.split(' ');
+  let capNext = true;
+  return tokens.map((tok, idx) => {
+    if (tok === '—' || tok === '–' || tok === '-' || tok === ':') {
+      capNext = true;
+      return tok;
+    }
+    const forceCap = idx === 0 || capNext || tok.startsWith('(') || tok.startsWith('“') || tok.startsWith('"');
+    const out = titleCaseUscWord(tok, forceCap);
+    capNext = /[—–:;]$/.test(tok);
+    return out;
+  }).join(' ');
+}
+
+/** Spelled-out eyebrow preserving exact case of statutory section letters (`103a`, `409A`). */
+export function uscSectionEyebrow(titleNum: number, sectionLabel: string): string {
+  const sec = (sectionLabel || '').replace(/^§\s*/, '').replace(/\.\s*$/, '').trim();
+  const base = isUscAppendix(titleNum)
+    ? `TITLE ${uscTitleLabel(titleNum).replace(/a$/i, '')} APPENDIX`
+    : `TITLE ${uscTitleLabel(titleNum)}`;
+  return sec ? `${base} · SECTION ${sec}` : base;
+}
+
+/** Editorial deck line showing division trail, positive-law status, and subsection count. */
+export function uscSectionSubhead(opts: {
+  titleNum: number;
+  titleName?: string | null;
+  path?: ReadonlyArray<{ t?: string; l?: string; d?: string }> | null;
+  positiveLaw?: boolean;
+  unitCount?: number;
+}): string {
+  const trail = (opts.path || [])
+    .map(p => {
+      const l = formatUscDivisionText(p.l || '');
+      const d = formatUscDivisionText(p.d || '');
+      return l && d ? `${l}: ${d}` : (l || d);
+    })
+    .filter(Boolean)
+    .join(' · ');
+  const base = trail || (opts.titleName ? opts.titleName.trim() : '');
+  const meta: string[] = [];
+  if (opts.positiveLaw) meta.push('Positive law');
+  if (opts.unitCount && opts.unitCount >= 2) meta.push(`${opts.unitCount} subsections`);
+  if (!base) return meta.join(' · ');
+  return meta.length ? `${base} — ${meta.join(' · ')}` : base;
+}
+
+const USC_NOTE_TOPICS: Readonly<Record<string, string>> = {
+  historicalAndRevision: 'Historical and Revision Notes',
+  referencesInText: 'References in Text',
+  effectiveDate: 'Effective Date',
+  effectiveDateOfAmendment: 'Effective Date of Amendment',
+  shortTitle: 'Short Title',
+  shortTitleOfAmendment: 'Short Title of Amendment',
+  codification: 'Codification',
+  amendments: 'Amendments',
+  priorProvisions: 'Prior Provisions',
+  changeOfName: 'Change of Name',
+  transferOfFunctions: 'Transfer of Functions',
+  regulations: 'Regulations',
+  miscellaneous: 'Statutory Note',
+  enacting: 'Enacting Provision',
+};
+
+const USC_CATEGORY_FALLBACK: Readonly<Record<string, string>> = {
+  statutory: 'Statutory Note',
+  editorial: 'Editorial Note',
+  executive: 'Executive Document',
+};
+
+/** Clean display heading for a U.S.C. note when OLRC leaves `heading` empty. */
+export function uscNoteDisplayHeading(note: {
+  category?: string | null;
+  topic?: string | null;
+  heading?: string | null;
+}): string {
+  const h = (note.heading || '').replace(/\s+/g, ' ').trim();
+  if (h) return h;
+  const topic = (note.topic || '').trim();
+  if (topic && USC_NOTE_TOPICS[topic]) return USC_NOTE_TOPICS[topic]!;
+  if (topic) {
+    const words = topic.replace(/([a-z])([A-Z])/g, '$1 $2').replace(/[_-]+/g, ' ').trim();
+    return words.split(/\s+/).map((w, i) => titleCaseUscWord(w.toUpperCase(), i === 0)).join(' ');
+  }
+  const cat = (note.category || '').toLowerCase();
+  return USC_CATEGORY_FALLBACK[cat] || 'Note';
+}
+
+function normHeadingCmp(s: string): string {
+  return s.replace(/<[^>]+>/g, '').replace(/\s+/g, ' ').trim().toLowerCase().replace(/[.:—–-]+$/, '');
+}
+
+/** Drop a leading `<span class="usc-heading">…</span>` inside a note's `<section>` when it
+ *  duplicates the ledger row's own `<h3>` heading. */
+export function stripDuplicateUscNoteHeading(html: string, heading: string): string {
+  const target = normHeadingCmp(heading);
+  if (!target || !html) return html;
+  return html.replace(
+    /^(<section[^>]*>\s*)<span class="usc-heading">([\s\S]*?)<\/span>\s*/i,
+    (full, prefix: string, inner: string) => (normHeadingCmp(inner) === target ? prefix : full),
+  );
+}

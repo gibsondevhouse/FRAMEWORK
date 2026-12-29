@@ -507,6 +507,17 @@ class RenderAndLinkTests(UscTestCase):
         self.assertIn('<span class="pmark">(b)</span> beta', html)
         self.assertNotIn("(a)(b)", html)
 
+    def test_note_tables_are_wrapped_and_plaw_refs_link_when_installed(self):
+        frag = uslm_html.render_fragment('<section><p>Before</p><table><tr><td>Rev</td></tr></table></section>')
+        self.assertIn('<div class="table-wrap"><table class="reg-table"><tr><td>Rev</td></tr></table></div>', frag)
+        pl_xml = '<p>Amended by <ref href="/us/pl/114/1">Pub. L. 114–1</ref>.</p>'
+        from app import plaw
+        with mock.patch.object(plaw, "has_law", return_value=False):
+            self.assertIn('<span class="usc-ref">Pub. L. 114–1</span>', uslm_html.render_fragment(pl_xml))
+        with mock.patch.object(plaw, "has_law", return_value=True):
+            self.assertIn('<a class="xref xref-plaw" href="#/law/114-1">Pub. L. 114–1</a>',
+                          uslm_html.render_fragment(pl_xml))
+
 
 class ApiTests(UscTestCase):
     def setUp(self):

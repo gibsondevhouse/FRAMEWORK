@@ -42,6 +42,8 @@ interface ResolverCtx {
   loading: boolean;
   error: string | null;
   openInSplit?: boolean;
+  interactive?: boolean;
+  anchorEl?: Element | null;
   container?: Element;
 }
 
@@ -235,13 +237,13 @@ async function submitCfrDownload(scopeKind: string, target: NormalizedCfrTarget,
 }
 
 function renderPopResolver(ctx: ResolverCtx): void {
-  if (!citePopEl || !citePop.isOpen() || !citePop.isInteractive()) return;
-  const { target, info, loading, error, openInSplit } = ctx;
+  if (!citePopEl || !citePop.isOpen() || activeModalCtx !== ctx) return;
+  const { target, info, loading, error, openInSplit, interactive = true } = ctx;
   citePopEl.innerHTML = `
     <div class="pop-head-row">
       <div class="pop-kicker">${escapeHtml(targetDisplayTitle(target))}</div>
       <span class="peek-badge">UNINSTALLED</span>
-      <button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close download prompt">${icon('close')}</button>
+      ${interactive ? `<button type="button" class="icon-btn pop-close" data-pop-close aria-label="Close download prompt">${icon('close')}</button>` : ''}
     </div>
     ${resolverBodyHtml(target, { info, loading, error, openInSplit, isPage: false })}
   `;
@@ -251,13 +253,17 @@ function renderPopResolver(ctx: ResolverCtx): void {
 export async function openCfrDownloadCard(
   anchorEl: Element | null,
   rawTarget: RawCfrTarget,
-  { openInSplit = false }: { openInSplit?: boolean } = {},
+  { openInSplit = false, interactive = true }: { openInSplit?: boolean; interactive?: boolean } = {},
 ): Promise<void> {
   const target = normalizeCfrTarget(rawTarget);
-  const ctx: ResolverCtx = { target, info: null, loading: true, error: null, openInSplit };
+  const ctx: ResolverCtx = { target, info: null, loading: true, error: null, openInSplit, interactive, anchorEl };
   activeModalCtx = ctx;
 
-  citePop.open(anchorEl, '', { interactive: true, returnFocus: anchorEl, refTier: 'uninstalled' });
+  citePop.open(anchorEl, '', {
+    interactive,
+    returnFocus: interactive ? anchorEl : null,
+    refTier: 'uninstalled',
+  });
   renderPopResolver(ctx);
 
   try {
@@ -313,6 +319,11 @@ async function handleResolverActionClick(btn: HTMLButtonElement | null, ctx: Res
   if (!btn || !ctx) return;
   const scope = btn.dataset.resDl;
   if (!scope) return;
+  if (ctx === activeModalCtx && !ctx.interactive) {
+    ctx.interactive = true;
+    citePop.setInteractive(true);
+    citePopEl?.classList.remove('is-peek');
+  }
   btn.disabled = true;
   try {
     await submitCfrDownload(scope, ctx.target, Boolean(ctx.openInSplit));
@@ -358,7 +369,7 @@ onView('click', (e) => {
 });
 
 on('jobs:updated', () => {
-  if (activeModalCtx && citePop.isOpen() && citePop.isInteractive() && citePopEl?.querySelector('[data-res-dl], [data-res-job]')) {
+  if (activeModalCtx && citePop.isOpen() && citePopEl?.querySelector('[data-res-dl], [data-res-job]')) {
     renderPopResolver(activeModalCtx);
   }
   const card = dom.view?.querySelector('.resolver-card');

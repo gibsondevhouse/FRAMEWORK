@@ -26,9 +26,23 @@ export interface RefUiState {
   cat: string;
   q: string;
   expanded: boolean;
+  hubOpen: boolean;
+  partQ: string;
+  collapsedChapters: Set<string>;
+  expandedPartLists: Set<string>;
 }
 
-export const refUi: RefUiState = { title: null, beat: 'front', cat: 'all', q: '', expanded: false };
+export const refUi: RefUiState = {
+  title: null,
+  beat: 'front',
+  cat: 'all',
+  q: '',
+  expanded: false,
+  hubOpen: false,
+  partQ: '',
+  collapsedChapters: new Set(),
+  expandedPartLists: new Set(),
+};
 
 export interface RefHostItem extends ReferenceItem {
   urls?: Array<{ url: string; display: string }>;
@@ -179,6 +193,8 @@ export function updateRefHubDom(data: AlmanacReferencesResponse, titleNum: numbe
   const catsEl = document.getElementById('ref-cats-slot');
   const listEl = document.getElementById('ref-list-slot');
   const countEl = document.getElementById('ref-total-count');
+  const wrapEl = document.getElementById('ref-web-ibr-wrap');
+  const colophonEl = document.getElementById('ref-colophon-slot');
   if (!hubEl || !catsEl || !listEl) return;
 
   const webTotal = data.host_total ?? data.total ?? 0;
@@ -188,12 +204,26 @@ export function updateRefHubDom(data: AlmanacReferencesResponse, titleNum: numbe
 
   if (!webTotal && !ibrTotal) {
     const count = Number(state.metaInfo.section_count || 0);
-    hubEl.innerHTML = `
-      <div class="ts-colophon">
-        Edition Colophon — Title ${titleNum}${count ? ` — ${fmt(count)} sections` : ''} — No external web portals or incorporated consensus standards cited.
-      </div>`;
+    if (countEl) countEl.hidden = true;
+    if (wrapEl) wrapEl.hidden = true;
+    const msg = `Edition Colophon — Title ${titleNum}${count ? ` — ${fmt(count)} sections` : ''} — No external web portals or incorporated consensus standards cited.`;
+    if (colophonEl) {
+      colophonEl.textContent = msg;
+      colophonEl.hidden = false;
+    } else {
+      // Fallback when rendered without #ref-colophon-slot: never wipe #ts-cited-slot.
+      const subEl = hubEl.querySelector<HTMLElement>('.ref-hub-sub');
+      const ctrlEl = hubEl.querySelector<HTMLElement>('.ref-controls');
+      if (subEl) subEl.hidden = true;
+      if (ctrlEl) ctrlEl.hidden = true;
+      listEl.innerHTML = `<div class="ts-colophon">${escapeHtml(msg)}</div>`;
+    }
     return;
   }
+
+  if (countEl) countEl.hidden = false;
+  if (wrapEl) wrapEl.hidden = false;
+  if (colophonEl) colophonEl.hidden = true;
 
   if (countEl) {
     const parts: string[] = [];

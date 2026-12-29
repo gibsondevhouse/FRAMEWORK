@@ -1,5 +1,6 @@
 import { state, TreeFilterState, TreeNode } from '../state';
 import { fetchTitleTree } from '../api/client';
+import { cleanCfrHeading } from '../core/cfr_text';
 import { emit, on } from '../core/events';
 import { cleanInlineLabel, escapeHtml, icon, lsGet, lsSet, plural, skeletonHtml } from '../dom';
 import { closeDrawer, flyOpen, isFly } from '../nav';
@@ -248,9 +249,9 @@ export function rowParts(node: TreeNode): [string, string] {
   if (l && d.startsWith(l) && d.length > l.length) d = d.slice(l.length).trim();
   if (node.t === 'appendix') {
     const m = /^Appendix\s+(?!to\b)(\S+)/i.exec(l);
-    return [m ? `App. ${m[1]}` : 'App.', d || l];
+    return [m ? `App. ${m[1]}` : 'App.', cleanCfrHeading(d || l)];
   }
-  return [String(node.id || ''), d];
+  return [String(node.id || ''), cleanCfrHeading(d)];
 }
 
 export function tooltipFor(node: TreeNode): string {
@@ -339,8 +340,14 @@ export function crumbsHtml(crumbs: Array<{ label: string; action?: string; k?: n
   return `<nav class="side-breadcrumbs" aria-label="Sidebar location">${parts.join('<span class="side-sep" aria-hidden="true">›</span>')}</nav>`;
 }
 
+function overviewRowHtml(): string {
+  const isStart = !state.currentSection && !state.currentPart;
+  return `<a class="side-item is-overview${isStart ? ' current' : ''}" href="#/title/${state.currentTitle}/"${isStart ? ' aria-current="page"' : ''}>`
+    + `<span class="side-num">Title ${state.currentTitle}</span><span class="side-text">Overview &amp; chapters</span></a>`;
+}
+
 export function agenciesListHtml(): string {
-  return `<div class="side-list side-agencies-list">${treeIdx.agencyList.map(k => agencyRowHtml(treeIdx.nodes[k]!)).join('')}</div>`;
+  return `<div class="side-list side-agencies-list">${overviewRowHtml()}${treeIdx.agencyList.map(k => agencyRowHtml(treeIdx.nodes[k]!)).join('')}</div>`;
 }
 
 export function agencyViewHtml(agency: TreeNode): string {
@@ -368,7 +375,7 @@ export function agencyViewHtml(agency: TreeNode): string {
 }
 
 export function partsListHtml(): string {
-  return groupedHtml(treeIdx.partList);
+  return `<div class="side-list side-parts-list">${overviewRowHtml()}</div>` + groupedHtml(treeIdx.partList);
 }
 
 state.foldedGroups = (() => {
@@ -424,7 +431,7 @@ export function partViewHtml(part: TreeNode): string {
 
   return `<div class="side-head">`
     + crumbsHtml(crumbs)
-    + `<a class="side-part-title${part.k === state.currentTreeKey ? ' current' : ''}" href="#/part/${encodeURIComponent(String(part.id || ''))}"${part.k === state.currentTreeKey ? ' aria-current="page"' : ''}>${escapeHtml((part.d || '').trim())}</a>`
+    + `<a class="side-part-title${part.k === state.currentTreeKey ? ' current' : ''}" href="#/part/${encodeURIComponent(String(part.id || ''))}"${part.k === state.currentTreeKey ? ' aria-current="page"' : ''}>${escapeHtml(cleanCfrHeading((part.d || '').trim(), part.id))}</a>`
     + `</div><div class="side-list">${body}</div>`;
 }
 
@@ -457,8 +464,8 @@ export function renderSidebar(): void {
   if (!state.treeData) return;
   updateNavTabsUI();
   if (state.treeFilterState) dom.tree.innerHTML = filterResultsHtml();
-  else if (state.sideView === 'agencies') dom.tree.innerHTML = agenciesListHtml();
-  else if (state.sideView === 'all-parts') dom.tree.innerHTML = partsListHtml();
+  else if (state.sideView === 'agencies' && treeIdx.agencyList.length >= 2) dom.tree.innerHTML = agenciesListHtml();
+  else if (state.sideView === 'agencies' || state.sideView === 'all-parts') dom.tree.innerHTML = partsListHtml();
   else if (typeof state.sideView === 'number') {
     const node = treeIdx.nodes[state.sideView];
     if (!node) return;
