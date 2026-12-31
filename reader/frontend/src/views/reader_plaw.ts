@@ -20,7 +20,7 @@ import { docStepBtn, setViewHead } from '../components/view_head';
 import { copyText, enterView, escapeHtml, icon, lsGet, lsSet, reduceMotion } from '../dom';
 import { applyNav, revealActiveCorpusDrawerRow } from '../nav';
 import { dom } from '../state_init';
-import { createParaToolsController, enhanceDomAnchors, renderViewError } from './doc_utils';
+import { createParaToolsController, enhanceDefinedTerms, enhanceDomAnchors, renderViewError } from './doc_utils';
 import { recordProvisionVisit } from '../usage';
 
 const PLAW_MODE_KEY = 'plawReadingMode:v1';
@@ -307,6 +307,7 @@ function renderLaw(law: PlawLawDetail, t: PlawText, full: boolean): void {
     ${plawUscPanelHtml(links)}
     <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split('#')[0] || 'bulk data')} — SHA-256 ${escapeHtml((law.provenance?.sha256 || '').slice(0, 12))}…</p>`;
   enhancePlawBodyDom(document.getElementById('reg-body'), outline);
+  enhanceDefinedTerms(dom.view);
   enhanceDomAnchors(dom.view);
   const refs = collectSectionReferences(dom.view);
   const refsBtn = document.getElementById('plaw-btn-refs');

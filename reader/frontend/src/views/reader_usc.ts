@@ -16,7 +16,7 @@ import { docStepBtn, setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, lsGet, lsSet, plural, reduceMotion, copyText } from '../dom';
 import { openPanel, revealActiveCorpusDrawerRow } from '../nav';
 import { dom } from '../state_init';
-import { createParaToolsController, enhanceDomAnchors, highlightTarget, renderViewError } from './doc_utils';
+import { createParaToolsController, enhanceDefinedTerms, enhanceDomAnchors, highlightTarget, renderViewError } from './doc_utils';
 import { cfrChipsHtml, uscLibHref, uscSectionHref } from './library_usc';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
 import {
@@ -582,6 +582,7 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
     <div class="reg-body usc-body" id="reg-body">${d.html}</div>
     ${notesHtml}`;
   enhanceUscBodyDom(document.getElementById('reg-body'));
+  enhanceDefinedTerms(dom.view);
   enhanceUscNoteTables(dom.view);
   enhanceDomAnchors(dom.view);
   updateUscRefsButton();

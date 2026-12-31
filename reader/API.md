@@ -394,12 +394,19 @@ clockwise for broadside tables printed sideways).
 ### `GET /api/figures/status`
 
 Returns `{installed, count, rotated_count, bytes, payload_bytes}`. Read-only; never creates the store.
+Pass `?coverage=true` to also include `{referenced_total, cached_referenced, missing_referenced, legacy_count, job}` across all installed CFR titles and stored Federal Register HTML bodies (cached by database mtimes; unhosted `ecfr-*` legacy `.eps.gif` names are counted separately under `legacy_count`).
 
 ### `POST /api/figures/cache`
 
 Downloads and caches uncached figures referenced by `{title, section_id?, part?}`, explicit
 `{ids: [...]}`, or `{all_installed: true}` (administrator-only in hosted mode). Returns
 `{cached, already_cached, failed, figures: {id: {url, rotation}}}`.
+
+### `POST /api/figures/sync`
+
+Queues a cancellable background download (`figures-sync` on the library transfer queue, key `5000`;
+administrator-only in hosted mode) for missing offline figures across all installed CFR titles and
+cached Federal Register HTML bodies (or one CFR `{title}`). Returns `{job}`.
 
 ### `GET /api/figures/{figure_id}`
 

@@ -3666,7 +3666,7 @@ body.drawer-library .transfer-dock { opacity: 0; transform: translateY(10px) sca
 .reg-body { --indent-step: clamp(.85em, 2.5cqi, 1.5em); font: var(--reader-size)/1.66 var(--sans); color: var(--fg-2); letter-spacing: 0; }
 .reg-body strong, .reg-body b { color: var(--fg); }
 .reg-body em { color: var(--fg); }
-.reg-p > em.def-term { color: var(--fg-strong); font-weight: var(--w-semibold); font-style: italic; letter-spacing: -.005em; }
+.reg-p > em.def-term, .reg-p > dfn.def-term, .reg-body dfn { color: var(--fg-strong); font-weight: var(--w-semibold); font-style: italic; letter-spacing: -.005em; }
 .reg-body > .reg-p, .reg-body > .reg-subhead, .reg-body > .reg-centered, .reg-body > .reg-headnote, .reg-body > .reg-amend, .reg-body > .reg-callout,
 .reg-unit > .reg-p, .reg-unit > .reg-subhead, .reg-unit > .reg-callout { max-width: 66ch; }
 .reg-p { margin: 0 0 .75em; position: relative; text-wrap: pretty; }

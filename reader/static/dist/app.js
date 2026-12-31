@@ -114,6 +114,7 @@ var state = {
 	goPending: 0,
 	navTransferKey: void 0,
 	navStorage: void 0,
+	figuresStatus: null,
 	navNewsStatus: void 0,
 	navEnvStatus: void 0,
 	navLibData: null,
@@ -10508,6 +10509,7 @@ function dockModel(j) {
 		const speed = rate.id === j.id && rate.bps > 51200 ? `${fmtBytes(rate.bps)}/s` : "";
 		right = [speed, speed && j.total ? fmtEta((j.total - j.done) / rate.bps) : ""].filter(Boolean).join(" — ");
 	} else if (j.phase === "Downloading text" && has) left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, "file")}`;
+	else if (j.phase === "Downloading figures" && has) left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, "figure")}`;
 	else if ((j.phase === "Reading text" || j.phase === "Indexing") && has) left = `${Number(j.done).toLocaleString()} of ${fmtSections(j.total)}`;
 	return {
 		step,
@@ -16317,6 +16319,8 @@ function detectSidewaysImagePixels(gray, width, height) {
 	return colDiff > rowDiff * 1.8 && hTrans > vTrans * 1.25 ? 90 : 0;
 }
 var orientationBoundRoots = /* @__PURE__ */ new WeakSet();
+var modalBoundRoots = /* @__PURE__ */ new WeakSet();
+var brokenFallbackRoots = /* @__PURE__ */ new WeakMap();
 function detectImageRotationViaCanvas(img) {
 	if (typeof document === "undefined" || !img.naturalWidth || !img.naturalHeight) return 0;
 	if (img.naturalHeight <= img.naturalWidth * 1.25 || img.naturalHeight < 300) return 0;
@@ -16342,7 +16346,7 @@ function detectImageRotationViaCanvas(img) {
 }
 function applyFigureOrientation(img) {
 	if (img.dataset.uprightApplied === "1" || !img.complete || !img.naturalWidth || !img.naturalHeight) return;
-	const fig = img.closest(".reg-figure");
+	const fig = img.closest(".reg-figure, .peek-fig-mat");
 	if (!fig) return;
 	let rot = Number(fig.dataset.figRot || 0) === 90 ? 90 : 0;
 	if (rot === 0 && img.naturalHeight > img.naturalWidth * 1.25 && img.naturalHeight >= 300) rot = detectImageRotationViaCanvas(img);
@@ -16359,23 +16363,53 @@ function bindFigureOrientationHandler(root) {
 	orientationBoundRoots.add(root);
 	root.addEventListener("load", (e) => {
 		const img = e.target;
-		if (img instanceof HTMLImageElement && img.classList.contains("reg-img")) applyFigureOrientation(img);
+		if (img instanceof HTMLImageElement && (img.classList.contains("reg-img") || img.classList.contains("peek-fig-img"))) applyFigureOrientation(img);
 	}, true);
 }
-async function ensureOfflineFigures(root, opts) {
-	if (typeof document === "undefined" || !root || !opts.title) return;
-	if (state.hostedSession?.hosted && !isHostedAdmin()) return;
-	if (!root.querySelectorAll(".reg-figure[data-uncached-fig]").length) return;
-	try {
-		const map = (await getJSON("/api/figures/cache", {
+function bindFigureClickModal(root) {
+	if (!root || modalBoundRoots.has(root)) return;
+	modalBoundRoots.add(root);
+	root.addEventListener("click", (e) => {
+		const ev = e;
+		if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+		const figLink = e.target?.closest("a.reg-figure:not(.is-broken)");
+		if (figLink && root.contains(figLink)) {
+			e.preventDefault();
+			openFigureModal(figLink);
+		}
+	});
+}
+async function fetchCachedFigureMap(opts, uncachedIds) {
+	const out = {};
+	if (opts.title) return (await getJSON("/api/figures/cache", {
+		method: "POST",
+		headers: { "Content-Type": "application/json" },
+		body: JSON.stringify({
+			title: opts.title,
+			...opts.sectionId ? { section_id: opts.sectionId } : {},
+			...opts.part ? { part: opts.part } : {}
+		})
+	}))?.figures || out;
+	const uniqueIds = [...new Set(uncachedIds.filter(Boolean))];
+	for (let i = 0; i < uniqueIds.length; i += 150) {
+		const batch = uniqueIds.slice(i, i + 150);
+		const res = await getJSON("/api/figures/cache", {
 			method: "POST",
 			headers: { "Content-Type": "application/json" },
-			body: JSON.stringify({
-				title: opts.title,
-				...opts.sectionId ? { section_id: opts.sectionId } : {},
-				...opts.part ? { part: opts.part } : {}
-			})
-		}))?.figures || {};
+			body: JSON.stringify({ ids: batch })
+		});
+		Object.assign(out, res?.figures || {});
+	}
+	return out;
+}
+async function ensureOfflineFigures(root, opts = {}) {
+	if (typeof document === "undefined" || !root) return;
+	for (const img of root.querySelectorAll("img.reg-img")) if (img.complete && img.naturalWidth > 0) applyFigureOrientation(img);
+	if (state.hostedSession?.hosted && !isHostedAdmin()) return;
+	const uncached = [...root.querySelectorAll(".reg-figure[data-uncached-fig]")];
+	if (!uncached.length) return;
+	try {
+		const map = await fetchCachedFigureMap(opts, uncached.map((el) => el.dataset.uncachedFig || "").filter(Boolean));
 		if (!root.isConnected) return;
 		for (const fig of root.querySelectorAll(".reg-figure[data-uncached-fig]")) {
 			const fid = fig.dataset.uncachedFig || "";
@@ -16406,12 +16440,8 @@ async function ensureOfflineFigures(root, opts) {
 		}
 	} catch {}
 }
-function enhanceCfrSectionDom(root) {
+function enhanceDefinedTerms(root) {
 	if (!root) return;
-	for (const runin of root.querySelectorAll(".reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin")) {
-		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
-		if (txt) runin.textContent = txt;
-	}
 	for (const p of root.querySelectorAll(".reg-p")) {
 		let firstContent = null;
 		for (const node of p.childNodes) {
@@ -16420,10 +16450,18 @@ function enhanceCfrSectionDom(root) {
 			firstContent = node;
 			break;
 		}
-		if (firstContent instanceof HTMLElement && firstContent.tagName === "EM") {
+		if (firstContent instanceof HTMLElement && (firstContent.tagName === "EM" || firstContent.tagName === "DFN")) {
 			if (Boolean(firstContent.nextSibling?.nodeType === Node.TEXT_NODE && (firstContent.nextSibling.nodeValue || "").trim() || firstContent.nextElementSibling)) firstContent.classList.add("def-term");
 		}
 	}
+}
+function enhanceCfrSectionDom(root) {
+	if (!root) return;
+	for (const runin of root.querySelectorAll(".reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin")) {
+		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
+		if (txt) runin.textContent = txt;
+	}
+	enhanceDefinedTerms(root);
 	for (const h3 of [...root.querySelectorAll("h3.reg-subhead")]) {
 		const parsed = parseCfrAppendixHeading(h3.textContent || "");
 		if (!parsed) continue;
@@ -16513,13 +16551,16 @@ function parseCfrHref(href, fallbackTitle = 0) {
 }
 function bindBrokenImageFallback(root, getEcfrUrl) {
 	if (!root) return;
+	const alreadyBound = brokenFallbackRoots.has(root);
+	brokenFallbackRoots.set(root, getEcfrUrl);
+	if (alreadyBound) return;
 	root.addEventListener("error", (e) => {
 		const img = e.target;
 		if (!(img instanceof HTMLImageElement) || !img.classList.contains("reg-img")) return;
 		const fig = img.closest(".reg-figure");
 		if (!fig || fig.classList.contains("is-broken")) return;
 		fig.classList.add("is-broken");
-		const url = safeHttpUrl(getEcfrUrl?.() || "");
+		const url = safeHttpUrl(brokenFallbackRoots.get(root)?.() || "");
 		if (url) fig.href = url;
 		fig.title = "Figure not cached offline — open the official source";
 		fig.innerHTML = `${icon("external")}<span>Figure — not cached offline; view on eCFR</span>`;
@@ -17261,14 +17302,16 @@ function sizeLabel(e) {
 	return `${e.approximate ? "~" : ""}${fmtBytes(e.bytes)}`;
 }
 async function loadDataSources() {
-	const [data, tpl, storage] = await Promise.all([
+	const [data, tpl, storage, figStatus] = await Promise.all([
 		getJSON(SOURCES_URL),
 		getJSON(`${SOURCES_URL}/templates`),
-		getJSON("/api/library/storage").catch(() => null)
+		getJSON("/api/library/storage").catch(() => null),
+		getJSON("/api/figures/status?coverage=true").catch(() => null)
 	]);
 	ds.data = data;
 	ds.templates = tpl.templates || [];
 	if (storage) state.navStorage = storage;
+	if (figStatus) state.figuresStatus = figStatus;
 	if (!ds.dirty || !ds.draft) {
 		ds.draft = clone(data.selection);
 		ds.dirty = false;
@@ -17621,6 +17664,25 @@ function reviewHtml() {
       <button type="button" class="btn btn-accent" data-ds-act="review"${ds.busy ? " disabled" : ""}>Review changes</button>
     </div>` : "";
 }
+function figuresStorageRowHtml() {
+	const fs = state.figuresStatus;
+	const totalRef = fs?.referenced_total ?? 0;
+	const cachedRef = fs?.cached_referenced ?? 0;
+	const missingRef = fs?.missing_referenced ?? 0;
+	const count = fs?.count ?? 0;
+	if (totalRef <= 0 && count <= 0) return "";
+	const bytes = fs?.bytes ?? 0;
+	const active = Boolean(fs?.job || state.jobs.current?.kind === "figures-sync" || state.jobs.queued.some((j) => j.kind === "figures-sync"));
+	const sub = active ? "Downloading figures for offline reading…" : missingRef > 0 ? `${cachedRef.toLocaleString()} of ${totalRef.toLocaleString()} figures cached${bytes ? ` (${fmtBytes(bytes)})` : ""} — ${missingRef.toLocaleString()} not downloaded yet` : `All ${(totalRef || count).toLocaleString()} figures cached offline${bytes ? ` (${fmtBytes(bytes)})` : ""}`;
+	const action = !canManage() ? "" : active ? `<a class="btn btn-sm" href="#/settings/downloads">${icon("download")} Open downloads</a>` : missingRef > 0 ? `<button type="button" class="btn btn-sm" data-set-act="figures-sync">Download ${missingRef.toLocaleString()} missing</button>` : "<button type=\"button\" class=\"btn btn-sm\" disabled>Cached</button>";
+	return `<div class="pref-row">
+      <div class="set-control-copy">
+        <span class="set-control-label">Offline regulatory figures</span>
+        <span class="set-control-sub">${escapeHtml(sub)}</span>
+      </div>
+      ${action}
+    </div>`;
+}
 function storageStageHtml() {
 	const st = state.navStorage;
 	if (!st) return `<div class="ds-storage-band" aria-labelledby="ds-h-storage">
@@ -17645,6 +17707,7 @@ function storageStageHtml() {
 		}))
 	}), new Set(state.storageExpandedGroups))}
       <div class="pref-list">
+        ${figuresStorageRowHtml()}
         <div class="pref-row">
           <div class="set-control-copy">
             <span class="set-control-label">Temporary download files</span>
@@ -18068,15 +18131,18 @@ function jobFrameworkLabel(j) {
 	if (j.kind.startsWith("constitution-")) return "U.S. Constitution";
 	if (j.kind.startsWith("plaw-")) return "Public Laws";
 	if (j.kind.startsWith("agenda-")) return "Unified Agenda";
+	if (j.kind === "figures-sync") return "Code of Federal Regulations";
 	return "Code of Federal Regulations";
 }
 function jobOperationLabel(j) {
+	if (j.kind === "figures-sync") return "Offline figures cache";
 	if (j.kind === "update" || j.kind.endsWith("-update")) return "Edition update";
 	if (j.kind === "part") return "Part download";
 	if (j.kind === "section") return "Section download";
 	return "Full framework";
 }
 function jobOpenHref(j) {
+	if (j.kind === "figures-sync") return "#/settings/sources";
 	if (j.kind.startsWith("usc-")) {
 		const n = j.target?.usc_title || (j.title > 1e3 ? j.title - 1e3 : 0);
 		return n > 0 ? `#/usc/${n}/` : "#/library/usc";
@@ -21399,17 +21465,22 @@ async function ensureSettingsOverviewData() {
 	if (needsCtrl) tasks.push(getJSON("/api/assistant/settings").then((res) => {
 		state.assistantSettings = res.settings;
 	}).catch(() => {}));
-	if (needsStorage) tasks.push(getJSON("/api/library/storage").then((res) => {
-		state.navStorage = res;
-	}).catch(() => {
-		state.navStorage = {
-			titles: [],
-			legacy_bytes: 0,
-			temp_files: 0,
-			temp_bytes: 0,
-			total_bytes: 0
-		};
-	}));
+	if (needsStorage) {
+		tasks.push(getJSON("/api/library/storage").then((res) => {
+			state.navStorage = res;
+		}).catch(() => {
+			state.navStorage = {
+				titles: [],
+				legacy_bytes: 0,
+				temp_files: 0,
+				temp_bytes: 0,
+				total_bytes: 0
+			};
+		}));
+		tasks.push(getJSON("/api/figures/status?coverage=true").then((res) => {
+			state.figuresStatus = res;
+		}).catch(() => {}));
+	}
 	if (needsNews) tasks.push(getJSON("/api/news/status").then((res) => {
 		state.navNewsStatus = res;
 	}).catch(() => {
@@ -21598,7 +21669,22 @@ async function runSettingsAction(btn) {
 	if (act === "font-dec") adjustFontSize(-1);
 	else if (act === "font-inc") adjustFontSize(1);
 	else if (act === "news-refresh") emit("news:refresh");
-	else if (act === "prune") {
+	else if (act === "figures-sync") {
+		btn.disabled = true;
+		try {
+			const res = await getJSON("/api/figures/sync", { method: "POST" });
+			state.jobsSeenActive.add(res.job.id);
+			if (state.figuresStatus) state.figuresStatus = {
+				...state.figuresStatus,
+				job: res.job
+			};
+			showToast("Downloading offline figures in the background.");
+			pollJobs();
+		} catch (err) {
+			showToast(err instanceof Error ? err.message : "Could not start offline figure sync", 5e3);
+		}
+		refreshSettingsViews();
+	} else if (act === "prune") {
 		btn.disabled = true;
 		try {
 			const res = await getJSON("/api/library/storage/prune", { method: "POST" });
@@ -22013,7 +22099,17 @@ on$1("jobs:updated", () => {
 });
 on$1("nav:mode-changed", () => refreshSettingsViews());
 on$1("env:saved", () => refreshSettingsViews());
-on$1("jobs:finished", () => {
+on$1("jobs:finished", ({ finished }) => {
+	if (finished.some((j) => j.title === 5e3 || j.title >= 1 && j.title <= 50)) {
+		Promise.all([getJSON("/api/library/storage").then((res) => {
+			state.navStorage = res;
+		}).catch(() => {}), getJSON("/api/figures/status?coverage=true").then((res) => {
+			state.figuresStatus = res;
+		}).catch(() => {})]).then(() => {
+			if (drawerShown() || onSettingsPage() || onSettingsKeysPage() || onDataSourcesPage()) refreshSettingsViews();
+		});
+		return;
+	}
 	if (drawerShown() || onSettingsPage() || onSettingsKeysPage()) refreshSettingsViews();
 });
 // src/panels/library_panel.ts
@@ -27253,6 +27349,7 @@ function renderLaw(law, t, full) {
     ${plawUscPanelHtml(links)}
     <p class="plaw-prov">Source: GovInfo, ${escapeHtml(law.provenance?.source_url?.split("#")[0] || "bulk data")} — SHA-256 ${escapeHtml((law.provenance?.sha256 || "").slice(0, 12))}…</p>`;
 	enhancePlawBodyDom(document.getElementById("reg-body"), outline);
+	enhanceDefinedTerms(dom.view);
 	enhanceDomAnchors(dom.view);
 	const refs = collectSectionReferences(dom.view);
 	const refsBtn = document.getElementById("plaw-btn-refs");
@@ -27892,6 +27989,7 @@ function renderUscSection(titleNum, meta, d, full) {
     <div class="reg-body usc-body" id="reg-body">${d.html}</div>
     ${notesHtml}`;
 	enhanceUscBodyDom(document.getElementById("reg-body"));
+	enhanceDefinedTerms(dom.view);
 	enhanceUscNoteTables(dom.view);
 	enhanceDomAnchors(dom.view);
 	updateUscRefsButton();
@@ -29298,6 +29396,7 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
 			const bodyEl = dom.splitPane.querySelector(".split-body");
 			if (bodyEl) {
 				enhanceUscBodyDom(bodyEl.querySelector(".reg-body"));
+				enhanceDefinedTerms(bodyEl);
 				enhanceUscNoteTables(bodyEl);
 				enhanceDomAnchors(bodyEl);
 				animateCalm(bodyEl, {
@@ -29399,6 +29498,7 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
 			const bodyEl = dom.splitPane.querySelector(".split-body");
 			if (bodyEl) {
 				enhancePlawBodyDom(bodyEl.querySelector(".reg-body"), outline);
+				enhanceDefinedTerms(bodyEl);
 				enhanceDomAnchors(bodyEl);
 				animateCalm(bodyEl, {
 					fromY: fromX ? 0 : 14,
@@ -29679,12 +29779,6 @@ if (dom.splitPane) {
 			}
 			return;
 		}
-		const figLink = t?.closest("a.reg-figure:not(.is-broken)");
-		if (figLink && dom.splitPane.contains(figLink)) {
-			e.preventDefault();
-			openFigureModal(figLink);
-			return;
-		}
 		const link = t?.closest("a[href^=\"#\"]");
 		if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && link.getAttribute("target") !== "_blank") {
 			if (!link.classList.contains("xref-local") && Boolean(link.closest(".reg-body, .full-section .reg-body, .front-matter")) && link.classList.contains("xref")) return;
@@ -29704,6 +29798,7 @@ if (dom.splitPane) {
 	});
 	bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || "");
 	bindFigureOrientationHandler(dom.splitPane);
+	bindFigureClickModal(dom.splitPane);
 }
 on$1("split:open", (opts) => openSplitPane(opts));
 on$1("split:new-tab", () => {
@@ -35422,6 +35517,13 @@ function renderFrDocument(data) {
     </header>
     ${bodySection}
   </div>`;
+	if (data.body_html) {
+		bindFigureOrientationHandler(dom.view);
+		bindBrokenImageFallback(dom.view, () => link);
+		bindFigureClickModal(dom.view);
+		enhanceDomAnchors(dom.view);
+		ensureOfflineFigures(dom.view);
+	}
 	enterView();
 }
 async function loadFrDocument(documentNumber) {
@@ -35955,11 +36057,6 @@ onView("click", async (e) => {
 		}
 		return;
 	}
-	const figLink = t.closest("a.reg-figure:not(.is-broken)");
-	if (figLink && dom.view.contains(figLink)) {
-		e.preventDefault();
-		openFigureModal(figLink);
-	}
 });
 function updateRefsLedgerButton() {
 	const btn = document.getElementById("btn-refs-ledger");
@@ -36096,7 +36193,9 @@ async function loadSection(sectionId, params, view) {
 
       <div class="cfr-body-wrap">${data.html || ""}</div>
     `;
+		bindBrokenImageFallback(dom.view, () => state.currentSection?.ecfr_url || "");
 		bindFigureOrientationHandler(dom.view);
+		bindFigureClickModal(dom.view);
 		enhanceDomAnchors(dom.view);
 		enhanceCfrSectionDom(dom.view);
 		ensureOfflineFigures(dom.view, {
@@ -36345,6 +36444,8 @@ async function loadPartFull(partId, params) {
       ${sectionsHtml || "<p class=\"muted\">No sections in this part.</p>"}
     `;
 		bindFigureOrientationHandler(dom.view);
+		bindBrokenImageFallback(dom.view);
+		bindFigureClickModal(dom.view);
 		enhanceDomAnchors(dom.view);
 		enhanceCfrSectionDom(dom.view);
 		ensureOfflineFigures(dom.view, {
@@ -38844,15 +38945,19 @@ function renderAnchorPeek(trigger, root) {
     `;
 	}
 	if (el.classList.contains("reg-figure")) {
+		const figEl = el;
 		const img = el.querySelector(".reg-img");
+		const previewSrc = figEl.dataset?.uprightDataUrl || img?.src || el.getAttribute("href") || "";
+		const rotAttr = figEl.dataset?.figRot === "90" ? " data-fig-rot=\"90\"" : "";
 		const caption = el.previousElementSibling?.classList.contains("reg-label") ? (el.previousElementSibling.textContent || "").trim() : (trigger.textContent || "").trim();
 		return `
       <div class="pop-head-row">
         <div class="pop-kicker">${escapeHtml(caption)}</div>
         <span class="peek-badge">FIGURE</span>
       </div>
-      ${img?.src ? `<div class="peek-fig-mat"><img class="peek-fig-img" src="${escapeHtml(img.src)}" alt="${escapeHtml(caption)}"></div>` : ""}
+      ${previewSrc ? `<div class="peek-fig-mat"${rotAttr}><img class="peek-fig-img" src="${escapeHtml(previewSrc)}" alt="${escapeHtml(caption)}"></div>` : ""}
       <div class="peek-foot">
+        <button type="button" class="btn btn-small btn-accent" data-peek-open-fig>Open figure</button>
         <button type="button" class="btn btn-small" data-peek-jump="anchor">Jump to figure</button>
       </div>
     `;
@@ -39876,6 +39981,7 @@ for (const root of [dom.view, dom.splitPane].filter(Boolean)) {
 	});
 }
 if (dom.citePop) {
+	bindFigureOrientationHandler(dom.citePop);
 	dom.citePop.addEventListener("mouseenter", () => {
 		if (closeTimer !== null) clearTimeout(closeTimer);
 		closeTimer = null;
@@ -39885,6 +39991,14 @@ if (dom.citePop) {
 	});
 	dom.citePop.addEventListener("click", (e) => {
 		const t = e.target;
+		const openFigBtn = t?.closest("[data-peek-open-fig]");
+		const figAnchor = lastHoverContext?.jumpAnchor;
+		if (openFigBtn && lastHoverContext && figAnchor) {
+			const figEl = lastHoverContext.root.querySelector(`#${CSS.escape(figAnchor)}`);
+			citePop.close(false);
+			if (figEl) openFigureModal(figEl);
+			return;
+		}
 		const jumpBtn = t?.closest("[data-peek-jump]");
 		if (jumpBtn && lastHoverContext) {
 			const ctx = lastHoverContext;

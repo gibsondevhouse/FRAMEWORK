@@ -34,8 +34,8 @@ import {
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
 import { dom } from '../state_init';
 import {
-  bindBrokenImageFallback, bindFigureOrientationHandler, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors,
-  ensureOfflineFigures, hasAnchorTarget, highlightTarget, openFigureModal, parseCfrHref, wrapIbrMentions,
+  bindBrokenImageFallback, bindFigureClickModal, bindFigureOrientationHandler, createParaToolsController, enhanceCfrSectionDom,
+  enhanceDefinedTerms, enhanceDomAnchors, ensureOfflineFigures, hasAnchorTarget, highlightTarget, parseCfrHref, wrapIbrMentions,
 } from '../views/doc_utils';
 
 let splitAbort: AbortController | null = null;
@@ -746,6 +746,7 @@ export async function openSplitPane({
       if (bodyEl) {
         const regBody = bodyEl.querySelector<HTMLElement>('.reg-body');
         enhanceUscBodyDom(regBody);
+        enhanceDefinedTerms(bodyEl);
         enhanceUscNoteTables(bodyEl);
         enhanceDomAnchors(bodyEl);
         animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
@@ -830,6 +831,7 @@ export async function openSplitPane({
       const bodyEl = dom.splitPane.querySelector<HTMLElement>('.split-body');
       if (bodyEl) {
         enhancePlawBodyDom(bodyEl.querySelector<HTMLElement>('.reg-body'), outline);
+        enhanceDefinedTerms(bodyEl);
         enhanceDomAnchors(bodyEl);
         animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
         updateSplitRefsBtn();
@@ -1107,13 +1109,6 @@ if (dom.splitPane) {
       return;
     }
 
-    const figLink = t?.closest('a.reg-figure:not(.is-broken)');
-    if (figLink && dom.splitPane.contains(figLink)) {
-      e.preventDefault();
-      openFigureModal(figLink);
-      return;
-    }
-
     const link = t?.closest('a[href^="#"]');
     if (link && !e.metaKey && !e.ctrlKey && !e.shiftKey && !e.altKey && link.getAttribute('target') !== '_blank') {
       const isInlineRef = !link.classList.contains('xref-local')
@@ -1141,6 +1136,7 @@ if (dom.splitPane) {
 
   bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || '');
   bindFigureOrientationHandler(dom.splitPane);
+  bindFigureClickModal(dom.splitPane);
 }
 
 on('split:open', (opts) => openSplitPane(opts as OpenSplitOptions));

@@ -475,6 +475,8 @@ export function detectSidewaysImagePixels(gray: Uint8Array, width: number, heigh
 }
 
 const orientationBoundRoots = new WeakSet<Element>();
+const modalBoundRoots = new WeakSet<Element>();
+const brokenFallbackRoots = new WeakMap<Element, (() => string) | undefined>();
 
 function detectImageRotationViaCanvas(img: HTMLImageElement): 0 | 90 {
   if (typeof document === 'undefined' || !img.naturalWidth || !img.naturalHeight) return 0;
@@ -504,7 +506,7 @@ function detectImageRotationViaCanvas(img: HTMLImageElement): 0 | 90 {
 
 export function applyFigureOrientation(img: HTMLImageElement): void {
   if (img.dataset.uprightApplied === '1' || !img.complete || !img.naturalWidth || !img.naturalHeight) return;
-  const fig = img.closest<HTMLElement>('.reg-figure');
+  const fig = img.closest<HTMLElement>('.reg-figure, .peek-fig-mat');
   if (!fig) return;
   let rot: 0 | 90 = Number(fig.dataset.figRot || 0) === 90 ? 90 : 0;
   if (rot === 0 && img.naturalHeight > img.naturalWidth * 1.25 && img.naturalHeight >= 300) {
@@ -524,21 +526,32 @@ export function bindFigureOrientationHandler(root: Element | null | undefined): 
   orientationBoundRoots.add(root);
   root.addEventListener('load', (e) => {
     const img = e.target;
-    if (img instanceof HTMLImageElement && img.classList.contains('reg-img')) {
+    if (img instanceof HTMLImageElement && (img.classList.contains('reg-img') || img.classList.contains('peek-fig-img'))) {
       applyFigureOrientation(img);
     }
   }, true);
 }
 
-export async function ensureOfflineFigures(
-  root: Element | null | undefined,
+export function bindFigureClickModal(root: Element | null | undefined): void {
+  if (!root || modalBoundRoots.has(root)) return;
+  modalBoundRoots.add(root);
+  root.addEventListener('click', (e) => {
+    const ev = e as MouseEvent;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    const figLink = (e.target as Element | null)?.closest('a.reg-figure:not(.is-broken)');
+    if (figLink && root.contains(figLink)) {
+      e.preventDefault();
+      openFigureModal(figLink);
+    }
+  });
+}
+
+async function fetchCachedFigureMap(
   opts: { title?: number; sectionId?: string; part?: string },
-): Promise<void> {
-  if (typeof document === 'undefined' || !root || !opts.title) return;
-  if (state.hostedSession?.hosted && !isHostedAdmin()) return;
-  const uncached = root.querySelectorAll<HTMLAnchorElement>('.reg-figure[data-uncached-fig]');
-  if (!uncached.length) return;
-  try {
+  uncachedIds: string[],
+): Promise<Record<string, { url: string; rotation?: number }>> {
+  const out: Record<string, { url: string; rotation?: number }> = {};
+  if (opts.title) {
     const res = await getJSON<{
       cached?: number;
       figures?: Record<string, { url: string; rotation?: number }>;
@@ -551,7 +564,38 @@ export async function ensureOfflineFigures(
         ...(opts.part ? { part: opts.part } : {}),
       }),
     });
-    const map = res?.figures || {};
+    return res?.figures || out;
+  }
+  const uniqueIds = [...new Set(uncachedIds.filter(Boolean))];
+  for (let i = 0; i < uniqueIds.length; i += 150) {
+    const batch = uniqueIds.slice(i, i + 150);
+    const res = await getJSON<{
+      cached?: number;
+      figures?: Record<string, { url: string; rotation?: number }>;
+    }>('/api/figures/cache', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ids: batch }),
+    });
+    Object.assign(out, res?.figures || {});
+  }
+  return out;
+}
+
+export async function ensureOfflineFigures(
+  root: Element | null | undefined,
+  opts: { title?: number; sectionId?: string; part?: string } = {},
+): Promise<void> {
+  if (typeof document === 'undefined' || !root) return;
+  for (const img of root.querySelectorAll<HTMLImageElement>('img.reg-img')) {
+    if (img.complete && img.naturalWidth > 0) applyFigureOrientation(img);
+  }
+  if (state.hostedSession?.hosted && !isHostedAdmin()) return;
+  const uncached = [...root.querySelectorAll<HTMLAnchorElement>('.reg-figure[data-uncached-fig]')];
+  if (!uncached.length) return;
+  try {
+    const ids = uncached.map(el => el.dataset.uncachedFig || '').filter(Boolean);
+    const map = await fetchCachedFigureMap(opts, ids);
     if (!root.isConnected) return;
     for (const fig of root.querySelectorAll<HTMLAnchorElement>('.reg-figure[data-uncached-fig]')) {
       const fid = fig.dataset.uncachedFig || '';
@@ -587,13 +631,9 @@ export async function ensureOfflineFigures(
   }
 }
 
-export function enhanceCfrSectionDom(root: ParentNode | null): void {
+export function enhanceDefinedTerms(root: ParentNode | null): void {
   if (!root) return;
-  for (const runin of root.querySelectorAll<HTMLElement>('.reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin')) {
-    const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
-    if (txt) runin.textContent = txt;
-  }
-  // Restrained emphasis on lead-in defined terms (e.g. "<em>Hazard category</em> means…").
+  // Restrained emphasis on lead-in defined terms (e.g. "<em>Hazard category</em> means…" or USLM <dfn>).
   for (const p of root.querySelectorAll<HTMLElement>('.reg-p')) {
     let firstContent: Node | null = null;
     for (const node of p.childNodes) {
@@ -602,7 +642,7 @@ export function enhanceCfrSectionDom(root: ParentNode | null): void {
       firstContent = node;
       break;
     }
-    if (firstContent instanceof HTMLElement && firstContent.tagName === 'EM') {
+    if (firstContent instanceof HTMLElement && (firstContent.tagName === 'EM' || firstContent.tagName === 'DFN')) {
       const hasTrailing = Boolean(
         (firstContent.nextSibling?.nodeType === Node.TEXT_NODE && (firstContent.nextSibling.nodeValue || '').trim())
         || firstContent.nextElementSibling,
@@ -610,6 +650,15 @@ export function enhanceCfrSectionDom(root: ParentNode | null): void {
       if (hasTrailing) firstContent.classList.add('def-term');
     }
   }
+}
+
+export function enhanceCfrSectionDom(root: ParentNode | null): void {
+  if (!root) return;
+  for (const runin of root.querySelectorAll<HTMLElement>('.reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin')) {
+    const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
+    if (txt) runin.textContent = txt;
+  }
+  enhanceDefinedTerms(root);
   // Clear editorial banners and separators for embedded CFR appendices.
   for (const h3 of [...root.querySelectorAll<HTMLElement>('h3.reg-subhead')]) {
     const parsed = parseCfrAppendixHeading(h3.textContent || '');
@@ -731,13 +780,16 @@ export function parseCfrHref(href: string | null | undefined, fallbackTitle = 0)
 
 export function bindBrokenImageFallback(root: Element | null | undefined, getEcfrUrl?: () => string): void {
   if (!root) return;
+  const alreadyBound = brokenFallbackRoots.has(root);
+  brokenFallbackRoots.set(root, getEcfrUrl);
+  if (alreadyBound) return;
   root.addEventListener('error', (e) => {
     const img = e.target;
     if (!(img instanceof HTMLImageElement) || !img.classList.contains('reg-img')) return;
     const fig = img.closest<HTMLAnchorElement>('.reg-figure');
     if (!fig || fig.classList.contains('is-broken')) return;
     fig.classList.add('is-broken');
-    const url = safeHttpUrl(getEcfrUrl?.() || '');
+    const url = safeHttpUrl(brokenFallbackRoots.get(root)?.() || '');
     if (url) fig.href = url;
     fig.title = 'Figure not cached offline — open the official source';
     fig.innerHTML = `${icon('external')}<span>Figure — not cached offline; view on eCFR</span>`;

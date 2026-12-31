@@ -18,10 +18,12 @@ export function jobFrameworkLabel(j: Pick<TransferJob, 'kind' | 'title'>): strin
   if (j.kind.startsWith('constitution-')) return 'U.S. Constitution';
   if (j.kind.startsWith('plaw-')) return 'Public Laws';
   if (j.kind.startsWith('agenda-')) return 'Unified Agenda';
+  if (j.kind === 'figures-sync') return 'Code of Federal Regulations';
   return 'Code of Federal Regulations';
 }
 
 export function jobOperationLabel(j: Pick<TransferJob, 'kind'>): string {
+  if (j.kind === 'figures-sync') return 'Offline figures cache';
   if (j.kind === 'update' || j.kind.endsWith('-update')) return 'Edition update';
   if (j.kind === 'part') return 'Part download';
   if (j.kind === 'section') return 'Section download';
@@ -29,6 +31,7 @@ export function jobOperationLabel(j: Pick<TransferJob, 'kind'>): string {
 }
 
 export function jobOpenHref(j: Pick<TransferJob, 'kind' | 'title' | 'target'>): string {
+  if (j.kind === 'figures-sync') return '#/settings/sources';
   if (j.kind.startsWith('usc-')) {
     const n = j.target?.usc_title || (j.title > 1000 ? j.title - 1000 : 0);
     return n > 0 ? `#/usc/${n}/` : '#/library/usc';

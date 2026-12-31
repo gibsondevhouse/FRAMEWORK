@@ -153,6 +153,7 @@
   "DELETE /api/assistant/usage",
   "DELETE /api/assistant/research-cache",
   "GET /api/figures/status",
+  "POST /api/figures/sync",
   "POST /api/figures/cache",
   "GET /api/figures/{figure_id}",
   "GET /api/{title}/meta",

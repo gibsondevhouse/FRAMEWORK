@@ -19,9 +19,23 @@ class CacheFiguresRequest(BaseModel):
     all_installed: bool = False
 
 
+class SyncFiguresRequest(BaseModel):
+    title: int | None = Field(default=None, ge=1, le=50)
+
+
 @router.get("/status")
-def figures_status() -> dict:
-    return figures.status()
+def figures_status(coverage: bool = False) -> dict:
+    out = figures.status()
+    if coverage:
+        out.update(figures.coverage())
+        out["job"] = figures.active_job()
+    return out
+
+
+@router.post("/sync")
+def sync_figures(body: SyncFiguresRequest | None = None) -> dict:
+    """Queue a cancellable background download of missing offline regulatory figures."""
+    return {"job": figures.submit_sync(body.title if body else None)}
 
 
 @router.post("/cache")
@@ -36,18 +50,7 @@ async def cache_figures(body: CacheFiguresRequest) -> dict:
             part=body.part,
         )
     if body.ids:
-        specs = []
-        for raw in body.ids:
-            fid = (raw or "").strip()
-            if not figures.valid_figure_id(fid):
-                continue
-            if fid.startswith("ecfr-"):
-                name = fid[len("ecfr-"):]
-                spec = figures.figure_spec(f"/graphics/{name}")
-            else:
-                spec = figures.figure_spec(f"/graphics/{fid}.gif")
-            if spec is not None:
-                specs.append(spec)
+        specs = [spec for raw in body.ids if (spec := figures.spec_from_id(raw)) is not None]
         return await asyncio.to_thread(figures.cache_specs, specs)
     raise HTTPException(400, "Provide title, ids, or all_installed=true.")
 

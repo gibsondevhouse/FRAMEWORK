@@ -73,10 +73,11 @@ def unknown_tags(xml: str) -> dict[str, int]:
 # Figures
 # ---------------------------------------------------------------------------
 
-# eCFR XML names figures after their Federal Register source, e.g. /graphics/er08ja26.000.gif.
+# eCFR XML names figures after their Federal Register source, e.g. /graphics/er08ja26.000.gif
+# (including variant prefixes/suffixes like er22de11.011a.gif or er27fe14cfr.007.gif).
 # The old ecfr.gov/graphics/ path is gone; eCFR itself now serves them from the Federal
 # Register's image host as PNG, which is what we link to.
-_FR_IMG = re.compile(r"^/graphics/([a-z]{2}\d{2}[a-z]{2}\d{2}[a-z]?\.\d{3})\.gif$", re.IGNORECASE)
+_FR_IMG = re.compile(r"^/graphics/([a-z]{2}\d{2}[a-z]{2}\d{2}[a-z0-9]{0,4}\.\d{3}[a-z]?)\.gif$", re.IGNORECASE)
 
 
 def image_urls(src: str) -> tuple[str, str] | None:
@@ -282,29 +283,7 @@ class Renderer:
             return self.table_part(el)
         if tag == "img":
             from .. import figures
-            raw_src = el.get("src", "")
-            spec = figures.figure_spec(raw_src)
-            if spec is not None:
-                meta = figures.cached_meta(spec.fig_id)
-                if meta is not None:
-                    local_url = f"/api/figures/{html.escape(spec.fig_id)}"
-                    rot_attr = ' data-fig-rot="90"' if int(meta.get("rotation") or 0) == 90 else ""
-                    return (
-                        f'<a class="reg-figure is-cached" href="{local_url}" target="_blank" rel="noopener noreferrer"'
-                        f' data-fig-id="{html.escape(spec.fig_id)}"{rot_attr}'
-                        f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
-                        f' alt="Figure" src="{local_url}"></a>'
-                    )
-            urls = image_urls(raw_src)
-            if not urls:
-                return ""
-            show, full = urls
-            uncached_attr = f' data-uncached-fig="{html.escape(spec.fig_id)}"' if spec is not None else ""
-            note_attr = f' data-fig-note="{html.escape(spec.fig_id)}"' if spec is not None else ""
-            return (f'<a class="reg-figure" href="{html.escape(full)}" target="_blank" rel="noopener noreferrer"'
-                    f'{uncached_attr} title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
-                    f' alt="Figure" src="{html.escape(show)}"></a>'
-                    f'<span class="reg-figure-note"{note_attr}>Figure hosted at FederalRegister.gov — not cached offline</span>')
+            return figures.render_figure_html(el.get("src", ""))
         if tag == "MATH":
             return f'<div class="reg-math">{self.children(el)}</div>'
         if tag == "STARS":

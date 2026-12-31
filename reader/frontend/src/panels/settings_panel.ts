@@ -1,5 +1,9 @@
-import { AssistantSettings, EnvStatusSnapshot, NewsStatusSnapshot, PreferencesSection, SettingsTab, state, StorageSnapshot } from '../state';
+import {
+  AssistantSettings, EnvStatusSnapshot, FiguresCoverageStatus, NewsStatusSnapshot,
+  PreferencesSection, SettingsTab, state, StorageSnapshot, TransferJob,
+} from '../state';
 import { getJSON } from '../api/client';
+import { pollJobs } from '../api/jobs';
 import { emit, on } from '../core/events';
 import { onView } from '../core/view_dispatch';
 import { updateChatContext } from '../components/chat';
@@ -354,12 +358,42 @@ export function settingsClaudeHtml(): string {
 export function settingsStorageHtml(): string {
   const st = state.navStorage;
   if (!st) return '<p class="dr-note">Measuring disk usage…</p>';
+  const fs = state.figuresStatus;
+  const totalRef = fs?.referenced_total ?? 0;
+  const cachedRef = fs?.cached_referenced ?? 0;
+  const missingRef = fs?.missing_referenced ?? 0;
+  const figCount = fs?.count ?? 0;
+  const figActive = Boolean(
+    fs?.job
+    || state.jobs.current?.kind === 'figures-sync'
+    || state.jobs.queued.some(j => j.kind === 'figures-sync'),
+  );
+  const figRow = (totalRef > 0 || figCount > 0)
+    ? `<div class="set-control-row">
+      <div class="set-control-copy">
+        <span class="set-control-label">Offline regulatory figures</span>
+        <span class="set-control-sub">${escapeHtml(
+          figActive
+            ? 'Downloading figures for offline reading…'
+            : missingRef > 0
+              ? `${cachedRef.toLocaleString()} of ${totalRef.toLocaleString()} figures cached${fs?.bytes ? ` (${fmtBytes(fs.bytes)})` : ''} — ${missingRef.toLocaleString()} not downloaded yet`
+              : `All ${(totalRef || figCount).toLocaleString()} figures cached offline${fs?.bytes ? ` (${fmtBytes(fs.bytes)})` : ''}`,
+        )}</span>
+      </div>
+      ${!canManage() ? '' : figActive
+        ? `<a class="btn btn-sm" href="#/settings/downloads">${icon('download')} Open downloads</a>`
+        : missingRef > 0
+          ? `<button type="button" class="btn btn-sm" data-set-act="figures-sync">Download ${missingRef.toLocaleString()} missing</button>`
+          : '<button type="button" class="btn btn-sm" disabled>Cached</button>'}
+    </div>`
+    : '';
   return `
     <div class="set-total"><span class="set-total-val">${fmtBytes(st.total_bytes) || '0 KB'}</span><span class="set-total-sub">on disk in ${plural(st.titles.length, 'title')}</span></div>
     ${st.titles.length ? `<div class="set-status-list">${st.titles.map(t => {
       const meta = state.installedTitles.find(x => x.title === t.title);
       return `<div class="set-status-row"><span class="set-control-label">Title ${t.title} — ${escapeHtml(meta ? meta.name : `Title ${t.title}`)}</span><span class="set-status-val">${fmtBytes(t.bytes)}</span></div>`;
     }).join('')}${st.legacy_bytes ? `<div class="set-status-row"><span class="set-control-label">Title 29 legacy copy</span><span class="set-status-val">${fmtBytes(st.legacy_bytes)}</span></div>` : ''}</div>` : ''}
+    ${figRow}
     <div class="set-control-row">
       <div class="set-control-copy">
         <span class="set-control-label">Temporary files</span>
@@ -820,6 +854,11 @@ async function ensureSettingsOverviewData(): Promise<void> {
         .then(res => { state.navStorage = res; })
         .catch(() => { state.navStorage = { titles: [], legacy_bytes: 0, temp_files: 0, temp_bytes: 0, total_bytes: 0 }; }),
     );
+    tasks.push(
+      getJSON<FiguresCoverageStatus>('/api/figures/status?coverage=true')
+        .then(res => { state.figuresStatus = res; })
+        .catch(() => { /* keep previous figure status */ }),
+    );
   }
   if (needsNews) {
     tasks.push(
@@ -1008,6 +1047,19 @@ export async function runSettingsAction(btn: HTMLButtonElement): Promise<void> {
   if (act === 'font-dec') adjustFontSize(-1);
   else if (act === 'font-inc') adjustFontSize(1);
   else if (act === 'news-refresh') emit('news:refresh');
+  else if (act === 'figures-sync') {
+    btn.disabled = true;
+    try {
+      const res = await getJSON<{ job: TransferJob }>('/api/figures/sync', { method: 'POST' });
+      state.jobsSeenActive.add(res.job.id);
+      if (state.figuresStatus) state.figuresStatus = { ...state.figuresStatus, job: res.job };
+      showToast('Downloading offline figures in the background.');
+      void pollJobs();
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : 'Could not start offline figure sync', 5000);
+    }
+    refreshSettingsViews();
+  }
   else if (act === 'prune') {
     btn.disabled = true;
     try {
@@ -1465,6 +1517,16 @@ on('jobs:updated', () => {
 });
 on('nav:mode-changed', () => refreshSettingsViews());
 on('env:saved', () => refreshSettingsViews());
-on('jobs:finished', () => {
+on('jobs:finished', ({ finished }) => {
+  const touchedFigures = finished.some(j => j.title === 5000 || (j.title >= 1 && j.title <= 50));
+  if (touchedFigures) {
+    void Promise.all([
+      getJSON<StorageSnapshot>('/api/library/storage').then(res => { state.navStorage = res; }).catch(() => {}),
+      getJSON<FiguresCoverageStatus>('/api/figures/status?coverage=true').then(res => { state.figuresStatus = res; }).catch(() => {}),
+    ]).then(() => {
+      if (drawerShown() || onSettingsPage() || onSettingsKeysPage() || onDataSourcesPage()) refreshSettingsViews();
+    });
+    return;
+  }
   if (drawerShown() || onSettingsPage() || onSettingsKeysPage()) refreshSettingsViews();
 });

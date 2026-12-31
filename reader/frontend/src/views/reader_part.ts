@@ -19,7 +19,10 @@ import { docStepBtn, docStepHtml, firstSectionOf, partNeighbors, setViewHead } f
 import { copyText, enterView, escapeHtml, findPartInTree, icon, skeletonHtml, tocTitle } from '../dom';
 import { dom } from '../state_init';
 import { recordPartVisit } from '../usage';
-import { bindFigureOrientationHandler, enhanceCfrSectionDom, enhanceDomAnchors, ensureOfflineFigures, renderViewError } from './doc_utils';
+import {
+  bindBrokenImageFallback, bindFigureClickModal, bindFigureOrientationHandler,
+  enhanceCfrSectionDom, enhanceDomAnchors, ensureOfflineFigures, renderViewError,
+} from './doc_utils';
 
 export { buildPartTocView, findPartInTree, initPartTocCarousels, tocTitle };
 
@@ -236,6 +239,8 @@ export async function loadPartFull(partId: string, params?: URLSearchParams | nu
       ${sectionsHtml || '<p class="muted">No sections in this part.</p>'}
     `;
     bindFigureOrientationHandler(dom.view);
+    bindBrokenImageFallback(dom.view);
+    bindFigureClickModal(dom.view);
     enhanceDomAnchors(dom.view);
     enhanceCfrSectionDom(dom.view);
     void ensureOfflineFigures(dom.view, { title: state.currentTitle, part: partId });

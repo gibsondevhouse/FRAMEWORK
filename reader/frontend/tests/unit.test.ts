@@ -2631,3 +2631,26 @@ test('extractUscStatusAndNotePreview enriches transferred U.S.C. sections with c
     'Section 1973 was editorially reclassified as section 10301 of Title 52, Voting and Elections.',
   );
 });
+
+test('figures-sync job labels, open href, and dock telemetry match offline figure sync', () => {
+  const job = {
+    id: 42,
+    title: 5000,
+    kind: 'figures-sync' as const,
+    target: null,
+    label: 'Offline regulatory figures',
+    state: 'running' as const,
+    phase: 'Downloading figures',
+    done: 120,
+    total: 500,
+    error: null,
+    queued_at: 0,
+    finished_at: null,
+  };
+  assert.equal(jobFrameworkLabel(job), 'Code of Federal Regulations');
+  assert.equal(jobOperationLabel(job), 'Offline figures cache');
+  assert.equal(jobOpenHref(job), '#/settings/sources');
+  const m = dockModel(job);
+  assert.equal(m.pct, 24);
+  assert.equal(m.left, '120 of 500 figures');
+});

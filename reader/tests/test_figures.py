@@ -99,8 +99,43 @@ class FigureUnitTests(HermeticTestCase):
         self.assertEqual(legacy.fig_id, "ecfr-51-855.eps.gif")
         self.assertEqual(legacy.remote_show, "https://www.ecfr.gov/graphics/51-855.eps.gif")
 
+        # Variant FR graphic IDs with trailing letter or prefix chars map to FR PNG host.
+        for raw, expected in [
+            ("/graphics/er22de11.011a.gif", "ER22DE11.011A"),
+            ("/graphics/er27fe14cfr.007.gif", "ER27FE14CFR.007"),
+            ("/graphics/ec01au913c.117.gif", "EC01AU913C.117"),
+        ]:
+            sp = figures.figure_spec(raw)
+            assert sp is not None
+            self.assertEqual(sp.fig_id, expected)
+            self.assertIn(f"img.federalregister.gov/{expected}/", sp.download_urls[0])
+            self.assertEqual(figures.spec_from_id(expected), sp)
+
         self.assertIsNone(figures.figure_spec(""))
         self.assertFalse(figures.valid_figure_id("../secret"))
+
+    def test_rewrite_fr_body_figures_recovers_empty_anchors_and_standalone_imgs(self):
+        raw = (
+            '<p class="document-graphic"><a class="document-graphic-link" id="g-1"'
+            ' href="https://img.federalregister.gov/EP28DE26.002/EP28DE26.002_original_size.png"'
+            ' target="_blank" rel="noopener noreferrer"></a></p>'
+            '<p><img src="https://img.federalregister.gov/EP28DE26.003/EP28DE26.003_large.png" alt="Chart"></p>'
+        )
+        out = figures.rewrite_fr_body_figures(raw)
+        self.assertIn('id="g-1"', out)
+        self.assertIn('data-uncached-fig="EP28DE26.002"', out)
+        self.assertIn('data-uncached-fig="EP28DE26.003"', out)
+        self.assertIn("not cached offline", out)
+        # Re-running after caching swaps both to local `/api/figures/` with zero remote notes.
+        png = _make_png(200, 420, stripe_axis="vertical_text")
+        figures.put_figure("EP28DE26.002", png, "https://img.federalregister.gov/EP28DE26.002/EP28DE26.002_original_size.png")
+        figures.put_figure("EP28DE26.003", png, "https://img.federalregister.gov/EP28DE26.003/EP28DE26.003_original_size.png")
+        cached = figures.rewrite_fr_body_figures(raw)
+        self.assertNotIn("not cached offline", cached)
+        self.assertIn('src="/api/figures/EP28DE26.002"', cached)
+        self.assertIn('data-fig-rot="90"', cached)
+        self.assertIn('id="g-1"', cached)
+        self.assertEqual([s.fig_id for s in figures.specs_from_fr_html(raw)], ["EP28DE26.002", "EP28DE26.003"])
 
     def test_analyze_image_bytes_orientation(self):
         upright = _make_png(400, 320, stripe_axis="horizontal_text")
@@ -208,16 +243,46 @@ class FigureRouteTests(HermeticTestCase):
         self.assertIn("/api/figures/ER08JA26.000", sec["html"])
         self.assertNotIn("not cached offline", sec["html"])
 
+    def test_status_coverage_and_sync_job_execution(self):
+        st = self.client.get("/api/figures/status?coverage=true").json()
+        self.assertEqual(st["referenced_total"], 1)
+        self.assertEqual(st["cached_referenced"], 0)
+        self.assertEqual(st["missing_referenced"], 1)
+        self.assertEqual(st["legacy_count"], 0)
+
+        png = _make_png(200, 420, stripe_axis="vertical_text")
+
+        def handler(req: httpx.Request) -> httpx.Response:
+            if req.url.host == "img.federalregister.gov":
+                return httpx.Response(200, content=png, headers={"content-type": "image/png"})
+            return httpx.Response(404)
+
+        real_client = httpx.Client
+        phases: list[tuple] = []
+        with (
+            mock.patch.object(figures, "_download_one", wraps=REAL_DOWNLOAD_ONE),
+            mock.patch("app.figures.httpx.Client", side_effect=lambda **kw: real_client(transport=httpx.MockTransport(handler))),
+        ):
+            r = self.client.post("/api/figures/sync", json={"title": 29})
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.json()["job"]["kind"], "figures-sync")
+            figures.run_job({"kind": "figures-sync", "target": {"title": 29}}, lambda p, d=None, t=None: phases.append((p, d, t)))
+        self.assertTrue(any(p[0] == "Downloading figures" for p in phases))
+        st_after = self.client.get("/api/figures/status?coverage=true").json()
+        self.assertEqual(st_after["cached_referenced"], 1)
+        self.assertEqual(st_after["missing_referenced"], 0)
+
     def test_hosted_subscriber_cannot_trigger_cache_mutation(self):
         with mock.patch.dict(os.environ, {"FRAMEWORK_HOSTED": "1", "PUBLIC_BASE_URL": "https://fw.example"}):
             user = accounts.create_user("sub@example.com", "correct horse battery staple", email_verified=True)
             accounts.update_user(user["id"], subscription_status="active")
             sess = accounts.create_session(user["id"])
             client = TestClient(app, base_url="https://fw.example")
-            r = client.post(
-                "/api/figures/cache",
-                json={"title": 29, "section_id": "1910.1200"},
-                cookies={"fw_session": sess["token"]},
-                headers={"X-CSRF-Token": sess["csrf"]},
-            )
-            self.assertEqual(r.status_code, 403)
+            for ep, payload in [("/api/figures/cache", {"title": 29, "section_id": "1910.1200"}), ("/api/figures/sync", {})]:
+                r = client.post(
+                    ep,
+                    json=payload,
+                    cookies={"fw_session": sess["token"]},
+                    headers={"X-CSRF-Token": sess["csrf"]},
+                )
+                self.assertEqual(r.status_code, 403)

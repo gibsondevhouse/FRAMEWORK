@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import html
 import json
 import logging
 import re
@@ -56,13 +57,27 @@ CREATE TABLE IF NOT EXISTS figures (
 """
 
 _FIG_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{1,80}\Z")
-_FR_IMG_RE = re.compile(r"^/graphics/([a-z]{2}\d{2}[a-z]{2}\d{2}[a-z]?\.\d{3})\.gif$", re.IGNORECASE)
-_FR_URL_RE = re.compile(
-    r"^https://img\.federalregister\.gov/([A-Za-z]{2}\d{2}[A-Za-z]{2}\d{2}[A-Za-z]?\.\d{3})/",
+_ANCHOR_ID_RE = re.compile(r"^[A-Za-z][A-Za-z0-9._-]{0,63}\Z")
+_FR_ID_CORE = r"[A-Za-z]{2}\d{2}[A-Za-z]{2}\d{2}[A-Za-z0-9]{0,4}\.\d{3}[A-Za-z]?"
+_FR_IMG_RE = re.compile(rf"^/graphics/({_FR_ID_CORE})\.gif$", re.IGNORECASE)
+_FR_URL_RE = re.compile(rf"^https://img\.federalregister\.gov/({_FR_ID_CORE})/", re.IGNORECASE)
+_XML_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc="([^"]+)"', re.IGNORECASE)
+_FR_GRAPHIC_LINK_RE = re.compile(
+    r'<a\b([^>]*\bclass="[^"]*\bdocument-graphic-link\b[^"]*"[^>]*)>(.*?)</a>',
+    re.IGNORECASE | re.DOTALL,
+)
+_FR_IMG_TAG_RE = re.compile(
+    r'<img\b[^>]*\bsrc="(https://img\.federalregister\.gov/[^"]+)"[^>]*>',
     re.IGNORECASE,
 )
-_XML_IMG_SRC_RE = re.compile(r'<img\b[^>]*\bsrc="([^"]+)"', re.IGNORECASE)
+_ATTR_HREF_RE = re.compile(r'\bhref="([^"]+)"', re.IGNORECASE)
+_ATTR_ID_RE = re.compile(r'\bid="([^"]+)"', re.IGNORECASE)
 _PNG_SIG = b"\x89PNG\r\n\x1a\n"
+
+FIGURES_JOB_TITLE = 5000
+JOB_KINDS = ("figures-sync",)
+_coverage_lock = threading.Lock()
+_coverage_cache: tuple[tuple, set[str], int] | None = None
 
 logger = logging.getLogger("framework.figures")
 
@@ -113,6 +128,104 @@ def figure_spec(raw_src: str) -> FigureSpec | None:
         url = "https://www.ecfr.gov" + src
         return FigureSpec(fig_id=fid, remote_show=url, remote_full=url, download_urls=(url,))
     return None
+
+
+def spec_from_id(fig_id: str) -> FigureSpec | None:
+    """Reconstruct a `FigureSpec` from a canonical figure id (FR id or `ecfr-*`)."""
+    fid = (fig_id or "").strip()
+    if not valid_figure_id(fid):
+        return None
+    if fid.startswith("ecfr-"):
+        return figure_spec(f"/graphics/{fid[len('ecfr-'):]}")
+    return figure_spec(f"/graphics/{fid}.gif")
+
+
+def render_figure_html(raw_src: str, *, anchor_id: str | None = None) -> str:
+    """Render an eCFR or Federal Register figure as cached-local or uncached-remote HTML."""
+    id_attr = f' id="{html.escape(anchor_id)}"' if anchor_id and _ANCHOR_ID_RE.fullmatch(anchor_id) else ""
+    spec = figure_spec(raw_src)
+    if spec is not None:
+        meta = cached_meta(spec.fig_id)
+        if meta is not None:
+            local_url = f"/api/figures/{html.escape(spec.fig_id)}"
+            rot_attr = ' data-fig-rot="90"' if int(meta.get("rotation") or 0) == 90 else ""
+            return (
+                f'<a class="reg-figure is-cached"{id_attr} href="{local_url}" target="_blank" rel="noopener noreferrer"'
+                f' data-fig-id="{html.escape(spec.fig_id)}"{rot_attr}'
+                f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
+                f' alt="Figure" src="{local_url}"></a>'
+            )
+        show, full = spec.remote_show, spec.remote_full
+        uncached_attr = f' data-uncached-fig="{html.escape(spec.fig_id)}"'
+        note_attr = f' data-fig-note="{html.escape(spec.fig_id)}"'
+        return (
+            f'<a class="reg-figure"{id_attr} href="{html.escape(full)}" target="_blank" rel="noopener noreferrer"'
+            f'{uncached_attr} title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
+            f' alt="Figure" src="{html.escape(show)}"></a>'
+            f'<span class="reg-figure-note"{note_attr}>Figure hosted at FederalRegister.gov — not cached offline</span>'
+        )
+    src = (raw_src or "").strip()
+    if src.startswith("https://"):
+        return (
+            f'<a class="reg-figure"{id_attr} href="{html.escape(src)}" target="_blank" rel="noopener noreferrer"'
+            f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
+            f' alt="Figure" src="{html.escape(src)}"></a>'
+            f'<span class="reg-figure-note">Figure hosted at FederalRegister.gov — not cached offline</span>'
+        )
+    return ""
+
+
+def specs_from_fr_html(body_html: str) -> list[FigureSpec]:
+    """Extract unique `FigureSpec`s referenced by Federal Register preamble HTML."""
+    text = body_html or ""
+    out: dict[str, FigureSpec] = {}
+    for m in _FR_GRAPHIC_LINK_RE.finditer(text):
+        hm = _ATTR_HREF_RE.search(m.group(1))
+        if not hm:
+            continue
+        spec = figure_spec(html.unescape(hm.group(1)))
+        if spec is not None and spec.fig_id not in out:
+            out[spec.fig_id] = spec
+    for m in _FR_IMG_TAG_RE.finditer(text):
+        spec = figure_spec(html.unescape(m.group(1)))
+        if spec is not None and spec.fig_id not in out:
+            out[spec.fig_id] = spec
+    return list(out.values())
+
+
+def rewrite_fr_body_figures(body_html: str) -> str:
+    """Rewrite FR preamble graphic anchors and standalone FR `<img>` tags into `.reg-figure` markup."""
+    text = body_html or ""
+    if not text or ("document-graphic-link" not in text and "img.federalregister.gov" not in text):
+        return text
+
+    def _replace_link(m: re.Match[str]) -> str:
+        attrs = m.group(1)
+        hm = _ATTR_HREF_RE.search(attrs)
+        if not hm:
+            return m.group(0)
+        href = html.unescape(hm.group(1))
+        spec = figure_spec(href)
+        if spec is None:
+            return m.group(0)
+        im = _ATTR_ID_RE.search(attrs)
+        anchor_id = html.unescape(im.group(1)) if im else None
+        rendered = render_figure_html(href, anchor_id=anchor_id)
+        return rendered or m.group(0)
+
+    def _replace_img(m: re.Match[str]) -> str:
+        src = html.unescape(m.group(1))
+        rendered = render_figure_html(src)
+        return rendered or m.group(0)
+
+    # First replace `.document-graphic-link` anchors (including previously stripped empty anchors).
+    rewritten = _FR_GRAPHIC_LINK_RE.sub(_replace_link, text)
+    # Then wrap any standalone `<img src="https://img.federalregister.gov/...">` not already inside `.reg-figure`.
+    parts = re.split(r'(<a\b[^>]*\bclass="[^"]*\breg-figure\b[^"]*"[^>]*>.*?</a>)', rewritten, flags=re.IGNORECASE | re.DOTALL)
+    for i in range(0, len(parts), 2):
+        if "img.federalregister.gov" in parts[i]:
+            parts[i] = _FR_IMG_TAG_RE.sub(_replace_img, parts[i])
+    return "".join(parts)
 
 
 def _now_iso() -> str:
@@ -659,6 +772,134 @@ def cache_for_title(
     return cache_specs(specs, client=client, max_workers=max_workers, path=path)
 
 
+def _fr_body_specs() -> list[FigureSpec]:
+    out: dict[str, FigureSpec] = {}
+    from . import fr_store, news_store
+    with news_store.read_con() as con:
+        if con is not None:
+            try:
+                rows = con.execute(
+                    "SELECT body_html FROM fr_bodies"
+                    " WHERE body_html LIKE '%document-graphic-link%' OR body_html LIKE '%img.federalregister.gov%'"
+                ).fetchall()
+                for (body_html,) in rows:
+                    for s in specs_from_fr_html(body_html or ""):
+                        out.setdefault(s.fig_id, s)
+            except sqlite3.Error:
+                pass
+    with fr_store.read_con() as con:
+        if con is not None:
+            try:
+                rows = con.execute(
+                    "SELECT content FROM document_bodies"
+                    " WHERE format = 'html' AND (content LIKE '%document-graphic-link%' OR content LIKE '%img.federalregister.gov%')"
+                ).fetchall()
+                for (content,) in rows:
+                    for s in specs_from_fr_html(content or ""):
+                        out.setdefault(s.fig_id, s)
+            except sqlite3.Error:
+                pass
+    return list(out.values())
+
+
+def collect_all_installed_specs() -> list[FigureSpec]:
+    """Collect unique `FigureSpec`s referenced by all installed CFR titles and cached FR bodies."""
+    out: dict[str, FigureSpec] = {}
+    for t in config.installed_titles():
+        for s in collect_title_specs(t):
+            out.setdefault(s.fig_id, s)
+    for s in _fr_body_specs():
+        out.setdefault(s.fig_id, s)
+    return list(out.values())
+
+
+def _safe_mtime_ns(p: Path) -> int:
+    try:
+        return p.stat().st_mtime_ns if p.exists() else 0
+    except OSError:
+        return 0
+
+
+def coverage(path: Path | None = None) -> dict:
+    """Referenced vs cached figure counts across installed CFR titles and stored FR HTML bodies."""
+    global _coverage_cache
+    from . import fr_store, news_store
+    titles = tuple(config.installed_titles())
+    sig = (
+        str(config.DATA_DIR),
+        tuple((t, _safe_mtime_ns(config.db_path(t))) for t in titles),
+        _safe_mtime_ns(news_store.db_path()),
+        _safe_mtime_ns(fr_store.db_path()),
+    )
+    with _coverage_lock:
+        if _coverage_cache is not None and _coverage_cache[0] == sig:
+            downloadable_ids, legacy_count = _coverage_cache[1], _coverage_cache[2]
+        else:
+            specs = collect_all_installed_specs()
+            downloadable_ids = {s.fig_id for s in specs if not s.fig_id.startswith("ecfr-")}
+            legacy_count = sum(1 for s in specs if s.fig_id.startswith("ecfr-"))
+            _coverage_cache = (sig, downloadable_ids, legacy_count)
+    have = cached_ids(downloadable_ids, path=path) if downloadable_ids else set()
+    ref_total = len(downloadable_ids)
+    cached_ref = len(have)
+    return {
+        "referenced_total": ref_total,
+        "cached_referenced": cached_ref,
+        "missing_referenced": max(0, ref_total - cached_ref),
+        "legacy_count": legacy_count,
+    }
+
+
+def active_job() -> dict | None:
+    """Return the active or queued `figures-sync` job from `library.queue`, or None."""
+    from . import library
+    snap = library.queue.snapshot()
+    cur = snap.get("current")
+    if cur and cur.get("kind") in JOB_KINDS:
+        return cur
+    for j in snap.get("queued") or []:
+        if j.get("kind") in JOB_KINDS:
+            return j
+    return None
+
+
+def submit_sync(title: int | None = None) -> dict:
+    """Queue a cancellable background download of missing offline regulatory figures."""
+    from . import library
+    target = {"title": int(title)} if title is not None else None
+    label = f"Title {int(title)} figures" if title is not None else "Offline regulatory figures"
+    return library.queue.submit(FIGURES_JOB_TITLE, "figures-sync", target, label)
+
+
+def run_job(job: dict, report) -> None:
+    """Entry point for `library.run_job` when `job['kind']` is `figures-sync`."""
+    target = job.get("target") or {}
+    t_num = target.get("title")
+    if t_num is not None:
+        all_specs = collect_title_specs(int(t_num))
+    else:
+        all_specs = collect_all_installed_specs()
+    downloadable = [s for s in all_specs if not s.fig_id.startswith("ecfr-")]
+    have = cached_ids({s.fig_id for s in downloadable})
+    missing = [s for s in downloadable if s.fig_id not in have]
+    if not missing:
+        report("Already installed", 1, 1)
+        return
+    total = len(missing)
+    done = 0
+    report("Downloading figures", 0, total)
+    http = httpx.Client(headers={"User-Agent": USER_AGENT}, timeout=20.0, follow_redirects=True)
+    try:
+        chunk_size = 24
+        for i in range(0, total, chunk_size):
+            batch = missing[i:i + chunk_size]
+            cache_specs(batch, client=http, max_workers=6)
+            done = min(total, i + len(batch))
+            report("Downloading figures", done, total)
+    finally:
+        http.close()
+
+
 def cache_all_installed(*, client: httpx.Client | None = None, max_workers: int = 4) -> dict:
     totals = {"cached": 0, "already_cached": 0, "failed": 0, "titles": 0}
     seen_specs: dict[str, FigureSpec] = {}
@@ -666,6 +907,8 @@ def cache_all_installed(*, client: httpx.Client | None = None, max_workers: int 
         totals["titles"] += 1
         for s in collect_title_specs(t):
             seen_specs.setdefault(s.fig_id, s)
+    for s in _fr_body_specs():
+        seen_specs.setdefault(s.fig_id, s)
     res = cache_specs(list(seen_specs.values()), client=client, max_workers=max_workers)
     totals["cached"] = int(res["cached"])
     totals["already_cached"] = int(res["already_cached"])
