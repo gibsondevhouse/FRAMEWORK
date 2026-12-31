@@ -92,6 +92,9 @@ body.search-open .main-search-scrim {
 }
 html.in-framework .layout, html.rail-compact .layout { --rail-w: 56px; }
 .layout.chat-open { --chat-col: var(--chat-w); }
+@media (min-width: 901px) and (max-width: 1480px) {
+  .layout.chat-open:has(.main-stage.is-split) { --sidebar-w: 248px; --chat-w: 360px; }
+}
 html.drawer-collapsed .layout, html.drawer-retracted .layout, html.drawer-fly .layout { --drawer-col: 0px; }
 .activity-rail { grid-column: 1; grid-row: 1; }
 .sidebar { grid-column: 2; grid-row: 1; }

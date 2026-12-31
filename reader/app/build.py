@@ -351,6 +351,17 @@ def renest(title: int) -> int:
     return _tree.renest(title, log=log)
 
 
+def cache_title_figures(title: int) -> None:
+    """Download and cache regulatory figures referenced by `title` into `figures.sqlite3`."""
+    try:
+        from . import figures
+        res = figures.cache_for_title(title)
+        if res.get("cached"):
+            log(f"cached {res['cached']} figure(s) for Title {title}")
+    except Exception as exc:  # figure caching never fails a completed title build
+        log(f"figure caching skipped for Title {title}: {type(exc).__name__}")
+
+
 def _record_change_log(title: int, edition: str | None) -> None:
     """Best-effort: record this edition's section diff in the global change log."""
     from . import changes
@@ -670,6 +681,8 @@ def _build_impl(
 
     if record_changes and scope is None:
         _record_change_log(title, edition)
+
+    cache_title_figures(title)
 
     elapsed = round(time.perf_counter() - start_time, 2)
     peak_mb = None

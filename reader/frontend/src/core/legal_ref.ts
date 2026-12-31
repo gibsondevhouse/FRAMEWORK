@@ -193,3 +193,112 @@ export function extractUscStatusAndNotePreview(data: {
 
   return { heading, noteSnippet };
 }
+
+export interface ParsedSplitTarget {
+  kind: 'section' | 'part';
+  tier: 'cfr' | 'usc' | 'const' | 'plaw';
+  title: number;
+  sectionId?: string;
+  partId?: string;
+  full?: boolean;
+  unit?: string | null;
+  para?: string | null;
+}
+
+/** Parse any reader provision href into a `#split-pane` target, or null for non-reader routes. */
+export function parseSplitTargetFromHref(
+  rawHref: string | null | undefined,
+  fallbackTitle = 0,
+): ParsedSplitTarget | null {
+  const href = (rawHref || '').trim();
+  if (!href.startsWith('#')) return null;
+  const [pathPart = '', qs = ''] = href.slice(1).split('?');
+  const params = new URLSearchParams(qs);
+  const para = params.get('p') || null;
+
+  // U.S. Code section: #/usc/{t}/section/{id}[/{unit}][?p=...]
+  const uscM = /^\/usc\/(\d+)\/section\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathPart);
+  if (uscM) {
+    return {
+      kind: 'section',
+      tier: 'usc',
+      title: parseInt(uscM[1]!, 10),
+      sectionId: decodeSeg(uscM[2]!),
+      unit: uscM[3] ? decodeSeg(uscM[3]) : null,
+      para,
+    };
+  }
+
+  // Constitution unit: #/constitution/{unitId} (map /full to preamble in split)
+  const constM = /^\/constitution\/([^/]+)\/?$/.exec(pathPart);
+  if (constM) {
+    const rawUnit = decodeSeg(constM[1]!);
+    if (!rawUnit) return null;
+    return {
+      kind: 'section',
+      tier: 'const',
+      title: 0,
+      sectionId: rawUnit === 'full' ? 'preamble' : rawUnit,
+    };
+  }
+
+  // Public Law: #/law/{id}[/{unit}]
+  const plawM = /^\/law\/([^/]+)(?:\/([^/]+))?\/?$/.exec(pathPart);
+  if (plawM) {
+    const lawId = decodeSeg(plawM[1]!);
+    if (!lawId) return null;
+    const congress = parseInt(lawId.split('-')[0] || '', 10);
+    return {
+      kind: 'section',
+      tier: 'plaw',
+      title: Number.isFinite(congress) ? congress : 0,
+      sectionId: lawId,
+      unit: plawM[2] ? decodeSeg(plawM[2]) : null,
+    };
+  }
+
+  // CFR part (including /full): #/title/{t}/part/{p}[/full] or #/part/{p}[/full]
+  const cfrTitlePartFull = /^\/title\/(\d+)\/part\/([^/]+)\/full\/?$/.exec(pathPart);
+  if (cfrTitlePartFull) {
+    return {
+      kind: 'part',
+      tier: 'cfr',
+      title: parseInt(cfrTitlePartFull[1]!, 10),
+      partId: decodeSeg(cfrTitlePartFull[2]!),
+      full: true,
+    };
+  }
+  const cfrPartFull = /^\/part\/([^/]+)\/full\/?$/.exec(pathPart);
+  if (cfrPartFull && fallbackTitle > 0) {
+    return {
+      kind: 'part',
+      tier: 'cfr',
+      title: fallbackTitle,
+      partId: decodeSeg(cfrPartFull[1]!),
+      full: true,
+    };
+  }
+
+  // Standard CFR section or part
+  const cfr = parseCfrHref(href, fallbackTitle);
+  if (cfr?.kind === 'section') {
+    return {
+      kind: 'section',
+      tier: 'cfr',
+      title: cfr.title,
+      sectionId: cfr.section,
+      unit: cfr.unit,
+      para: cfr.para,
+    };
+  }
+  if (cfr?.kind === 'part') {
+    return {
+      kind: 'part',
+      tier: 'cfr',
+      title: cfr.title,
+      partId: cfr.part,
+      full: false,
+    };
+  }
+  return null;
+}

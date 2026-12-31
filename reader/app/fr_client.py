@@ -269,14 +269,15 @@ _ALLOWED_TAGS = frozenset({
     "div", "section", "article", "header", "footer", "p", "h1", "h2", "h3", "h4", "h5", "h6",
     "span", "a", "em", "strong", "b", "i", "u", "sup", "sub", "small", "ul", "ol", "li",
     "dl", "dt", "dd", "table", "thead", "tbody", "tfoot", "tr", "th", "td", "caption",
-    "colgroup", "col", "blockquote", "pre", "code", "hr", "br",
+    "colgroup", "col", "blockquote", "pre", "code", "hr", "br", "img",
 })
 _DROP_CONTENT_TAGS = frozenset({"script", "style", "iframe", "object", "embed", "svg", "math", "noscript"})
 # `<embed>` is an HTML5 void element: it has no `</embed>`, so counting it as an open
 # dropped element would swallow the rest of the document.
 _DROP_VOID_TAGS = frozenset({"embed"})
-_VOID_TAGS = frozenset({"br", "hr", "col"})
+_VOID_TAGS = frozenset({"br", "hr", "col", "img"})
 _SAFE_ATTRS = frozenset({"class", "id", "colspan", "rowspan", "scope", "headers"})
+_LOCAL_FIG_RE = re.compile(r"^/api/figures/([A-Za-z0-9][A-Za-z0-9._-]{1,80})\Z")
 
 
 class FrSanitizer(HTMLParser):
@@ -292,6 +293,41 @@ class FrSanitizer(HTMLParser):
                 self._drop_stack.append(t)
             return
         if self._drop_stack or t not in _ALLOWED_TAGS:
+            return
+        if t == "img":
+            src_val = ""
+            alt_val: str | None = None
+            cls_val: str | None = None
+            for k, v in attrs:
+                ak = (k or "").lower()
+                if v is None:
+                    continue
+                if ak == "src":
+                    cand = v.strip()
+                    try:
+                        parsed_img = urlparse(cand)
+                    except ValueError:
+                        parsed_img = None
+                    if (
+                        parsed_img is not None
+                        and parsed_img.scheme == "https"
+                        and (parsed_img.hostname or "").lower() == "img.federalregister.gov"
+                    ):
+                        src_val = cand
+                    elif (m_loc := _LOCAL_FIG_RE.fullmatch(cand)) and ".." not in m_loc.group(1):
+                        src_val = cand
+                elif ak == "alt":
+                    alt_val = v
+                elif ak == "class":
+                    cls_val = v
+            if not src_val:
+                return
+            img_kept = [f'src="{escape(src_val, quote=True)}"']
+            if alt_val is not None:
+                img_kept.append(f'alt="{escape(alt_val, quote=True)}"')
+            if cls_val is not None:
+                img_kept.append(f'class="{escape(cls_val, quote=True)}"')
+            self.out.append(f'<img {" ".join(img_kept)}>')
             return
         kept: list[str] = []
         is_ext_link = False

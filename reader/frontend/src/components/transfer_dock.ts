@@ -79,6 +79,8 @@ export function dockModel(j: TransferJob | null | undefined): DockModel {
     right = [speed, eta].filter(Boolean).join(' — ');
   } else if (j.phase === 'Downloading text' && has) {
     left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, 'file')}`;
+  } else if (j.phase === 'Downloading figures' && has) {
+    left = `${Number(j.done).toLocaleString()} of ${plural(j.total || 0, 'figure')}`;
   } else if ((j.phase === 'Reading text' || j.phase === 'Indexing') && has) {
     left = `${Number(j.done).toLocaleString()} of ${fmtSections(j.total)}`;
   }

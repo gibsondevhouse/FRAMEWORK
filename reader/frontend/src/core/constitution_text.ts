@@ -122,6 +122,19 @@ export function constUnitName(u: Pick<ConstitutionOutlineItem, 'id' | 'kind' | '
   return '';
 }
 
+/** Plain-English heading resolved from a Constitution unit id alone (e.g. `art1-s9`, `amdt14-s1`, `preamble`). */
+export function constUnitNameById(id: string): string {
+  const key = (id || '').trim();
+  if (!key) return '';
+  if (key === 'preamble') return 'Purposes of the Constitution';
+  if (SECTION_NAMES[key]) return SECTION_NAMES[key]!;
+  const amdt = /^amdt(\d+)/.exec(key);
+  if (amdt) return amendmentName(parseInt(amdt[1]!, 10));
+  const art = /^art(\d+)/.exec(key);
+  if (art) return articleName(parseInt(art[1]!, 10));
+  return '';
+}
+
 /** Bluebook form: "U.S. Const. art. I, § 8", "U.S. Const. amend. XIV, § 1", "U.S. Const. pmbl.". */
 export function constCitation(label: string): string {
   const l = (label || '').trim();

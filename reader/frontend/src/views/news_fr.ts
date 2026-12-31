@@ -9,6 +9,10 @@ import { agencyLabel } from '../core/calendar_model';
 import { enterView, escapeHtml, icon, safeHttpUrl, sanitizeHtml, skeletonHtml } from '../dom';
 import { dom } from '../state_init';
 import { recordProvisionVisit } from '../usage';
+import {
+  bindBrokenImageFallback, bindFigureClickModal, bindFigureOrientationHandler,
+  enhanceDomAnchors, ensureOfflineFigures,
+} from './doc_utils';
 
 function articleTitleNum(a: NewsArticle | null | undefined): number {
   if (!a) return 29;
@@ -98,6 +102,13 @@ export function renderFrDocument(data: FrBodyResponse): void {
     </header>
     ${bodySection}
   </div>`;
+  if (data.body_html) {
+    bindFigureOrientationHandler(dom.view);
+    bindBrokenImageFallback(dom.view, () => link);
+    bindFigureClickModal(dom.view);
+    enhanceDomAnchors(dom.view);
+    void ensureOfflineFigures(dom.view);
+  }
   enterView();
 }
 

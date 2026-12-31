@@ -5,7 +5,7 @@ import {
   PROJECTS_KEY, PROJECT_HUES, validProject, loadProjects, saveProjects, nowIso,
   createProject, addTabGroupToWorkspace, updateProject, projectHue, projDot, secKey,
   parseSecKey, projectsWith, togglePin, currentSectionRef, clipToWorkspace, downloadJson, exportProjects,
-  mergeWorkspaceRecords, normalizeWorkspace, rememberDeleted,
+  mergeWorkspaceRecords, normalizeWorkspace, rememberDeleted, workspaceTierToRefTier,
   WorkspaceRecord, WorkspaceSectionRef,
   USC_TIER, CONST_TIER, PLAW_TIER,
 } from '../core/projects_store';
@@ -327,8 +327,9 @@ export function onProjectAction(btn: HTMLElement): void {
     if (p) launchWorkspaceChat(p);
   } else if (act === 'open-split') {
     const sec = parseSecKey(btn.dataset.sec || '');
-    if (sec.title && sec.id) {
-      void openSplitPane({ kind: 'section', title: sec.title, sectionId: sec.id, label: btn.dataset.label || '', heading: btn.dataset.heading || '' });
+    const refTier = workspaceTierToRefTier(sec.tier);
+    if (sec.id && (sec.title > 0 || refTier === 'const' || refTier === 'plaw')) {
+      void openSplitPane({ kind: 'section', tier: refTier, title: sec.title, sectionId: sec.id, label: btn.dataset.label || '', heading: btn.dataset.heading || '' });
     }
   } else if (act === 'export-one') {
     flushProjectEdits();

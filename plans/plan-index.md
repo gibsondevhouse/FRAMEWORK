@@ -4,20 +4,21 @@
 
 ## Sequencing
 
-Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8**; M1–M8 are complete
-(M8 closed 2026-12-26 with campaigns `016`–`022` merged).
+Milestones landed in order **M2 → M3 → M4 → M6 → M5 → M7 → M8 → M9**; M1–M9 are complete
+(`M9` closed with `DEV-166` [PR #59](https://github.com/gibsondevhouse/FRAMEWORK/pull/59) merged in `76e13a8`).
+**M11** (`023` → `024`) is active; **M10** (`DEV-159`–`DEV-162`) remains planned.
 
 ## Current milestone
 
-None — M8 closed 2026-12-26 (campaigns `016`–`022` merged).
+**M11 — Reader, Side-by-Side & Assistant Workstation** (`DEV-167`–`DEV-168`)
 
 ## In progress now
 
-None.
+- [023 — Reader, Side-by-Side Reader & Assistant Side Chat Appearance](active/023-reader-split-assistant-ui/023-plan.md) (`M11`, `DEV-167`, branch `feat/reader-split-assistant-ui`)
 
 ## Active campaigns
 
-None.
+- [023 — Reader, Side-by-Side Reader & Assistant Side Chat Appearance](active/023-reader-split-assistant-ui/023-plan.md) (`M11`, `DEV-167`, `active`)
 
 ## Ready to start
 
@@ -25,7 +26,7 @@ None.
 
 ## Draft campaigns
 
-None.
+- [024 — Assistant Runtime Hardening, Multi-Framework Context & Controller](active/024-assistant-runtime-context-controller/024-plan.md) (`M11`, `DEV-168`, `draft`, depends on `023`)
 
 ## Done
 

@@ -585,7 +585,7 @@ export interface TransferJob {
   /** CFR titles 1–50; Federal Register corpus 0; U.S. Code title N is 1000 + N; the Constitution 2000. */
   title: number;
   kind: 'title' | 'part' | 'section' | 'update' | 'usc-title' | 'usc-update' | 'fr-build' | 'fr-update'
-    | 'constitution-build' | 'constitution-update' | 'plaw-build' | 'plaw-update' | 'agenda-build' | 'agenda-update';
+    | 'constitution-build' | 'constitution-update' | 'plaw-build' | 'plaw-update' | 'agenda-build' | 'agenda-update' | 'figures-sync';
   target?: { t?: string; id?: string; part?: string; usc_title?: number } | null;
   label: string;
   state: 'queued' | 'running' | 'done' | 'error' | 'cancelled';
@@ -607,7 +607,7 @@ export interface JobsSnapshot {
 
 export interface SplitState {
   id?: string;
-  kind?: 'section' | 'part';
+  kind?: 'section' | 'part' | 'empty';
   tier?: RefTier;
   href?: string;
   title: number;
@@ -623,7 +623,7 @@ export interface SplitState {
 
 export interface ReaderTabEntry {
   id: string;
-  kind: 'section' | 'part';
+  kind: 'section' | 'part' | 'empty';
   title: number;
   sectionId?: string;
   partId?: string;
@@ -727,12 +727,26 @@ export interface TreeFilterState {
 export interface StorageSnapshot {
   titles: Array<{ title: number; bytes: number }>;
   usc?: Array<{ title: number; bytes: number }>;
+  figures_bytes?: number;
   legacy_bytes: number;
   temp_files: number;
   temp_bytes: number;
   resumable_files?: number;
   resumable_bytes?: number;
   total_bytes: number;
+}
+
+export interface FiguresCoverageStatus {
+  installed: boolean;
+  count: number;
+  rotated_count: number;
+  bytes: number;
+  payload_bytes?: number;
+  referenced_total?: number;
+  cached_referenced?: number;
+  missing_referenced?: number;
+  legacy_count?: number;
+  job?: TransferJob | null;
 }
 
 export interface NewsSourceStatus {
@@ -1074,6 +1088,7 @@ export interface AppState {
   goPending: number;
   navTransferKey: string | undefined;
   navStorage: StorageSnapshot | null | undefined;
+  figuresStatus: FiguresCoverageStatus | null;
   navNewsStatus: NewsStatusSnapshot | null | undefined;
   navEnvStatus: EnvStatusSnapshot | null | undefined;
   navLibData: { titles?: Array<{ title: number; name?: string; reserved?: boolean; latest?: string | null; amended?: string | null; installed?: { whole?: boolean; edition?: string | null } | null }> } | null;
@@ -1089,6 +1104,7 @@ export interface AppState {
   activeSplitTabId: string | null;
   splitWide: boolean;
   pendingNewMainTab: boolean;
+  currentEmptyMainTab: boolean;
   swapMotionX: number;
   pendingDownloads: Map<number, PendingDownloadEntry>;
   peekCache: Map<string, SectionDocData>;
@@ -1227,6 +1243,7 @@ export const state: AppState = {
   goPending: 0,
   navTransferKey: undefined,
   navStorage: undefined,
+  figuresStatus: null,
   navNewsStatus: undefined,
   navEnvStatus: undefined,
   navLibData: null,
@@ -1242,6 +1259,7 @@ export const state: AppState = {
   activeSplitTabId: null,
   splitWide: false,
   pendingNewMainTab: false,
+  currentEmptyMainTab: false,
   swapMotionX: 0,
   pendingDownloads: new Map(),
   peekCache: new Map(),

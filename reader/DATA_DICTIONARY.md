@@ -22,6 +22,7 @@ Every store is a SQLite file in `reader/data/`, which is gitignored: a fresh clo
 | [Chat threads](#chat-threads-chatssqlite3) | `chats.sqlite3` | 2 | `chat_threads`, `chat_messages`, `assistant_usage`, `assistant_settings` |
 | [Whole-title follows](#whole-title-follows-followssqlite3) | `follows.sqlite3` | 1 | `follows`, `follow_seen` |
 | [Web research cache & quota](#web-research-cache--quota-researchsqlite3) | `research.sqlite3` | 1 | `research_cache`, `research_quota` |
+| [Regulatory figures](#regulatory-figures-figuressqlite3) | `figures.sqlite3` | 1 | `figures` |
 
 Reading the tables below: **required** is `NOT NULL`; a column with no rule may be empty. Full-text (FTS5) tables are search indexes over another table, listed with the columns they index. Notes on columns are the comments written in the schema source.
 
@@ -1214,3 +1215,30 @@ Per-account billable call count per UTC day (`YYYY-MM-DD`); cache hits never inc
 | `user_id` | TEXT | primary key, part 1 of 2, required |  |
 | `day` | TEXT | primary key, part 2 of 2, required | UTC date YYYY-MM-DD |
 | `count` | INTEGER | required, default `0` |  |
+
+## Regulatory figures: `figures.sqlite3`
+
+Offline cache of Federal Register / eCFR regulatory figures (PNG/GIF bytes) with detected upright orientation metadata (`rotation` = 0 or 90 clockwise).
+
+- **Built by:** Populated during CFR builds, automatically on-view for uncached figures, or via `python -m app.figures --title N`. Safe to delete and re-download.
+- **Written:** Also written between builds: a migration runs in one transaction on the live file.
+- **Schema version:** 1 (`migrate.latest("figures")`)
+- **Migrations:**
+  - Version 1: Baseline (offline regulatory figure cache and orientation metadata)
+
+### `figures`
+
+One row per cached figure: canonical id (e.g. `ER20MY24.234`), raw PNG/GIF bytes, content type, pixel dimensions, upright clockwise `rotation` (`0` or `90`), SHA-256, byte length, source URL and fetch timestamp.
+
+| Column | Type | Rules | Notes |
+| -- | -- | -- | -- |
+| `id` | TEXT | primary key | canonical key, e.g. ER20MY24.234 or ecfr-51-855.eps.gif |
+| `data` | BLOB | required | raw PNG/GIF bytes |
+| `content_type` | TEXT | required | image/png \| image/gif |
+| `width` | INTEGER | required, default `0` |  |
+| `height` | INTEGER | required, default `0` |  |
+| `rotation` | INTEGER | required, default `0` | clockwise degrees for upright display (0 or 90) |
+| `sha256` | TEXT | required |  |
+| `byte_len` | INTEGER | required |  |
+| `source_url` | TEXT | required |  |
+| `fetched_at` | TEXT | required |  |

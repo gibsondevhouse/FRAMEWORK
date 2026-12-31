@@ -1336,7 +1336,7 @@ class BehaviorTests(BrowserCase):
         # Open in an in-app main reader tab (#main-tabs shows both tabs).
         tab_btn.click()
         page.wait_for_function("() => location.hash.includes('/title/29/section/1910.134')", timeout=5000)
-        page.wait_for_selector("#main-tabs:not([hidden]) .reader-tab", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#main-tabs .reader-tab').length === 2", timeout=5000)
         self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 2)
         # Switch back to tab 1 (§ 1910.120).
         page.locator("#main-tabs [data-tab-switch]").first.click()
@@ -1441,6 +1441,42 @@ class BehaviorTests(BrowserCase):
 
         self.assert_no_external_requests()
 
+    def test_reader_new_tab_and_empty_state(self):
+        page = self.open_page("/title/29/section/1910.120", "#main-tabs:not([hidden])")
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 1)
+        self.assertEqual(page.locator("#main-tabs [data-tabs-act='new-tab']").count(), 1)
+        self.assertEqual(page.locator("#main-tabs [data-tabs-act='open-split-new']").count(), 1)
+
+        # Open a new empty tab on the main reader.
+        page.locator("#main-tabs [data-tabs-act='new-tab']").click()
+        page.wait_for_selector(".nt-desk #nt-main-input", timeout=5000)
+        self.assertIn("#/tab/new", page.url)
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 2)
+        self.assertIn("New tab", page.locator("#main-tabs .reader-tab.is-active").inner_text())
+        self.assertIn("1910.120", page.locator(".nt-desk").inner_text())
+
+        # Clicking a provision inside the empty tab replaces "New tab" in place (deduping with Tab 1).
+        page.locator(".nt-desk [data-nt-href*='1910.120']").first.click()
+        page.wait_for_function("() => location.hash.includes('/title/29/section/1910.120')", timeout=5000)
+        page.wait_for_function("() => document.querySelectorAll('#main-tabs .reader-tab').length === 1", timeout=5000)
+        self.assertEqual(page.locator("#main-tabs .reader-tab").count(), 1)
+
+        # Open side-by-side reader directly to its empty-state new tab.
+        page.locator("#main-tabs [data-tabs-act='open-split-new']").click()
+        page.wait_for_selector("#split-pane:not([hidden]) .nt-desk.is-split #nt-split-input", timeout=5000)
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 1)
+        self.assertIn("New tab", page.locator("#split-tabs .reader-tab.is-active").inner_text())
+
+        # Add a second empty split tab via the + button on #split-tabs.
+        page.locator("#split-tabs [data-split-tabs-act='new-tab']").click()
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 2)
+
+        # Pick a recent provision inside the active empty split tab; replaces it in place.
+        page.locator("#split-pane .nt-desk [data-nt-href*='1910.120']").first.click()
+        page.wait_for_selector("#split-pane .split-head-title:has-text('1910.120')", timeout=5000)
+        self.assertEqual(page.locator("#split-tabs .reader-tab").count(), 2)
+        self.assert_no_external_requests()
+
     def test_help_settings_drawer_and_env_modal_behavior(self):
         # 1. Clicking Settings in the primary sidebar navigates directly to #/settings (closing the framework drawer).
         page = self.open_page("/section/1910.135", "#activity-rail")
@@ -1499,6 +1535,53 @@ class BehaviorTests(BrowserCase):
         self.assertIn("not cached offline", page.inner_text(".reg-figure").lower())
         self.assertTrue(all(u.startswith("https://img.federalregister.gov/") for u in self.external), self.external)
         page.close()
+
+        # Once cached locally in figures.sqlite3 with sideways rotation metadata, it renders
+        # completely offline with zero "not cached offline" note and rotates upright (landscape).
+        import struct
+        import zlib
+        from app import figures, store
+
+        w, h = 160, 320
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                ink = (x % 24) < 10 and (x % 3) == 0 and (y % 10) < 7
+                rows.append(20 if ink else 255)
+                rows.append(255)
+
+        def _chunk(ctype: bytes, payload: bytes) -> bytes:
+            return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+        sideways_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 4, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(bytes(rows)))
+            + _chunk(b"IEND", b"")
+        )
+        self.external.clear()
+        figures.put_figure("ER08JA26.000", sideways_png, "https://img.federalregister.gov/ER08JA26.000/ER08JA26.000_original_size.png")
+        store.clear_caches()
+        try:
+            page = self.open_page("/section/1910.1200/full", ".reg-figure.is-cached img")
+            self.assertEqual(page.locator(".reg-figure-note").count(), 0)
+            self.assertEqual(page.locator(".cfr-appendix-banner").count(), 1)
+            fig_cached = page.locator(".reg-figure.is-cached").first
+            fig_cached.scroll_into_view_if_needed()
+            page.wait_for_function(
+                "() => { const im = document.querySelector('.reg-figure.is-cached img'); return im && im.complete && im.naturalWidth > im.naturalHeight; }",
+                timeout=10000,
+            )
+            dims = page.evaluate(
+                "() => { const im = document.querySelector('.reg-figure.is-cached img'); return [im.naturalWidth, im.naturalHeight]; }"
+            )
+            self.assertEqual(dims, [320, 160])
+            self.assert_no_external_requests()
+            page.close()
+        finally:
+            figures.db_path().unlink(missing_ok=True)
+            store.clear_caches()
 
     def test_search_coverage_and_resolver_in_search_bar(self):
         page = self.open_page("/search?q=hazard&scope=all", ".search-page")

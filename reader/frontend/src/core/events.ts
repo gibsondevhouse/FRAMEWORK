@@ -18,6 +18,7 @@ export interface AppEvents {
   'env:saved': undefined;
   'models:updated': undefined;
   'news:refresh': undefined;
+  'split:new-tab': undefined;
   'split:open': {
     kind?: 'section' | 'part';
     title: number;

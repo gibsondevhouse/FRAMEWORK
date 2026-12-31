@@ -246,9 +246,12 @@ def requested_scope(kind: str, target: dict | None) -> dict | None:
 
 
 def run_job(job: dict, report) -> None:
-    from .. import agenda, constitution, fr_build, plaw, usc_build
+    from .. import agenda, constitution, figures, fr_build, plaw, usc_build
     if job["kind"] in fr_build.FR_JOB_KINDS:  # the Federal Register corpus shares this queue
         fr_build.run_job(job, report)
+        return
+    if job["kind"] in figures.JOB_KINDS:    # offline regulatory figure sync (key 5000)
+        figures.run_job(job, report)
         return
     for mod in (constitution, plaw, agenda):   # keys 2000 / 3000 / 4000
         if job["kind"] in mod.JOB_KINDS:

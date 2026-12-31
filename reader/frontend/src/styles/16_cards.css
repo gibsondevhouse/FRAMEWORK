@@ -1,45 +1,57 @@
 /* Result cards shown under assistant replies (both the reader sidebar and the chat-first
    home): canonical deep links into the reader, one card per tool result. */
 
-.rc-host { margin-top: 8px; }
+.rc-host { margin-top: var(--space-2); }
 
 .rc-list {
   display: grid;
   grid-template-columns: 1fr;
-  gap: 6px;
-  margin-top: 8px;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
   container-type: inline-size;
 }
 
 .rc-card {
+  --rc-hue: var(--accent);
   display: flex;
   flex-direction: column;
   gap: 2px;
-  padding: 9px 11px;
+  padding: var(--space-2) var(--space-3);
   border: 1px solid var(--line);
-  border-radius: 10px;
+  border-radius: var(--r-10);
   background: var(--card);
   color: inherit;
   text-decoration: none;
-  transition: border-color var(--t-snap) var(--ease), background var(--t-snap) var(--ease);
+  transition: border-color var(--t-snap) var(--ease), background-color var(--t-snap) var(--ease);
 }
 
-a.rc-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line)); background: var(--card-hover); }
+.rc-card[data-rc-corpus="cfr"] { --rc-hue: var(--ref-cfr); }
+.rc-card[data-rc-corpus="usc"],
+.rc-card[data-rc-corpus="plaw"] { --rc-hue: var(--ref-usc); }
+.rc-card[data-rc-corpus="constitution"] { --rc-hue: var(--ref-const); }
+.rc-card[data-rc-corpus="fr"],
+.rc-card[data-rc-corpus="agenda"] { --rc-hue: var(--ref-fr); }
+
+a.rc-card:hover {
+  border-color: color-mix(in oklab, var(--rc-hue) 52%, var(--line));
+  background: var(--card-hover);
+  text-decoration: none;
+}
 .rc-card.is-static { opacity: .92; }
 
 .rc-kicker {
   font-size: 10px;
-  font-weight: 650;
+  font-weight: var(--w-semibold);
   letter-spacing: .07em;
   text-transform: uppercase;
-  color: var(--accent);
+  color: color-mix(in oklab, var(--rc-hue) 88%, var(--fg-2));
 }
 
 .rc-title {
   font-size: 13px;
-  font-weight: 600;
+  font-weight: var(--w-semibold);
   line-height: 1.35;
-  color: var(--fg);
+  color: var(--fg-strong);
   overflow-wrap: anywhere;
 }
 
@@ -55,7 +67,7 @@ a.rc-card:hover { border-color: color-mix(in srgb, var(--accent) 55%, var(--line
   overflow: hidden;
 }
 
-.rc-cite { font-size: 11px; color: var(--fg-3); }
+.rc-cite { font: var(--w-regular) 11px/1.3 var(--mono); color: var(--fg-3); font-variant-numeric: tabular-nums; }
 
 @container (min-width: 420px) {
   .rc-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }

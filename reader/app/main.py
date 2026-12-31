@@ -24,6 +24,7 @@ from .routers import billing as billing_routes
 from .routers import calendar as calendar_routes
 from .routers import chat as chat_routes
 from .routers import corpora as corpora_routes
+from .routers import figures as figures_routes
 from .routers import fr as fr_routes
 from .routers import legal as legal_routes
 from .routers import integrity as integrity_routes
@@ -159,6 +160,8 @@ app.include_router(follows_routes.router)
 app.include_router(research_routes.router)
 # /api/assistant is a fixed prefix: controller settings, context budgets & usage ledger.
 app.include_router(assistant_routes.router)
+# /api/figures is a fixed prefix: offline regulatory figure cache & orientation metadata.
+app.include_router(figures_routes.router)
 app.include_router(reader_routes.title_router)
 app.include_router(chat_routes.title_router)
 app.include_router(reader_routes.legacy_router)

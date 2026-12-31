@@ -1,6 +1,6 @@
 import { getJSON } from '../api/client';
 import { pollJobs } from '../api/jobs';
-import { SourcesSection, StorageSnapshot, state } from '../state';
+import { FiguresCoverageStatus, SourcesSection, StorageSnapshot, state } from '../state';
 import { canManage } from '../core/hosted';
 import { onView } from '../core/view_dispatch';
 import { escapeHtml, icon, IconName, plural, showToast, skeletonHtml } from '../dom';
@@ -88,14 +88,16 @@ function sizeLabel(e?: Estimate | null): string {
 // ---------- Loading ----------
 
 export async function loadDataSources(): Promise<void> {
-  const [data, tpl, storage] = await Promise.all([
+  const [data, tpl, storage, figStatus] = await Promise.all([
     getJSON<SourcesResponse>(SOURCES_URL),
     getJSON<{ templates: Template[] }>(`${SOURCES_URL}/templates`),
     getJSON<StorageSnapshot>('/api/library/storage').catch(() => null),
+    getJSON<FiguresCoverageStatus>('/api/figures/status?coverage=true').catch(() => null),
   ]);
   ds.data = data;
   ds.templates = tpl.templates || [];
   if (storage) state.navStorage = storage;
+  if (figStatus) state.figuresStatus = figStatus;
   if (!ds.dirty || !ds.draft) {
     ds.draft = clone(data.selection);
     ds.dirty = false;
@@ -423,6 +425,40 @@ function reviewHtml(): string {
     </div>` : '';
 }
 
+function figuresStorageRowHtml(): string {
+  const fs = state.figuresStatus;
+  const totalRef = fs?.referenced_total ?? 0;
+  const cachedRef = fs?.cached_referenced ?? 0;
+  const missingRef = fs?.missing_referenced ?? 0;
+  const count = fs?.count ?? 0;
+  if (totalRef <= 0 && count <= 0) return '';
+  const bytes = fs?.bytes ?? 0;
+  const active = Boolean(
+    fs?.job
+    || state.jobs.current?.kind === 'figures-sync'
+    || state.jobs.queued.some(j => j.kind === 'figures-sync'),
+  );
+  const sub = active
+    ? 'Downloading figures for offline reading…'
+    : missingRef > 0
+      ? `${cachedRef.toLocaleString()} of ${totalRef.toLocaleString()} figures cached${bytes ? ` (${fmtBytes(bytes)})` : ''} — ${missingRef.toLocaleString()} not downloaded yet`
+      : `All ${(totalRef || count).toLocaleString()} figures cached offline${bytes ? ` (${fmtBytes(bytes)})` : ''}`;
+  const action = !canManage()
+    ? ''
+    : active
+      ? `<a class="btn btn-sm" href="#/settings/downloads">${icon('download')} Open downloads</a>`
+      : missingRef > 0
+        ? `<button type="button" class="btn btn-sm" data-set-act="figures-sync">Download ${missingRef.toLocaleString()} missing</button>`
+        : '<button type="button" class="btn btn-sm" disabled>Cached</button>';
+  return `<div class="pref-row">
+      <div class="set-control-copy">
+        <span class="set-control-label">Offline regulatory figures</span>
+        <span class="set-control-sub">${escapeHtml(sub)}</span>
+      </div>
+      ${action}
+    </div>`;
+}
+
 function storageStageHtml(): string {
   const st = state.navStorage;
   if (!st) {
@@ -449,6 +485,7 @@ function storageStageHtml(): string {
       </div>
       ${storageMeterHtml(breakdown, expanded)}
       <div class="pref-list">
+        ${figuresStorageRowHtml()}
         <div class="pref-row">
           <div class="set-control-copy">
             <span class="set-control-label">Temporary download files</span>

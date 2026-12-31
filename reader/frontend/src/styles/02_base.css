@@ -105,16 +105,6 @@ kbd {
 .link-btn { border: 0; background: none; padding: 0; font: inherit; color: var(--fg-3); cursor: pointer; transition: color var(--t-ui) var(--ease-out); }
 .link-btn:hover { color: var(--fg-strong); }
 
-/* Native select (the model picker), dressed as a ghost button */
-#model-select {
-  -webkit-appearance: none; appearance: none; field-sizing: content; height: 28px; padding: 0 var(--space-6) 0 var(--space-2); max-width: 240px;
-  font: var(--w-medium) 13px/1 var(--sans); color: var(--fg-2); text-overflow: ellipsis; cursor: pointer;
-  border: 1px solid transparent; border-radius: var(--r-6);
-  background: transparent var(--chevron) no-repeat right var(--space-2) center;
-  transition: background-color var(--t-ui) var(--ease-out), border-color var(--t-ui) var(--ease-out), color var(--t-ui) var(--ease-out);
-}
-#model-select:hover { background-color: var(--hover); background-image: var(--chevron-hover); color: var(--fg-strong); }
-#model-select:focus-visible { border-color: var(--focus); background-image: var(--chevron-hover); }
 select option { background: var(--pop); color: var(--fg); }
 
 /* Title switcher: a ghost button ("Title 26  Internal Revenue ⌄") opening a Linear-style menu. */

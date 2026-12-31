@@ -16,7 +16,7 @@ import { docStepBtn, setViewHead } from '../components/view_head';
 import { enterView, escapeHtml, icon, lsGet, lsSet, plural, reduceMotion, copyText } from '../dom';
 import { openPanel, revealActiveCorpusDrawerRow } from '../nav';
 import { dom } from '../state_init';
-import { createParaToolsController, enhanceDomAnchors, highlightTarget, renderViewError } from './doc_utils';
+import { createParaToolsController, enhanceDefinedTerms, enhanceDomAnchors, highlightTarget, renderViewError } from './doc_utils';
 import { cfrChipsHtml, uscLibHref, uscSectionHref } from './library_usc';
 import { isUscAppendix, uscCite, uscTitleLabel } from '../core/usc_label';
 import {
@@ -196,7 +196,7 @@ function filterUscNotes(section: HTMLElement): void {
 
 /** Polish rendered USLM body DOM in place: tidy top-level run-in subsection headings and lift
  *  `.usc-sourceCredit` out of the final reading unit into a dedicated, foldable history footer. */
-function enhanceUscBodyDom(regBody: HTMLElement | null): void {
+export function enhanceUscBodyDom(regBody: HTMLElement | null): void {
   if (!regBody) return;
   for (const runin of regBody.querySelectorAll<HTMLElement>('.reg-p.lvl-1 > strong.runin')) {
     const txt = (runin.textContent || '').replace(/[.\s]*[—–]+\s*$/, '').replace(/\.\s*$/, '').trim();
@@ -238,7 +238,7 @@ function enhanceUscBodyDom(regBody: HTMLElement | null): void {
 
 /** Ensure any bare `<table>` inside rendered note HTML sits inside `.table-wrap > table.reg-table`
  *  (defense-in-depth if a running server hasn't reloaded `uslm_html.py` yet). */
-function enhanceUscNoteTables(root: ParentNode | null): void {
+export function enhanceUscNoteTables(root: ParentNode | null): void {
   if (!root) return;
   for (const tbl of root.querySelectorAll<HTMLTableElement>('.usc-note-rich table')) {
     tbl.classList.add('reg-table');
@@ -582,6 +582,7 @@ function renderUscSection(titleNum: number, meta: UscTitleSummary | null, d: Usc
     <div class="reg-body usc-body" id="reg-body">${d.html}</div>
     ${notesHtml}`;
   enhanceUscBodyDom(document.getElementById('reg-body'));
+  enhanceDefinedTerms(dom.view);
   enhanceUscNoteTables(dom.view);
   enhanceDomAnchors(dom.view);
   updateUscRefsButton();

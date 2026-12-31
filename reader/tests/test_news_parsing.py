@@ -308,6 +308,23 @@ class EnrichTests(HermeticTestCase):
         self.assertIn("after", clean)          # `<embed>` has no end tag: the rest is kept
         self.assertNotIn("href=", clean)       # malformed URL dropped instead of raising
 
+    def test_sanitize_fr_html_allows_only_fr_and_local_figure_images(self):
+        dirty = (
+            '<p><img src="https://img.federalregister.gov/EP28DE26.002/EP28DE26.002_large.png" alt="Diagram" onerror="alert(1)"></p>'
+            '<p><img src="/api/figures/EP28DE26.003" alt="Cached"></p>'
+            '<p><img src="https://evil.example/tracker.png" alt="Bad"></p>'
+            '<p><img src="javascript:alert(1)" alt="Bad2"></p>'
+            '<p><img src="/api/figures/../secret" alt="Bad3"></p>'
+        )
+        clean = news.sanitize_fr_html(dirty)
+        self.assertIn('src="https://img.federalregister.gov/EP28DE26.002/EP28DE26.002_large.png"', clean)
+        self.assertIn('alt="Diagram"', clean)
+        self.assertIn('src="/api/figures/EP28DE26.003"', clean)
+        self.assertNotIn("onerror", clean)
+        self.assertNotIn("evil.example", clean)
+        self.assertNotIn("javascript:", clean)
+        self.assertNotIn("../secret", clean)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -18,8 +18,8 @@ import { dom } from '../state_init';
 import { recordSectionUnit, recordSectionVisit } from '../usage';
 import { shortDate } from '../components/ui';
 import {
-  createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors, highlightTarget,
-  openFigureModal, renderViewError, resolveAnchorTargets, wrapIbrMentions,
+  bindBrokenImageFallback, bindFigureClickModal, bindFigureOrientationHandler, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors,
+  ensureOfflineFigures, highlightTarget, renderViewError, resolveAnchorTargets, wrapIbrMentions,
 } from './doc_utils';
 
 const READING_MODE_KEY = 'readingModeByPart:v1';
@@ -116,11 +116,6 @@ onView('click', async (e) => {
       if (href) window.location.hash = href;
     }
     return;
-  }
-  const figLink = t.closest('a.reg-figure:not(.is-broken)');
-  if (figLink && dom.view.contains(figLink)) {
-    e.preventDefault();
-    openFigureModal(figLink);
   }
 });
 
@@ -275,8 +270,12 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
       <div class="cfr-body-wrap">${data.html || ''}</div>
     `;
 
+    bindBrokenImageFallback(dom.view, () => state.currentSection?.ecfr_url || '');
+    bindFigureOrientationHandler(dom.view);
+    bindFigureClickModal(dom.view);
     enhanceDomAnchors(dom.view);
     enhanceCfrSectionDom(dom.view);
+    void ensureOfflineFigures(dom.view, { title: state.currentTitle, sectionId: data.id });
     updateRefsLedgerButton();
     syncMainTabFromRoute({
       kind: 'section',

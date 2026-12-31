@@ -18,7 +18,7 @@ import sqlite3
 from fastapi import APIRouter, Depends, HTTPException, Query, Response
 from pydantic import BaseModel
 
-from .. import config, fr_store, news, news_schedule as sched, news_store, news_worker, render
+from .. import config, figures, fr_store, news, news_schedule as sched, news_store, news_worker, render
 from .. import store as reg_store
 
 
@@ -441,6 +441,12 @@ def _fr_linkifier():
     )
 
 
+def _prepare_fr_body_html(raw_html: str) -> str:
+    """Rewrite Federal Register graphic anchors/images to offline `.reg-figure` markup, then linkify CFR refs."""
+    with_figs = figures.rewrite_fr_body_figures(raw_html or "")
+    return _fr_linkifier().without_self(with_figs)
+
+
 @news_router.get("/fr/{document_number}")
 def get_fr_document(document_number: str) -> dict:
     """Return Federal Register article metadata and sanitized, CFR-linkified body HTML (cached on demand)."""
@@ -457,11 +463,10 @@ def get_fr_document(document_number: str) -> dict:
             except sqlite3.Error:
                 pass
     if cached_body is not None:
-        linkify = _fr_linkifier()
         return {
             "document_number": doc_num,
             "article": article,
-            "body_html": linkify.without_self(cached_body["body_html"]),
+            "body_html": _prepare_fr_body_html(cached_body["body_html"]),
             "fetched_at": cached_body["fetched_at"],
             "cached": True,
         }
@@ -474,7 +479,7 @@ def get_fr_document(document_number: str) -> dict:
             return {
                 "document_number": doc_num,
                 "article": article,
-                "body_html": _fr_linkifier().without_self(archived["body_html"]),
+                "body_html": _prepare_fr_body_html(archived["body_html"]),
                 "fetched_at": archived["fetched_at"],
                 "cached": True,
             }
@@ -519,11 +524,10 @@ def get_fr_document(document_number: str) -> dict:
             con.commit()
     except sqlite3.Error:
         raise HTTPException(503, "The news database is busy or unavailable. Try again.") from None
-    linkify = _fr_linkifier()
     return {
         "document_number": doc_num,
         "article": article,
-        "body_html": linkify.without_self(fetched["body_html"]),
+        "body_html": _prepare_fr_body_html(fetched["body_html"]),
         "fetched_at": now.isoformat(),
         "cached": False,
     }

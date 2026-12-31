@@ -25,7 +25,7 @@ import { openMainReaderTab } from './reader_tabs';
 import { openSplitPane } from './split_pane';
 import { dockModel } from './transfer_dock';
 import { transferTrackHtml } from './ui';
-import { findParagraphElement, highlightTarget, parseCfrHref } from '../views/doc_utils';
+import { bindFigureOrientationHandler, findParagraphElement, highlightTarget, openFigureModal, parseCfrHref } from '../views/doc_utils';
 
 interface HoverSplitSpec extends Partial<SplitState> {
   kind?: 'section' | 'part';
@@ -290,7 +290,10 @@ function renderAnchorPeek(trigger: HTMLElement, root: HTMLElement): string | nul
   }
 
   if (el.classList.contains('reg-figure')) {
+    const figEl = el as HTMLElement;
     const img = el.querySelector<HTMLImageElement>('.reg-img');
+    const previewSrc = figEl.dataset?.uprightDataUrl || img?.src || el.getAttribute('href') || '';
+    const rotAttr = figEl.dataset?.figRot === '90' ? ' data-fig-rot="90"' : '';
     const caption = el.previousElementSibling?.classList.contains('reg-label')
       ? (el.previousElementSibling.textContent || '').trim()
       : (trigger.textContent || '').trim();
@@ -299,8 +302,9 @@ function renderAnchorPeek(trigger: HTMLElement, root: HTMLElement): string | nul
         <div class="pop-kicker">${escapeHtml(caption)}</div>
         <span class="peek-badge">FIGURE</span>
       </div>
-      ${img?.src ? `<div class="peek-fig-mat"><img class="peek-fig-img" src="${escapeHtml(img.src)}" alt="${escapeHtml(caption)}"></div>` : ''}
+      ${previewSrc ? `<div class="peek-fig-mat"${rotAttr}><img class="peek-fig-img" src="${escapeHtml(previewSrc)}" alt="${escapeHtml(caption)}"></div>` : ''}
       <div class="peek-foot">
+        <button type="button" class="btn btn-small btn-accent" data-peek-open-fig>Open figure</button>
         <button type="button" class="btn btn-small" data-peek-jump="anchor">Jump to figure</button>
       </div>
     `;
@@ -1204,6 +1208,7 @@ for (const root of [dom.view, dom.splitPane].filter(Boolean)) {
 }
 
 if (dom.citePop) {
+  bindFigureOrientationHandler(dom.citePop);
   dom.citePop.addEventListener('mouseenter', () => {
     if (closeTimer !== null) clearTimeout(closeTimer);
     closeTimer = null;
@@ -1213,6 +1218,14 @@ if (dom.citePop) {
   });
   dom.citePop.addEventListener('click', (e) => {
     const t = e.target as Element | null;
+    const openFigBtn = t?.closest<HTMLElement>('[data-peek-open-fig]');
+    const figAnchor = lastHoverContext?.jumpAnchor;
+    if (openFigBtn && lastHoverContext && figAnchor) {
+      const figEl = lastHoverContext.root.querySelector<HTMLElement>(`#${CSS.escape(figAnchor)}`);
+      citePop.close(false);
+      if (figEl) openFigureModal(figEl);
+      return;
+    }
     const jumpBtn = t?.closest<HTMLElement>('[data-peek-jump]');
     if (jumpBtn && lastHoverContext) {
       const ctx = lastHoverContext;

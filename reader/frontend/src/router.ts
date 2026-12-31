@@ -5,6 +5,7 @@ import { findSystemFramework, parseCorpusPath, syncCorporaState } from './compon
 import { clearTreeSelection, switchTitle } from './components/sidebar';
 import { renderCorpusStaging, renderNotFound } from './components/title_switcher';
 import { hideMainTabs } from './components/reader_tabs';
+import { renderMainNewTab } from './components/new_tab_view';
 import { setViewHead } from './components/view_head';
 import { applyNav, renderCorpusDrawer, syncNavToRoute } from './nav';
 import { renderDataSourcesPage, renderIntegrityPage, renderSettingsDownloadsPage, renderSettingsKeysPage, renderSettingsPage, renderSettingsUsagePage } from './panels/settings_panel';
@@ -44,6 +45,7 @@ export function parseHash(): { path: string; params: URLSearchParams } {
 export async function handleRoute(): Promise<void> {
   const { path, params } = parseHash();
   state.activeRoute = path;
+  state.currentEmptyMainTab = false;
   const seq = ++state.routeSeq;
   if (state.routeAbort) { try { state.routeAbort.abort(); } catch { /* ignore */ } }
   state.routeAbort = typeof AbortController !== 'undefined' ? new AbortController() : null;
@@ -158,11 +160,29 @@ export async function handleRoute(): Promise<void> {
   // No CFR title: cross-framework pages always open. With another framework installed, Home
   // and search do too, and only the CFR reader routes show the profile picker; with nothing
   // installed at all, Home is the picker.
-  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|cfr|chat|feed)(\/|$)/.test(path)
+  const crossFramework = /^\/(calendar|library|news|projects|settings|help|corpus|usc|constitution|law|cfr|chat|feed|tab)(\/|$)/.test(path)
     || (otherFrameworkInstalled(state.installedFrameworks) && /^\/(search(\/|$)|$)/.test(path));
   if (state.noTitles && !crossFramework) {
     emit('route:changed', { path });
     await renderWelcome();
+    return;
+  }
+
+  if (/^\/tab\/new\/?$/.test(path)) {
+    clearTreeSelection();
+    setViewHead('');
+    state.currentSection = null;
+    state.currentPart = null;
+    state.currentUscTitle = null;
+    state.currentUscNode = null;
+    state.currentUscSection = null;
+    state.currentConstUnit = null;
+    state.currentPlaw = null;
+    state.activeCorpus = null;
+    state.currentEmptyMainTab = true;
+    renderMainNewTab();
+    applyNav();
+    emit('route:changed', { path });
     return;
   }
 

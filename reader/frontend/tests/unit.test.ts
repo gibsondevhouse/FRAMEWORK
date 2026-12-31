@@ -28,9 +28,13 @@ import { activeFrameworkKey, buildSwitcherGroups, pushRecentFramework } from '..
 import { jobFrameworkLabel, jobOpenHref, jobOperationLabel } from '../src/views/settings_downloads';
 import { normalizeCfrTarget, targetHashFor } from '../src/components/cfr_resolver';
 import { cfrPartFullHref, cfrPartHref, cfrSectionHref, constitutionUnitHref, frDocumentHref, uscSectionHref } from '../src/core/routes';
-import { buildReaderHref, formatTabLabel, tabIdentityMatch } from '../src/components/reader_tabs';
-import { extractUscStatusAndNotePreview, parseLegalRefHref } from '../src/core/legal_ref';
-import { PLAW_TIER, plawSectionRef } from '../src/core/projects_store';
+import {
+  activeMainReaderTarget, buildReaderHref, buildTabGroupSnapshot, formatTabLabel,
+  hasSavableReaderTabs, NEW_TAB_HREF, savableTabCounts, suggestTabGroupName, tabIdentityMatch,
+} from '../src/components/reader_tabs';
+import { detectSidewaysImagePixels, parseCfrAppendixHeading } from '../src/views/doc_utils';
+import { extractUscStatusAndNotePreview, parseLegalRefHref, parseSplitTargetFromHref } from '../src/core/legal_ref';
+import { CONST_TIER, DEFAULT_TIER, PLAW_TIER, plawSectionRef, refTierToWorkspaceTier, USC_TIER, workspaceTierToRefTier } from '../src/core/projects_store';
 import {
   findModel,
   formatContextWindow,
@@ -163,7 +167,7 @@ test('core/routes builders match app/ids.py to_route parity', () => {
   assert.equal(constitutionUnitHref('amdt14-s1'), '#/constitution/amdt14-s1');
 });
 
-test('reader_tabs helpers build hrefs, labels, and match tab identities', () => {
+test('reader_tabs helpers build hrefs, labels, match tab identities, and filter empty tabs', () => {
   assert.equal(
     buildReaderHref({ kind: 'section', title: 29, sectionId: '1910.120', unit: 'q', para: '(q)(1)' }),
     '#/title/29/section/1910.120/q?p=(q)(1)',
@@ -172,7 +176,9 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     buildReaderHref({ kind: 'part', title: 40, partId: '261', full: true }),
     '#/title/40/part/261/full',
   );
+  assert.equal(buildReaderHref({ kind: 'empty', title: 0 }), NEW_TAB_HREF);
   assert.equal(formatTabLabel({ kind: 'part', title: 40, partId: '261', full: true }), '40 CFR Part 261 — Full');
+  assert.equal(formatTabLabel({ kind: 'empty', title: 0 }), 'New tab');
   assert.equal(
     tabIdentityMatch({ kind: 'part', title: 40, partId: '261', full: false }, { kind: 'part', title: 40, partId: '261', full: true }),
     false,
@@ -181,6 +187,167 @@ test('reader_tabs helpers build hrefs, labels, and match tab identities', () => 
     tabIdentityMatch({ kind: 'section', title: 29, sectionId: '1910.120', unit: 'a' }, { kind: 'section', title: 29, sectionId: '1910.120', unit: 'b' }),
     true,
   );
+  assert.equal(
+    tabIdentityMatch({ id: 'e1', kind: 'empty', title: 0 }, { id: 'e2', kind: 'empty', title: 0 }),
+    false,
+  );
+  assert.equal(
+    tabIdentityMatch({ id: 'e1', kind: 'empty', title: 0 }, { id: 'e1', kind: 'empty', title: 0 }),
+    true,
+  );
+
+  state.mainTabs = [
+    { id: 'm1', kind: 'section', title: 29, sectionId: '1910.120', label: '29 CFR § 1910.120', tier: 'cfr', href: '#/title/29/section/1910.120' },
+    { id: 'm2', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF },
+  ];
+  state.activeMainTabId = 'm2';
+  state.splitTabs = [
+    { id: 's1', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF },
+    { id: 's2', kind: 'section', title: 40, sectionId: '261.3', label: '40 CFR § 261.3', tier: 'cfr', href: '#/title/40/section/261.3' },
+  ];
+  state.activeSplitTabId = 's1';
+  const snap = buildTabGroupSnapshot('Filtered');
+  assert.equal(snap.mainTabs.length, 1);
+  assert.equal(snap.mainTabs[0]?.id, 'm1');
+  assert.equal(snap.activeMainIdx, 0);
+  assert.equal(snap.splitTabs.length, 1);
+  assert.equal(snap.splitTabs[0]?.id, 's2');
+  assert.equal(snap.activeSplitIdx, 0);
+  assert.deepEqual(savableTabCounts(), { main: 1, split: 1, total: 2 });
+  assert.equal(hasSavableReaderTabs(), true);
+  assert.equal(suggestTabGroupName(), '29 CFR § 1910.120 + 40 CFR § 261.3');
+  state.mainTabs = [{ id: 'm2', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF }];
+  state.splitTabs = [{ id: 's1', kind: 'empty', title: 0, label: 'New tab', tier: 'local', href: NEW_TAB_HREF }];
+  assert.deepEqual(savableTabCounts(), { main: 0, split: 0, total: 0 });
+  assert.equal(hasSavableReaderTabs(), false);
+  assert.equal(suggestTabGroupName(), 'Research tabs (0)');
+  state.mainTabs = [];
+  state.activeMainTabId = null;
+  state.splitTabs = [];
+  state.activeSplitTabId = null;
+
+  assert.equal(workspaceTierToRefTier(CONST_TIER), 'const');
+  assert.equal(workspaceTierToRefTier(USC_TIER), 'usc');
+  assert.equal(workspaceTierToRefTier(PLAW_TIER), 'plaw');
+  assert.equal(workspaceTierToRefTier(DEFAULT_TIER), 'cfr');
+  assert.equal(workspaceTierToRefTier(undefined), 'cfr');
+  assert.equal(refTierToWorkspaceTier('const'), CONST_TIER);
+  assert.equal(refTierToWorkspaceTier('usc'), USC_TIER);
+  assert.equal(refTierToWorkspaceTier('plaw'), PLAW_TIER);
+  assert.equal(refTierToWorkspaceTier('cfr'), DEFAULT_TIER);
+
+  state.currentTitle = 29;
+  state.currentSection = null;
+  state.currentPart = '1910';
+  state.activeRoute = '/title/29/part/1910/full';
+  assert.deepEqual(activeMainReaderTarget(), {
+    kind: 'part',
+    tier: 'cfr',
+    title: 29,
+    partId: '1910',
+    full: true,
+    label: '29 CFR Part 1910 — Full',
+    href: '#/title/29/part/1910/full',
+  });
+  state.currentPart = null;
+  state.activeRoute = '/';
+  assert.equal(activeMainReaderTarget(), null);
+});
+
+test('parseSplitTargetFromHref parses CFR, U.S.C., Constitution, and Public Law reader routes', () => {
+  assert.deepEqual(parseSplitTargetFromHref('#/title/29/section/1910.1200/a?p=(a)(1)'), {
+    kind: 'section',
+    tier: 'cfr',
+    title: 29,
+    sectionId: '1910.1200',
+    unit: 'a',
+    para: '(a)(1)',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/title/40/part/262/full'), {
+    kind: 'part',
+    tier: 'cfr',
+    title: 40,
+    partId: '262',
+    full: true,
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/usc/42/section/1983'), {
+    kind: 'section',
+    tier: 'usc',
+    title: 42,
+    sectionId: '1983',
+    unit: null,
+    para: null,
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/constitution/art1-s8'), {
+    kind: 'section',
+    tier: 'const',
+    title: 0,
+    sectionId: 'art1-s8',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/constitution/full'), {
+    kind: 'section',
+    tier: 'const',
+    title: 0,
+    sectionId: 'preamble',
+  });
+  assert.deepEqual(parseSplitTargetFromHref('#/law/119-162/full'), {
+    kind: 'section',
+    tier: 'plaw',
+    title: 119,
+    sectionId: '119-162',
+    unit: 'full',
+  });
+  assert.equal(parseSplitTargetFromHref('#/library/cfr'), null);
+  assert.equal(parseSplitTargetFromHref('#/search?q=hazard'), null);
+});
+
+test('parseCfrAppendixHeading extracts code, scope, status, and title cleanly', () => {
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix A to § 1910.1200—Health Hazard Criteria (Mandatory)'),
+    {
+      code: 'A',
+      kicker: 'Appendix A to § 1910.1200 · Mandatory',
+      title: 'Health Hazard Criteria',
+      status: 'Mandatory',
+    },
+  );
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix D to § 1910.1200 Safety Data Sheet (Mandatory)'),
+    {
+      code: 'D',
+      kicker: 'Appendix D to § 1910.1200 · Mandatory',
+      title: 'Safety Data Sheet',
+      status: 'Mandatory',
+    },
+  );
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix F to § 1910.1200—Guidance for Hazard Classifications (Non-Mandatory)'),
+    {
+      code: 'F',
+      kicker: 'Appendix F to § 1910.1200 · Non-Mandatory',
+      title: 'Guidance for Hazard Classifications',
+      status: 'Non-Mandatory',
+    },
+  );
+  assert.equal(parseCfrAppendixHeading('A.0 General Classification Considerations'), null);
+});
+
+test('detectSidewaysImagePixels flags tall 90-degree CCW broadside text buffers', () => {
+  const mk = (w: number, h: number, mode: 'vert' | 'horiz') => {
+    const buf = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ink = mode === 'vert'
+          ? (x % 24) < 10 && (x % 3) === 0 && (y % 10) < 7
+          : (y % 24) < 10 && (y % 3) === 0 && (x % 10) < 7;
+        buf[y * w + x] = ink ? 20 : 255;
+      }
+    }
+    return buf;
+  };
+  assert.equal(detectSidewaysImagePixels(mk(160, 320, 'vert'), 160, 320), 90);
+  assert.equal(detectSidewaysImagePixels(mk(160, 320, 'horiz'), 160, 320), 0);
+  assert.equal(detectSidewaysImagePixels(mk(240, 200, 'vert'), 240, 200), 0);
 });
 
 test('library_meta computes staleness, amendedWeek, status pills, and suite states', () => {
@@ -338,7 +505,7 @@ import {
   CONST_AMENDMENT_ERAS, CONST_CHARTER_PARTS, CONST_LANDMARK_CLAUSES, CONST_PREAMBLE_TEXT,
   CONST_SINGLE_ARTICLES_SUMMARY,
   amendmentName, cleanConstUnitText, constAmendmentStatusNote, constAmendmentYear, constArticleSummary,
-  constCitation, constGroups, constSectionShortName, constUnitClauses, constUnitEyebrow, constUnitName,
+  constCitation, constGroups, constSectionShortName, constUnitClauses, constUnitEyebrow, constUnitName, constUnitNameById,
   constUnitSubhead, formatConstClauseHtml, formatConstNoteParagraphHtml, markAsteriskElisions,
   normalizeConstNoteText, splitClauses, splitConstNoteParagraphs, splitConstParagraphs, toRoman,
 } from '../src/core/constitution_text';
@@ -467,6 +634,12 @@ test('constGroups orders the Preamble, articles and amendments', () => {
   assert.equal(g.preamble?.label, 'Preamble');
   assert.deepEqual(g.articles.map(a => [a.label, a.units.length]), [['Article I', 2], ['Article V', 1]]);
   assert.equal(g.amendments[0].name, 'Citizenship, due process and equal protection');
+  assert.equal(constUnitNameById('preamble'), 'Purposes of the Constitution');
+  assert.equal(constUnitNameById('art1-s9'), 'Limits on Congress');
+  assert.equal(constUnitNameById('amdt14-s1'), 'Citizenship, privileges or immunities, due process, and equal protection');
+  assert.equal(constUnitNameById('amdt27'), 'Changes to Congress’s pay');
+  assert.equal(constUnitNameById('art6'), 'Debts, Supremacy and Oaths');
+  assert.equal(constUnitNameById('unknown'), '');
 });
 
 import { congressYears, lawCitation, lawShort, ordinal, plawCounts, plawPrivateCount, splitLawTypes } from '../src/core/plaw';
@@ -726,7 +899,7 @@ test('integrity triage separates real repairs/updates from parser notes and buil
   assert.equal(merged.items.length, 2);
 });
 
-import { DEFAULT_TIER, mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
+import { mergeWorkspaceRecords, parseSecKey, sameSection, secKey } from '../src/core/projects_store';
 
 test('section keys carry the tier so CFR and U.S.C. Title 26 stay apart', () => {
   assert.equal(secKey(26, '1'), 'federal-reg|26|1');
@@ -2457,4 +2630,27 @@ test('extractUscStatusAndNotePreview enriches transferred U.S.C. sections with c
     res.noteSnippet,
     'Section 1973 was editorially reclassified as section 10301 of Title 52, Voting and Elections.',
   );
+});
+
+test('figures-sync job labels, open href, and dock telemetry match offline figure sync', () => {
+  const job = {
+    id: 42,
+    title: 5000,
+    kind: 'figures-sync' as const,
+    target: null,
+    label: 'Offline regulatory figures',
+    state: 'running' as const,
+    phase: 'Downloading figures',
+    done: 120,
+    total: 500,
+    error: null,
+    queued_at: 0,
+    finished_at: null,
+  };
+  assert.equal(jobFrameworkLabel(job), 'Code of Federal Regulations');
+  assert.equal(jobOperationLabel(job), 'Offline figures cache');
+  assert.equal(jobOpenHref(job), '#/settings/sources');
+  const m = dockModel(job);
+  assert.equal(m.pct, 24);
+  assert.equal(m.left, '120 of 500 figures');
 });

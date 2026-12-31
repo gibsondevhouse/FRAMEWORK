@@ -18,11 +18,19 @@ import {
 // Keeps the dialog header and search input static while refreshing only #model-picker-results
 // so typing never loses focus or caret position.
 
+export interface ModelPickerOptions {
+  getSelectedId?: () => string;
+  title?: string;
+  subtitle?: string;
+}
+
 let modalEl: HTMLElement | null = null;
 let dialogEl: HTMLElement | null = null;
 let onSelectCallback: ((modelId: string) => void) | null = null;
+let pickerOpts: ModelPickerOptions = {};
 
 function currentSelectedModelId(): string {
+  if (pickerOpts.getSelectedId) return pickerOpts.getSelectedId();
   return state.assistantSettings?.default_model || state.chatConfig.controller?.default_model || '';
 }
 
@@ -202,7 +210,10 @@ function renderResults(): void {
 }
 
 function setTriggerExpanded(expanded: boolean): void {
-  const trigger = document.getElementById('set-claude-model');
+  const ref = state.modelPickerReturnFocus;
+  const trigger = (ref instanceof HTMLElement && ref.matches('[aria-haspopup="dialog"]'))
+    ? ref
+    : document.getElementById('set-claude-model');
   if (trigger) trigger.setAttribute('aria-expanded', expanded ? 'true' : 'false');
 }
 
@@ -338,15 +349,25 @@ function ensureModalMounted(): void {
 export function openModelPickerModal(
   onSelect: (modelId: string) => void,
   returnFocusEl?: Element | null,
+  opts: ModelPickerOptions = {},
 ): void {
   ensureModalMounted();
   if (!modalEl || !dialogEl) return;
 
   onSelectCallback = onSelect;
+  pickerOpts = opts;
   state.modelPickerReturnFocus = returnFocusEl || document.activeElement;
   state.favoriteModels = loadFavoriteModels();
   state.modelPickerQuery = '';
   state.modelPickerOpen = true;
+
+  const titleEl = dialogEl.querySelector<HTMLElement>('#model-picker-title');
+  if (titleEl) titleEl.textContent = opts.title || 'Default model';
+  const subEl = dialogEl.querySelector<HTMLElement>('.model-modal-sub');
+  if (subEl) {
+    subEl.textContent = opts.subtitle
+      || 'Pick a preferred model across your connected services, star favorites, or leave on Automatic.';
+  }
 
   const search = dialogEl.querySelector<HTMLInputElement>('#model-picker-search');
   if (search) search.value = '';
@@ -370,8 +391,9 @@ export function closeModelPickerModal(restoreFocus = true): void {
   const returnId = (returnRef instanceof HTMLElement && returnRef.id) ? returnRef.id : 'set-claude-model';
   modalEl.hidden = true;
   state.modelPickerOpen = false;
-  state.modelPickerReturnFocus = null;
   setTriggerExpanded(false);
+  state.modelPickerReturnFocus = null;
+  pickerOpts = {};
 
   const envModal = document.getElementById('env-modal');
   if (!envModal || envModal.hidden) setModalBackgroundInert(false);

@@ -1,5 +1,5 @@
 {
-  "sha256": "aeddb044b321b505cee8331cf252e8933ed6403dcdc8abd2290edb282c6b4691",
+  "sha256": "4c8b406ac414b41faea8a208450813caadfe1cf87f211c33561d8be0abcf8468",
   "files": [
     "index.html",
     "src/api/client.ts",
@@ -16,6 +16,7 @@
     "src/components/landmarks_carousel.ts",
     "src/components/legal_notice.ts",
     "src/components/model_modal.ts",
+    "src/components/new_tab_view.ts",
     "src/components/news_activity.ts",
     "src/components/page_shell.ts",
     "src/components/palette.ts",
