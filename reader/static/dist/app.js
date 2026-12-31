@@ -15938,8 +15938,10 @@ function closeFigureModal() {
 function openFigureModal(figLink) {
 	if (!figModal || !figLink) return;
 	const img = figLink.querySelector(".reg-img");
-	const fullSrc = safeHttpUrl(figLink.getAttribute("href") || img && img.src || "");
+	const rawFullSrc = figLink.dataset?.uprightDataUrl || figLink.getAttribute("href") || img && img.src || "";
+	const fullSrc = rawFullSrc.startsWith("data:image/") ? rawFullSrc : safeHttpUrl(rawFullSrc);
 	if (!fullSrc) return;
+	const extHref = safeHttpUrl(figLink.getAttribute("href") || img && img.src || "");
 	figReturnFocus = document.activeElement;
 	const caption = figLink.previousElementSibling?.classList.contains("reg-label") ? (figLink.previousElementSibling.textContent || "").trim() : "Regulatory Figure";
 	const dialog = figModal.querySelector(".modal-dialog");
@@ -15951,8 +15953,9 @@ function openFigureModal(figLink) {
         <h2 class="modal-title" id="fig-modal-title">${escapeHtml(caption)}</h2>
       </div>
       <div class="fig-modal-acts">
+        <button type="button" class="btn btn-sm" id="fig-rotate-btn" title="Rotate figure 90 degrees clockwise">Rotate 90°</button>
         <button type="button" class="btn btn-sm" id="fig-invert-btn" aria-pressed="false">Invert contrast</button>
-        <a class="btn btn-sm" href="${escapeHtml(fullSrc)}" target="_blank" rel="noopener noreferrer">${icon("external")} Full image</a>
+        ${extHref ? `<a class="btn btn-sm" href="${escapeHtml(extHref)}" target="_blank" rel="noopener noreferrer">${icon("external")} Full image</a>` : ""}
         <button type="button" class="icon-btn" id="fig-close-btn" aria-label="Close preview">${icon("close")}</button>
       </div>
     </div>
@@ -15964,11 +15967,36 @@ function openFigureModal(figLink) {
 	setModalBackgroundInert(true);
 	document.getElementById("fig-close-btn")?.focus();
 }
+function rotateImageOnCanvas(img, cwDeg = 90) {
+	if (typeof document === "undefined" || !img.naturalWidth || !img.naturalHeight) return null;
+	try {
+		const swap = cwDeg % 180 !== 0;
+		const canvas = document.createElement("canvas");
+		canvas.width = swap ? img.naturalHeight : img.naturalWidth;
+		canvas.height = swap ? img.naturalWidth : img.naturalHeight;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return null;
+		ctx.translate(canvas.width / 2, canvas.height / 2);
+		ctx.rotate(cwDeg * Math.PI / 180);
+		ctx.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+		return canvas.toDataURL("image/png");
+	} catch {
+		return null;
+	}
+}
 if (figModal) {
 	figModal.addEventListener("click", (e) => {
 		const t = e.target;
 		if (e.target === figModal || t?.closest("#fig-close-btn")) {
 			closeFigureModal();
+			return;
+		}
+		if (t?.closest("#fig-rotate-btn")) {
+			const mImg = figModal.querySelector("#fig-modal-img");
+			if (mImg) {
+				const nextUrl = rotateImageOnCanvas(mImg, 90);
+				if (nextUrl) mImg.src = nextUrl;
+			}
 			return;
 		}
 		const inv = t?.closest("#fig-invert-btn");
@@ -16113,7 +16141,7 @@ function enhanceDomAnchors(root = dom.view) {
 		});
 	}
 	for (const appEl of root.querySelectorAll(".reg-appendix[id^=\"appendix-\"]")) {
-		const head = appEl.querySelector(".reg-subhead, .reg-label, .reg-p")?.textContent || "";
+		const head = appEl.querySelector(".cfr-appendix-kicker, .cfr-appendix-title, .reg-subhead, .reg-label, .reg-p")?.textContent || "";
 		const m = /^\s*(Appendix\s+[A-Z0-9]+(?:[.-][A-Z0-9]+)*)\b/i.exec(head);
 		if (m) targets.set(m[1].toLowerCase(), {
 			label: m[1],
@@ -16228,12 +16256,186 @@ function wrapIbrMentions(root, ibrList) {
 		textNode.parentNode?.replaceChild(frag, textNode);
 	}
 }
+var APPENDIX_HEAD_RE = /^Appendix\s+([A-Z0-9]+(?:[.-][A-Z0-9]+)*)\s*(?:to\s+(§+\s*[0-9A-Za-z.-]+(?:\s*,\s*Subpart\s+[A-Z0-9]+)?|Part\s+[0-9A-Za-z.-]+|Subpart\s+[A-Z0-9]+))?\s*[—–\-:]?\s*(.*)$/i;
+var APPENDIX_STATUS_RE = /\s*\((Mandatory|Non-?Mandatory|Informative|Reserved)\)\s*$/i;
+function parseCfrAppendixHeading(raw) {
+	const clean = (raw || "").replace(/\s+/g, " ").trim();
+	const m = APPENDIX_HEAD_RE.exec(clean);
+	if (!m) return null;
+	const code = m[1].trim();
+	const scope = (m[2] || "").replace(/\s+/g, " ").trim();
+	let rest = (m[3] || "").replace(/^[\s—–\-:]+/, "").trim();
+	let status = "";
+	const sm = APPENDIX_STATUS_RE.exec(rest);
+	if (sm) {
+		status = sm[1].replace(/^nonmandatory$/i, "Non-Mandatory");
+		rest = rest.slice(0, sm.index).trim();
+	}
+	const kickerBase = scope ? `Appendix ${code} to ${scope}` : `Appendix ${code}`;
+	return {
+		code,
+		kicker: status ? `${kickerBase} · ${status}` : kickerBase,
+		title: rest || kickerBase,
+		status
+	};
+}
+/** Detect broadside pages printed sideways (90° CCW) from a grayscale pixel buffer. */
+function detectSidewaysImagePixels(gray, width, height) {
+	if (width < 2 || height < 2 || gray.length < width * height) return 0;
+	if (height <= width * 1.25) return 0;
+	let rowDiff = 0;
+	let colDiff = 0;
+	const rowCounts = new Float64Array(height);
+	const colCounts = new Float64Array(width);
+	for (let y = 0; y < height; y++) {
+		let rc = 0;
+		const base = y * width;
+		for (let x = 0; x < width; x++) if (gray[base + x] < 200) {
+			rc++;
+			colCounts[x] = colCounts[x] + 1;
+		}
+		rowCounts[y] = rc / width;
+	}
+	for (let x = 0; x < width; x++) colCounts[x] = colCounts[x] / height;
+	for (let y = 0; y < height - 1; y++) rowDiff += Math.abs(rowCounts[y + 1] - rowCounts[y]);
+	for (let x = 0; x < width - 1; x++) colDiff += Math.abs(colCounts[x + 1] - colCounts[x]);
+	rowDiff /= height - 1;
+	colDiff /= width - 1;
+	let hTrans = 0;
+	let vTrans = 0;
+	for (let y = 0; y < height; y++) {
+		const base = y * width;
+		for (let x = 0; x < width - 1; x++) if (gray[base + x] < 200 !== gray[base + x + 1] < 200) hTrans++;
+	}
+	for (let y = 0; y < height - 1; y++) {
+		const base = y * width;
+		for (let x = 0; x < width; x++) if (gray[base + x] < 200 !== gray[base + width + x] < 200) vTrans++;
+	}
+	const total = width * height;
+	hTrans /= total;
+	vTrans /= total;
+	return colDiff > rowDiff * 1.8 && hTrans > vTrans * 1.25 ? 90 : 0;
+}
+var orientationBoundRoots = /* @__PURE__ */ new WeakSet();
+function detectImageRotationViaCanvas(img) {
+	if (typeof document === "undefined" || !img.naturalWidth || !img.naturalHeight) return 0;
+	if (img.naturalHeight <= img.naturalWidth * 1.25 || img.naturalHeight < 300) return 0;
+	try {
+		const scale = Math.min(1, 360 / Math.max(img.naturalWidth, img.naturalHeight));
+		const w = Math.max(2, Math.round(img.naturalWidth * scale));
+		const h = Math.max(2, Math.round(img.naturalHeight * scale));
+		const canvas = document.createElement("canvas");
+		canvas.width = w;
+		canvas.height = h;
+		const ctx = canvas.getContext("2d");
+		if (!ctx) return 0;
+		ctx.fillStyle = "#ffffff";
+		ctx.fillRect(0, 0, w, h);
+		ctx.drawImage(img, 0, 0, w, h);
+		const rgba = ctx.getImageData(0, 0, w, h).data;
+		const gray = new Uint8Array(w * h);
+		for (let i = 0, p = 0; i < gray.length; i++, p += 4) gray[i] = Math.round((rgba[p] * 299 + rgba[p + 1] * 587 + rgba[p + 2] * 114) / 1e3);
+		return detectSidewaysImagePixels(gray, w, h);
+	} catch {
+		return 0;
+	}
+}
+function applyFigureOrientation(img) {
+	if (img.dataset.uprightApplied === "1" || !img.complete || !img.naturalWidth || !img.naturalHeight) return;
+	const fig = img.closest(".reg-figure");
+	if (!fig) return;
+	let rot = Number(fig.dataset.figRot || 0) === 90 ? 90 : 0;
+	if (rot === 0 && img.naturalHeight > img.naturalWidth * 1.25 && img.naturalHeight >= 300) rot = detectImageRotationViaCanvas(img);
+	if (rot !== 90) return;
+	const dataUrl = rotateImageOnCanvas(img, 90);
+	if (!dataUrl) return;
+	img.dataset.uprightApplied = "1";
+	fig.dataset.figRot = "90";
+	fig.dataset.uprightDataUrl = dataUrl;
+	img.src = dataUrl;
+}
+function bindFigureOrientationHandler(root) {
+	if (!root || orientationBoundRoots.has(root)) return;
+	orientationBoundRoots.add(root);
+	root.addEventListener("load", (e) => {
+		const img = e.target;
+		if (img instanceof HTMLImageElement && img.classList.contains("reg-img")) applyFigureOrientation(img);
+	}, true);
+}
+async function ensureOfflineFigures(root, opts) {
+	if (typeof document === "undefined" || !root || !opts.title) return;
+	if (state.hostedSession?.hosted && !isHostedAdmin()) return;
+	if (!root.querySelectorAll(".reg-figure[data-uncached-fig]").length) return;
+	try {
+		const map = (await getJSON("/api/figures/cache", {
+			method: "POST",
+			headers: { "Content-Type": "application/json" },
+			body: JSON.stringify({
+				title: opts.title,
+				...opts.sectionId ? { section_id: opts.sectionId } : {},
+				...opts.part ? { part: opts.part } : {}
+			})
+		}))?.figures || {};
+		if (!root.isConnected) return;
+		for (const fig of root.querySelectorAll(".reg-figure[data-uncached-fig]")) {
+			const fid = fig.dataset.uncachedFig || "";
+			const hit = map[fid];
+			if (!hit?.url) continue;
+			delete fig.dataset.uncachedFig;
+			fig.dataset.figId = fid;
+			fig.classList.remove("is-broken");
+			fig.classList.add("is-cached");
+			if (hit.rotation === 90) fig.dataset.figRot = "90";
+			else delete fig.dataset.figRot;
+			fig.href = hit.url;
+			fig.title = "Open full-size figure";
+			let img = fig.querySelector("img.reg-img");
+			if (!img) {
+				img = document.createElement("img");
+				img.className = "reg-img";
+				img.loading = "lazy";
+				img.decoding = "async";
+				img.alt = "Figure";
+				fig.innerHTML = "";
+				fig.appendChild(img);
+			}
+			delete img.dataset.uprightApplied;
+			img.src = hit.url;
+			(root.querySelector(`.reg-figure-note[data-fig-note="${CSS.escape(fid)}"]`) || (fig.nextElementSibling?.classList.contains("reg-figure-note") ? fig.nextElementSibling : null))?.remove();
+			if (img.complete && img.naturalWidth > 0) applyFigureOrientation(img);
+		}
+	} catch {}
+}
 function enhanceCfrSectionDom(root) {
 	if (!root) return;
 	for (const runin of root.querySelectorAll(".reg-body > .reg-p.lvl-1 > strong.runin, .reg-unit .reg-body > .reg-p.lvl-1 > strong.runin")) {
 		const txt = (runin.textContent || "").replace(/[.\s]*[—–]+\s*$/, "").replace(/\.\s*$/, "").trim();
 		if (txt) runin.textContent = txt;
 	}
+	for (const p of root.querySelectorAll(".reg-p")) {
+		let firstContent = null;
+		for (const node of p.childNodes) {
+			if (node.nodeType === Node.TEXT_NODE && !(node.nodeValue || "").trim()) continue;
+			if (node instanceof Element && node.classList.contains("pmark")) continue;
+			firstContent = node;
+			break;
+		}
+		if (firstContent instanceof HTMLElement && firstContent.tagName === "EM") {
+			if (Boolean(firstContent.nextSibling?.nodeType === Node.TEXT_NODE && (firstContent.nextSibling.nodeValue || "").trim() || firstContent.nextElementSibling)) firstContent.classList.add("def-term");
+		}
+	}
+	for (const h3 of [...root.querySelectorAll("h3.reg-subhead")]) {
+		const parsed = parseCfrAppendixHeading(h3.textContent || "");
+		if (!parsed) continue;
+		const banner = document.createElement("header");
+		banner.className = "cfr-appendix-banner";
+		banner.innerHTML = `<div class="cfr-appendix-kicker">${escapeHtml(parsed.kicker)}</div><h3 class="cfr-appendix-title">${escapeHtml(parsed.title)}</h3>`;
+		h3.replaceWith(banner);
+		const unit = banner.closest(".reg-unit");
+		if (unit) unit.classList.add("is-appendix-start");
+	}
+	for (const unit of root.querySelectorAll(".reg-unit[data-unit^=\"appendix-\"]")) if (!unit.classList.contains("is-appendix-start")) unit.classList.add("is-appendix-chapter");
+	for (const img of root.querySelectorAll("img.reg-img")) if (img.complete && img.naturalWidth > 0) applyFigureOrientation(img);
 	for (const details of [...root.querySelectorAll("details.reg-history")]) {
 		const clone = details.cloneNode(true);
 		clone.querySelector("summary")?.remove();
@@ -16870,6 +17072,10 @@ function buildStorageBreakdown(input) {
 	if (storage.legacy_bytes > 0) cfrChildren.push({
 		label: "Title 29 legacy copy",
 		bytes: storage.legacy_bytes
+	});
+	if ((storage.figures_bytes || 0) > 0) cfrChildren.push({
+		label: "Offline figures cache",
+		bytes: storage.figures_bytes || 0
 	});
 	cfrChildren.sort((a, b) => b.bytes - a.bytes);
 	const cfrBytes = cfrChildren.reduce((sum, c) => sum + c.bytes, 0);
@@ -28786,6 +28992,10 @@ async function openSplitPart(nextEntry, seq, signal, { fromX = 0 } = {}) {
 		if (bodyEl) {
 			enhanceDomAnchors(bodyEl);
 			enhanceCfrSectionDom(bodyEl);
+			ensureOfflineFigures(bodyEl, {
+				title: tNum,
+				part: partId
+			});
 			animateCalm(bodyEl, {
 				fromY: fromX ? 0 : 14,
 				fromX,
@@ -29264,6 +29474,10 @@ async function openSplitPane({ kind = null, tier = null, href, title, sectionId 
 		if (bodyEl) {
 			enhanceDomAnchors(bodyEl);
 			enhanceCfrSectionDom(bodyEl);
+			ensureOfflineFigures(bodyEl, {
+				title: tNum,
+				sectionId: data.id
+			});
 			animateCalm(bodyEl, {
 				fromY: fromX ? 0 : 14,
 				fromX,
@@ -29489,6 +29703,7 @@ if (dom.splitPane) {
 		state.splitState?.title || state.currentTitle, splitAbort?.signal;
 	});
 	bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || "");
+	bindFigureOrientationHandler(dom.splitPane);
 }
 on$1("split:open", (opts) => openSplitPane(opts));
 on$1("split:new-tab", () => {
@@ -35881,8 +36096,13 @@ async function loadSection(sectionId, params, view) {
 
       <div class="cfr-body-wrap">${data.html || ""}</div>
     `;
+		bindFigureOrientationHandler(dom.view);
 		enhanceDomAnchors(dom.view);
 		enhanceCfrSectionDom(dom.view);
+		ensureOfflineFigures(dom.view, {
+			title: state.currentTitle,
+			sectionId: data.id
+		});
 		updateRefsLedgerButton();
 		syncMainTabFromRoute({
 			kind: "section",
@@ -36124,8 +36344,13 @@ async function loadPartFull(partId, params) {
       </div>
       ${sectionsHtml || "<p class=\"muted\">No sections in this part.</p>"}
     `;
+		bindFigureOrientationHandler(dom.view);
 		enhanceDomAnchors(dom.view);
 		enhanceCfrSectionDom(dom.view);
+		ensureOfflineFigures(dom.view, {
+			title: state.currentTitle,
+			part: partId
+		});
 		state.swapMotionX = 0;
 		syncMainTabFromRoute({
 			kind: "part",

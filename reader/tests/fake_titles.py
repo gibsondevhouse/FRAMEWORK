@@ -17,7 +17,7 @@ import tempfile
 from pathlib import Path
 from unittest import mock
 
-from app import build, config, library, store
+from app import build, config, figures, library, store
 
 EDITION = "2026-01-02"
 TITLES = {29: "Labor", 40: "Protection of Environment", 49: "Transportation"}
@@ -158,6 +158,8 @@ class FakeTitles:
             mock.patch.object(build, "fetch_json", fake_fetch_json),
             mock.patch.object(build, "download_stream", fake_download),
             mock.patch.object(build, "log", lambda msg: None),
+            mock.patch.object(build, "cache_title_figures", lambda title: None),
+            mock.patch.object(figures, "_download_one", lambda spec, client: None),
             mock.patch.object(library, "ecfr_titles", lambda refresh=False: fake_fetch_json(None, "/titles.json")["titles"]),
         ]
         for p in self.patches:

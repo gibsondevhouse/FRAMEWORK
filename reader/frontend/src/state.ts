@@ -727,6 +727,7 @@ export interface TreeFilterState {
 export interface StorageSnapshot {
   titles: Array<{ title: number; bytes: number }>;
   usc?: Array<{ title: number; bytes: number }>;
+  figures_bytes?: number;
   legacy_bytes: number;
   temp_files: number;
   temp_bytes: number;

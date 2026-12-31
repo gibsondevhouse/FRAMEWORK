@@ -101,6 +101,12 @@ export function buildStorageBreakdown(input: {
       bytes: storage.legacy_bytes,
     });
   }
+  if ((storage.figures_bytes || 0) > 0) {
+    cfrChildren.push({
+      label: 'Offline figures cache',
+      bytes: storage.figures_bytes || 0,
+    });
+  }
   cfrChildren.sort((a, b) => b.bytes - a.bytes);
   const cfrBytes = cfrChildren.reduce((sum, c) => sum + c.bytes, 0);
   if (cfrBytes > 0 || (storage.titles || []).length > 0) {

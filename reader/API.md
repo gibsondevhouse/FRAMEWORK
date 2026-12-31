@@ -385,6 +385,30 @@ Every section of a part in reading order, each with its rendered HTML.
 
 ---
 
+## Offline regulatory figures
+
+eCFR regulatory figures (Federal Register PNGs / legacy eCFR GIFs) are cached locally in
+`data/figures.sqlite3` with upright orientation metadata (`rotation`: `0` or `90` degrees
+clockwise for broadside tables printed sideways).
+
+### `GET /api/figures/status`
+
+Returns `{installed, count, rotated_count, bytes, payload_bytes}`. Read-only; never creates the store.
+
+### `POST /api/figures/cache`
+
+Downloads and caches uncached figures referenced by `{title, section_id?, part?}`, explicit
+`{ids: [...]}`, or `{all_installed: true}` (administrator-only in hosted mode). Returns
+`{cached, already_cached, failed, figures: {id: {url, rotation}}}`.
+
+### `GET /api/figures/{figure_id}`
+
+Serves the cached image bytes with `ETag` (`If-None-Match` → `304`),
+`Cache-Control: public, max-age=86400`, and `X-Figure-Rotation: 0|90`. Returns `404` when uncached
+or the id is invalid.
+
+---
+
 ## References and citation graph
 
 Both routes are computed from a single pass over every section's text of the title, cached in

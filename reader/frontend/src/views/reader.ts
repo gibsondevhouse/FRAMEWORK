@@ -18,8 +18,8 @@ import { dom } from '../state_init';
 import { recordSectionUnit, recordSectionVisit } from '../usage';
 import { shortDate } from '../components/ui';
 import {
-  createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors, highlightTarget,
-  openFigureModal, renderViewError, resolveAnchorTargets, wrapIbrMentions,
+  bindFigureOrientationHandler, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors,
+  ensureOfflineFigures, highlightTarget, openFigureModal, renderViewError, resolveAnchorTargets, wrapIbrMentions,
 } from './doc_utils';
 
 const READING_MODE_KEY = 'readingModeByPart:v1';
@@ -275,8 +275,10 @@ export async function loadSection(sectionId: string, params?: URLSearchParams | 
       <div class="cfr-body-wrap">${data.html || ''}</div>
     `;
 
+    bindFigureOrientationHandler(dom.view);
     enhanceDomAnchors(dom.view);
     enhanceCfrSectionDom(dom.view);
+    void ensureOfflineFigures(dom.view, { title: state.currentTitle, sectionId: data.id });
     updateRefsLedgerButton();
     syncMainTabFromRoute({
       kind: 'section',

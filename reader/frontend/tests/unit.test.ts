@@ -32,6 +32,7 @@ import {
   activeMainReaderTarget, buildReaderHref, buildTabGroupSnapshot, formatTabLabel,
   hasSavableReaderTabs, NEW_TAB_HREF, savableTabCounts, suggestTabGroupName, tabIdentityMatch,
 } from '../src/components/reader_tabs';
+import { detectSidewaysImagePixels, parseCfrAppendixHeading } from '../src/views/doc_utils';
 import { extractUscStatusAndNotePreview, parseLegalRefHref, parseSplitTargetFromHref } from '../src/core/legal_ref';
 import { CONST_TIER, DEFAULT_TIER, PLAW_TIER, plawSectionRef, refTierToWorkspaceTier, USC_TIER, workspaceTierToRefTier } from '../src/core/projects_store';
 import {
@@ -298,6 +299,55 @@ test('parseSplitTargetFromHref parses CFR, U.S.C., Constitution, and Public Law 
   });
   assert.equal(parseSplitTargetFromHref('#/library/cfr'), null);
   assert.equal(parseSplitTargetFromHref('#/search?q=hazard'), null);
+});
+
+test('parseCfrAppendixHeading extracts code, scope, status, and title cleanly', () => {
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix A to § 1910.1200—Health Hazard Criteria (Mandatory)'),
+    {
+      code: 'A',
+      kicker: 'Appendix A to § 1910.1200 · Mandatory',
+      title: 'Health Hazard Criteria',
+      status: 'Mandatory',
+    },
+  );
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix D to § 1910.1200 Safety Data Sheet (Mandatory)'),
+    {
+      code: 'D',
+      kicker: 'Appendix D to § 1910.1200 · Mandatory',
+      title: 'Safety Data Sheet',
+      status: 'Mandatory',
+    },
+  );
+  assert.deepEqual(
+    parseCfrAppendixHeading('Appendix F to § 1910.1200—Guidance for Hazard Classifications (Non-Mandatory)'),
+    {
+      code: 'F',
+      kicker: 'Appendix F to § 1910.1200 · Non-Mandatory',
+      title: 'Guidance for Hazard Classifications',
+      status: 'Non-Mandatory',
+    },
+  );
+  assert.equal(parseCfrAppendixHeading('A.0 General Classification Considerations'), null);
+});
+
+test('detectSidewaysImagePixels flags tall 90-degree CCW broadside text buffers', () => {
+  const mk = (w: number, h: number, mode: 'vert' | 'horiz') => {
+    const buf = new Uint8Array(w * h);
+    for (let y = 0; y < h; y++) {
+      for (let x = 0; x < w; x++) {
+        const ink = mode === 'vert'
+          ? (x % 24) < 10 && (x % 3) === 0 && (y % 10) < 7
+          : (y % 24) < 10 && (y % 3) === 0 && (x % 10) < 7;
+        buf[y * w + x] = ink ? 20 : 255;
+      }
+    }
+    return buf;
+  };
+  assert.equal(detectSidewaysImagePixels(mk(160, 320, 'vert'), 160, 320), 90);
+  assert.equal(detectSidewaysImagePixels(mk(160, 320, 'horiz'), 160, 320), 0);
+  assert.equal(detectSidewaysImagePixels(mk(240, 200, 'vert'), 240, 200), 0);
 });
 
 test('library_meta computes staleness, amendedWeek, status pills, and suite states', () => {

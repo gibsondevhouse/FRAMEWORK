@@ -34,8 +34,8 @@ import {
 import { collectSectionReferences, openCitedByPopover, openRefsLedgerPopover } from './refs_popovers';
 import { dom } from '../state_init';
 import {
-  bindBrokenImageFallback, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors, hasAnchorTarget, highlightTarget,
-  openFigureModal, parseCfrHref, wrapIbrMentions,
+  bindBrokenImageFallback, bindFigureOrientationHandler, createParaToolsController, enhanceCfrSectionDom, enhanceDomAnchors,
+  ensureOfflineFigures, hasAnchorTarget, highlightTarget, openFigureModal, parseCfrHref, wrapIbrMentions,
 } from '../views/doc_utils';
 
 let splitAbort: AbortController | null = null;
@@ -452,6 +452,7 @@ async function openSplitPart(nextEntry: SplitState, seq: number, signal?: AbortS
     if (bodyEl) {
       enhanceDomAnchors(bodyEl);
       enhanceCfrSectionDom(bodyEl);
+      void ensureOfflineFigures(bodyEl, { title: tNum, part: partId });
       animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: 640 });
     }
     updateSplitRefsBtn();
@@ -905,6 +906,7 @@ export async function openSplitPane({
     if (bodyEl) {
       enhanceDomAnchors(bodyEl);
       enhanceCfrSectionDom(bodyEl);
+      void ensureOfflineFigures(bodyEl, { title: tNum, sectionId: data.id });
       animateCalm(bodyEl, { fromY: fromX ? 0 : 14, fromX, fromScale: 0.992, duration: wasClosed ? 680 : 600, delay: wasClosed ? 110 : 0 });
       updateSplitRefsBtn();
       const applyGraph = (g: SectionGraphData | null) => {
@@ -1138,6 +1140,7 @@ if (dom.splitPane) {
   });
 
   bindBrokenImageFallback(dom.splitPane, () => activeSplitDoc?.ecfr_url || '');
+  bindFigureOrientationHandler(dom.splitPane);
 }
 
 on('split:open', (opts) => openSplitPane(opts as OpenSplitOptions));

@@ -113,6 +113,12 @@ STORES: dict[str, dict[str, str]] = {
                  "per-account daily research quota (UTC date). Not in critical backups; safe to delete.",
         "built": "Created on the first research write; reads never create the file.",
     },
+    "figures": {
+        "about": "Offline cache of Federal Register / eCFR regulatory figures (PNG/GIF bytes) with "
+                 "detected upright orientation metadata (`rotation` = 0 or 90 clockwise).",
+        "built": "Populated during CFR builds, automatically on-view for uncached figures, or via "
+                 "`python -m app.figures --title N`. Safe to delete and re-download.",
+    },
 }
 
 TABLES: dict[str, dict[str, str]] = {
@@ -245,6 +251,11 @@ TABLES: dict[str, dict[str, str]] = {
                           "`admin`), normalized query, response JSON and created/expires timestamps.",
         "research_quota": "Per-account billable call count per UTC day (`YYYY-MM-DD`); cache hits never "
                           "increment it.",
+    },
+    "figures": {
+        "figures": "One row per cached figure: canonical id (e.g. `ER20MY24.234`), raw PNG/GIF bytes, "
+                   "content type, pixel dimensions, upright clockwise `rotation` (`0` or `90`), SHA-256, "
+                   "byte length, source URL and fetch timestamp.",
     },
 }
 

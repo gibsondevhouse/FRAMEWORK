@@ -281,14 +281,30 @@ class Renderer:
         if tag in TABLE_TAGS:
             return self.table_part(el)
         if tag == "img":
-            urls = image_urls(el.get("src", ""))
+            from .. import figures
+            raw_src = el.get("src", "")
+            spec = figures.figure_spec(raw_src)
+            if spec is not None:
+                meta = figures.cached_meta(spec.fig_id)
+                if meta is not None:
+                    local_url = f"/api/figures/{html.escape(spec.fig_id)}"
+                    rot_attr = ' data-fig-rot="90"' if int(meta.get("rotation") or 0) == 90 else ""
+                    return (
+                        f'<a class="reg-figure is-cached" href="{local_url}" target="_blank" rel="noopener noreferrer"'
+                        f' data-fig-id="{html.escape(spec.fig_id)}"{rot_attr}'
+                        f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
+                        f' alt="Figure" src="{local_url}"></a>'
+                    )
+            urls = image_urls(raw_src)
             if not urls:
                 return ""
             show, full = urls
+            uncached_attr = f' data-uncached-fig="{html.escape(spec.fig_id)}"' if spec is not None else ""
+            note_attr = f' data-fig-note="{html.escape(spec.fig_id)}"' if spec is not None else ""
             return (f'<a class="reg-figure" href="{html.escape(full)}" target="_blank" rel="noopener noreferrer"'
-                    f' title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
+                    f'{uncached_attr} title="Open full-size figure"><img class="reg-img" loading="lazy" decoding="async"'
                     f' alt="Figure" src="{html.escape(show)}"></a>'
-                    f'<span class="reg-figure-note">Figure hosted at FederalRegister.gov — not cached offline</span>')
+                    f'<span class="reg-figure-note"{note_attr}>Figure hosted at FederalRegister.gov — not cached offline</span>')
         if tag == "MATH":
             return f'<div class="reg-math">{self.children(el)}</div>'
         if tag == "STARS":

@@ -1536,6 +1536,53 @@ class BehaviorTests(BrowserCase):
         self.assertTrue(all(u.startswith("https://img.federalregister.gov/") for u in self.external), self.external)
         page.close()
 
+        # Once cached locally in figures.sqlite3 with sideways rotation metadata, it renders
+        # completely offline with zero "not cached offline" note and rotates upright (landscape).
+        import struct
+        import zlib
+        from app import figures, store
+
+        w, h = 160, 320
+        rows = bytearray()
+        for y in range(h):
+            rows.append(0)
+            for x in range(w):
+                ink = (x % 24) < 10 and (x % 3) == 0 and (y % 10) < 7
+                rows.append(20 if ink else 255)
+                rows.append(255)
+
+        def _chunk(ctype: bytes, payload: bytes) -> bytes:
+            return struct.pack(">I", len(payload)) + ctype + payload + struct.pack(">I", zlib.crc32(ctype + payload) & 0xFFFFFFFF)
+
+        sideways_png = (
+            b"\x89PNG\r\n\x1a\n"
+            + _chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 4, 0, 0, 0))
+            + _chunk(b"IDAT", zlib.compress(bytes(rows)))
+            + _chunk(b"IEND", b"")
+        )
+        self.external.clear()
+        figures.put_figure("ER08JA26.000", sideways_png, "https://img.federalregister.gov/ER08JA26.000/ER08JA26.000_original_size.png")
+        store.clear_caches()
+        try:
+            page = self.open_page("/section/1910.1200/full", ".reg-figure.is-cached img")
+            self.assertEqual(page.locator(".reg-figure-note").count(), 0)
+            self.assertEqual(page.locator(".cfr-appendix-banner").count(), 1)
+            fig_cached = page.locator(".reg-figure.is-cached").first
+            fig_cached.scroll_into_view_if_needed()
+            page.wait_for_function(
+                "() => { const im = document.querySelector('.reg-figure.is-cached img'); return im && im.complete && im.naturalWidth > im.naturalHeight; }",
+                timeout=10000,
+            )
+            dims = page.evaluate(
+                "() => { const im = document.querySelector('.reg-figure.is-cached img'); return [im.naturalWidth, im.naturalHeight]; }"
+            )
+            self.assertEqual(dims, [320, 160])
+            self.assert_no_external_requests()
+            page.close()
+        finally:
+            figures.db_path().unlink(missing_ok=True)
+            store.clear_caches()
+
     def test_search_coverage_and_resolver_in_search_bar(self):
         page = self.open_page("/search?q=hazard&scope=all", ".search-page")
         page.wait_for_selector(".search-coverage .search-coverage-scope", timeout=10000)
